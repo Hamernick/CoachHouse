@@ -769,6 +769,7 @@
       "tests/acceptance/workspace-research-evidence.test.ts",
       "tests/acceptance/workspace-research-existing-views.test.ts",
       "tests/acceptance/workspace-research-files.test.ts",
+      "tests/acceptance/workspace-research-form-edits.test.ts",
       "tests/acceptance/workspace-research-forms.test.ts",
       "tests/acceptance/workspace-research-knowledge.test.ts",
       "tests/acceptance/workspace-research-pdf-continuation.test.ts",
