@@ -10,9 +10,9 @@ export async function fetchOfficialOpportunity(externalId:string, fetchImpl:type
   return normalizeGrantsGovDetail(await postOfficial(GRANTS_GOV_DETAIL_ENDPOINT,{opportunityId:Number(externalId)},fetchImpl,AbortSignal.timeout(10000)),externalId,observedAt)
 }
 async function postOfficial(endpoint: string, body: unknown, fetchImpl: typeof fetch, signal: AbortSignal) {
-  const response = await fetchImpl(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store", redirect: "error", signal })
-  if (!response.ok) throw new Error("The official opportunity source is unavailable.")
-  if (Number(response.headers.get("content-length")) > MAX_BYTES) throw new Error("Official response exceeds the size limit.")
+  const response = await fetchImpl(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store", credentials: "omit", redirect: "error", signal })
+  if (!response.ok) { await response.body?.cancel(); throw new Error("The official opportunity source is unavailable.") }
+  if (Number(response.headers.get("content-length")) > MAX_BYTES) { await response.body?.cancel(); throw new Error("Official response exceeds the size limit.") }
   const reader = response.body?.getReader()
   if (!reader) throw new Error("Official response is empty.")
   const decoder = new TextDecoder(), chunks: string[] = []
@@ -38,12 +38,17 @@ export async function discoverOfficialOpportunities({ keyword, limit = 3, fetchI
   const request = buildGrantsGovSearchRequest({ keyword, rows: limit })
   if (!request) throw new Error("The Grants.gov search is invalid.")
   const signal = AbortSignal.timeout(15_000)
-  const search = mapGrantsGovSearchResponse(await postOfficial(GRANTS_GOV_SEARCH_ENDPOINT, request, fetchImpl, signal))
-  if (!search || search.length > limit) throw new Error("The official search response is invalid.")
-  const ids = [...new Set(search.map(item => item.externalId).filter((id): id is string => typeof id === "string" && /^\d{1,12}$/.test(id)))]
+  const response = await postOfficial(GRANTS_GOV_SEARCH_ENDPOINT, request, fetchImpl, signal)
+  const search = mapGrantsGovSearchResponse(response)
+  // Count the provider's original hits, before the legacy mapper drops malformed
+  // records. A filtered/invalid response is not proof that no opportunities exist.
+  const hitCount = z.object({ data: z.object({ oppHits: z.array(z.unknown()).max(limit) }) }).safeParse(response)
+  if (!search || !hitCount.success) throw new Error("The official search response is invalid.")
+  const validIds = search.map(item => item.externalId).filter((id): id is string => typeof id === "string" && /^\d{1,12}$/.test(id))
+  const ids = [...new Set(validIds)]
   const results = await Promise.allSettled(ids.map(async id => normalizeGrantsGovDetail(await postOfficial(GRANTS_GOV_DETAIL_ENDPOINT, { opportunityId: Number(id) }, fetchImpl, signal), id, observedAt)))
   const notices: OfficialOpportunityNotice[] = []
-  let rejected = search.length - ids.length, unavailable = 0
+  let rejected = validIds.length - ids.length, unavailable = hitCount.data.data.oppHits.length - validIds.length
   for (const result of results) {
     if (result.status === "rejected") { unavailable++; continue }
     const notice = result.value

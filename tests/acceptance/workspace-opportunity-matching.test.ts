@@ -77,6 +77,57 @@ describe("official notice normalization and discovery", () => {
     const value = raw(); value.data.synopsis.awardFloor = "1.001"
     expect(() => normalizeGrantsGovDetail(value, "123", now)).toThrow(/amount/)
   })
+  it("rejects contradictory published dates instead of silently choosing one", () => {
+    const value = raw()
+    const synopsis = { ...value.data.synopsis, postingDate: "Oct 02, 2026", responseDateStr: "2026-12-01-00-00-00", responseDate: "Dec 02, 2026" }
+    const detail = { ...value, data: { ...value.data, synopsis } }
+    expect(() => normalizeGrantsGovDetail(detail, "123", now)).toThrow(/Conflicting published postedDate/)
+    synopsis.postingDate = "Oct 01, 2026"
+    expect(() => normalizeGrantsGovDetail(detail, "123", now)).toThrow(/Conflicting published deadlineDate/)
+    synopsis.responseDate = "Dec 01, 2026"
+    expect(normalizeGrantsGovDetail(detail, "123", now)).toMatchObject({ postedDate: "2026-10-01", deadlineDate: "2026-12-01", discoveredAt: now, verifiedAt: now })
+  })
+  it("checks forecast date variants and keeps missing source dates unknown", () => {
+    const value = raw()
+    const forecast = { opportunityId: 123, estApplicationResponseDateStr: "2027-01-01-00-00-00", estApplicationResponseDate: "Jan 02, 2027" }
+    const detail = { ...value, data: { ...value.data, docType: "forecast", ost: "forecasted", forecast } }
+    expect(() => normalizeGrantsGovDetail(detail, "123", now)).toThrow(/Conflicting published deadlineDate/)
+    forecast.estApplicationResponseDate = "Jan 01, 2027"
+    expect(normalizeGrantsGovDetail(detail, "123", now)).toMatchObject({ postedDate: null, updatedDate: null, deadlineDate: "2027-01-01", deadlineTimezone: null })
+  })
+  it.each([
+    [null],
+    [{ id: "invalid", title: "Bad identity", oppStatus: "posted" }],
+    [{ id: "123", title: "Malformed deadline", oppStatus: "posted", closeDate: "not a date" }],
+  ])("does not report malformed provider hits as a successful empty search: %j", async hit => {
+    const fetchImpl: typeof fetch = async () => Response.json({ errorcode: 0, data: { oppHits: [hit] } })
+    expect(await discoverOfficialOpportunities({ keyword: "community", observedAt: now, fetchImpl })).toMatchObject({ notices: [], unavailable: 1, checked: 0 })
+  })
+  it("enforces the hit bound before malformed entries are filtered out", async () => {
+    const fetchImpl: typeof fetch = async () => Response.json({ errorcode: 0, data: { oppHits: [null, null, null, null] } })
+    await expect(discoverOfficialOpportunities({ keyword: "community", observedAt: now, fetchImpl })).rejects.toThrow(/search response is invalid/)
+  })
+  it("distinguishes a valid empty search and sends only public keywords without credentials", async () => {
+    const calls: RequestInit[] = []
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      calls.push(init!)
+      return Response.json({ errorcode: 0, data: { oppHits: [] } })
+    }
+    expect(await discoverOfficialOpportunities({ keyword: " community ", observedAt: now, fetchImpl })).toMatchObject({ notices: [], unavailable: 0, checked: 0 })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ credentials: "omit", cache: "no-store", redirect: "error" })
+    expect(JSON.parse(calls[0].body as string)).toEqual({ rows: 3, keyword: "community", oppStatuses: "forecasted|posted", startRecordNum: 0 })
+  })
+  it.each(["unavailable", "large-header", "large-stream"])("cancels %s source bodies instead of leaving them unread", async kind => {
+    let canceled = false
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { if (kind === "large-stream") controller.enqueue(new Uint8Array(512 * 1024 + 1)) },
+      cancel() { canceled = true },
+    })
+    const fetchImpl: typeof fetch = async () => new Response(body, { status: kind === "unavailable" ? 503 : 200, headers: kind === "large-header" ? { "content-length": String(512 * 1024 + 1) } : {} })
+    await expect(discoverOfficialOpportunities({ keyword: "community", observedAt: now, fetchImpl })).rejects.toThrow(kind === "unavailable" ? /unavailable/ : /size limit/)
+    expect(canceled).toBe(true)
+  })
   it("deduplicates public IDs, distinguishes unavailable details and bounds requests", async () => {
     const calls: string[] = []
     const fetchImpl: typeof fetch = async url => {
@@ -87,5 +138,16 @@ describe("official notice normalization and discovery", () => {
     const result = await discoverOfficialOpportunities({ keyword: "community", observedAt: now, fetchImpl })
     expect(result.notices).toHaveLength(1); expect(result.unavailable).toBe(1); expect(calls).toHaveLength(3)
     await expect(discoverOfficialOpportunities({ keyword: "community", limit: 6, fetchImpl })).rejects.toThrow()
+  })
+  it("excludes an expired forecast using its official estimated deadline", async () => {
+    const value=raw()
+    const forecast={opportunityId:123,estApplicationResponseDateStr:"2026-10-20-00-00-00",estApplicationResponseDate:"Oct 20, 2026"}
+    const detail={...value,data:{...value.data,docType:"forecast",ost:"forecasted",forecast}}
+    const fetchImpl:typeof fetch=async url=>String(url).endsWith("search2")
+      ?Response.json({errorcode:0,data:{oppHits:[{id:"123",title:"Forecast",oppStatus:"forecasted"}]}})
+      :Response.json(detail)
+    const result=await discoverOfficialOpportunities({keyword:"community",observedAt:now,fetchImpl})
+    expect(result).toMatchObject({notices:[],checked:1,rejected:1,unavailable:0})
+    expect(matchOpportunity(normalizeGrantsGovDetail(detail,"123",now),need(),now).active).toBe(false)
   })
 })

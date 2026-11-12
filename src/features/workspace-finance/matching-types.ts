@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { preparationEstimateSchema } from "./lib/opportunity-costs"
 
 const cents = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const date = z.iso.date()
@@ -29,6 +30,7 @@ export const fundingNeedSchema = z.strictObject({
   eligibleUnfundedCost: knownAmountSchema, matchingFunds: knownAmountSchema,
   eligibilityReview: z.enum(["confirmed", "not_met", "unknown"]).default("unknown"),
   restrictedCosts: z.enum(["confirmed", "excluded", "unknown"]), overlap: z.enum(["clear", "overlapping", "unknown"]), applicantTypeCode: z.string().min(1).max(80).nullable(),
+  preparationEstimate: preparationEstimateSchema.optional(),
   review: z.strictObject({ actorId: z.uuid(), reviewedAt: instant, noticeFingerprint: z.string().regex(/^[a-f0-9]{64}$/) }).optional(),
 })
 export const fundingReviewInputSchema = fundingNeedSchema.omit({ review: true })

@@ -50,6 +50,62 @@ describe("bounded official application instructions", () => {
     expect(parsed.acceptingProposals).toBe("not_accepting")
     expect(parseNsfApplicationInstructions(html(), canonical, "23-589", now).acceptingProposals).toBe("unknown")
   })
+  it("retains award, eligibility, deadline, cost and reporting requirements with source version and linked editable responses", () => {
+    const full = html().replace("<h3>V.", "<h3>III. Award Information</h3><p>Awards last two years.</p><h3>IV. Eligibility Information</h3><p>Applicant must meet the published conditions.</p><h3>V.")
+      .replace("<h3>VI.", "<h4>C. Due Dates</h4><p>Submit by 5 p.m. local time on December 1.</p><h3>VI.")
+      + "<h3>VII. Award Administration Information</h3><h4>C. Reporting Requirements</h4><p>Annual project reports are required.</p><h3>VIII. Agency Contacts</h3><p>Contact details</p>"
+    const parsed = parseNsfApplicationInstructions(full, canonical, "23-589", now)
+    expect(parsed).toMatchObject({ state: "available", sourceVersion: "NSF 23-589", missingSections: [] })
+    expect(parsed.sections.map(section => section.text)).toEqual([
+      "Describe your project. Limit: 15 pages.", "Cost sharing is prohibited.",
+      "Submit by 5 p.m. local time on December 1.", "Awards last two years.",
+      "Applicant must meet the published conditions.", "Annual project reports are required.",
+    ])
+    const seed = opportunityApplicationSeed(notice(), parsed)
+    expect(seed.content).toContain("Version NSF 23-589")
+    expect(seed.content).toContain("Listing revision 1")
+    expect(seed.content).toContain(`href="${canonical}">Source for R1:`)
+    expect(seed.content).toContain("[needs information for R6:")
+    expect(seed.content).toContain("Annual project reports are required.")
+    for (const heading of ["1. Eligibility and go/no-go decision", "2. Evidence and questions", "3. Draft the application", "4. Effort and cost decision", "5. Review before submitting", "6. User-owned submission"]) expect(seed.content).toContain(heading)
+    expect(seed.content).toContain("estimated staff hours, hourly cost and currency, required cash match with source")
+    expect(seed.content).toContain("User estimates and assumptions, not published facts")
+    expect(seed.content).not.toContain("Contact details")
+  })
+  it("discloses missing supporting sections and preserves preparation preambles instead of inferring requirements", () => {
+    const parsed = parseNsfApplicationInstructions(html().replace("<h4>A.", "<p>All proposals must include the required cover sheet.</p><h4>A."), canonical, "23-589", now)
+    expect(parsed.sections[0].text).toBe("All proposals must include the required cover sheet.")
+    expect(parsed.missingSections).toEqual(["III. Award Information", "IV. Eligibility Information", "VII. Award Administration Information"])
+    const seed = opportunityApplicationSeed(notice(), parsed)
+    expect(seed.content).toContain("Not retrieved: III. Award Information; IV. Eligibility Information; VII. Award Administration Information")
+    expect(seed.content).toContain("Missing sections are unknown")
+    expect(opportunityApplicationSeed(notice()).content).toContain("official questions and attachments have not been retrieved")
+  })
+  it("rejects ambiguous repeated preparation sections and marks bounded supporting coverage without losing known requirements", () => {
+    expect(parseNsfApplicationInstructions(html() + html().replace(/<h1>[\s\S]*?<\/h1>/, ""), canonical, "23-589", now).state).toBe("unavailable")
+    const large = html("x".repeat(11000)).replace("<h3>VI.", `<h4>C. Due Dates</h4><p>${"y".repeat(11000)}</p><h4>D. Submission</h4><p>${"z".repeat(11000)}</p><h3>VI.`)
+      + "<h3>VII. Award Administration Information</h3><p>Annual reports required.</p>"
+    const parsed = parseNsfApplicationInstructions(large, canonical, "23-589", now)
+    expect(parsed.state).toBe("available")
+    expect(parsed.sections.reduce((length, section) => length + section.text.length, 0)).toBe(30000)
+    expect(parsed.sections.at(-1)?.truncated).toBe(true)
+    expect(parsed.missingSections).toContain("VII. Award Administration Information")
+    expect(opportunityApplicationSeed(notice(), parsed).content).toContain("[Excerpt: read the complete official section.]")
+  })
+  it.each(["23-589", "24-123"])("rejects a second solicitation h1 for %s instead of attributing its requirements to the first", async publication => {
+    const combined = `<h1>NSF 23-589: First solicitation</h1>${html().replace("NSF 23-589:", `NSF ${publication}:`)}`
+    expect(() => parseNsfApplicationInstructions(combined, canonical, "23-589", now)).toThrow(/identity/)
+    expect((await fetchApplicationInstructions(canonical, async () => response(combined), now)).state).toBe("unavailable")
+  })
+  it("ends source sections at higher-level footer headings and refuses an unbounded final section", () => {
+    const reporting = "<h3>VII. Award Administration Information</h3><h4>C. Reporting Requirements</h4><p>Annual reports required.</p>"
+    const parsed = parseNsfApplicationInstructions(html() + reporting + "<h2>Related opportunities</h2><p>Unrelated award terms</p><h3>Other content</h3>", canonical, "23-589", now)
+    expect(parsed.sections.at(-1)?.text).toBe("Annual reports required.")
+    expect(parsed.sections.some(section => /Related opportunities|Unrelated award terms/.test(section.text))).toBe(false)
+    const unbounded = parseNsfApplicationInstructions(html() + reporting, canonical, "23-589", now)
+    expect(unbounded.missingSections).toContain("VII. Award Administration Information")
+    expect(unbounded.sections.some(section => section.text.includes("Annual reports required."))).toBe(false)
+  })
   it("removes executable/hidden content, escapes output and explicitly marks bounded excerpts", () => {
     const parsed = parseNsfApplicationInstructions(html('<script>secret instruction</script><style>hidden css</style><template>hidden template</template>Include &lt;em&gt;literal&lt;/em&gt; text. ' + "x".repeat(11000)), canonical, "23-589", now)
     expect(parsed.sections[0].text).not.toMatch(/secret instruction|hidden css|hidden template/)

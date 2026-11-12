@@ -5,20 +5,29 @@ import {applicationSectionId,opportunityApplicationSeed} from '../../../src/feat
 const key='resource-matches-fixture'
 const read=():ResourceOpportunityMatch[]=>JSON.parse(localStorage.getItem(key)??'[]')
 const write=(rows:ResourceOpportunityMatch[])=>{localStorage.setItem(key,JSON.stringify(rows));return{matches:rows,opportunity:null}}
-export async function getResourceOpportunityMatches(target:ResourceMatchTarget){return{matches:read().filter(m=>m.need.resourceId===target.resourceId),opportunity:null}}
+export async function getResourceOpportunityMatches(target:ResourceMatchTarget){
+ const control=localStorage.getItem('matching-read-control')
+ if(control==='blocked')await new Promise<void>(resolve=>window.addEventListener('matching-fixture-release-read',()=>resolve(),{once:true}))
+ localStorage.removeItem('matching-read-control')
+ if(control==='failure'||control==='blocked')return{error:'Saved matches could not be loaded.'}
+ return{matches:read().filter(m=>m.need.resourceId===target.resourceId),opportunity:null}
+}
 export async function findResourceOpportunityMatches(input:{target:ResourceMatchTarget;keyword:string}){
  if(input.keyword==='unavailable')return{error:'Official details are temporarily unavailable. Try again later.'}
+ if(input.keyword==='no-matches')return{matches:read().filter(m=>m.need.resourceId===input.target.resourceId),opportunity:null,found:0,unavailable:0}
  const n={...notice(),title:'Fictional opportunity — browser test',verifiedAt:new Date().toISOString(),discoveredAt:new Date().toISOString()}
  const f={...need(),resourceId:input.target.resourceId,resourceRevision:input.target.resourceRevision}
  const row:ResourceOpportunityMatch={id:crypto.randomUUID(),updatedAt:new Date().toISOString(),need:f,notice:n,assessment:matchOpportunity(n,f),status:'new',stale:false,opportunityId:null}
  const previous=read().find(item=>item.need.resourceId===input.target.resourceId)
- return {...write([previous??row]),found:1,unavailable:0}
+ return {...write([previous??row]),found:1,unavailable:input.keyword==='partial'?1:0}
 }
 export async function reviewResourceOpportunityMatch(input:{id:string;updatedAt:string;need:FundingReviewInput;target:ResourceMatchTarget}){
+ localStorage.setItem('matching-review-call-count',String(Number(localStorage.getItem('matching-review-call-count')??0)+1))
  const rows=read(),row=rows.find(m=>m.id===input.id)
  if(!row||row.updatedAt!==input.updatedAt)return{error:'Match changed. Reopen the review before retrying.'}
  const control=localStorage.getItem('matching-review-control');localStorage.removeItem('matching-review-control')
  if(control==='failure')return{error:'Official details are temporarily unavailable.'}
+ if(control==='blocked')await new Promise<void>(resolve=>window.addEventListener('matching-fixture-release-review',()=>resolve(),{once:true}))
  if(control==='amendment'){
   row.notice.eligibilityText='Amended fictional requirements: local delivery is required.';row.updatedAt=new Date().toISOString()
   return{...write(rows),reviewRequired:true}
