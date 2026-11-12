@@ -104,7 +104,7 @@ beforeEach(async () => {
     if (name === "read_workspace_canvas_projection") return { data: { state: {} }, error: null }
     if (name === "manage_workspace_research_conversation") return { data: { deleted: false }, error: null }
     if (name === "page_workspace_research_conversation" || name === "list_workspace_research_conversation") return {
-      data: [...ledger.values()].filter(run => run.target.conversation?.id === args.p_root_id &&
+      data: [...ledger.values()].filter(run => run.target.conversation && run.target.conversation.id === args.p_root_id &&
         (!args.p_before_turn || run.target.conversation.turn < args.p_before_turn)).map(entry), error: null,
     }
     return { data: { fileIds: args.p_file_ids ?? [], sectionIds: [] }, error: null }
