@@ -43,7 +43,7 @@ type RoadmapEditorShellProps = {
   headerTextRef: RefObject<HTMLDivElement | null>
   status: RoadmapSectionStatus
   canEdit: boolean
-  onReplacementControl: (control: DocumentReplacementControl | null) => void
+  onReplacementControl?: (control: DocumentReplacementControl | null) => void
   onCollaborationPending: (pending: boolean) => void
   onSavedSection: (section: RoadmapSection) => void
   onStatusChange: (nextStatus: RoadmapSectionStatus) => void
