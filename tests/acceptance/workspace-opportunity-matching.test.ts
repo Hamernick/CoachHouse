@@ -1,9 +1,41 @@
 import { describe, expect, it } from "vitest"
-import { matchOpportunity, opportunityValueLabel } from "@/features/workspace-finance/lib/opportunity-matching"
+import { matchOpportunity, opportunityPreparationDecision, opportunityValueLabel } from "@/features/workspace-finance/lib/opportunity-matching"
+import type { ResourceOpportunityMatch } from "@/features/workspace-finance/matching-types"
 import { normalizeGrantsGovDetail } from "@/features/workspace-finance/lib/grants-gov-detail"
 import { discoverOfficialOpportunities } from "@/features/workspace-finance/server/opportunity-discovery"
 
 import { now, notice, need } from "./fixtures/opportunity-match-fixtures"
+describe("saved opportunity preparation decisions", () => {
+  const saved = (): ResourceOpportunityMatch => ({ id: need().resourceId, updatedAt: now, notice: notice(), need: { ...need(), review: { actorId: need().resourceId, reviewedAt: now, noticeFingerprint: "a".repeat(64) } }, assessment: matchOpportunity(notice(), need(), now), status: "saved", stale: false, opportunityId: need().resourceId })
+  it("requires a resource refresh before relying on saved estimates", () => {
+    const row = saved(); row.stale = true
+    expect(opportunityPreparationDecision(row)).toBe("Refresh this resource before committing preparation effort.")
+  })
+  it("requires a current notice before comparing effort", () => {
+    const row = saved(); row.assessment.active = false
+    expect(opportunityPreparationDecision(row)).toBe("Refresh the official notice; it is no longer current.")
+  })
+  it("explains an unmet requirement before unknown criteria or low preparation costs", () => {
+    const row = saved()
+    row.assessment.criteria.unshift({ id: "deadline", outcome: "unknown", explanation: "Cutoff not published.", evidenceFields: [] }, { id: "eligibility", outcome: "fail", explanation: "Applicant category not listed.", evidenceFields: [] })
+    row.need.preparationEstimate = { staffHoursHundredths: 0, hourlyRateCents: 0, cashMatchCents: 0, otherCostCents: 0, obligations: "" }
+    expect(opportunityPreparationDecision(row)).toBe("Resolve before proceeding: Applicant category not listed.")
+  })
+  it("keeps source uncertainty in the short decision reason", () => {
+    const row = saved()
+    row.assessment.criteria.unshift({ id: "deadline", outcome: "unknown", explanation: "Confirm the cutoff time zone.", evidenceFields: ["deadlineDate"] })
+    expect(opportunityPreparationDecision(row)).toBe("Check before proceeding: Confirm the cutoff time zone.")
+  })
+  it("does not treat old unreviewed confirmations as current review", () => {
+    const row = saved(); delete row.need.review
+    expect(opportunityPreparationDecision(row)).toBe("Reconfirm the requirements and saved assumptions against the current notice.")
+  })
+  it("leaves priority to the user after reviewed requirements, without inventing returns or modifying work", () => {
+    const row = saved(), original = structuredClone(row)
+    expect(opportunityPreparationDecision(row)).toBe("Requirements reviewed; compare preparation effort, costs and ongoing obligations.")
+    expect(row).toEqual(original)
+  })
+})
 describe("evidence-based resource opportunity matching", () => {
   it("limits possible coverage to the published award, never the total pool", () => {
     expect(matchOpportunity(notice(), need(), now).coverage).toEqual({ kind: "comparable", maximumCents: 1000000, gapCents: 2500000, maximumCoverageBps: 4000, currency: "USD" })

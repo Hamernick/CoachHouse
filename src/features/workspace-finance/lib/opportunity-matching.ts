@@ -1,6 +1,19 @@
-import { fundingNeedSchema, officialOpportunityNoticeSchema, opportunityMatchSnapshotSchema, type FundingNeed, type OfficialOpportunityNotice, type OpportunityMatchSnapshot } from "../matching-types"
+import { fundingNeedSchema, officialOpportunityNoticeSchema, opportunityMatchSnapshotSchema, type FundingNeed, type OfficialOpportunityNotice, type OpportunityMatchSnapshot, type ResourceOpportunityMatch } from "../matching-types"
 
 export const MATCH_FRESHNESS_MS = 7 * 86400000
+
+/** A next decision supported by the saved assessment, never an award prediction or value score. */
+export function opportunityPreparationDecision(match: ResourceOpportunityMatch) {
+  if (match.stale) return "Refresh this resource before committing preparation effort."
+  if (!match.assessment.active) return "Refresh the official notice; it is no longer current."
+  const failure = match.assessment.criteria.find(criterion => criterion.outcome === "fail")
+  if (failure) return `Resolve before proceeding: ${failure.explanation}`
+  const unknown = match.assessment.criteria.find(criterion => criterion.outcome === "unknown")
+  if (unknown) return `Check before proceeding: ${unknown.explanation}`
+  if (!match.need.review) return "Reconfirm the requirements and saved assumptions against the current notice."
+  return "Requirements reviewed; compare preparation effort, costs and ongoing obligations."
+}
+
 /** Source facts and user assertions stay distinct; unknown requirements never become eligibility. */
 export function matchOpportunity(input: OfficialOpportunityNotice, funding: FundingNeed, matchedAt = new Date().toISOString()): OpportunityMatchSnapshot {
   const notice = officialOpportunityNoticeSchema.parse(input), need = fundingNeedSchema.parse(funding)

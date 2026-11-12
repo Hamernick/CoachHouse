@@ -1,4 +1,73 @@
 import {test,expect} from '@playwright/test'
+
+async function seedComparison(page: import('@playwright/test').Page) {
+ await page.goto('/?matching');await page.getByRole('button',{name:'Opportunities for Workshop'}).click()
+ await page.getByRole('textbox',{name:'Public opportunity keywords'}).fill('community');await page.getByRole('button',{name:'Find',exact:true}).click()
+ await page.getByRole('button',{name:'Save match Fictional opportunity — browser test',exact:true}).click()
+ await page.evaluate(()=>{
+  const first=JSON.parse(localStorage.getItem('resource-matches-fixture')!)[0]
+  first.notice.title='Saved workshop opportunity'
+  first.need.preparationEstimate={staffHoursHundredths:1250,hourlyRateCents:4000,cashMatchCents:10000,otherCostCents:2535,obligations:'Quarterly reporting: 2 hours included in staff estimate.'}
+  const second=structuredClone(first);second.id='00000000-0000-4000-8000-000000000020';second.notice.externalId='456';second.notice.title='Saved equipment opportunity';second.need.currency='CAD'
+  second.need.preparationEstimate={staffHoursHundredths:0,hourlyRateCents:0,cashMatchCents:0,otherCostCents:null,obligations:''}
+  second.notice.deadlineDate=null;second.notice.costSharing=null
+  second.assessment.criteria=[{id:'eligibility',outcome:'fail',explanation:'Your stated applicant category is not listed in the notice.',evidenceFields:['applicantTypes']}]
+  const dismissed=structuredClone(first);dismissed.id='00000000-0000-4000-8000-000000000021';dismissed.notice.title='Dismissed opportunity';dismissed.status='dismissed'
+  const other=structuredClone(first);other.id='00000000-0000-4000-8000-000000000022';other.notice.title='Another resource opportunity';other.need.resourceId='00000000-0000-4000-8000-000000000003'
+  localStorage.setItem('resource-matches-fixture',JSON.stringify([first,second,dismissed,other]))
+ })
+ await page.reload();await page.getByRole('button',{name:'Opportunities for Workshop'}).click()
+ await page.getByText('Compare saved opportunities (2)',{exact:true}).click()
+ return page.getByRole('table',{name:'Saved opportunity comparison'})
+}
+
+test('saved comparison separates source terms, currencies, zero and unknown estimates without leaking other resources',async({page},testInfo)=>{
+ await page.setViewportSize({width:390,height:844})
+ const table=await seedComparison(page)
+ const workshop=table.getByRole('row').filter({hasText:'Saved workshop opportunity'}),equipment=table.getByRole('row').filter({hasText:'Saved equipment opportunity'})
+ await expect(workshop).toContainText('Staff hours: 12.5')
+ await expect(workshop).toContainText('Total estimated cost: $625.35 USD')
+ await expect(workshop).toContainText('Quarterly reporting: 2 hours included in staff estimate.')
+ await expect(equipment).toContainText('Staff hours: 0')
+ await expect(equipment).toContainText('Cash match assumption: CA$0.00 CAD')
+ await expect(equipment).toContainText('Total estimated cost: Unknown')
+ await expect(equipment).toContainText('Deadline: Unknown')
+ await expect(equipment).toContainText('Cost share: Unknown')
+ await expect(equipment).toContainText('Resolve before proceeding: Your stated applicant category is not listed in the notice.')
+ await expect(table.getByRole('row')).toHaveCount(3)
+ await expect(table).not.toContainText('Dismissed opportunity')
+ await expect(table).not.toContainText('Another resource opportunity')
+ await table.focus();await expect(table).toBeFocused()
+ await page.keyboard.press('ArrowRight')
+ expect(await table.evaluate(element=>element.parentElement!.scrollLeft)).toBeGreaterThan(0)
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true)
+ await page.screenshot({path:testInfo.outputPath('comparison-mobile.png'),fullPage:true,animations:'disabled'})
+ await page.evaluate(()=>document.documentElement.classList.add('dark'))
+ await page.screenshot({path:testInfo.outputPath('comparison-mobile-dark.png'),fullPage:true,animations:'disabled'})
+})
+
+test('comparison uses saved revisions, updates after Save review, preserves reload and removes dismissed rows',async({page})=>{
+ const table=await seedComparison(page)
+ const workshop=table.getByRole('row').filter({hasText:'Saved workshop opportunity'})
+ const card=page.getByRole('list',{name:'Resource opportunity matches'}).getByRole('listitem').filter({has:page.getByRole('heading',{name:'Saved workshop opportunity',exact:true})})
+ await card.getByRole('button',{name:'Review funding & eligibility',exact:true}).click()
+ await card.getByText('Preparation effort & cost',{exact:true}).click()
+ await card.getByRole('textbox',{name:'Staff hours (estimate)',exact:true}).fill('20')
+ await expect(workshop).toContainText('Total estimated cost: $625.35 USD')
+ await card.getByRole('button',{name:'Save review',exact:true}).click()
+ await expect(workshop).toContainText('Total estimated cost: $925.35 USD')
+ await page.reload();await page.getByRole('button',{name:'Opportunities for Workshop'}).click()
+ await page.getByText('Compare saved opportunities (2)',{exact:true}).click()
+ await expect(workshop).toContainText('Total estimated cost: $925.35 USD')
+ await page.evaluate(()=>{const rows=JSON.parse(localStorage.getItem('resource-matches-fixture')!);rows[0].stale=true;localStorage.setItem('resource-matches-fixture',JSON.stringify(rows))})
+ await page.reload();await page.getByRole('button',{name:'Opportunities for Workshop'}).click()
+ await page.getByText('Compare saved opportunities (2)',{exact:true}).click()
+ await expect(workshop).toContainText('Refresh this resource before committing preparation effort.')
+ await page.getByRole('button',{name:'Dismiss match Saved equipment opportunity',exact:true}).click()
+ await expect(page.getByText('Compare saved opportunities (2)',{exact:true})).toHaveCount(0)
+ await expect(page.getByRole('heading',{name:'Saved workshop opportunity',exact:true})).toBeVisible()
+})
+
 test('search, review, dismiss, undo and saved state survive reopening',async({page})=>{
  await page.goto('/?matching')
  await page.getByRole('button',{name:'Opportunities for Workshop'}).click()
