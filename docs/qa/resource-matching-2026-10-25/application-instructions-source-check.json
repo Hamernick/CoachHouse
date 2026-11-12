@@ -304,5 +304,231 @@
       "status": "Paused at user request after existing Graphify job completed; no active owned jobs or browser listeners. No further tests or audits run for pause report."
     },
     "pausedAt": "2026-11-12T16:22:11.072661+00:00"
+  },
+  "mvpP08ResumeVerification": {
+    "date": "2026-11-12",
+    "resumedFrom": "df2daf41",
+    "integratedBaseline": "2575d10563b9604beacc83692a902e70823ac2b5",
+    "worker": "feat/mvp-p08-funding-20261112",
+    "implementationCommits": [
+      "5338f15cef66796893c528de7fa9a0b9f4793881",
+      "ae99e11c0ed1fb4c22655304b95c3244e05ee324",
+      "98b0c3310069094da96ca7ac0b73933839fff8a7"
+    ],
+    "implemented": [
+      "Expandable saved-opportunity comparison inside the existing funding surface; public award/deadline/cost-share terms remain separate from private saved staff effort, labor, cash-match, other costs and obligations.",
+      "Deterministic next-decision reason prioritizes stale resource/source, unmet and unknown requirements; no score, probability, expected return, currency conversion or independent eligibility conclusion.",
+      "Comparison uses saved inputs, preserves zero versus unknown, updates after Save review and reload, excludes dismissed/other-resource rows, and remains editor-only.",
+      "Shared browser fixture re-exports the real integrated proposalNoteEditOperations helper; matching mock actions now preserve all stored resources while returning only the requested resource, as the unchanged canonical SQL does."
+    ],
+    "sourceHashes": {
+      "src/features/workspace-finance/components/resource-opportunity-matches.tsx": "81e822f0641035432d1067b08373180edafe5d1f64168b45ea5fe31f826b1c69",
+      "src/features/workspace-finance/lib/opportunity-matching.ts": "c2fd6e04470d3e32f5c8821b7755e613bc1a20675333a1979d72ff194754c1c8",
+      "tests/acceptance/workspace-opportunity-matching.test.ts": "c17b218031516f8d85774f49c0a6a48e94a7570846efc66d7c8c4487624cd1cc",
+      "tests/browser/workspace-ai/matching-actions.ts": "fc050fa4de7b6cf1d63c9a2d004751f4626ba8edec8433cd294dcf50f8ff5c6e",
+      "tests/browser/workspace-ai/matching.spec.ts": "8cc5828962e63739aa58307b29cd21b832c824e08f9b70436d43f67994482b4d",
+      "tests/browser/workspace-ai/revision-particle-client.ts": "39fc44818d5765bd5aaa5d2656d1c7647af62f93a19e22ffeda4342a5d305502"
+    },
+    "logHashes": {
+      "resume-unit.log": "6dc801c7b4ee6c6ea10c6e19b219a2c0152afdc014bf1547da8ac440942cb90a",
+      "resume-lint.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "resume-fixture-lint.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "resume-scope-lint.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "resume-browser.log": "fe93c0cfd60cf51630278508f9c30ce96e0d47b98d0518ffb2ba920f4ba32ce3",
+      "resume-browser-final.log": "c5445acdb24db1bf4542b6ff86bfc1127cf445ab08c62845d282a11a946f669f",
+      "resume-browser-settled.log": "418c4d4ebbef6a00d5cdb3cf30921754162300387137f907757ff7028f7ee66e",
+      "resume-current-consumer.log": "136e808b296acf431ca47bcc28a6cce093548cb8695e86dceb3dd4cfd59418c5",
+      "resume-new-objective-consumer.log": "9eba8b0584da8d5b444a9abe097de55d0d70b5bfd32949b847420bc89a51d97f"
+    },
+    "checks": [
+      {
+        "command": "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec vitest run --config vitest.config.ts tests/acceptance/workspace-opportunity-matching.test.ts tests/acceptance/workspace-opportunity-match-server.test.ts",
+        "result": "71 passed, exit 0, 8.42s",
+        "log": ".tmp/mvp-p08/resume-unit.log"
+      },
+      {
+        "command": "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec eslint src/features/workspace-finance/lib/opportunity-matching.ts src/features/workspace-finance/components/resource-opportunity-matches.tsx tests/acceptance/workspace-opportunity-matching.test.ts tests/browser/workspace-ai/matching.spec.ts",
+        "result": "exit 0, no diagnostics",
+        "log": ".tmp/mvp-p08/resume-lint.log"
+      },
+      {
+        "command": "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec eslint tests/browser/workspace-ai/revision-particle-client.ts",
+        "result": "exit 0, no diagnostics",
+        "log": ".tmp/mvp-p08/resume-fixture-lint.log"
+      },
+      {
+        "command": "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec eslint tests/browser/workspace-ai/matching-actions.ts tests/browser/workspace-ai/matching.spec.ts",
+        "result": "exit 0, no diagnostics",
+        "log": ".tmp/mvp-p08/resume-scope-lint.log"
+      },
+      {
+        "command": "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec playwright test --config .tmp/mvp-p08/playwright.config.ts matching.spec.ts objective-plans-flow.spec.ts --grep 'matching.spec.ts|save a branched plan' --max-failures=1",
+        "result": "15 funding cases passed; 1 unrelated legacy objective consumer failed; overall exit 1, 2.8m",
+        "scopeRevision": "98b0c331",
+        "log": ".tmp/mvp-p08/resume-browser-settled.log"
+      },
+      {
+        "command": "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec playwright test --config .tmp/mvp-p08/playwright.config.ts new-objective.spec.ts --grep 'blank board previews, recovers and saves one pending plan; owner reviews and edits' --output test-results/mvp-p08-new-objective-consumer",
+        "result": "1 current shared plan consumer passed, exit 0; test22.7s, total27.9s",
+        "scopeRevision": "98b0c331",
+        "log": ".tmp/mvp-p08/resume-new-objective-consumer.log"
+      }
+    ],
+    "distinctPassingBrowserCases": 16,
+    "distinctUnitCasesThisResume": 71,
+    "failedAndInterruptedChecks": [
+      {
+        "log": ".tmp/mvp-p08/resume-browser.log",
+        "result": "Two cases timed out before initial matching UI mount, then run stopped (exit130). Trace proved missing proposalNoteEditOperations export in shared fixture; repaired in ae99e11c and all funding cases subsequently passed.",
+        "scopeRevision": "5338f15c"
+      },
+      {
+        "log": ".tmp/mvp-p08/resume-browser-final.log",
+        "result": "1 passed, 1 failed, 14 not run, exit1,39.5s. Mock action returned other-resource rows unlike canonical SQL. Corrected mock scope in98b0c331 and strengthened isolation/preservation assertions; all15 funding cases subsequently passed.",
+        "scopeRevision": "ae99e11c"
+      },
+      {
+        "log": ".tmp/mvp-p08/resume-browser-settled.log",
+        "result": "Retained unrelated failure: objective-plans-flow.spec.ts:40 expects removed Show Volunteer launch tree control. No obsolete test or product edits. Objective and particle production trees are byte-identical to2575d105.",
+        "scopeRevision": "98b0c331"
+      },
+      {
+        "log": ".tmp/mvp-p08/resume-current-consumer.log",
+        "result": "revision.spec.ts failed collection,0tests,exit1: research-progress imports research-types/research-data-view, whose workspace-data-views UI barrel pulls extensionless @openai/apps-sdk-ui ESM Button into Node. No barrel/harness repair in this increment. P10 approved the current new-objective case instead; it passed.",
+        "scopeRevision": "98b0c331"
+      }
+    ],
+    "unrelatedFailureBaselineTrees": {
+      "workspace-objectives": "a4212f6c8a2535b00357226a78d4bccba9535ce2",
+      "workspace-particles": "d5b91bda86a1c4995eee5b798d1abb142635ba44"
+    },
+    "canonicalSqlContract": "supabase/migrations/20261025010000_resource_opportunity_matches.sql:86-89 filters org_id, resource_id and canvas_id. This migration and canonical writers remain unchanged; no migration run.",
+    "reusedPriorSourceHashes": {
+      "src/features/workspace-finance/components/resource-match-review.tsx": "1d4cf8c62b4fa79d2186b4b8073c4f606b6cc57147e99247f006cecb51b32747",
+      "src/features/workspace-finance/lib/application-instructions.ts": "d7775098740a03da9498c78b73db72f5ff6e886877726ea58b077a8f6c57b083",
+      "src/features/workspace-finance/lib/grants-gov-detail.ts": "296e61aff55c41f405fa2d3254c9f2cf3756b2d43e38432b94f2d0275f7a3d2c",
+      "src/features/workspace-finance/lib/opportunity-application.ts": "9d925fc6e426c3e4cbbc1a1b4f7f1c5c3d8b78c31edc6c20a78715b8060251e1",
+      "src/features/workspace-finance/lib/opportunity-costs.ts": "5e088a112c1d2916d9ef4fb5168a08fcead49a57b5a9f98ee3609f7913859502",
+      "src/features/workspace-finance/matching-types.ts": "426a4df7721c03e914f2289407fc29605d281de45fef79c760630fa72e7863d5",
+      "src/features/workspace-finance/server/opportunity-discovery.ts": "a2054d6d500ee22dd0e99ac3644df1456f4e3a1d7f47348ac6a501fe79085c65",
+      "tests/acceptance/workspace-application-instructions.test.ts": "f3b65e81c010dfb8ff99671a1dd80b203a6c4a64bf82c271f906a753d47f4fb0",
+      "tests/acceptance/workspace-opportunity-create.test.ts": "199e5a41d8a43b5e8d691d0aaadf420e3ac6da5aa16c1f15be33ba682052d996",
+      "tests/acceptance/workspace-opportunity-match-server.test.ts": "4907abefe451e1217f57be47c97b6e50542ec23142c9a0074341e20b5256f6b4"
+    },
+    "reusedEvidence": "11 of14 prior receipt source hashes match. Unchanged bounded NSF parser/application seed/canonical create-only writer checks and earlier real public-source qualification are retained, not rerun or promoted to provider/hosted acceptance.",
+    "captures": {
+      "comparison-mobile-dark.png": "ad77910eef1acba2877157d597e734224c414041f3d374a178c395a95d436ace",
+      "comparison-mobile.png": "683ac921c025bb24941a89e7731cd8b425f2d5fb7064a5f8226604330268b808"
+    },
+    "captureReview": "Light/dark390px captures inspected; table remains within its own horizontal scroll area. Keyboard focus/ArrowRight scrolling and absence of page-wide overflow passed. Captures intentionally retain the keyboard-scrolled viewport.",
+    "limits": [
+      "Controlled browser action persistence is local fixture proof, not authenticated hosted/database/provider or actual model-quality acceptance.",
+      "Source adapter remains bounded to supported Grants.gov/NSF inputs. Unsupported portals/PDF attachments and question-level missing facts remain explicit. Historical real-source listing/solicitation availability conflict remains unresolved; no current-open/eligibility/submission claim.",
+      "Canonical writers, schemas, historical migrations, shared PRD/log/index ownership and unrelated worktrees/private data preserved. No remote Git, deployment, migration application, provider activation or paid calls.",
+      "Two unrelated supplemental consumer failures remain recorded. No full quality/build/release claim."
+    ],
+    "efficiency": "Reused71 passing units after fixture-only changes and11 unchanged prior source hashes. Final15 funding cases run once after fixture scope settled; one current consumer passed separately. P10 consolidates all-app types and Graphify on combined exact sources. Observed durations are recorded; no comparative speedup claimed.",
+    "subagents": {
+      "newThisResume": 0,
+      "usedBeforePause": 3
+    },
+    "recovery": {
+      "directory": "/Users/calebhamernick/Development/coach-house-platform-mvp-p08-funding-20261112/.tmp/mvp-p08",
+      "runtime": "Owned3288 runtime stopped; listener absent after final consumer. No P08 jobs.",
+      "status": "Local comparison and supported same-document continuation integrated and verified. No active P08 jobs. P10 owns remaining full-MVP/hosted/provider/release qualification and canonical checkpoint updates.",
+      "next": "P10 incorporate this append-only receipt commit. Reuse source/log hashes and exact combined-root gate evidence; do not rerun unchanged tests. Full assignment acceptance still requires the retained real-source/question-level/model/hosted gates; source availability contradictions and unsupported portals remain explicit."
+    },
+    "combinedIntegrationVerification": {
+      "testedCommit": "559c92127f35aea33c3ed28dbde8862edf761417",
+      "testedTree": "80326316d0be113054f714643b3e011432701a73",
+      "workerMergeCommit": "44d33403ac1f8b83bd6b825b382034a893cea552",
+      "workerTreeEqualsTestedTree": true,
+      "receipt": "/Users/calebhamernick/Development/coach-house-platform-mvp-integration-20261112/.tmp/mvp-integration-20261112/resume-verification.json",
+      "receiptSha256": "1d2763b8232bd4c171affc1e0f352a557bd80e6507dd02da7644446e61513c94",
+      "combinedTypes": {
+        "exitCode": 0,
+        "revision": "559c92127f35aea33c3ed28dbde8862edf761417",
+        "commands": [
+          "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec next typegen",
+          "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec tsc -p .tmp/mvp-integration-20261112/resume-types.json --pretty false"
+        ],
+        "scope": "All application and union of affected worker TypeScript scopes, integrated changed files and supplemental current browser consumers",
+        "configSha256": "72000506200a85ce26a46403b01a406971d07a8fc85a860c5b957f3fe23079f6",
+        "includeEntries": 156
+      },
+      "graph": {
+        "exitCode": 0,
+        "command": "/Users/calebhamernick/.local/bin/graphify update .",
+        "revision": "559c92127f35aea33c3ed28dbde8862edf761417",
+        "nodes": 32430,
+        "edges": 107756,
+        "communities": 1123,
+        "verifiedAffectedAstHashes": [
+          "src/features/ai-credits/server/purchase-checkout.ts",
+          "src/features/workspace-ai/server/composer-context-budget.ts",
+          "src/features/workspace-ai/server/research-provider-request.ts",
+          "src/features/workspace-ai/server/research-run.ts",
+          "src/features/workspace-finance/components/resource-opportunity-matches.tsx",
+          "src/features/workspace-finance/lib/opportunity-matching.ts",
+          "src/features/workspace-particles/components/particle-composer.tsx",
+          "tests/acceptance/ai-credit-purchases.test.ts",
+          "tests/acceptance/workspace-opportunity-matching.test.ts",
+          "tests/acceptance/workspace-research-drive-continuation.test.ts",
+          "tests/browser/p03-document-lifecycle/actions.ts",
+          "tests/browser/p03-document-lifecycle/fixture.tsx",
+          "tests/browser/p03-document-lifecycle/index.html",
+          "tests/browser/p03-document-lifecycle/lifecycle.spec.ts",
+          "tests/browser/p03-document-lifecycle/playwright.config.ts",
+          "tests/browser/p03-document-lifecycle/vite.config.ts",
+          "tests/browser/workspace-ai/document-flow.spec.ts",
+          "tests/browser/workspace-ai/matching-actions.ts",
+          "tests/browser/workspace-ai/matching.spec.ts",
+          "tests/browser/workspace-ai/revision-particle-client.ts"
+        ],
+        "unclassified": "Three config/re-export files yield no symbols; source hashes still current"
+      },
+      "logHashes": {
+        ".tmp/mvp-integration-20261112/resume-typegen.log": "adba4af9194e10e47dda75ff0fd0f8c2b756474896d0eba5612799c527ff372a",
+        ".tmp/mvp-integration-20261112/resume-types.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        ".tmp/mvp-integration-20261112/resume-graph.log": "4a9462715f8121fe3611ee3577e144e54dd3d08aaed4da8eda84b9f07c26c39f"
+      },
+      "evidenceCopy": "/Users/calebhamernick/Development/coach-house-platform-mvp-p08-funding-20261112/.tmp/mvp-p08/combined-root",
+      "method": "Reused P10 centralized gates on an identical full Git tree and six exact P08 hashes. No duplicate worker typegen/TypeScript/Graphify run."
+    },
+    "P03ApplicationContinuation": {
+      "workerCommit": "435d8d72",
+      "integrationCommit": "2c57e641",
+      "consumedByMerge": "44d33403ac1f8b83bd6b825b382034a893cea552",
+      "scope": "Canonical roadmap document AI review/apply/reopen for custom application IDs now consumes the existing registered document owner even while planning chat is active. Writers unchanged.",
+      "browserProof": "22 distinct P03 browser cases across retained/final repaired subsets, exact8sourceblobs verified by P10; included actual P08 worksheet with parsed instructions, one requested sentence replaced, entire other HTML/citations/R1/15page limit/unknown answers/manual formatting/stableID/title retained on reload.",
+      "actualP08SeedCase": "tests/browser/p03-document-lifecycle/lifecycle.spec.ts",
+      "log": "/Users/calebhamernick/Development/coach-house-platform-mvp-p08-funding-20261112/.tmp/mvp-p08/combined-root/p03-document-lifecycle-p08.log",
+      "logSha256": "afb30ce6c7d2cb02f4e06e0bedcbe3069423fe61f16416c5817a62084b138a90",
+      "result": "P08 seed consumer passed in11.9s; controlled fixture, no actual model-quality/provider claim."
+    },
+    "integrationCommits": [
+      [
+        "ae99e11c",
+        "02dbd755"
+      ],
+      [
+        "5338f15c",
+        "39a4cc47"
+      ],
+      [
+        "98b0c331",
+        "559c9212"
+      ]
+    ],
+    "inputHashes": {
+      "package.json": "0b15bf64edf87b6c1c4fd62797293adb5dbcb362638008aa1cb26cbfec275498",
+      "pnpm-lock.yaml": "e91ca58db1fa4d4a466c6f6fae72e6a251d6614118325f84c742d7353a006982",
+      "tsconfig.json": "c7d499f17d1aca1ada879b91db2f34cd2e230fd471756c40e6bbf1a212e4618e",
+      ".tmp/mvp-p08/playwright.config.ts": "cdfcfa6beb1dfb1b87ae7a14b1f736421d961746f82f8514c89ee19939c702b8"
+    },
+    "completedAt": "2026-11-12T19:27:34.242361+00:00",
+    "priorReceiptSha256": "20743c401deedecc3557ab563efcb4c3d23550b57dd11e1fd22bd4ce7c3b7041",
+    "unrelatedFailureTreeCheckRevision": "98b0c331 (before consuming later P03 composer changes)",
+    "nextComparableSlice": "Check known shared fixture exports and current consumer selectors statically before reserving runtime. Initial45s fixture timeouts and the legacy45.4s selector timeout were avoidable harness rework; no comparative speedup estimate or new instrumentation."
   }
 }
