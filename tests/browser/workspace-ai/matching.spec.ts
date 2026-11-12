@@ -169,9 +169,10 @@ test('private preparation estimates calculate from explicit inputs and survive s
  await expect(page.getByRole('textbox',{name:'Ongoing obligations & assumptions',exact:true})).toHaveValue('Quarterly report: 2 staff hours included above.')
  await expect(page.getByText('Estimated total cost: $625.35',{exact:true})).toBeVisible()
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true)
- await page.screenshot({path:testInfo.outputPath('effort-mobile.png'),fullPage:true})
+ await page.screenshot({path:testInfo.outputPath('effort-mobile.png'),fullPage:true,animations:'disabled'})
  await page.evaluate(()=>document.documentElement.classList.add('dark'))
- await page.screenshot({path:testInfo.outputPath('effort-mobile-dark.png'),fullPage:true})
+ await expect(page.getByRole('textbox',{name:'Staff hours (estimate)',exact:true})).toBeEnabled()
+ await page.screenshot({path:testInfo.outputPath('effort-mobile-dark.png'),fullPage:true,animations:'disabled'})
 })
 
 test('blank preparation inputs remain unknown, while an explicit zero is preserved',async({page})=>{
