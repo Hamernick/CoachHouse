@@ -49,6 +49,9 @@ test('saved comparison separates source terms, currencies, zero and unknown esti
 test('comparison uses saved revisions, updates after Save review, preserves reload and removes dismissed rows',async({page})=>{
  const table=await seedComparison(page)
  const workshop=table.getByRole('row').filter({hasText:'Saved workshop opportunity'})
+ await page.getByRole('textbox',{name:'Public opportunity keywords'}).fill('community');await page.getByRole('button',{name:'Find',exact:true}).click()
+ await expect(table.getByRole('row')).toHaveCount(3)
+ await expect(table).not.toContainText('Another resource opportunity')
  const card=page.getByRole('list',{name:'Resource opportunity matches'}).getByRole('listitem').filter({has:page.getByRole('heading',{name:'Saved workshop opportunity',exact:true})})
  await card.getByRole('button',{name:'Review funding & eligibility',exact:true}).click()
  await card.getByText('Preparation effort & cost',{exact:true}).click()
@@ -56,6 +59,7 @@ test('comparison uses saved revisions, updates after Save review, preserves relo
  await expect(workshop).toContainText('Total estimated cost: $625.35 USD')
  await card.getByRole('button',{name:'Save review',exact:true}).click()
  await expect(workshop).toContainText('Total estimated cost: $925.35 USD')
+ await expect(table).not.toContainText('Another resource opportunity')
  await page.reload();await page.getByRole('button',{name:'Opportunities for Workshop'}).click()
  await page.getByText('Compare saved opportunities (2)',{exact:true}).click()
  await expect(workshop).toContainText('Total estimated cost: $925.35 USD')
@@ -66,6 +70,8 @@ test('comparison uses saved revisions, updates after Save review, preserves relo
  await page.getByRole('button',{name:'Dismiss match Saved equipment opportunity',exact:true}).click()
  await expect(page.getByText('Compare saved opportunities (2)',{exact:true})).toHaveCount(0)
  await expect(page.getByRole('heading',{name:'Saved workshop opportunity',exact:true})).toBeVisible()
+ await expect(page.getByRole('heading',{name:'Another resource opportunity',exact:true})).toHaveCount(0)
+ expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('resource-matches-fixture')!).find((row:{notice:{title:string}})=>row.notice.title==='Another resource opportunity').status)).toBe('saved')
 })
 
 test('search, review, dismiss, undo and saved state survive reopening',async({page})=>{
