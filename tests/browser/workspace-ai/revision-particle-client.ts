@@ -4,6 +4,7 @@ export { buildParticlePreset, DEFAULT_PRESET_FIELDS, PARTICLE_PRESETS } from "..
 export { PARTICLE_DRAG_MIME, readParticleDrag } from "../../../src/features/workspace-particles/lib/particle-placement"
 export { particlePlanBranchStates, particlePlanBranchLabel } from "../../../src/features/workspace-particles/lib/particle-plan-branches"
 export { planFromProposal } from "../../../src/features/workspace-particles/lib/particle-plan-schema"
+export { proposalNoteEditOperations } from "../../../src/features/workspace-particles/lib/particle-plan-note-edits"
 
 export { planCommand } from "../../../src/features/workspace-particles/lib/particle-plan-command"
 
