@@ -20,10 +20,11 @@ vi.mock("@/features/ai-credits/server/accounting", () => accounting)
 const order: PurchaseOrder = { id: "71000000-0000-4000-8000-000000000001", org_id: "71000000-0000-4000-8000-000000000002", actor_id: "71000000-0000-4000-8000-000000000002",
   pack_key: "fixture", mode: "test", price_id: "price_fixture", credits: 1000, amount: 1000, currency: "usd", return_url: "http://localhost:3008/workspace",
   created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60 * 60_000).toISOString(), checkout_session_id: null, paid_at: null }
+const staleOrder = { ...order, created_at: new Date(Date.now() - 49 * 60 * 60_000).toISOString(), expires_at: new Date(Date.now() - 48 * 60 * 60_000).toISOString() }
 const payment = { id: "pi_fixture", status: "succeeded", amount_received: 1000, currency: "usd", livemode: false, metadata: { kind: "ai_credit_pack", order_id: order.id } }
 const session = { id: "cs_fixture", mode: "payment", status: "open", payment_status: "paid", livemode: false, client_reference_id: order.id, amount_total: 1000, currency: "usd",
   payment_intent: payment, metadata: { kind: "ai_credit_pack", order_id: order.id, organization_id: order.org_id }, url: "https://checkout.stripe.com/c/pay/fixture" }
-const stripeMock = { prices: { retrieve: vi.fn() }, checkout: { sessions: { create: vi.fn(), retrieve: vi.fn(), listLineItems: vi.fn() } } }
+const stripeMock = { prices: { retrieve: vi.fn() }, checkout: { sessions: { create: vi.fn(), retrieve: vi.fn(), list: vi.fn(), listLineItems: vi.fn() } } }
 const stripe = stripeMock as unknown as Stripe
 const event = { id: "evt_checkout", created: 1794484800, livemode: false, type: "checkout.session.completed", data: { object: session } } as unknown as Stripe.Event
 beforeEach(() => {
@@ -42,6 +43,7 @@ beforeEach(() => {
   stripeMock.prices.retrieve.mockResolvedValue({ active: true, type: "one_time", unit_amount: 1000, currency: "usd", livemode: false })
   stripeMock.checkout.sessions.create.mockResolvedValue({ ...session })
   stripeMock.checkout.sessions.retrieve.mockResolvedValue({ ...session })
+  stripeMock.checkout.sessions.list.mockResolvedValue({ has_more: false, data: [] })
   stripeMock.checkout.sessions.listLineItems.mockResolvedValue({ has_more: false, data: [{ quantity: 1, price: { id: "price_fixture" }, amount_total: 1000 }] })
 })
 afterEach(() => vi.unstubAllEnvs())
@@ -62,6 +64,7 @@ describe("credit purchase server action boundary", () => {
     auth.getUser.mockResolvedValueOnce({ data: { user: { id: "71000000-0000-4000-8000-000000000003" } } })
     await expect(startCreditPurchase(input)).rejects.toThrow("Only the organization owner")
     expect(store.preparePurchase).not.toHaveBeenCalled()
+    expect(stripeMock.checkout.sessions.list).not.toHaveBeenCalled()
   })
   it("binds verified actor and organization; rejects caller-supplied price and credits", async () => {
     vi.stubEnv("WORKSPACE_AI_PURCHASES_ENABLED", "true")
@@ -176,9 +179,122 @@ describe("bound AI credit checkout", () => {
     expect(store.fulfillPurchase).not.toHaveBeenCalled()
   })
   it("retains an unbound old order without attempting a new provider session", async () => {
-    await reconcileCheckoutExpiration({ ...order, expires_at: new Date(0).toISOString() }, stripe)
+    await expect(reconcileCheckoutExpiration(staleOrder, stripe)).rejects.toThrow("recovery")
     expect(store.expirePurchase).not.toHaveBeenCalled()
     expect(stripeMock.checkout.sessions.retrieve).not.toHaveBeenCalled()
+    expect(stripeMock.checkout.sessions.create).not.toHaveBeenCalled()
+  })
+})
+describe("unbound checkout recovery", () => {
+  const unrelated = { ...session, id: "cs_unrelated", client_reference_id: "another-order", metadata: { kind: "coaching_booking" } }
+  it("finds the same open checkout across pages without creating, repricing or granting", async () => {
+    stripeMock.checkout.sessions.list.mockResolvedValueOnce({ has_more: true, data: [unrelated] })
+      .mockResolvedValueOnce({ has_more: false, data: [session] })
+    await expect(createCreditCheckout(staleOrder, stripe)).resolves.toEqual({ orderId: order.id, url: session.url })
+    const created = { gte: Math.floor(Date.parse(staleOrder.created_at) / 1000), lte: Math.floor(Date.parse(staleOrder.expires_at) / 1000) }
+    expect(stripeMock.checkout.sessions.list.mock.calls).toEqual([[{ created, limit: 100 }], [{ created, limit: 100, starting_after: unrelated.id }]])
+    expect(stripeMock.checkout.sessions.retrieve).toHaveBeenCalledWith(session.id)
+    expect(store.bindCheckout).toHaveBeenCalledWith(order.id, session.id)
+    expect(stripeMock.prices.retrieve).not.toHaveBeenCalled()
+    expect(stripeMock.checkout.sessions.create).not.toHaveBeenCalled()
+    expect(store.fulfillPurchase).not.toHaveBeenCalled()
+  })
+  it("reconciles verified expiry through the owner action before the next preparation", async () => {
+    vi.stubEnv("WORKSPACE_AI_PURCHASES_ENABLED", "true")
+    store.readPurchases.mockResolvedValue({ canPurchase: true, packs: [], orders: [{ id: order.id, status: "pending" }] })
+    store.readPurchase.mockResolvedValue(staleOrder)
+    stripeMock.checkout.sessions.list.mockResolvedValue({ has_more: false, data: [session] })
+    stripeMock.checkout.sessions.retrieve.mockResolvedValue({ ...session, status: "expired", payment_status: "unpaid", url: null })
+    store.preparePurchase.mockResolvedValue({ ...staleOrder, checkout_session_id: session.id, checkout_expired_at: new Date().toISOString() })
+    await expect(startCreditPurchase({ organizationId: order.org_id, id: order.id, pack: order.pack_key })).rejects.toThrow("Checkout expired")
+    expect(store.expirePurchase).toHaveBeenCalledWith(staleOrder, session.id)
+    expect(store.expirePurchase.mock.invocationCallOrder[0]).toBeLessThan(store.preparePurchase.mock.invocationCallOrder[0])
+    expect(stripeMock.checkout.sessions.create).not.toHaveBeenCalled()
+  })
+  it("binds a discovered payment but grants only through the unchanged verified webhook", async () => {
+    stripeMock.checkout.sessions.list.mockResolvedValue({ has_more: false, data: [session] })
+    stripeMock.checkout.sessions.retrieve.mockResolvedValue({ ...session, status: "complete", payment_status: "paid", url: null })
+    await reconcileCheckoutExpiration(staleOrder, stripe)
+    expect(store.bindCheckout).toHaveBeenCalledWith(order.id, session.id)
+    expect(store.expirePurchase).not.toHaveBeenCalled()
+    expect(store.fulfillPurchase).not.toHaveBeenCalled()
+    store.readPurchase.mockResolvedValue({ ...staleOrder, checkout_session_id: session.id })
+    await processAiCreditPurchase(event, stripe, "test")
+    expect(store.fulfillPurchase).toHaveBeenCalledWith(expect.objectContaining({ id: order.id }), session.id, payment.id)
+  })
+  it("retains a zero-match order without preparing a replacement, even after 24 hours", async () => {
+    vi.stubEnv("WORKSPACE_AI_PURCHASES_ENABLED", "true")
+    store.readPurchases.mockResolvedValue({ canPurchase: true, packs: [], orders: [{ id: order.id, status: "pending" }] })
+    store.readPurchase.mockResolvedValue(staleOrder)
+    await expect(startCreditPurchase({ organizationId: order.org_id, id: order.id, pack: order.pack_key })).rejects.toThrow("recovery")
+    expect(store.preparePurchase).not.toHaveBeenCalled()
+    expect(store.expirePurchase).not.toHaveBeenCalled()
+    expect(store.bindCheckout).not.toHaveBeenCalled()
+    expect(stripeMock.checkout.sessions.create).not.toHaveBeenCalled()
+  })
+  it("requires complete pagination even after a matching first page", async () => {
+    stripeMock.checkout.sessions.list.mockResolvedValueOnce({ has_more: true, data: [session] })
+      .mockResolvedValueOnce({ has_more: true, data: [unrelated] })
+      .mockResolvedValueOnce({ has_more: true, data: [{ ...unrelated, id: "cs_third" }] })
+    await expect(createCreditCheckout(staleOrder, stripe)).rejects.toThrow("recovery")
+    expect(stripeMock.checkout.sessions.list).toHaveBeenCalledTimes(3)
+    expect(stripeMock.checkout.sessions.retrieve).not.toHaveBeenCalled()
+    expect(store.bindCheckout).not.toHaveBeenCalled()
+    expect(stripeMock.checkout.sessions.create).not.toHaveBeenCalled()
+  })
+  it("refuses conflicting candidates on later pages", async () => {
+    stripeMock.checkout.sessions.list.mockResolvedValueOnce({ has_more: true, data: [session] })
+      .mockResolvedValueOnce({ has_more: false, data: [{ ...session, id: "cs_conflict" }] })
+    await expect(reconcileCheckoutExpiration(staleOrder, stripe)).rejects.toThrow("identity conflict")
+    expect(store.bindCheckout).not.toHaveBeenCalled()
+    expect(store.expirePurchase).not.toHaveBeenCalled()
+  })
+  it("retains the pending order after a connection failure following a match", async () => {
+    stripeMock.checkout.sessions.list.mockResolvedValueOnce({ has_more: true, data: [session] }).mockRejectedValueOnce(new Error("connection lost"))
+    await expect(reconcileCheckoutExpiration(staleOrder, stripe)).rejects.toThrow("connection lost")
+    expect(store.bindCheckout).not.toHaveBeenCalled()
+    expect(store.expirePurchase).not.toHaveBeenCalled()
+  })
+  it.each([
+    { id: "cs_wrong" }, { mode: "subscription" }, { livemode: true }, { client_reference_id: "another-order" },
+    { metadata: { ...session.metadata, organization_id: "another-org" } },
+    { metadata: { ...session.metadata, order_id: "another-order" } }, { amount_total: 1 }, { currency: "eur" },
+  ])("refuses changed provider identity between listing and retrieval: %j", async patch => {
+    stripeMock.checkout.sessions.list.mockResolvedValue({ has_more: false, data: [session] })
+    stripeMock.checkout.sessions.retrieve.mockResolvedValue({ ...session, ...patch })
+    await expect(reconcileCheckoutExpiration(staleOrder, stripe)).rejects.toThrow("identity conflict")
+    expect(store.bindCheckout).not.toHaveBeenCalled()
+    expect(store.expirePurchase).not.toHaveBeenCalled()
+  })
+  it("refuses a candidate with only one matching order reference", async () => {
+    stripeMock.checkout.sessions.list.mockResolvedValue({ has_more: false, data: [{ ...session, client_reference_id: "another-order" }] })
+    await expect(reconcileCheckoutExpiration(staleOrder, stripe)).rejects.toThrow("identity conflict")
+    expect(stripeMock.checkout.sessions.retrieve).not.toHaveBeenCalled()
+    expect(store.bindCheckout).not.toHaveBeenCalled()
+  })
+  it.each([
+    { has_more: true, data: [] },
+    { has_more: false, data: [{ quantity: 1, price: { id: "price_other" }, amount_total: 1000 }] },
+    { has_more: false, data: [{ quantity: 2, price: { id: order.price_id }, amount_total: 1000 }] },
+  ])("verifies the immutable product before binding: %j", async items => {
+    stripeMock.checkout.sessions.list.mockResolvedValue({ has_more: false, data: [session] })
+    stripeMock.checkout.sessions.listLineItems.mockResolvedValue(items)
+    await expect(reconcileCheckoutExpiration(staleOrder, stripe)).rejects.toThrow("product mismatch")
+    expect(store.bindCheckout).not.toHaveBeenCalled()
+    expect(store.expirePurchase).not.toHaveBeenCalled()
+  })
+  it("retries the same discovered session after binding fails", async () => {
+    stripeMock.checkout.sessions.list.mockResolvedValue({ has_more: false, data: [session] })
+    store.bindCheckout.mockRejectedValueOnce(new Error("Checkout identity conflict"))
+    await expect(createCreditCheckout(staleOrder, stripe)).rejects.toThrow("identity conflict")
+    await createCreditCheckout(staleOrder, stripe)
+    expect(store.bindCheckout.mock.calls).toEqual([[order.id, session.id], [order.id, session.id]])
+    expect(stripeMock.checkout.sessions.create).not.toHaveBeenCalled()
+  })
+  it.each([{ data: [] }, { data: [session] }])("refuses empty or repeating pagination without accepting a partial match", async ({ data }) => {
+    stripeMock.checkout.sessions.list.mockResolvedValue({ has_more: true, data })
+    await expect(createCreditCheckout(staleOrder, stripe)).rejects.toThrow("recovery")
+    expect(store.bindCheckout).not.toHaveBeenCalled()
     expect(stripeMock.checkout.sessions.create).not.toHaveBeenCalled()
   })
 })
