@@ -105,6 +105,22 @@ describe("resource match server boundary",()=>{
   mock.rpc.mockResolvedValueOnce({data:{matches:[reviewed],opportunity:null},error:null}).mockResolvedValueOnce({data:null,error:{code:"40001"}})
   await expect(reviewResourceMatch({target,id:ID(10),updatedAt:timestamp,need:row().need})).rejects.toThrow(/changed/)
  })
+ it("saves and reloads explicit preparation assumptions privately, retaining them after a source amendment",async()=>{
+  const preparationEstimate={staffHoursHundredths:1250,hourlyRateCents:4500,cashMatchCents:100000,otherCostCents:5000,obligations:"Quarterly private reporting estimate"}
+  const reviewed=row();reviewed.need={...reviewed.need,preparationEstimate}
+  mock.rpc.mockResolvedValue({data:{matches:[reviewed],opportunity:null},error:null})
+  const result=await reviewResourceMatch({target,id:ID(10),updatedAt:timestamp,need:reviewed.need})
+  expect(result.matches[0].need.preparationEstimate).toEqual(preparationEstimate)
+  expect(mock.rpc.mock.calls.find(([,args])=>args.p_action==="put")![1].p_payload[0].need.preparationEstimate).toEqual(preparationEstimate)
+  mock.rpc.mockClear();mock.detail.mockClear()
+  reviewed.need={...reviewed.need,review:{actorId:WORKSPACE,reviewedAt:now,noticeFingerprint:noticeFingerprint(notice())}}
+  const amended={...notice(),eligibilityText:"Updated published requirements"}
+  mock.discover.mockResolvedValue({notices:[amended],observedAt:now,checked:1,unavailable:0})
+  await searchResourceMatches({target,keyword:"community",need:row().need})
+  expect(mock.discover).toHaveBeenCalledExactlyOnceWith({keyword:"community"})
+  expect(mock.rpc.mock.calls.find(([,args])=>args.p_action==="put")![1].p_payload[0].need).toMatchObject({preparationEstimate,eligibilityReview:"unknown",restrictedCosts:"unknown",overlap:"unknown"})
+  expect(mock.detail).not.toHaveBeenCalled()
+ })
  it("does not accept forged confirmations through search or retain them after a source change",async()=>{
   mock.rpc.mockResolvedValueOnce({data:{matches:[],opportunity:null},error:null})
   await searchResourceMatches({target,keyword:"community",need:row().need})
@@ -134,6 +150,19 @@ describe("resource match server boundary",()=>{
   expect(mock.discover).toHaveBeenCalledExactlyOnceWith({keyword:"community"})
   expect(mock.rpc).toHaveBeenCalledWith("manage_resource_opportunity_matches",expect.objectContaining({p_actor_id:WORKSPACE,p_org_id:WORKSPACE,p_resource_id:ID(1),p_revision:0,p_action:"put"}))
   await expect(searchResourceMatches({target,keyword:"community",need:{...row().need,resourceId:ID(9)}})).rejects.toThrow(/another resource/)
+ })
+ it("preserves existing matches when a valid search has no results",async()=>{
+  const saved={...row(),status:"saved",opportunity_id:ID(20)}
+  mock.rpc.mockResolvedValue({data:{matches:[saved],opportunity:null},error:null})
+  mock.discover.mockResolvedValue({notices:[],observedAt:now,checked:0,unavailable:0})
+  const result=await searchResourceMatches({target,keyword:"community",need:row().need})
+  expect(result).toMatchObject({found:0,matches:[{id:ID(10),status:"saved",opportunityId:ID(20)}]})
+  expect(mock.rpc).toHaveBeenLastCalledWith("manage_resource_opportunity_matches",expect.objectContaining({p_action:"put",p_payload:[]}))
+ })
+ it("does not persist or claim no matches when all source details are unavailable",async()=>{
+  mock.discover.mockResolvedValue({notices:[],observedAt:now,checked:0,unavailable:1})
+  await expect(searchResourceMatches({target,keyword:"community",need:row().need})).rejects.toThrow(/temporarily unavailable/)
+  expect(mock.rpc).not.toHaveBeenCalled()
  })
  it("preserves database microseconds in compare-and-swap requests",async()=>{
   const loaded=await loadResourceMatches(target)
@@ -271,6 +300,16 @@ describe("embedded funding source search", () => {
   expect(await searchOpportunityFundingSources({organizationId:WORKSPACE,keyword:"community"})).toHaveProperty("error")
   mock.discover.mockResolvedValueOnce({notices:[],unavailable:0})
   expect(await searchOpportunityFundingSources({organizationId:WORKSPACE,keyword:"community"})).toEqual({options:[]})
+ })
+ it("preserves verified source links when only part of the discovery succeeds", async () => {
+  mock.discover.mockResolvedValueOnce({notices:[notice()],unavailable:2,checked:3})
+  const result=await searchOpportunityFundingSources({organizationId:WORKSPACE,keyword:"community"})
+  if(!("options" in result))throw new Error("Expected partial source results")
+  expect(result.options).toHaveLength(1)
+  expect(result.options[0]).toMatchObject({source:{kind:"link",url:notice().originalUrl,title:notice().title},href:notice().originalUrl})
+  expect(readOpportunitySources(JSON.parse(JSON.stringify(result.options.map(item=>item.source))))).toEqual(result.options.map(item=>item.source))
+  expect(mock.discover).toHaveBeenCalledExactlyOnceWith({keyword:"community",limit:3})
+  expect(mock.rpc).not.toHaveBeenCalled()
  })
  it("bounds per-actor search bursts and releases the limit after a minute", async () => {
   mock.actor.mockResolvedValue({user:{id:ID(99)},activeOrg:{orgId:WORKSPACE,role:"owner"},supabase:{}})

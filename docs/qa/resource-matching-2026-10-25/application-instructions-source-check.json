@@ -27,5 +27,282 @@
       "characters": 3549,
       "truncated": false
     }
-  ]
+  ],
+  "mvpP08Verification": {
+    "checkedAt": "2026-11-12T16:18:30.264908+00:00",
+    "owner": "P08",
+    "branch": "feat/mvp-p08-funding-20261112",
+    "worktree": "/Users/calebhamernick/Development/coach-house-platform-mvp-p08-funding-20261112",
+    "startCommit": "d0f9725b9a1d4a4b883e5069d934c01d7e9afdae",
+    "implementationCommit": "2680dfe67ca7f55979698e50c53b1007fc5e443a",
+    "captureCommit": "3647a1cc50837a03a2318d3e7248a5e3e1bbf125",
+    "testedIntegratedCommit": "6b78f6576e622e7a0a2e1a9269954e282b25883e",
+    "consumedIntegrationCommit": "6bce9e75322c9984b7bb443657f3801b76f78e47",
+    "sourceTree": "d568e03f9be8bc19592cc0307e77cf35c5ed69a6",
+    "rootTypesTree": "46a07516ea4ca660f41f6174741a44c7f4366db4",
+    "sourceHashes": {
+      "src/features/workspace-finance/components/resource-match-review.tsx": "1d4cf8c62b4fa79d2186b4b8073c4f606b6cc57147e99247f006cecb51b32747",
+      "src/features/workspace-finance/components/resource-opportunity-matches.tsx": "70c6b080dd51baf90417529334b62aa7efb1c4b45ef4ed3604b848cf180ce364",
+      "src/features/workspace-finance/lib/application-instructions.ts": "d7775098740a03da9498c78b73db72f5ff6e886877726ea58b077a8f6c57b083",
+      "src/features/workspace-finance/lib/grants-gov-detail.ts": "296e61aff55c41f405fa2d3254c9f2cf3756b2d43e38432b94f2d0275f7a3d2c",
+      "src/features/workspace-finance/lib/opportunity-application.ts": "9d925fc6e426c3e4cbbc1a1b4f7f1c5c3d8b78c31edc6c20a78715b8060251e1",
+      "src/features/workspace-finance/lib/opportunity-costs.ts": "5e088a112c1d2916d9ef4fb5168a08fcead49a57b5a9f98ee3609f7913859502",
+      "src/features/workspace-finance/matching-types.ts": "426a4df7721c03e914f2289407fc29605d281de45fef79c760630fa72e7863d5",
+      "src/features/workspace-finance/server/opportunity-discovery.ts": "a2054d6d500ee22dd0e99ac3644df1456f4e3a1d7f47348ac6a501fe79085c65",
+      "tests/acceptance/workspace-application-instructions.test.ts": "f3b65e81c010dfb8ff99671a1dd80b203a6c4a64bf82c271f906a753d47f4fb0",
+      "tests/acceptance/workspace-opportunity-create.test.ts": "199e5a41d8a43b5e8d691d0aaadf420e3ac6da5aa16c1f15be33ba682052d996",
+      "tests/acceptance/workspace-opportunity-match-server.test.ts": "4907abefe451e1217f57be47c97b6e50542ec23142c9a0074341e20b5256f6b4",
+      "tests/acceptance/workspace-opportunity-matching.test.ts": "13410f389efc54cd1712ddc0d2d102d505eddda571ffa8c7b1bcc495e2d3a398",
+      "tests/browser/workspace-ai/matching-actions.ts": "a8cf91ddbaed036b52c93f1e713035ea06d06ba5c76e4390b48d92d584a580e3",
+      "tests/browser/workspace-ai/matching.spec.ts": "ccff68dccd6e20182629538733c55c410447e91b573d8478a5b1c7fec1138ea2"
+    },
+    "inputHashes": {
+      "package.json": "0b15bf64edf87b6c1c4fd62797293adb5dbcb362638008aa1cb26cbfec275498",
+      "pnpm-lock.yaml": "e91ca58db1fa4d4a466c6f6fae72e6a251d6614118325f84c742d7353a006982",
+      "tsconfig.json": "c7d499f17d1aca1ada879b91db2f34cd2e230fd471756c40e6bbf1a212e4618e",
+      ".tmp/mvp-p08/tsconfig.json": "a7403c78a2e4847bae8a363cab77b113f4a2b8ec65b3240f0f357dd2a122d89d",
+      ".tmp/mvp-p08/playwright.config.ts": "cdfcfa6beb1dfb1b87ae7a14b1f736421d961746f82f8514c89ee19939c702b8"
+    },
+    "checks": [
+      {
+        "name": "discovery-matching-server",
+        "command": "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec vitest run --config vitest.config.ts tests/acceptance/workspace-opportunity-matching.test.ts tests/acceptance/workspace-opportunity-match-server.test.ts",
+        "result": "63 passed, exit 0; 10.44s",
+        "log": ".tmp/mvp-p08/mvp-p08-discovery-tests-final.log",
+        "logSha256": "5e52267f7ab7ab777ee885283820a65622ee877f6864e39cb205fa996c0f3f0d"
+      },
+      {
+        "name": "added-source-consumers",
+        "command": "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec vitest run --config vitest.config.ts tests/acceptance/workspace-opportunity-matching.test.ts tests/acceptance/workspace-opportunity-match-server.test.ts -t 'preserves verified source links|excludes an expired forecast'",
+        "result": "2 passed, 63 intentionally filtered; exit 0; 5.61s",
+        "log": ".tmp/mvp-p08/mvp-p08-discovery-consumers.log",
+        "logSha256": "10a5ff388447b30700cc451c030c8dc7fd0a86a7da575ae8f613018e522f47ab"
+      },
+      {
+        "name": "bounded-instructions",
+        "command": "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec vitest run --config vitest.config.ts tests/acceptance/workspace-application-instructions.test.ts",
+        "result": "20 passed, exit 0; 939ms",
+        "evidence": "Tool transcript session45954 chunk6112df; no standalone log was written."
+      },
+      {
+        "name": "cost-and-canonical-writer",
+        "command": "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec vitest run --config vitest.config.ts tests/acceptance/workspace-opportunity-create.test.ts tests/acceptance/core-document-source-action.test.ts tests/acceptance/workspace-funding-source-search.test.ts",
+        "result": "49 passed across 2 existing files, exit 0; 9.65s",
+        "limitation": "Third named path does not exist and matched no suite. Actual funding-source consumer is covered in workspace-opportunity-match-server.test.ts above.",
+        "log": ".tmp/mvp-p08/cost-writer-tests.log",
+        "logSha256": "370e76fc6a6f175b5a66c68af6726f33f5f5e8a7e0f5e3a59473b6a750086162"
+      },
+      {
+        "name": "actual-component-browser",
+        "command": "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec playwright test --config .tmp/mvp-p08/playwright.config.ts matching.spec.ts",
+        "result": "13 passed, exit 0; 1.8m; isolated port3288",
+        "log": ".tmp/mvp-p08/browser-final.log",
+        "coverage": [
+          "search/save/dismiss/undo/reload",
+          "same application identity and preserved manual edits",
+          "official availability conflict blocks creation",
+          "loading/error/retry/partial/no-match states",
+          "private estimate persistence and unknown vs zero",
+          "dirty-review preservation and explicit source/collaborator reconciliation",
+          "unchanged-form refresh and duplicate-submit guard"
+        ],
+        "logSha256": "ec15b6bfafb3fec93ba20344b18a0a3a02aebfc430369d5fe1447f0e5fcab929"
+      },
+      {
+        "name": "settled-theme-capture",
+        "command": "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec playwright test --config .tmp/mvp-p08/playwright.config.ts matching.spec.ts --grep 'private preparation estimates calculate'",
+        "result": "1 affected case passed, exit 0; 21.8s; light and dark mobile images inspected",
+        "log": ".tmp/mvp-p08/capture-final.log",
+        "reason": "Screenshot-only CSS-animation stabilization; prior13 functional cases reused.",
+        "logSha256": "47b43358af047a83709fdc9a4a726ef76989decdeab4f0e4a8d4b0028435fbee"
+      },
+      {
+        "name": "scoped-eslint",
+        "command": "/usr/local/opt/node@22/bin/node node_modules/eslint/bin/eslint.js <14 changed .ts/.tsx paths listed in sourceHashes>",
+        "result": "exit 0, no diagnostics",
+        "log": ".tmp/mvp-p08/lint-final.log",
+        "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "name": "next-typegen",
+        "command": "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec next typegen",
+        "result": "passed, exit 0",
+        "log": ".tmp/mvp-p08/typegen.log",
+        "logSha256": "adba4af9194e10e47dda75ff0fd0f8c2b756474896d0eba5612799c527ff372a"
+      },
+      {
+        "name": "application-and-affected-types",
+        "command": "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec tsc --noEmit -p .tmp/mvp-p08/tsconfig.json",
+        "result": "passed, exit 0, no diagnostics",
+        "log": ".tmp/mvp-p08/types.log",
+        "scope": "All src TS/TSX, root type declarations, Next config, five P08/canonical-writer acceptance files and matching browser fixture/spec; merged P02/P03 production dependencies included.",
+        "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "name": "graphify",
+        "command": "graphify update .",
+        "result": "exit 0; 33 of 6172 files refreshed; 32189 nodes,106976 edges,1114 communities",
+        "log": ".tmp/mvp-p08/graph.log",
+        "logSha256": "fbadb55f3e2aac1fb15282798af5c5d70d6b7e59cb4cff175f321d31492012ac",
+        "warnings": "Three test/config files yielded no symbols; code graph only, no semantic-document refresh."
+      },
+      {
+        "name": "capture-test-eslint",
+        "command": "PATH=/usr/local/opt/node@22/bin:$PATH pnpm exec eslint tests/browser/workspace-ai/matching.spec.ts",
+        "result": "exit 0, no diagnostics",
+        "log": ".tmp/mvp-p08/capture-lint.log"
+      }
+    ],
+    "distinctUnitCases": 134,
+    "distinctBrowserCases": 13,
+    "publicSourceQualification": {
+      "checkedAt": "2026-11-12T16:07:48.216Z",
+      "method": "Actual public HTTP bodies replayed through current bounded adapters; no workspace or provider write",
+      "discovery": {
+        "checked": 3,
+        "rejected": 1,
+        "unavailable": 0,
+        "notices": [
+          {
+            "id": "325599",
+            "title": "U.S. Embassy Praia Ambassador\u2019s Special Self-Help (SSH) Program",
+            "status": "posted",
+            "deadline": null,
+            "url": "https://www.grants.gov/search-results-detail/325599",
+            "applicationSourceUrl": "https://cv.usembassy.gov/embassy/praia/grants-program/ambassadors-special-self-help-ssh-program/"
+          },
+          {
+            "id": "359325",
+            "title": "Community Infrastructure for Research in Computer and Information Science and Engineering (CIRC)",
+            "status": "posted",
+            "deadline": "2027-09-10",
+            "url": "https://www.grants.gov/search-results-detail/359325",
+            "applicationSourceUrl": "http://www.nsf.gov/publications/pub_summ.jsp?ods_key=nsf23589"
+          }
+        ]
+      },
+      "instructions": {
+        "state": "available",
+        "sourceUrl": "https://www.nsf.gov/funding/opportunities/circ-community-infrastructure-research-computer-information/nsf23-589/solicitation",
+        "checkedAt": "2026-11-12T16:07:48.216Z",
+        "sourceVersion": "NSF 23-589",
+        "acceptingProposals": "not_accepting",
+        "sections": [
+          {
+            "title": "A. Proposal Preparation Instructions",
+            "characters": 10000,
+            "truncated": true
+          },
+          {
+            "title": "B. Budgetary Information",
+            "characters": 3061,
+            "truncated": false
+          },
+          {
+            "title": "C. Due Dates",
+            "characters": 264,
+            "truncated": false
+          },
+          {
+            "title": "D. Research.gov/Grants.gov Requirements",
+            "characters": 3549,
+            "truncated": false
+          },
+          {
+            "title": "III. Award Information",
+            "characters": 647,
+            "truncated": false
+          },
+          {
+            "title": "IV. Eligibility Information",
+            "characters": 3168,
+            "truncated": false
+          },
+          {
+            "title": "VII. Award Administration Information \u2014 A. Notification of the Award",
+            "characters": 448,
+            "truncated": false
+          },
+          {
+            "title": "VII. Award Administration Information \u2014 B. Award Conditions",
+            "characters": 2835,
+            "truncated": false
+          },
+          {
+            "title": "VII. Award Administration Information \u2014 C. Reporting Requirements",
+            "characters": 2693,
+            "truncated": false
+          }
+        ],
+        "missingSections": []
+      },
+      "requests": [
+        {
+          "url": "https://api.grants.gov/v1/api/search2",
+          "payload": {
+            "rows": 3,
+            "keyword": "community",
+            "oppStatuses": "forecasted|posted",
+            "startRecordNum": 0
+          },
+          "credentials": "omit"
+        },
+        {
+          "url": "https://api.grants.gov/v1/api/fetchOpportunity",
+          "payload": {
+            "opportunityId": 331311
+          },
+          "credentials": "omit"
+        },
+        {
+          "url": "https://api.grants.gov/v1/api/fetchOpportunity",
+          "payload": {
+            "opportunityId": 325599
+          },
+          "credentials": "omit"
+        },
+        {
+          "url": "https://api.grants.gov/v1/api/fetchOpportunity",
+          "payload": {
+            "opportunityId": 359325
+          },
+          "credentials": "omit"
+        }
+      ]
+    },
+    "publicResponseHashes": {
+      "grants-325599.json": "c559b00b2b682cd06589e92fab4a221031f1c27ec3109bbf3e638f4e6ea47742",
+      "grants-331311.json": "acce04cff6ba525caaa3b646d6c05095b802269c716caccb8cde9cdce9ebeee4",
+      "grants-359325.json": "f0a3a207c8ee18b797a18ff3d43ccbf8d111ccbd0d0d965070893578ce036017",
+      "grants-search.json": "ee2d4b6552a26c9680ff4f90310c205bfd98fbb1e5f5de510aaf9a2615ee628b"
+    },
+    "nsfResponseSha256": "75d73695da045a1a5863d99d55aec24f0039400ee53fbe22f11f7073c5472d14",
+    "publicFetchBoundary": "Only public keyword community and three numeric notice IDs sent to fixed Grants.gov endpoints. NSF canonical URL fetched read-only with TLS validation, 20s/1MiB bounds. Actual bodies replayed through current adapters; no workspace writes.",
+    "sourceInterpretation": "Three detail records checked: expired forecast331311 excluded; listings325599 and359325 retained as potential notices only.359325 remains Posted in listing, while exact NSF23-589 solicitation says not_accepting. No eligibility, award, current-open or submission claim. Missing deadline on325599 remains unknown.",
+    "reusedEvidence": [
+      "Canonical create-only document writer and stable application IDs unchanged; prior scoped writer/RLS/CAS behavior retained, existing canonical-writer unit cases passed.",
+      "Historical source receipt keys remain unchanged; this current section does not replace October25 evidence.",
+      "P02 PDF/P03 note-switch and draft-recovery production changes consumed by ordinary clean merge; their owner behavior proofs reused; final combined application types passed."
+    ],
+    "limitations": [
+      "Controlled browser fixture persistence is not authenticated hosted/database/provider acceptance.",
+      "No new schema/migration, canonical writer, acceptance-manifest, shared research schema, deployment, provider activation, paid call or remote Git operation.",
+      "NSF adapter is bounded; truncated source, unsupported portals/PDF attachments and other funders are explicitly not complete requirement coverage.",
+      "Application seed is a requirement-section-linked editable preparation worksheet, not generated factual answers, an official form, certified eligibility or a submitted application.",
+      "Final funding-artifact AI continuation still depends on integrated P03 lifecycle changes and relevant acceptance.",
+      "Complete hosted quality/review/production acceptance remain P10 release gates; no complete check:quality/build claim."
+    ],
+    "efficiency": {
+      "offlineInstallSeconds": 22.6,
+      "finalBrowserSecondsApprox": 108,
+      "method": "One isolated install, reused unchanged tests, two review-driven parser/conflict corrections, one final application type group and one batched incremental graph update. No measured comparative speedup claimed."
+    },
+    "recovery": {
+      "evidenceDirectory": "/Users/calebhamernick/Development/coach-house-platform-mvp-p08-funding-20261112/.tmp/mvp-p08",
+      "runtime": "Owned3288 browser fixture stopped; existing user runtimes preserved.",
+      "next": "P10 integrate local P08 commits and reconcile canonical PRD. On authorized resume, consume required P03 lifecycle work and qualify remaining funding-artifact continuation. Current branch/worktree and ignored evidence remain preserved.",
+      "status": "Paused at user request after existing Graphify job completed; no active owned jobs or browser listeners. No further tests or audits run for pause report."
+    },
+    "pausedAt": "2026-11-12T16:22:11.072661+00:00"
+  }
 }

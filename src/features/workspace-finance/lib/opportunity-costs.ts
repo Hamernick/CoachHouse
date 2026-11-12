@@ -1,5 +1,26 @@
 import { z } from "zod"
 
+const estimateAmount = z.number().int().min(0).max(100_000_000_000).nullable()
+/** Private user assumptions; never evidence of eligibility or a funder's requirements. */
+export const preparationEstimateSchema = z.strictObject({
+  staffHoursHundredths: z.number().int().min(0).max(1_000_000).nullable(),
+  hourlyRateCents: estimateAmount,
+  cashMatchCents: estimateAmount,
+  otherCostCents: estimateAmount,
+  obligations: z.string().trim().max(2000),
+})
+export type PreparationEstimate = z.infer<typeof preparationEstimateSchema>
+
+/** Integer arithmetic, rounded half up to cents. Blank inputs are unknown, never zero. */
+export function calculatePreparationCost(input: PreparationEstimate) {
+  const estimate = preparationEstimateSchema.parse(input)
+  const laborCents = estimate.staffHoursHundredths === null || estimate.hourlyRateCents === null
+    ? null : Number((BigInt(estimate.staffHoursHundredths) * BigInt(estimate.hourlyRateCents) + BigInt(50)) / BigInt(100))
+  const totalCents = laborCents === null || estimate.cashMatchCents === null || estimate.otherCostCents === null
+    ? null : laborCents + estimate.cashMatchCents + estimate.otherCostCents
+  return { laborCents, totalCents }
+}
+
 export const opportunityCostsSchema = z.strictObject({
   currency: z.literal("USD"),
   items: z.array(z.strictObject({

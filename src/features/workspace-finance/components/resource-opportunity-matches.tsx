@@ -1,5 +1,5 @@
 "use client"
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { requestWorkspaceRoadmapDrawer } from "@/lib/workspace/data-drawer-events"
 import { Check, LoaderCircle, X } from "lucide-react"
@@ -22,31 +22,38 @@ function MatchSession({target,title,canEdit,onSaved}:Props) {
   const router=useRouter()
   const [open,setOpen]=useState(false),[keyword,setKeyword]=useState("")
   const [matches,setMatches]=useState<ResourceOpportunityMatch[]>([]),[pending,setPending]=useState(false),[error,setError]=useState<string|null>(null),[message,setMessage]=useState("")
+  const [loading,setLoading]=useState(true)
   const alive=useRef(true),busy=useRef(false),generation=useRef(0)
   const {organizationId,resourceId,resourceRevision}=target
-  useEffect(()=>{
-    alive.current=true;const request=++generation.current
-    void getResourceOpportunityMatches({organizationId,resourceId,resourceRevision}).then(result=>{
+  const load=useCallback(async()=>{
+    const request=++generation.current
+    setLoading(true);setError(null);setMessage("")
+    try {
+      const result=await getResourceOpportunityMatches({organizationId,resourceId,resourceRevision})
       if(!alive.current||request!==generation.current)return
       if("error" in result)setError(result.error);else setMatches(result.matches)
-    }).catch(()=>{if(alive.current&&request===generation.current)setError("Matches could not be loaded.")})
-    return()=>{alive.current=false;generation.current=request+1}
+    }catch{if(alive.current&&request===generation.current)setError("Matches could not be loaded.")}
+    finally{if(alive.current&&request===generation.current)setLoading(false)}
   },[organizationId,resourceId,resourceRevision])
+  useEffect(()=>{
+    alive.current=true;void load()
+    return()=>{alive.current=false}
+  },[load])
   const search=async()=>{
-    if(busy.current)return
-    busy.current=true;setPending(true);setError(null);generation.current++
+    if(busy.current||loading)return
+    busy.current=true;setPending(true);setError(null);setMessage("");generation.current++
     const need:FundingNeed={resourceId,resourceRevision,requestedCents:null,currency:"USD",period:null,eligibleUnfundedCost:{state:"unknown"},matchingFunds:{state:"unknown"},restrictedCosts:"unknown",overlap:"unknown",eligibilityReview:"unknown",applicantTypeCode:null}
     try {
       const result=await findResourceOpportunityMatches({target,keyword,need})
       if(!alive.current)return
       if("error" in result)setError(result.error)
-      else {setMatches(result.matches);setMessage(result.found?`${result.found} notices checked. Eligibility requires review.${result.unavailable?" Some official details were unavailable.":""}`:"No current notices found for these keywords.")}
+      else {setMatches(result.matches);setMessage(result.found?`${result.found} current notices found in this bounded search. Eligibility requires review.${result.unavailable?" Some official details were unavailable; results are incomplete.":""}`:result.unavailable?"Official details were unavailable. This search cannot establish whether opportunities match. Saved matches are unchanged.":"No current notices found in this bounded search. Existing matches are unchanged.")}
     }catch{if(alive.current)setError("Search interrupted. Your saved matches are unchanged.")}
     finally{busy.current=false;if(alive.current)setPending(false)}
   }
   const change=async(match:ResourceOpportunityMatch,action:"save"|"dismiss"|"restore")=>{
-    if(busy.current)return
-    busy.current=true;setPending(true);setError(null);generation.current++
+    if(busy.current||loading)return
+    busy.current=true;setPending(true);setError(null);setMessage("");generation.current++
     try {
       const result=await updateResourceOpportunityMatch({target,id:match.id,updatedAt:match.updatedAt,action})
       if(!alive.current)return
@@ -61,11 +68,11 @@ function MatchSession({target,title,canEdit,onSaved}:Props) {
     }catch{if(alive.current)setError("Match update interrupted. Reopen opportunities to check its saved state.")}
     finally{busy.current=false;if(alive.current)setPending(false)}
   }
-  const review=async(match:ResourceOpportunityMatch,need:FundingReviewInput):Promise<{error?:string}>=>{
-    if(busy.current)return {error:"Another change is still saving."}
-    busy.current=true;setPending(true);setError(null);generation.current++
+  const review=async(match:ResourceOpportunityMatch,need:FundingReviewInput,expectedUpdatedAt:string):Promise<{error?:string}>=>{
+    if(busy.current||loading)return {error:"Another change is still loading or saving."}
+    busy.current=true;setPending(true);setError(null);setMessage("");generation.current++
     try {
-      const result=await reviewResourceOpportunityMatch({target,id:match.id,updatedAt:match.updatedAt,need})
+      const result=await reviewResourceOpportunityMatch({target,id:match.id,updatedAt:expectedUpdatedAt,need})
       if(!alive.current)return {error:"The selected resource changed."}
       if("error" in result)return {error:result.error}
       setMatches(result.matches)
@@ -77,8 +84,8 @@ function MatchSession({target,title,canEdit,onSaved}:Props) {
   }
   const visible=matches.filter(match=>match.status!=="dismissed")
   const prepare=async(match:ResourceOpportunityMatch)=>{
-    if(busy.current)return
-    busy.current=true;setPending(true);setError(null);generation.current++
+    if(busy.current||loading)return
+    busy.current=true;setPending(true);setError(null);setMessage("");generation.current++
     try {
       const result=await prepareResourceOpportunityApplication({target,id:match.id,updatedAt:match.updatedAt})
       if(!alive.current)return
@@ -96,16 +103,17 @@ function MatchSession({target,title,canEdit,onSaved}:Props) {
   }
   return <Collapsible open={open} onOpenChange={setOpen} className="rounded-2xl border border-border/60 bg-muted/30 p-3">
     <CollapsibleTrigger asChild><Button variant="ghost" className="h-auto w-full justify-start whitespace-normal rounded-lg px-1 py-2 text-left">Opportunities for {title}</Button></CollapsibleTrigger>
-    <CollapsibleContent className="space-y-3 pt-2">
+    <CollapsibleContent forceMount className="space-y-3 pt-2 data-[state=closed]:hidden">
       {canEdit&&<form onSubmit={event=>{event.preventDefault();void search()}} className="space-y-2">
-        <InputGroup className="rounded-xl p-1"><InputGroupInput aria-label="Public opportunity keywords" placeholder="Public search keywords" value={keyword} onChange={event=>setKeyword(event.target.value)} required minLength={2} maxLength={100} disabled={pending}/><InputGroupAddon><Button type="submit" size="sm" disabled={pending} className="rounded-lg">{pending&&<LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden/>}Find</Button></InputGroupAddon></InputGroup>
+        <InputGroup className="rounded-xl p-1"><InputGroupInput aria-label="Public opportunity keywords" name="public-opportunity-keywords" placeholder="Public search keywords" value={keyword} onChange={event=>setKeyword(event.target.value)} required minLength={2} maxLength={100} disabled={pending||loading}/><InputGroupAddon><Button type="submit" size="sm" disabled={pending||loading} className="rounded-lg">{pending&&<LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden/>}Find</Button></InputGroupAddon></InputGroup>
         <p className="text-xs text-muted-foreground">Only your search keywords go to Grants.gov. Your budget stays private. Federal notices are one funding source.</p>
       </form>}
-      {error&&<p role="alert" className="text-xs text-destructive">{error}</p>}{message&&<p role="status" className="text-xs text-muted-foreground">{message}</p>}
-      <ul aria-label="Resource opportunity matches" className="space-y-3">{visible.map(match=><li key={match.id} className="rounded-xl border border-border/60 bg-card p-3">
+      {error&&<div className="space-y-1"><p role="alert" className="text-xs text-destructive">{error}</p><Button type="button" variant="ghost" className="min-h-11 rounded-lg text-xs" disabled={pending||loading} onClick={()=>void load()}>Reload matches</Button></div>}
+      {(loading||message||(!error&&!visible.length))&&<p role="status" className="text-xs text-muted-foreground">{loading?"Loading saved matches…":pending?"Updating opportunities…":message||`No matches to show.${canEdit?" Search public keywords to find opportunities.":""}`}</p>}
+      <ul aria-label="Resource opportunity matches" aria-busy={loading||pending} className="space-y-3">{visible.map(match=><li key={match.id} className="rounded-xl border border-border/60 bg-card p-3">
         <div className="flex items-start justify-between gap-2"><h4 className="min-w-0 break-words text-sm font-medium">{match.notice.title}</h4>{canEdit&&<div className="flex shrink-0 gap-1">
-          <Button size="icon" variant="ghost" className="size-11 rounded-lg sm:size-9" aria-label={`Dismiss match ${match.notice.title}`} disabled={pending} onClick={()=>void change(match,"dismiss")}><X className="size-4" aria-hidden/></Button>
-          <Button size="icon" variant="ghost" className="size-11 rounded-lg sm:size-9" aria-label={`${match.status==="saved"?"Saved":"Save"} match ${match.notice.title}`} disabled={pending||match.stale||!match.assessment.active||match.status==="saved"} onClick={()=>void change(match,"save")}><Check className="size-4" aria-hidden/></Button>
+          <Button size="icon" variant="ghost" className="size-11 rounded-lg sm:size-9" aria-label={`Dismiss match ${match.notice.title}`} disabled={pending||loading} onClick={()=>void change(match,"dismiss")}><X className="size-4" aria-hidden/></Button>
+          <Button size="icon" variant="ghost" className="size-11 rounded-lg sm:size-9" aria-label={`${match.status==="saved"?"Saved":"Save"} match ${match.notice.title}`} disabled={pending||loading||match.stale||!match.assessment.active||match.status==="saved"} onClick={()=>void change(match,"save")}><Check className="size-4" aria-hidden/></Button>
         </div>}</div>
         <p className="mt-1 text-sm">{opportunityValueLabel(match.notice)}</p><p className="text-xs text-muted-foreground">{match.notice.agency}</p>
         <p className="mt-2 text-xs text-muted-foreground">{match.stale?"Resource changed; search again":!match.assessment.active?"No longer current":match.notice.status==="forecasted"?"Forecast; final notice pending":match.assessment.fit==="not_eligible"?"Requirements not met":"Eligibility needs review"}</p>
@@ -119,8 +127,8 @@ function MatchSession({target,title,canEdit,onSaved}:Props) {
           {match.notice.applicationSourceUrl&&<a className="ml-2 inline-flex rounded-full bg-muted px-3 py-2 underline" href={match.notice.applicationSourceUrl} target="_blank" rel="noreferrer">Funder instructions</a>}
           {match.need.review&&<p className="text-muted-foreground">User review saved {new Date(match.need.review.reviewedAt).toLocaleString()}; applies to this notice version.</p>}
         </div></details>
-        {canEdit&&<ResourceMatchReview match={match} pending={pending} onSave={need=>review(match,need)}/>}
-        {canEdit&&match.status==="saved"&&<div className="mt-1"><Button type="button" variant="secondary" className="min-h-11 rounded-lg text-xs" disabled={pending} onClick={()=>void prepare(match)}>Application draft</Button><p className="mt-1 text-xs text-muted-foreground">Opens or creates an organization document from public notice facts. Your funding review stays private.</p></div>}
+        {canEdit&&<ResourceMatchReview match={match} pending={pending||loading} onSave={(need,expectedUpdatedAt)=>review(match,need,expectedUpdatedAt)}/>}
+        {canEdit&&match.status==="saved"&&<div className="mt-1"><Button type="button" variant="secondary" className="min-h-11 rounded-lg text-xs" disabled={pending||loading} onClick={()=>void prepare(match)}>Application draft</Button><p className="mt-1 text-xs text-muted-foreground">Opens or creates an organization document from public notice facts. Your funding review stays private.</p></div>}
       </li>)}</ul>
     </CollapsibleContent>
   </Collapsible>

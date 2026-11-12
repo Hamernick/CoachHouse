@@ -6,6 +6,8 @@ export type ApplicationInstructions = {
   sourceUrl: string | null
   checkedAt: string
   acceptingProposals: "not_accepting" | "unknown"
+  sourceVersion?: string
+  missingSections?: string[]
   sections: { title: string; text: string; truncated: boolean }[]
 }
 
@@ -34,24 +36,48 @@ export function nsfSolicitationUrl(input: string): { url: string; publication: s
 export function parseNsfApplicationInstructions(html: string, sourceUrl: string, publication: string, checkedAt: string): ApplicationInstructions {
   const clean = sanitizeHtml(html, { allowedTags: ["h1", "h2", "h3", "h4", "p", "li", "br"], allowedAttributes: {}, nonTextTags: ["script", "style", "textarea", "option", "noscript", "template"] })
   const headingText = (value: string) => stripHtml(value).replace(/\s+/g, " ").trim()
-  const title = /<h1>([\s\S]*?)<\/h1>/.exec(clean)?.[1]
-  if (!title || !headingText(title).startsWith(`NSF ${publication}:`)) throw new Error("Official solicitation identity could not be verified.")
-  const unavailable: ApplicationInstructions = { state: "unavailable", sourceUrl, checkedAt, acceptingProposals: "unknown", sections: [] }
+  const titles = [...clean.matchAll(/<h1>([\s\S]*?)<\/h1>/g)]
+  if (titles.length !== 1 || !headingText(titles[0][1]).startsWith(`NSF ${publication}:`)) throw new Error("Official solicitation identity could not be verified.")
+  const unavailable: ApplicationInstructions = { state: "unavailable", sourceUrl, checkedAt, sourceVersion: `NSF ${publication}`, acceptingProposals: "unknown", sections: [] }
   if ([...clean.matchAll(/<h2>([\s\S]*?)<\/h2>/g)].some(match => /^Not currently accepting proposals$/i.test(headingText(match[1])))) unavailable.acceptingProposals = "not_accepting"
-  const headings = [...clean.matchAll(/<h3>([\s\S]*?)<\/h3>/g)]
-  const index = headings.findIndex(match => /^V\.\s+Proposal Preparation And Submission Instructions$/i.test(headingText(match[1])))
-  if (index < 0 || !headings[index + 1]) return unavailable
-  const body = clean.slice(headings[index].index! + headings[index][0].length, headings[index + 1].index)
-  const parts = [...body.matchAll(/<h4>([\s\S]*?)<\/h4>/g)]
-  if (parts.length === 0 || parts.length > 12) return unavailable
+  const headings = [...clean.matchAll(/<h3>([\s\S]*?)<\/h3>/g)].filter(heading => heading.index! > titles[0].index!)
+  const boundaries = [...clean.matchAll(/<h[123]>/g)]
+  const preparation = headings.findIndex(match => /^V\.\s+Proposal Preparation And Submission Instructions$/i.test(headingText(match[1])))
+  if (preparation < 0) return unavailable
+  const expected = [
+    { title: "III. Award Information", pattern: /^III\.\s+Award Information$/i },
+    { title: "IV. Eligibility Information", pattern: /^IV\.\s+Eligibility Information$/i },
+    { title: "V. Proposal Preparation And Submission Instructions", pattern: /^V\.\s+Proposal Preparation And Submission Instructions$/i },
+    { title: "VII. Award Administration Information", pattern: /^VII\.\s+Award Administration Information$/i },
+  ]
   let remaining = 30000
-  const sections = parts.map((part, i) => {
-    const title = headingText(part[1]).slice(0, 200)
-    const text = stripHtml(body.slice(part.index! + part[0].length, parts[i + 1]?.index)).trim()
-    const limit = Math.min(10000, remaining), bounded = text.slice(0, limit)
-    remaining -= bounded.length
-    return { title, text: bounded, truncated: text.length > bounded.length }
-  }).filter(section => section.text.length > 0)
-  if (!sections.length || remaining === 0) return unavailable
-  return { ...unavailable, state: "available", sections }
+  const sections: ApplicationInstructions["sections"] = [], missingSections: string[] = []
+  let hasPreparation = false
+  // Reserve the preparation budget first; missing supporting sections remain explicit.
+  for (const requirement of [expected[2], expected[0], expected[1], expected[3]]) {
+    const matches = headings.map((heading, index) => ({ heading, index })).filter(({ heading }) => requirement.pattern.test(headingText(heading[1])))
+    if (matches.length !== 1) { missingSections.push(requirement.title); continue }
+    const { heading, index } = matches[0]
+    const boundary = boundaries.find(next => next.index! > heading.index!)
+    if (!boundary) { missingSections.push(requirement.title); continue }
+    const body = clean.slice(heading.index! + heading[0].length, boundary.index)
+    const parts = [...body.matchAll(/<h4>([\s\S]*?)<\/h4>/g)]
+    if (parts.length > 12) { missingSections.push(requirement.title); continue }
+    const chunks = [
+      { title: requirement.title, text: stripHtml(body.slice(0, parts[0]?.index)).trim() },
+      ...parts.map((part, i) => ({ title: `${index === preparation ? "" : `${requirement.title} — `}${headingText(part[1])}`.slice(0, 200), text: stripHtml(body.slice(part.index! + part[0].length, parts[i + 1]?.index)).trim() })),
+    ].filter(chunk => chunk.text)
+    let captured = false
+    for (const chunk of chunks) {
+      if (!remaining) { missingSections.push(requirement.title); break }
+      const bounded = chunk.text.slice(0, Math.min(10000, remaining))
+      remaining -= bounded.length
+      sections.push({ title: chunk.title, text: bounded, truncated: chunk.text.length > bounded.length })
+      captured = true
+    }
+    if (!captured) missingSections.push(requirement.title)
+    if (index === preparation && captured) hasPreparation = true
+  }
+  if (!hasPreparation) return unavailable
+  return { ...unavailable, state: "available", sections, missingSections: [...new Set(missingSections)] }
 }

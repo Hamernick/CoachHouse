@@ -58,8 +58,11 @@ export function normalizeGrantsGovDetail(value: unknown, externalId: string, obs
   }
   const path = `data.${data.docType}`
   const readDate = (field: string, first: keyof typeof source, fallback?: keyof typeof source) => {
-    const key = source[first] ? first : fallback ?? first
-    return remember(field, `${path}.${key}`, dateOnly(source[key] as string | null | undefined))
+    const primary = dateOnly(source[first] as string | null | undefined)
+    const alternate = fallback ? dateOnly(source[fallback] as string | null | undefined) : null
+    if (primary !== null && alternate !== null && primary !== alternate) throw new Error(`Conflicting published ${field}.`)
+    const key = primary !== null ? first : fallback ?? first
+    return remember(field, `${path}.${key}`, primary ?? alternate)
   }
   const rawStatus = data.ost?.toLowerCase()
   const status = data.listed && data.listed !== "L" ? "withdrawn" : (["posted", "forecasted", "closed", "archived", "withdrawn"].includes(rawStatus ?? "") ? rawStatus : "unknown") as OfficialOpportunityNotice["status"]

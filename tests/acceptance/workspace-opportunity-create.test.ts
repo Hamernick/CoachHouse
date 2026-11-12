@@ -250,7 +250,7 @@ describe("opportunity canvas reference authorization", () => {
 })
 
 
-import { opportunityCostsSchema, opportunityCostTotal, parseOpportunityCost } from "@/features/workspace-finance/lib/opportunity-costs"
+import { opportunityCostsSchema, opportunityCostTotal, parseOpportunityCost, preparationEstimateSchema, calculatePreparationCost } from "@/features/workspace-finance/lib/opportunity-costs"
 describe("opportunity cost breakdowns", () => {
   const costs = { currency: "USD" as const, items: [{ id, title: "Materials", type: "variable" as const, amountCents: 125050 }] }
   it("persists typed cost items inside facts without replacing legacy text", async () => {
@@ -276,6 +276,29 @@ describe("opportunity cost breakdowns", () => {
     expect(opportunityCostsSchema.safeParse({ ...costs, items: [{ ...costs.items[0], type: "unknown" }] }).success).toBe(false)
     expect(opportunityCostsSchema.safeParse({ ...costs, items: [costs.items[0], costs.items[0]] }).success).toBe(false)
     expect(opportunityCostsSchema.safeParse({ ...costs, items: Array.from({ length: 21 }, () => ({ ...costs.items[0], id: crypto.randomUUID() })) }).success).toBe(false)
+  })
+})
+
+describe("private preparation effort estimates", () => {
+  const estimate = { staffHoursHundredths: 1250, hourlyRateCents: 3550, cashMatchCents: 100000, otherCostCents: 2500, obligations: "Quarterly reports; user estimate" }
+  it("calculates explicit labor and cash inputs using cents without a win probability", () => {
+    expect(calculatePreparationCost(estimate)).toEqual({ laborCents: 44375, totalCents: 146875 })
+    expect(calculatePreparationCost({ ...estimate, staffHoursHundredths: 1, hourlyRateCents: 50 })).toEqual({ laborCents: 1, totalCents: 102501 })
+    expect(calculatePreparationCost({ ...estimate, staffHoursHundredths: 0, cashMatchCents: 0, otherCostCents: 0 })).toEqual({ laborCents: 0, totalCents: 0 })
+  })
+  it("keeps a partial estimate unknown rather than treating absent inputs as zero", () => {
+    expect(calculatePreparationCost({ ...estimate, hourlyRateCents: null })).toEqual({ laborCents: null, totalCents: null })
+    expect(calculatePreparationCost({ ...estimate, cashMatchCents: null })).toEqual({ laborCents: 44375, totalCents: null })
+    expect(calculatePreparationCost({ ...estimate, otherCostCents: null }).totalCents).toBeNull()
+    expect(calculatePreparationCost({ ...estimate, staffHoursHundredths: null }).laborCents).toBeNull()
+  })
+  it("bounds integer arithmetic and rejects invalid or unreviewed cost fields", () => {
+    for (const patch of [{ staffHoursHundredths: -1 }, { staffHoursHundredths: 1.5 }, { staffHoursHundredths: 1000001 }, { hourlyRateCents: Infinity }, { cashMatchCents: -1 }, { otherCostCents: 100000000001 }, { obligations: "x".repeat(2001) }, { winProbability: 0.8 }]) {
+      expect(preparationEstimateSchema.safeParse({ ...estimate, ...patch }).success).toBe(false)
+    }
+    const maximum = calculatePreparationCost({ ...estimate, staffHoursHundredths: 1000000, hourlyRateCents: 100000000000, cashMatchCents: 100000000000, otherCostCents: 100000000000 })
+    expect(Number.isSafeInteger(maximum.totalCents)).toBe(true)
+    expect(maximum.totalCents).toBe(1000200000000000)
   })
 })
 
