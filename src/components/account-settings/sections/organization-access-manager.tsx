@@ -16,6 +16,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
+import { CreditTeamBudgets } from "@/features/ai-credits/client"
 
 import { OrganizationAccessInvitesList } from "./organization-access-invites-list"
 import { OrganizationAccessRequestsList } from "./organization-access-requests-list"
@@ -30,13 +31,12 @@ import { OrganizationAccessMembersList } from "./organization-access-members-lis
 import { OrganizationAccessPolicyControls } from "./organization-access-policy-controls"
 import { OrganizationAccessProfileCard } from "./organization-access-profile-card"
 
-export function OrganizationAccessManager({
-  organizationName,
-  className,
-}: {
+type OrganizationAccessManagerProps = {
   organizationName?: string
   className?: string
-}) {
+}
+
+export function OrganizationAccessManager({ organizationName, className }: OrganizationAccessManagerProps) {
   const {
     loading,
     members,
@@ -223,6 +223,8 @@ export function OrganizationAccessManager({
             ) : (
               <p className="text-muted-foreground text-sm">No members yet.</p>
             )}
+
+            <CreditTeamBudgets organizationId={members[0]?.role === "owner" ? members[0].id : undefined} />
 
             {canInvite ? (
               <div className="space-y-3">

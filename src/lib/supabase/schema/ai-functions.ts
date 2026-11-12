@@ -15,10 +15,12 @@ export type AiCreditFunctions = {
   record_ai_credit_payment_restriction: { Args: { p_order_id: string; p_payment: string; p_mode: string; p_kind: string; p_provider_id: string; p_status: string; p_amount: number; p_currency: string; p_operation_key: string; p_event_created: number }; Returns: undefined }
   read_ai_credit_limits: { Args: { p_org_id: string; p_actor_id: string }; Returns: Json }
   set_ai_credit_limit: { Args: { p_org_id: string; p_actor_id: string; p_member_id: string | null; p_limit: number | null; p_revision: string | null; p_operation_id: string }; Returns: Json }
+  set_ai_credit_member_default: { Args: { p_org_id: string; p_actor_id: string; p_limit: number | null; p_revision: string | null; p_operation_id: string }; Returns: Json }
   read_ai_credit_purchases: { Args: { p_org_id: string; p_actor_id: string; p_mode: string }; Returns: Json }
   prepare_ai_credit_purchase: { Args: { p_id: string; p_org_id: string; p_actor_id: string; p_pack: string; p_mode: string; p_return_url: string }; Returns: Json }
   read_ai_credit_purchase_order: { Args: { p_id: string }; Returns: Json }
   bind_ai_credit_checkout: { Args: { p_id: string; p_session: string }; Returns: undefined }
+  expire_ai_credit_purchase: { Args: { p_id: string; p_session: string; p_mode: string }; Returns: undefined }
   fulfill_ai_credit_purchase: { Args: { p_id: string; p_session: string; p_payment: string; p_mode: string; p_amount: number; p_currency: string }; Returns: string }
   commit_workspace_ai_document: {
     Args: { p_id:string; p_org_id:string; p_actor_id:string; p_expected_updated_at:string; p_expected_section_revision:string | null; p_profile:Json; p_section:Json; p_content_hash:string; p_reviewed_revision?:string }

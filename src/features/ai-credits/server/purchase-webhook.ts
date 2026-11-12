@@ -2,7 +2,7 @@ import "server-only"
 import type Stripe from "stripe"
 import { processCreditRefillEvent } from "./refill-webhook"
 import { z } from "zod"
-import { readPurchase, fulfillPurchase } from "./purchase-store"
+import { readPurchase, fulfillPurchase, expirePurchase } from "./purchase-store"
 import { processAiCreditReversal, syncCreditPaymentRestrictions, verifyCreditPayment } from "./payment-restrictions"
 
 // Called only by the existing signature-verified Stripe webhook. Fulfillment
@@ -10,10 +10,10 @@ import { processAiCreditReversal, syncCreditPaymentRestrictions, verifyCreditPay
 export async function processAiCreditPurchase(event: Stripe.Event, stripe: Stripe, mode: "test" | "live") {
   if (await processCreditRefillEvent(event, stripe, mode)) return true
   if (await processAiCreditReversal(event, stripe, mode)) return true
-  if (event.type !== "checkout.session.completed" && event.type !== "checkout.session.async_payment_succeeded") return false
+  if (event.type !== "checkout.session.completed" && event.type !== "checkout.session.async_payment_succeeded" && event.type !== "checkout.session.expired") return false
   const incoming = event.data.object as Stripe.Checkout.Session
   if (incoming.metadata?.kind !== "ai_credit_pack") return false
-  if (incoming.livemode !== (mode === "live")) throw new Error("Credit payment mode mismatch.")
+  if (event.livemode !== (mode === "live") || incoming.livemode !== (mode === "live")) throw new Error("Credit payment mode mismatch.")
   const order = await readPurchase(z.uuid().parse(incoming.metadata.order_id))
   // Retrieve current payment state, rather than trusting a stale event or return URL.
   const session = await stripe.checkout.sessions.retrieve(incoming.id, { expand: ["payment_intent"] })
@@ -21,7 +21,13 @@ export async function processAiCreditPurchase(event: Stripe.Event, stripe: Strip
       session.client_reference_id !== order.id || session.metadata?.order_id !== order.id || session.metadata?.kind !== "ai_credit_pack" ||
       session.metadata?.organization_id !== order.org_id || (order.checkout_session_id && order.checkout_session_id !== session.id))
     throw new Error("Credit payment identity mismatch.")
-  if (session.payment_status !== "paid") return true
+  if (session.payment_status !== "paid") {
+    if (session.status === "expired" && session.payment_status === "unpaid") {
+      if (session.amount_total !== order.amount || session.currency !== order.currency) throw new Error("Credit payment amount mismatch.")
+      await expirePurchase(order, session.id)
+    }
+    return true
+  }
   const payment = session.payment_intent
   if (!payment || typeof payment === "string" || payment.status !== "succeeded" || payment.livemode !== session.livemode ||
       payment.amount_received !== order.amount || payment.currency !== order.currency || payment.metadata.order_id !== order.id ||

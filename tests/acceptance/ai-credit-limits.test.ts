@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { loadAiCreditLimits, saveAiCreditLimit } from "@/features/ai-credits/limit-actions"
+import { loadAiCreditLimits, saveAiCreditLimit, saveAiCreditMemberDefault } from "@/features/ai-credits/limit-actions"
 const mocks = vi.hoisted(() => ({ context: vi.fn(), rpc: vi.fn() }))
 vi.mock("@/features/ai-credits/server/credit-context", () => ({ requireCreditOrganization: mocks.context }))
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: mocks.rpc }) }))
@@ -20,6 +20,15 @@ describe("owner credit limit actions", () => {
     expect(mocks.rpc).toHaveBeenCalledWith("read_ai_credit_limits", { p_org_id: org, p_actor_id: org })
     mocks.rpc.mockResolvedValueOnce({ data: { ...result, organization: { ...result.organization, used: -1 } }, error: null })
     await expect(loadAiCreditLimits(org)).rejects.toThrow()
+  })
+  it("preserves the server reservation split and rejects impossible accounting totals", async () => {
+    const reserved = { ...result, organization: { ...result.organization, reserved: 5 } }
+    mocks.rpc.mockResolvedValueOnce({ data: reserved, error: null })
+    expect(await loadAiCreditLimits(org)).toEqual(reserved)
+    for (const amount of [-1, 21, 1.5]) {
+      mocks.rpc.mockResolvedValueOnce({ data: { ...reserved, organization: { ...reserved.organization, reserved: amount } }, error: null })
+      await expect(loadAiCreditLimits(org)).rejects.toThrow()
+    }
   })
   it("forwards a fixed operation identity and expected revision without permitting actor injection", async () => {
     expect(await saveAiCreditLimit(input)).toEqual(result)
@@ -49,5 +58,29 @@ describe("owner credit limit actions", () => {
     await expect(saveAiCreditLimit(input)).rejects.toThrow("Reload limits")
     mocks.rpc.mockResolvedValueOnce({ data: null, error: { message: "private database diagnostics" } })
     await expect(saveAiCreditLimit(input)).rejects.toThrow("Your changes are still here")
+  })
+})
+
+describe("owner new-member default actions", () => {
+  const change = { organizationId: org, limit: 0, revision: null, operationId: input.operationId }
+  it("passes explicit zero/null defaults with fixed retry and revision identities", async () => {
+    const data = { ...result, default: { limit: 0, revision } }
+    mocks.rpc.mockResolvedValue({ data, error: null })
+    expect(await saveAiCreditMemberDefault(change)).toEqual(data)
+    expect(mocks.rpc).toHaveBeenCalledWith("set_ai_credit_member_default", { p_org_id: org, p_actor_id: org, p_limit: 0, p_revision: null, p_operation_id: input.operationId })
+    await saveAiCreditMemberDefault({ ...change, limit: null })
+    expect(mocks.rpc).toHaveBeenLastCalledWith("set_ai_credit_member_default", expect.objectContaining({ p_limit: null }))
+  })
+  it("denies non-owner defaults and injected actor/member fields before mutation", async () => {
+    mocks.context.mockResolvedValue({ orgId: org, actorId: member })
+    await expect(saveAiCreditMemberDefault(change)).rejects.toThrow("Only the organization owner")
+    await expect(saveAiCreditMemberDefault({ ...change, memberId: member } as typeof change)).rejects.toThrow()
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+  it("preserves recoverable stale and uncertain outcomes without leaking SQL details", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: { message: "Spending limit changed. Reload usage before saving" } })
+    await expect(saveAiCreditMemberDefault(change)).rejects.toThrow("Reload limits")
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: { message: "private database diagnostics" } })
+    await expect(saveAiCreditMemberDefault(change)).rejects.toThrow("Your changes are still here")
   })
 })

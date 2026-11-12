@@ -59,6 +59,14 @@ function runSql(path) {
   ], { input: readFileSync(join(root, path), "utf8") })
 }
 
+function runSqlSection(path, start, end) {
+  const source = readFileSync(join(root, path), "utf8")
+  const from = source.indexOf(start), to = source.indexOf(end, from)
+  if (from < 0 || to < 0 || to <= from) throw new Error(`Missing SQL fixture section: ${path} (${start})`)
+  return run("psql", ["-h", socketDirectory, "-p", port, "-U", "postgres", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-q"],
+    { input: source.slice(from, to) })
+}
+
 let started = false
 try {
   run("initdb", ["-D", dataDirectory, "-A", "trust", "-U", "postgres"])
@@ -94,14 +102,26 @@ try {
   runSql("supabase/migrations/20261030190000_workspace_new_objective_research.sql")
   runSql("supabase/migrations/20261031190000_workspace_ai_provider_exposure.sql")
   runSql("supabase/migrations/20261031200000_workspace_research_drafts.sql")
-  // The closure reader is covered by its own harness; this lane supplies its existing authority.
+  // Install exact production closure boundaries, with their real state constraints.
+  // Other closure surfaces remain outside this focused accounting harness.
+  runSqlSection("supabase/migrations/20261102030000_organization_closure_state.sql",
+    "create table public.organization_closures", "create function public.organization_closure_command")
+  runSqlSection("supabase/migrations/20261103230000_organization_closure_read_only.sql",
+    "create function public.lock_organization_read_only", "create or replace function public.can_read_calendar_during_closure")
+  runSqlSection("supabase/migrations/20261103230000_organization_closure_read_only.sql",
+    "create or replace function public.guard_uploaded_document_organization", "-- CREATE OR REPLACE retains existing ACLs.")
   run("psql", ["-h",socketDirectory,"-p",port,"-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1","-q"],
-    { input: "create function public.can_read_workspace_ai(uuid,uuid) returns boolean language sql as 'select public.can_use_workspace_ai($1,$2)';" })
+    { input: "revoke all on function public.guard_organization_closure(uuid,boolean),public.organization_closure_read_window(uuid),public.guard_uploaded_document_organization(uuid) from public,anon,authenticated,service_role;" })
+  runSql("supabase/migrations/20261102232000_organization_closure_ai_billing.sql")
+  runSqlSection("supabase/migrations/20261102235000_organization_closure_private_reads.sql",
+    "create function public.can_read_workspace_ai", "-- The draft RPC serves reads and writes;")
   runSql("supabase/migrations/20261105150000_workspace_research_conversations.sql")
   runSql("supabase/migrations/20261105180000_workspace_chat_controls.sql")
   runSql("supabase/migrations/20261105200000_workspace_chat_plan_revisions.sql")
   runSql("supabase/migrations/20261105210000_workspace_chat_messages.sql")
   runSql("supabase/migrations/20261105220000_workspace_chat_replies.sql")
+  runSql("supabase/migrations/20261112170000_workspace_ai_member_defaults.sql")
+  runSql("supabase/migrations/20261112171000_workspace_ai_purchase_reconciliation.sql")
   // Synthetic test-only ceiling. Production requires explicit operator configuration.
   run("psql", ["-h",socketDirectory,"-p",port,"-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1","-q"],
     { input: "update public.ai_credit_policy set org_daily_provider_microdollars=10000000;" })

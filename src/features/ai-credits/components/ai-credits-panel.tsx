@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import type { AiCreditAccount } from "../types"
 import { aiCreditBalance } from "../lib"
@@ -10,6 +10,7 @@ import { CreditAutoRefill } from "./credit-auto-refill"
 import { CreditPurchaseControl } from "./credit-purchase-control"
 import { CreditSpendingLimits } from "./credit-spending-limits"
 import { CreditSubscriptionAllowance } from "./credit-subscription-allowance"
+import { useAiUsage } from "./ai-usage-provider"
 import { AiUsageOverview } from "./ai-usage-summary"
 import { CreditUsageHistory } from "./credit-usage-history"
 
@@ -18,6 +19,9 @@ export function AiCreditsPanel(props: Props) {
   return <AiCreditsPanelContent key={props.organizationId ?? "local"} {...props} />
 }
 function AiCreditsPanelContent({ account, organizationId, documentContexts, presentation = "compact" }: Props) {
+  const usage = useAiUsage()
+  const refreshUsage = usage?.refresh
+  const lastPayments = useRef<string | null>(null)
   const [fresh, setFresh] = useState<{ account: AiCreditAccount; purchases: AiCreditPurchases } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [retry, setRetry] = useState(0)
@@ -27,11 +31,17 @@ function AiCreditsPanelContent({ account, organizationId, documentContexts, pres
     let disposed = false, loading = false, attempts = 0
     let timer: ReturnType<typeof setTimeout> | undefined
     async function refresh() {
-      if (loading) return
+      if (disposed || loading || document.visibilityState === "hidden") return
+      clearTimeout(timer)
       loading = true
       try {
         const result = await loadCreditPurchases(organizationId!)
-        if (!disposed) { setFresh(result); setError(null) }
+        if (!disposed) {
+          setFresh(result); setError(null)
+          const payments = JSON.stringify(result.purchases.orders.map(order => [order.id, order.status, order.paymentIssue]))
+          if (lastPayments.current !== null && lastPayments.current !== payments) refreshUsage?.()
+          lastPayments.current = payments
+        }
         // Brief reconciliation after checkout return. Never infer payment from
         // focus/redirect, and never poll indefinitely or start another purchase.
         if (!disposed && result.purchases.orders.some(order => order.status === "pending") && attempts++ < 12) timer = setTimeout(refresh, 5000)
@@ -40,9 +50,12 @@ function AiCreditsPanelContent({ account, organizationId, documentContexts, pres
     }
     function onFocus() { clearTimeout(timer); attempts = 0; void refresh() }
     void refresh()
+    function onVisible() { if (document.visibilityState === "visible") onFocus() }
     window.addEventListener("focus", onFocus)
-    return () => { disposed = true; clearTimeout(timer); window.removeEventListener("focus", onFocus) }
-  }, [organizationId, account, retry])
+    window.addEventListener("online", onFocus)
+    document.addEventListener("visibilitychange", onVisible)
+    return () => { disposed = true; clearTimeout(timer); window.removeEventListener("focus", onFocus); window.removeEventListener("online", onFocus); document.removeEventListener("visibilitychange", onVisible) }
+  }, [organizationId, account, retry, refreshUsage])
   const current = fresh?.account ?? account
   if (!current) return <div className="flex items-center justify-between gap-2"><p role="status" className="text-xs text-muted-foreground">{error ?? "Loading usage…"}</p>{error ? <Button variant="ghost" size="sm" className="rounded-full" onClick={() => setRetry(value => value + 1)}>Retry</Button> : null}</div>
   const balance = aiCreditBalance(current)
@@ -62,11 +75,11 @@ function AiCreditsPanelContent({ account, organizationId, documentContexts, pres
       {expires ? <p className="text-xs text-muted-foreground">Included credits expire {new Date(expires).toLocaleDateString()}.</p> : null}
       </>}
       {current.paymentReview ? <p role="status" className="text-xs text-muted-foreground">A credit purchase needs payment review.</p> : null}
-      {organizationId && fresh ? <CreditPurchaseControl key={organizationId} organizationId={organizationId} purchases={fresh.purchases} /> : null}
+      {organizationId && fresh ? <CreditPurchaseControl key={organizationId} organizationId={organizationId} purchases={fresh.purchases} onStarted={() => setRetry(value => value + 1)} /> : null}
       {organizationId && fresh ? <CreditAutoRefill key={`refill:${organizationId}`} organizationId={organizationId} packs={fresh.purchases.packs} onChanged={() => setRetry(value => value + 1)} /> : null}
       {organizationId ? <CreditSubscriptionAllowance key={`allowance:${organizationId}`} organizationId={organizationId} onAssigned={() => setRetry(value => value + 1)} /> : null}
       {organizationId && current.enabled ? <CreditSpendingLimits key={`limits:${organizationId}`} organizationId={organizationId} /> : null}
-      {error ? <p role="status" className="text-xs text-muted-foreground">{error}</p> : null}
+      {error ? <div className="flex items-center justify-between gap-2"><p role="status" className="text-xs text-muted-foreground">{error} Showing the last confirmed balance.</p><Button variant="ghost" size="sm" onClick={() => setRetry(value => value + 1)}>Refresh balance</Button></div> : fresh?.purchases.orders.some(order => order.status === "pending") ? <Button variant="ghost" size="sm" className="self-start" onClick={() => setRetry(value => value + 1)}>Check payment status</Button> : null}
       {organizationId ? <CreditUsageHistory key={`history:${organizationId}`} organizationId={organizationId} revision={JSON.stringify(current.history.map(run => [run.id, run.status, run.charged_credits]))} documentContexts={documentContexts} /> : current.history.length ? <ul className="flex max-h-52 flex-col gap-2 overflow-auto" aria-label="Your AI usage">
         {current.history.map(run => <li key={run.id} className="flex justify-between gap-3 border-t border-border/60 pt-2 text-xs">
           <span>{new Date(run.created_at).toLocaleString()} · {run.status}</span>

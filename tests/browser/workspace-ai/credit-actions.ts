@@ -5,6 +5,7 @@ export const creditOrg = "71000000-0000-4000-8000-000000000002"
 export const creditAccount: AiCreditAccount = { enabled: true, lots: [{ kind: "purchased", credits: 100, spent: 0, reserved: 0, expiresAt: null }], history: [] }
 const pack = { key: "fixture", credits: 1000, amount: 1000, currency: "usd" }
 export async function loadCreditPurchases(organizationId: string) {
+  if (localStorage.getItem("credit-read-failure")) throw new Error("Simulated balance outage")
   if (organizationId !== creditOrg) throw new Error("Organization changed")
   const credited = localStorage.getItem("credit-paid") === "true"
   const issue = new URLSearchParams(location.search).has("restricted") ? "refund_pending" as const : null
@@ -65,4 +66,12 @@ export async function assignAiAllowance(input: { organizationId: string; subscri
   if (new URLSearchParams(location.search).has("allowance-failure") && calls.length === 0) throw new Error("Allowance confirmation pending. Retry this request.")
   localStorage.setItem("allowance-confirmed", "true")
   return loadAiAllowance()
+}
+
+export async function saveAiCreditMemberDefault(input: { limit: number | null; revision: string | null; operationId: string }) {
+  const limits = await loadAiCreditLimits()
+  if ((limits.default?.revision ?? null) !== input.revision) throw new Error("Spending limit changed. Reload limits before saving.")
+  limits.default = { limit: input.limit, revision: crypto.randomUUID() }
+  localStorage.setItem("credit-limits", JSON.stringify(limits))
+  return limits
 }

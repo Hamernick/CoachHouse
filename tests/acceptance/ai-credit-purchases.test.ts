@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type Stripe from "stripe"
-import { createCreditCheckout } from "@/features/ai-credits/server/purchase-checkout"
+import { createCreditCheckout, reconcileCheckoutExpiration } from "@/features/ai-credits/server/purchase-checkout"
 import { processAiCreditPurchase } from "@/features/ai-credits/server/purchase-webhook"
 import type { PurchaseOrder } from "@/features/ai-credits/server/purchase-store"
-import { startCreditPurchase } from "@/features/ai-credits/purchase-actions"
+import { loadCreditPurchases, startCreditPurchase } from "@/features/ai-credits/purchase-actions"
 
-const store = vi.hoisted(() => ({ bindCheckout: vi.fn(), readPurchase: vi.fn(), fulfillPurchase: vi.fn(), preparePurchase: vi.fn(), readPurchases: vi.fn() }))
+const store = vi.hoisted(() => ({ bindCheckout: vi.fn(), readPurchase: vi.fn(), fulfillPurchase: vi.fn(), expirePurchase: vi.fn(), preparePurchase: vi.fn(), readPurchases: vi.fn() }))
 const restrictions = vi.hoisted(() => ({ processAiCreditReversal: vi.fn(), syncCreditPaymentRestrictions: vi.fn(), verifyCreditPayment: vi.fn() }))
 vi.mock("@/features/ai-credits/server/payment-restrictions", () => restrictions)
 const auth = vi.hoisted(() => ({ getUser: vi.fn(), active: vi.fn(), runtime: vi.fn() }))
@@ -15,7 +15,8 @@ vi.mock("@/lib/organization/active-org", () => ({ resolveActiveOrganization: aut
 vi.mock("@/lib/billing/stripe-runtime", () => ({ resolveStripeRuntimeConfigForAudience: auth.runtime }))
 vi.mock("@/lib/devtools/audience", () => ({ resolveDevtoolsAudience: async () => ({ isTester: true }), resolveTesterMetadata: () => true }))
 vi.mock("@/lib/env", () => ({ env: { NEXT_PUBLIC_APP_URL: "http://localhost:3008" } }))
-vi.mock("@/features/ai-credits/server/accounting", () => ({ readAiAccount: vi.fn() }))
+const accounting = vi.hoisted(() => ({ readAiAccount: vi.fn() }))
+vi.mock("@/features/ai-credits/server/accounting", () => accounting)
 const order: PurchaseOrder = { id: "71000000-0000-4000-8000-000000000001", org_id: "71000000-0000-4000-8000-000000000002", actor_id: "71000000-0000-4000-8000-000000000002",
   pack_key: "fixture", mode: "test", price_id: "price_fixture", credits: 1000, amount: 1000, currency: "usd", return_url: "http://localhost:3008/workspace",
   created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60 * 60_000).toISOString(), checkout_session_id: null, paid_at: null }
@@ -24,7 +25,7 @@ const session = { id: "cs_fixture", mode: "payment", status: "open", payment_sta
   payment_intent: payment, metadata: { kind: "ai_credit_pack", order_id: order.id, organization_id: order.org_id }, url: "https://checkout.stripe.com/c/pay/fixture" }
 const stripeMock = { prices: { retrieve: vi.fn() }, checkout: { sessions: { create: vi.fn(), retrieve: vi.fn(), listLineItems: vi.fn() } } }
 const stripe = stripeMock as unknown as Stripe
-const event = { type: "checkout.session.completed", data: { object: session } } as unknown as Stripe.Event
+const event = { id: "evt_checkout", created: 1794484800, livemode: false, type: "checkout.session.completed", data: { object: session } } as unknown as Stripe.Event
 beforeEach(() => {
   vi.clearAllMocks()
   restrictions.processAiCreditReversal.mockResolvedValue(false)
@@ -34,7 +35,10 @@ beforeEach(() => {
   auth.runtime.mockReturnValue({ mode: "test", client: stripe })
   store.preparePurchase.mockResolvedValue({ ...order })
   store.readPurchase.mockResolvedValue({ ...order })
+  store.readPurchases.mockResolvedValue({ canPurchase: true, packs: [{ key: "fixture", credits: 1000, amount: 1000, currency: "usd" }], orders: [] })
+  accounting.readAiAccount.mockResolvedValue({ availableCredits: 100 })
   store.bindCheckout.mockResolvedValue(undefined); store.fulfillPurchase.mockResolvedValue(undefined)
+  store.expirePurchase.mockResolvedValue(undefined)
   stripeMock.prices.retrieve.mockResolvedValue({ active: true, type: "one_time", unit_amount: 1000, currency: "usd", livemode: false })
   stripeMock.checkout.sessions.create.mockResolvedValue({ ...session })
   stripeMock.checkout.sessions.retrieve.mockResolvedValue({ ...session })
@@ -66,6 +70,53 @@ describe("credit purchase server action boundary", () => {
     expect(store.preparePurchase).toHaveBeenCalledWith(expect.objectContaining({ actorId: order.actor_id, orgId: order.org_id,
       mode: "test", pack: order.pack_key, returnUrl: "http://localhost:3008/workspace" }))
   })
+  it("keeps existing payment history visible after new purchases are disabled", async () => {
+    vi.stubEnv("WORKSPACE_AI_PURCHASES_ENABLED", "false")
+    const pending = { id: order.id, status: "pending", credits: 1000, amount: 1000, currency: "usd", created_at: order.created_at }
+    store.readPurchases.mockResolvedValueOnce({ canPurchase: true, packs: [{ key: "fixture" }], orders: [pending] })
+    expect((await loadCreditPurchases(order.org_id)).purchases).toEqual({ canPurchase: false, packs: [], orders: [pending] })
+    expect(store.readPurchases).toHaveBeenCalledWith(order.org_id, order.actor_id, "test")
+    expect(store.preparePurchase).not.toHaveBeenCalled()
+    expect(stripeMock.checkout.sessions.create).not.toHaveBeenCalled()
+  })
+  it("reads the balance after purchase confirmation to include a concurrent webhook grant", async () => {
+    vi.stubEnv("WORKSPACE_AI_PURCHASES_ENABLED", "true")
+    let availableCredits = 100
+    store.readPurchases.mockImplementationOnce(async () => {
+      availableCredits += 1000
+      return { canPurchase: true, packs: [], orders: [{ id: order.id, status: "paid" }] }
+    })
+    accounting.readAiAccount.mockImplementationOnce(async () => ({ availableCredits }))
+    const result = await loadCreditPurchases(order.org_id)
+    expect(result.purchases.orders[0].status).toBe("paid")
+    expect(result.account).toEqual({ availableCredits: 1100 })
+  })
+  it("rejects account switches and removed access before exposing payment history", async () => {
+    auth.active.mockResolvedValueOnce({ orgId: "71000000-0000-4000-8000-000000000003", role: "owner" })
+    await expect(loadCreditPurchases(order.org_id)).rejects.toThrow("organization changed")
+    auth.active.mockRejectedValueOnce(new Error("Membership removed"))
+    await expect(loadCreditPurchases(order.org_id)).rejects.toThrow("Membership removed")
+    expect(store.readPurchases).not.toHaveBeenCalled()
+    expect(accounting.readAiAccount).not.toHaveBeenCalled()
+  })
+  it("verifies outstanding checkout expiration before preparing another purchase", async () => {
+    vi.stubEnv("WORKSPACE_AI_PURCHASES_ENABLED", "true")
+    store.readPurchases.mockResolvedValueOnce({ canPurchase: true, packs: [], orders: [{ id: order.id, status: "pending" }] })
+    store.readPurchase.mockResolvedValueOnce({ ...order, checkout_session_id: session.id })
+    stripeMock.checkout.sessions.retrieve.mockResolvedValueOnce({ ...session, status: "expired", payment_status: "unpaid", url: null })
+    await startCreditPurchase(input)
+    expect(store.expirePurchase).toHaveBeenCalledWith(expect.objectContaining({ id: order.id }), session.id)
+    expect(store.expirePurchase.mock.invocationCallOrder[0]).toBeLessThan(store.preparePurchase.mock.invocationCallOrder[0])
+  })
+  it("does not prepare a new purchase if outstanding checkout verification fails", async () => {
+    vi.stubEnv("WORKSPACE_AI_PURCHASES_ENABLED", "true")
+    store.readPurchases.mockResolvedValueOnce({ canPurchase: true, packs: [], orders: [{ id: order.id, status: "pending" }] })
+    store.readPurchase.mockResolvedValueOnce({ ...order, checkout_session_id: session.id })
+    stripeMock.checkout.sessions.retrieve.mockRejectedValueOnce(new Error("Stripe unavailable"))
+    await expect(startCreditPurchase(input)).rejects.toThrow("Stripe unavailable")
+    expect(store.preparePurchase).not.toHaveBeenCalled()
+    expect(stripeMock.checkout.sessions.create).not.toHaveBeenCalled()
+  })
 })
 describe("bound AI credit checkout", () => {
   it("uses the stored quote and stable provider idempotency; never grants on checkout creation", async () => {
@@ -91,6 +142,44 @@ describe("bound AI credit checkout", () => {
     await expect(createCreditCheckout(order, stripe)).rejects.toThrow("database offline")
     await createCreditCheckout(order, stripe)
     expect(stripeMock.checkout.sessions.create.mock.calls[0]).toEqual(stripeMock.checkout.sessions.create.mock.calls[1])
+  })
+  it.each([
+    { mode: "subscription" }, { client_reference_id: "other" }, { livemode: true },
+    { metadata: { ...session.metadata, organization_id: "other" } },
+    { metadata: { ...session.metadata, order_id: "other" } },
+    { metadata: { ...session.metadata, kind: "other" } }, { amount_total: 1 }, { currency: "eur" },
+  ])("refuses an incorrectly bound checkout before persisting it: %j", async patch => {
+    stripeMock.checkout.sessions.create.mockResolvedValueOnce({ ...session, ...patch })
+    await expect(createCreditCheckout(order, stripe)).rejects.toThrow("identity conflict")
+    expect(store.bindCheckout).not.toHaveBeenCalled()
+  })
+  it("refuses a different session during recorded-checkout recovery", async () => {
+    stripeMock.checkout.sessions.retrieve.mockResolvedValueOnce({ ...session, id: "cs_other" })
+    await expect(createCreditCheckout({ ...order, checkout_session_id: session.id }, stripe)).rejects.toThrow("identity conflict")
+    expect(stripeMock.checkout.sessions.create).not.toHaveBeenCalled()
+  })
+  it("does not create another checkout when the existing payment awaits webhook confirmation", async () => {
+    stripeMock.checkout.sessions.retrieve.mockResolvedValueOnce({ ...session, status: "complete", url: null })
+    await expect(createCreditCheckout({ ...order, checkout_session_id: session.id }, stripe)).rejects.toThrow("Payment status will update")
+    expect(stripeMock.checkout.sessions.create).not.toHaveBeenCalled()
+    expect(store.fulfillPurchase).not.toHaveBeenCalled()
+  })
+  it.each([
+    { status: "complete", payment_status: "paid" },
+    { status: "complete", payment_status: "unpaid" },
+    { status: "open", payment_status: "unpaid" },
+    { status: "expired", payment_status: "paid" },
+  ])("retains uncertain/paid checkout rather than marking expiry: %j", async patch => {
+    stripeMock.checkout.sessions.retrieve.mockResolvedValueOnce({ ...session, ...patch })
+    await reconcileCheckoutExpiration({ ...order, checkout_session_id: session.id, expires_at: new Date(0).toISOString() }, stripe)
+    expect(store.expirePurchase).not.toHaveBeenCalled()
+    expect(store.fulfillPurchase).not.toHaveBeenCalled()
+  })
+  it("retains an unbound old order without attempting a new provider session", async () => {
+    await reconcileCheckoutExpiration({ ...order, expires_at: new Date(0).toISOString() }, stripe)
+    expect(store.expirePurchase).not.toHaveBeenCalled()
+    expect(stripeMock.checkout.sessions.retrieve).not.toHaveBeenCalled()
+    expect(stripeMock.checkout.sessions.create).not.toHaveBeenCalled()
   })
 })
 describe("verified credit payment fulfillment", () => {
@@ -128,5 +217,44 @@ describe("verified credit payment fulfillment", () => {
   it("propagates ledger failures so the signed webhook retries instead of acknowledging a lost grant", async () => {
     store.fulfillPurchase.mockRejectedValueOnce(new Error("database offline"))
     await expect(processAiCreditPurchase(event, stripe, "test")).rejects.toThrow("database offline")
+  })
+  it("reverifies duplicate and reordered events against the same immutable grant identity", async () => {
+    await processAiCreditPurchase(event, stripe, "test")
+    store.readPurchase.mockResolvedValue({ ...order, checkout_session_id: session.id, payment_intent_id: payment.id, paid_at: order.created_at })
+    await processAiCreditPurchase({ ...event, id: "evt_delayed", type: "checkout.session.async_payment_succeeded" } as Stripe.Event, stripe, "test")
+    await processAiCreditPurchase(event, stripe, "test")
+    expect(stripeMock.checkout.sessions.retrieve).toHaveBeenCalledTimes(3)
+    expect(restrictions.syncCreditPaymentRestrictions).toHaveBeenCalledTimes(3)
+    for (const [, sessionId, paymentId] of store.fulfillPurchase.mock.calls) {
+      expect([sessionId, paymentId]).toEqual([session.id, payment.id])
+    }
+    // Atomic duplicate suppression remains the existing database writer's job.
+    expect(store.fulfillPurchase).toHaveBeenCalledTimes(3)
+  })
+  it("rejects a webhook delivered to the wrong payment-mode endpoint", async () => {
+    await expect(processAiCreditPurchase({ ...event, livemode: true } as Stripe.Event, stripe, "test")).rejects.toThrow("mode mismatch")
+    expect(store.readPurchase).not.toHaveBeenCalled()
+    expect(store.fulfillPurchase).not.toHaveBeenCalled()
+  })
+  it("records confirmed unpaid expiration, including replay, without granting credits", async () => {
+    stripeMock.checkout.sessions.retrieve.mockResolvedValue({ ...session, status: "expired", payment_status: "unpaid", url: null })
+    const expired = { ...event, type: "checkout.session.expired" } as Stripe.Event
+    expect(await processAiCreditPurchase(expired, stripe, "test")).toBe(true)
+    expect(await processAiCreditPurchase(expired, stripe, "test")).toBe(true)
+    expect(store.expirePurchase).toHaveBeenCalledTimes(2)
+    expect(store.expirePurchase).toHaveBeenCalledWith(order, session.id)
+    expect(store.fulfillPurchase).not.toHaveBeenCalled()
+  })
+  it("uses current paid state over an old expiration event", async () => {
+    const expired = { ...event, type: "checkout.session.expired", data: { object: { ...session, status: "expired", payment_status: "unpaid" } } } as unknown as Stripe.Event
+    expect(await processAiCreditPurchase(expired, stripe, "test")).toBe(true)
+    expect(store.expirePurchase).not.toHaveBeenCalled()
+    expect(store.fulfillPurchase).toHaveBeenCalledWith(order, session.id, payment.id)
+  })
+  it("propagates uncertain expiration persistence so webhook delivery retries", async () => {
+    stripeMock.checkout.sessions.retrieve.mockResolvedValueOnce({ ...session, status: "expired", payment_status: "unpaid" })
+    store.expirePurchase.mockRejectedValueOnce(new Error("database unavailable"))
+    await expect(processAiCreditPurchase({ ...event, type: "checkout.session.expired" } as Stripe.Event, stripe, "test")).rejects.toThrow("database unavailable")
+    expect(store.fulfillPurchase).not.toHaveBeenCalled()
   })
 })

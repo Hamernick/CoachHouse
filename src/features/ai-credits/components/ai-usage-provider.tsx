@@ -17,6 +17,7 @@ export const useAiUsage = () => useContext(UsageContext)
 
 export function AiUsageProvider({ children, enabled, scope }: { children: ReactNode; enabled: boolean; scope: string }) {
   const [data, setData] = useState<Usage["data"]>(null)
+  const [dataScope, setDataScope] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [quote, setQuote] = useState<Usage["quote"]>(null)
@@ -30,17 +31,17 @@ export function AiUsageProvider({ children, enabled, scope }: { children: ReactN
     const version = ++generation.current
     setLoading(true)
     void loadCurrentAiUsage().then(next => {
-      if (generation.current === version) { setData(next); setError(null) }
-    }).catch(() => { if (generation.current === version) setError("Unable to refresh usage.") })
+      if (generation.current === version) { setData(next); setDataScope(scope); setError(null) }
+    }).catch(() => { if (generation.current === version) { setDataScope(scope); setError("Unable to refresh usage.") } })
       .finally(() => { if (generation.current === version) { pending.current = false; setLoading(false) } })
-  }, [enabled])
+  }, [enabled, scope])
   useEffect(() => {
     generation.current += 1; pending.current = false; setData(null); setError(null)
     refresh()
     window.addEventListener("focus", refresh)
     return () => { generation.current += 1; pending.current = false; window.removeEventListener("focus", refresh) }
   }, [refresh, scope])
-  return <UsageContext.Provider value={enabled ? { data, error, loading, refresh, quote, setQuote, manageRequest, openManage } : null}>{children}</UsageContext.Provider>
+  return <UsageContext.Provider value={enabled ? { data: dataScope === scope ? data : null, error: dataScope === scope ? error : null, loading, refresh, quote, setQuote, manageRequest, openManage } : null}>{children}</UsageContext.Provider>
 }
 
 /** Moves the current request estimate to usage without changing authorization. */
