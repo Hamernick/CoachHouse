@@ -10,8 +10,8 @@ test.beforeEach(async ({ page, request }) => {
   await expect(page.getByLabel("Mission document", { exact: true })).toContainText("neighborhood gardens")
 })
 
-async function generate(page: Page) {
-  await page.getByRole("button", { name: "Add Particle", exact: true }).click()
+async function generate(page: Page, menu = "Add Particle") {
+  await page.getByRole("button", { name: menu, exact: true }).click()
   await page.getByRole("button", { name: "Work on a document…", exact: true }).click()
   await expect(page.getByRole("button", { name: /25 credits maximum/ })).toBeVisible()
   await page.getByRole("textbox", { name: "Ask AI about this document" }).fill("Make this mission more concrete.")
@@ -280,7 +280,7 @@ test("a hidden retained window cannot supply context and reopening recovers its 
 test("explicit document assistance keeps its target when objective planning is available", async ({ page, request }) => {
   await page.goto("/?planner")
   await expect(page.getByRole("textbox", { name: "Plan an objective or search Particles" })).toBeVisible()
-  await generate(page)
+  await generate(page, "Add files and more")
   await expect(page.getByRole("form", { name: "Plan a new objective" })).toHaveCount(0)
   const state = await (await request.get("/__fixture/state")).json()
   expect(state.generations).toBe(1)

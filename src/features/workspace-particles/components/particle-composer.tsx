@@ -38,7 +38,7 @@ export function ParticleComposer({
   onRetry,
   onBrowse,
   assistant,
-  planner,
+  planner: planning,
 }: {
   disabled: boolean
   pending: boolean
@@ -52,15 +52,20 @@ export function ParticleComposer({
     request?: { panel: ReactNode; prompt: string; onChange: (value: string) => void; pending: boolean; inputDisabled: boolean; submitDisabled: boolean; submit: () => Promise<void> }
     submit: (prompt: string, onReturn: (draft: string, saved: boolean) => void) => void }
 }) {
+  // Document mode has its own prompt. Keep the mounted planning session and
+  // selected context intact, but never route document work into that request.
+  const planner = assistant?.active ? undefined : planning
+  const [documentInput, setDocumentInput] = useState("")
   const command = usePlanningComposer()
   const feedbackId = useId()
   const inputRef=useRef<ComposerInputHandle>(null)
   useEffect(()=>{ if (assistant?.revising) inputRef.current?.focus() },[assistant?.revising])
   const [menuOpen, setMenuOpen] = useState(false)
   const [localInput, setLocalInput] = useState("")
-  const input = command?.intent ? command.draft : planner?.request?.prompt ?? planner?.input ?? localInput
+  const input = command?.intent ? command.draft : assistant?.active ? documentInput : planner?.request?.prompt ?? planner?.input ?? localInput
   const setInput = (value: string) => {
     if (command?.intent) command.setDraft(value)
+    else if (assistant?.active) setDocumentInput(value)
     else if (planner?.request) planner.request.onChange(value)
     else if (planner?.onInputChange) planner.onInputChange(value)
     else setLocalInput(value)
