@@ -75,9 +75,14 @@ export async function runFormIntake(actorId: string | null, command: FormIntakeC
     if (!result.ok) throw new FormIntakeError(400, result.issues[0]?.message ?? "Check your answers.")
     // Hash normalized, version-bound answers; corrected canonical values are never
     // used to decide whether the original submission is an exact retry.
-    return formReceiptSchema.parse(await rpc({ action: "submit", audience: command.audience,
+    const receipt = formReceiptSchema.safeParse(await rpc({ action: "submit", audience: command.audience,
       versionId, id: result.submission.id, version: JSON.parse(JSON.stringify(version)),
       answers: result.submission.answers, hash: hash(result.submission) }, true))
+    // A well-formed receipt for another response/version does not confirm this write.
+    // Keep the original request identity for native transactional reconciliation.
+    if (!receipt.success || receipt.data.id !== result.submission.id || receipt.data.versionId !== versionId)
+      throw new FormIntakeError(503, "Unable to confirm. Retry the same request.", true)
+    return receipt.data
   }
   const response = formResponseSchema.parse(await rpc({ action: "response", versionId, id: command.id }))
   if (command.action === "response") return response
