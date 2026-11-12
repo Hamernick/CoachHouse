@@ -29,6 +29,7 @@ export function OrganizationFormQuestionEditor({
   id,
   disabled,
   autoFocus,
+  typeDisabled = false,
   onChange,
   onDefinitionChange,
   onRemove,
@@ -40,6 +41,7 @@ export function OrganizationFormQuestionEditor({
   id: string
   disabled: boolean
   autoFocus: boolean
+  typeDisabled?: boolean
   onChange: (value: FormQuestion) => void
   onDefinitionChange: (value: FormDefinition) => void
   onRemove: () => void
@@ -70,7 +72,7 @@ export function OrganizationFormQuestionEditor({
           </FieldLabel>
           <Select id={`${id}-type`} className={styles.pill}
             value={question.type}
-            disabled={disabled}
+            disabled={disabled || typeDisabled}
             onChange={event => ((value: string) => {
               const parsed = formQuestionTypeSchema.safeParse(value)
               if (parsed.success)

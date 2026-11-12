@@ -1,3 +1,4 @@
+import { particleFormPlanningPermissionError } from "./particle-plan-form-edits"
 import { proposalSupersessionError } from "./particle-plan-supersession"
 import type { ParticleGraph } from "../types"
 import { proposalNoteAcceptanceError, proposalNoteStagingError } from "./particle-plan-note-edits"
@@ -7,6 +8,8 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 // Runs inside the authenticated board writer on every CAS retry, never only in UI.
 export function particlePlanningPermissionError(before: ParticleGraph, after: ParticleGraph, actor: PlanningActor | undefined, now: string): string | null {
+  const formError = particleFormPlanningPermissionError(before, after, now)
+  if (formError) return formError
   const objectives = new Set([...before.particles, ...after.particles].filter(item => item.type === "objective").map(item => item.id))
   for (const id of objectives) {
     const previous = before.particles.find(item => item.id === id)

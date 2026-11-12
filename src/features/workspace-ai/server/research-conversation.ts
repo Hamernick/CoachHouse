@@ -6,6 +6,7 @@ import { readAiRun } from "@/features/ai-credits"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { mergeConversationDependencies, researchConversationEntrySchema, type ResearchConversationLink } from "../lib/research-conversation"
 import { applyResearchDraft } from "../lib/research-draft"
+import { rebaseResearchFormDraft } from "../lib/research-form-edits"
 import { researchResultSchema, type ResearchRequest, type ResearchResult } from "../research-types"
 import { loadResearchContext, type ResearchContext } from "./research-context"
 import { readResearchRun, researchRunSchema } from "./research-run"
@@ -74,12 +75,16 @@ export async function prepareResearchConversation(context: ResearchContext, requ
       if (checkpoint.attempted) throw new ResearchRecoveryError("conversation_changed")
       if (entry.id === request.parentRunId) draftRevision = checkpoint.revision
       result = applyResearchDraft(result, checkpoint.draft ?? undefined)
+      if (result.formEdits?.length) {
+        if (!context.editableForms) throw new ResearchRecoveryError("conversation_changed")
+        rebaseResearchFormDraft(context.editableForms, result.formEdits)
+      }
     }
     transcript.push({ user: raw.prompt, ...(result ? { assistant: {
       responseKind: result.responseKind ?? "proposal", title: result.title, summary: result.summary,
       ...(result.questions.length ? { questions: result.questions } : {}),
       ...(!isResearchReply(result) ? { items: result.items, decisions: result.decisions, removeReferences: result.removeReferences,
-        ...(result.noteEdits?.length ? { noteEdits: result.noteEdits } : {}) } : {}),
+        ...(result.noteEdits?.length ? { noteEdits: result.noteEdits } : {}), ...(result.formEdits?.length ? { formEdits: result.formEdits } : {}) } : {}),
     } } : { status: raw.status }) })
   }
   const knowledge = prepared.tools

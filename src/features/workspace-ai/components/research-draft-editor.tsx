@@ -24,6 +24,7 @@ export function ResearchDraftEditor({ draft, result, disabled, onChange }: {
     setFocusKey(null)
   }, [draft, focusKey, id])
   const items = [...draft.items.filter(item => !draft.removedKeys.includes(item.key)), ...draft.addedItems]
+  const formEdits = draft.formEdits ?? result.formEdits ?? []
   const noteEdits = draft.noteEdits ?? result.noteEdits ?? []
   const candidates = [...result.items.filter(item => item.kind === "reference"), ...items]
   const change = (value: EditableDraft) => { setUndo(null); onChange(value) }
@@ -74,6 +75,12 @@ export function ResearchDraftEditor({ draft, result, disabled, onChange }: {
         </label>
       })}
     </section>}
+    {formEdits.map(form => <section key={form.referenceId} aria-label="Edit existing form questions" className="space-y-3 border-t border-border pt-3">
+      <p className="text-sm font-medium">{result.sources.find(source => source.id === form.referenceId)?.title ?? "Existing form"}</p>
+      <p className="text-xs text-muted-foreground">Review one form per proposal. Acceptance saves this form; published versions and responses stay unchanged.</p>
+      <OrganizationFormBuilder definition={form.definition} fixedTypeIds={form.before.questions.map(question => question.id)} disabled={disabled}
+        onChange={definition => change({ ...draft, formEdits: formEdits.map(edit => edit.referenceId === form.referenceId ? { ...edit, definition } : edit) })} />
+    </section>)}
     {items.map((item, index) => {
       const removalError = researchRemovalError({ ...result, decisions: [...(result.decisions ?? []).filter(decision => !draft.decisions.some(edit => edit.itemKey === decision.itemKey)), ...draft.decisions] }, item.key)
       return <div key={item.key} className="space-y-2 border-t border-border pt-3">

@@ -1,4 +1,5 @@
 "use client"
+import { OrganizationFormBuilder } from "@/features/organization-forms/client"
 
 import { ParticleButton as Button, ParticleButton, ParticleMenu } from "@/components/ui/particle-ui"
 import { useRef, useState } from "react"
@@ -94,9 +95,9 @@ export function ParticlePlanBranch({ objective, plan, proposal, controls, action
   const linkKey = (link: NonNullable<ParticlePlan["links"]>[number]) => `${link.source}:${link.target}:${link.outcome ?? ""}`
   const addedLinks = (plan.links ?? []).filter(link => !(base?.links ?? []).some(value => linkKey(value) === linkKey(link)))
   const removedLinks = (base?.links ?? []).filter(link => !(plan.links ?? []).some(value => linkKey(value) === linkKey(link)))
-  const unchanged = proposal && !proposal.noteEdits?.length && base && plan.title === base.title && JSON.stringify(plan.particleIds) === JSON.stringify(base.particleIds) && JSON.stringify(plan.optionalParticleIds) === JSON.stringify(base.optionalParticleIds) && JSON.stringify(plan.assignments) === JSON.stringify(base.assignments) && JSON.stringify(plan.links) === JSON.stringify(base.links) && plan.summary === base.summary && JSON.stringify(plan.sources) === JSON.stringify(base.sources)
+  const unchanged = proposal && !proposal.noteEdits?.length && !proposal.formEdits?.length && base && plan.title === base.title && JSON.stringify(plan.particleIds) === JSON.stringify(base.particleIds) && JSON.stringify(plan.optionalParticleIds) === JSON.stringify(base.optionalParticleIds) && JSON.stringify(plan.assignments) === JSON.stringify(base.assignments) && JSON.stringify(plan.links) === JSON.stringify(base.links) && plan.summary === base.summary && JSON.stringify(plan.sources) === JSON.stringify(base.sources)
   const stale = proposal && (proposal.status !== "pending" || (planning.plans.find(item => item.id === proposal.planId)?.revision ?? null) !== proposal.baseRevision ||
-    proposal.noteEdits?.some(edit => controls.graph?.particles.find(item => item.id === edit.particleId)?.revision !== edit.expectedRevision))
+    [...(proposal.noteEdits ?? []), ...(proposal.formEdits ?? [])].some(edit => controls.graph?.particles.find(item => item.id === edit.particleId)?.revision !== edit.expectedRevision))
   const focusedId = controls.canvasSelectedId ?? controls.selectedId
   const selected = plan.particleIds.includes(focusedId ?? "")
   const options = editable ? <ParticleMenu><ParticleMenu.Trigger><ParticleButton ref={optionsRef} color="secondary" size="sm" uniform pill={false} variant="ghost" className="size-7 shrink-0 rounded-md [@media(pointer:coarse)]:size-11" disabled={controls.pending} aria-label={`Options for ${plan.title}`}><MoreHorizontal aria-hidden /></ParticleButton></ParticleMenu.Trigger><ParticleMenu.Content align="end" minWidth={220}>
@@ -121,8 +122,14 @@ export function ParticlePlanBranch({ objective, plan, proposal, controls, action
       {plan.sources?.length ? <ul aria-label="Research sources" className="flex flex-wrap gap-1 px-2 pb-2">{plan.sources.map(source=><li key={source.id}><a href={source.href} target={source.kind === "web" ? "_blank" : undefined} rel="noreferrer" className="inline-block max-w-60 truncate rounded-full bg-muted px-2 py-1 text-xs underline-offset-2 hover:underline" title={`${source.title} · Checked ${new Date(source.checkedAt).toLocaleDateString()}`}>{source.title}</a></li>)}</ul> : null}
       {stale && <p className="px-2 text-xs text-muted-foreground">Plan or note changed. Reject this proposal and propose changes from the current plan.</p>}
       {proposal && <p className="px-2 pb-1 text-xs text-muted-foreground">{base ? `${added.length} added · ${removed.length} removed from plan · ${addedLinks.length + removedLinks.length} relationship changes${plan.title !== base.title ? " · Renamed" : ""}${JSON.stringify(plan.optionalParticleIds) !== JSON.stringify(base.optionalParticleIds) ? " · Required work changed" : ""}${JSON.stringify(plan.assignments) !== JSON.stringify(base.assignments) ? " · Responsibility changed" : ""}` : "New plan"}</p>}
-      {proposal && base && <p className="px-2 pb-1 text-xs text-muted-foreground">{proposal.noteEdits?.length ? "Only the reviewed note bodies change. Completion and other content stay unchanged." : "Existing content and completion stay unchanged."} Removed items remain in the workspace.</p>}
+      {proposal && base && <p className="px-2 pb-1 text-xs text-muted-foreground">{proposal.formEdits?.length ? "Reviewed form questions and note changes apply on acceptance. Published versions and responses stay unchanged." : proposal.noteEdits?.length ? "Only the reviewed note bodies change. Completion and other content stay unchanged." : "Existing content and completion stay unchanged."} Removed items remain in the workspace.</p>}
       {proposal && base && (addedLinks.length > 0 || removedLinks.length > 0) && <ul aria-label="Proposed relationship changes" className="px-2 pb-1 text-xs text-muted-foreground">{[...addedLinks.map(link=>({link,change:"Add"})),...removedLinks.map(link=>({link,change:"Remove"}))].map(({link,change})=><li key={`${change}:${linkKey(link)}`}>{change}: {controls.graph?.particles.find(item=>item.id===link.source)?.title ?? "Item"} → {controls.graph?.particles.find(item=>item.id===link.target)?.title ?? "Item"}{link.outcome ? ` (${controls.graph?.particles.flatMap(item=>item.type === "decision" ? item.data.outcomes : []).find(outcome=>outcome.id===link.outcome)?.label ?? "Decision outcome"})` : ""}</li>)}</ul>}
+      {proposal?.formEdits?.map(edit => <section key={edit.particleId} aria-label="Proposed form changes" className="space-y-2 px-2 pb-2 text-sm">
+        <p className="font-medium">{controls.graph?.particles.find(item => item.id === edit.particleId)?.title ?? "Form"}</p>
+        <ul aria-label="Removed questions">{edit.before.questions.filter(question => !edit.definition.questions.some(value => value.id === question.id)).map(question => <li key={question.id}>Remove: {question.label || "Untitled question"}</li>)}</ul>
+        <details><summary>Current questions</summary><OrganizationFormBuilder definition={edit.before} disabled onChange={() => undefined} /></details>
+        <details open><summary>Proposed questions</summary><OrganizationFormBuilder definition={edit.definition} disabled onChange={() => undefined} /></details>
+      </section>)}
       {proposal?.noteEdits?.length ? <div aria-label="Proposed note body changes" className="space-y-2 px-2 pb-2 text-sm">
         {proposal.noteEdits.map(edit => <details key={edit.particleId} open>
           <summary className="min-h-11 content-center cursor-pointer">Replace note body: {controls.graph?.particles.find(item => item.id === edit.particleId)?.title ?? "Note"}</summary>

@@ -1,5 +1,7 @@
 import { readWorkspaceBoardForProjection } from "@/lib/organization/particle-board-read"
 import "server-only"
+import { withResearchEditableForms } from "./research-form-edit-context"
+import type { ResearchFormSource } from "../lib/research-form-edits"
 import { researchSelectedPlan } from "./research-selected-plan"
 import type { ComposableDataView } from "@/features/workspace-data-views"
 import { withResearchDataViewSources } from "./research-data-view-sources"
@@ -13,7 +15,7 @@ import { authorizeResearchFileContext } from "./knowledge-particle-files"
 type Actor = Awaited<ReturnType<typeof resolveAuthenticatedAppContext>>
 type Graph = Extract<ReturnType<typeof readParticleGraph>, { ok: true }>['value']
 type Objective = Extract<Graph['particles'][number], { type: "objective" }>
-export type ResearchContext = Actor & { graph: Graph; objective?: Objective; canvasId: string | null; target: ResearchTarget; dataViewSources?:ComposableDataView[]; inaccessibleParticleIds?: Set<string>; retainedParticleFiles?: Map<string, Set<string>> }
+export type ResearchContext = Actor & { editableForms?: Map<string, ResearchFormSource>; graph: Graph; objective?: Objective; canvasId: string | null; target: ResearchTarget; dataViewSources?:ComposableDataView[]; inaccessibleParticleIds?: Set<string>; retainedParticleFiles?: Map<string, Set<string>> }
 type ContextOptions = { includeDataViewSources?: boolean }
 export function loadResearchContext(target: ExistingResearchTarget, requireRevision?: boolean, options?: ContextOptions): Promise<ResearchContext & { objective: Objective }>
 export function loadResearchContext(target: ResearchTarget, requireRevision?: boolean, options?: ContextOptions): Promise<ResearchContext>
@@ -43,6 +45,8 @@ export async function loadResearchContext(target: ResearchTarget, requireRevisio
   const selectedPlan = requireRevision ? researchSelectedPlan({ ...actor, ...matches[0], target }) : undefined
   if (requireRevision && target.plan && (!selectedPlan || selectedPlan.revision !== target.plan.revision))
     throw new Error("This plan changed. Reopen research from the current plan.")
-  const context = await authorizeResearchFileContext({ ...actor, ...matches[0], target })
+  const authorized = await authorizeResearchFileContext({ ...actor, ...matches[0], target })
+  // History and durable retries may target an already reviewed/superseded proposal.
+  const context = requireRevision ? await withResearchEditableForms(authorized) : authorized
   return options.includeDataViewSources === false ? context : withResearchDataViewSources(context)
 }

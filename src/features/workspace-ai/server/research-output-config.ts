@@ -14,8 +14,8 @@ export function researchProviderOutputSchema(conversation = false) {
   return conversation ? schema.required({ responseKind: true, answerEvidenceIds: true }) : schema.omit({ responseKind: true, answerEvidenceIds: true })
 }
 
-export function assertResearchOutputAvailability(items: readonly { kind: string }[]) {
-  if (items.some(item => item.kind === "form") && !researchFormOutputsEnabled())
+export function assertResearchOutputAvailability(items: readonly { kind: string }[], formEdits = false) {
+  if ((formEdits || items.some(item => item.kind === "form")) && !researchFormOutputsEnabled())
     throw new Error("AI form drafts are not enabled for this workspace.")
   if (items.some(item => item.kind === "data_view") && !researchDataViewOutputsEnabled())
     throw new Error("AI data views are not enabled for this workspace.")

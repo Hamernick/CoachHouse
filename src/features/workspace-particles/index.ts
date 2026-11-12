@@ -22,3 +22,5 @@ export {
 export { researchPlanOperations } from "./lib/research-plan"
 
 export { planFromProposal } from "./lib/particle-plan-schema"
+
+export { proposalFormEditOperations } from "./lib/particle-plan-form-edits"

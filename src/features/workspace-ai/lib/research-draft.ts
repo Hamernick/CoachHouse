@@ -7,6 +7,7 @@ import { mergeResearchBranches, researchBranchDraftSchema } from "./research-bra
 import { validateResearchRelationships } from "./research-relationships"
 import { validateResearchForms } from "./research-form"
 import { validateResearchDataViews } from "./research-data-view"
+import { mergeReviewedForms } from "./research-form-edits"
 
 const copyItem = z.strictObject({
   key: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/),
@@ -22,7 +23,7 @@ export const researchDraftSchema = z.discriminatedUnion("version", [
     addedItems: z.array(linkedItem).max(12), removedKeys: z.array(copyItem.shape.key).max(12) }),
   z.strictObject({ version: z.literal(4), ...copy, items: z.array(linkedItem).max(12),
     addedItems: z.array(linkedItem).max(12), removedKeys: z.array(copyItem.shape.key).max(12), decisions: researchBranchDraftSchema,
-    noteEdits: researchResultSchema.shape.noteEdits }),
+    noteEdits: researchResultSchema.shape.noteEdits, formEdits: researchResultSchema.shape.formEdits }),
 ])
 // Recovery preserves unfinished copy exactly. It never becomes an applicable
 // proposal until the strict draft schema and semantic checks pass again.
@@ -40,6 +41,7 @@ export function createResearchDraft(result: ResearchResult): Extract<ResearchDra
   if (isResearchReply(result)) throw new Error("Chat replies have no editable plan draft.")
   return { version: 4, decisions: structuredClone((result.decisions ?? []).filter(decision => result.items.some(item => item.key === decision.itemKey && item.kind === "decision"))), title: result.title, summary: result.summary, addedItems: [], removedKeys: [],
     ...(result.noteEdits ? { noteEdits: structuredClone(result.noteEdits) } : {}),
+    ...(result.formEdits ? { formEdits: structuredClone(result.formEdits) } : {}),
     items: result.items.filter(item => item.kind !== "reference").map(({ key, title, description, dependsOn, form }) => ({ key, title, description, dependsOn: [...dependsOn], ...(form ? { form: structuredClone(form) } : {}) })) }
 }
 export function applyResearchDraft(result: ResearchResult, input?: ResearchDraft): ResearchResult {
@@ -64,6 +66,7 @@ function materializeResearchDraft(result: ResearchResult, draft: ResearchDraft, 
   const prerequisites = new Map(draft.version !== 1 ? draft.items.map(item => [item.key, item.dependsOn] as const) : [])
   const decisions = draft.version === 4 ? mergeResearchBranches(result, draft.decisions, allowIncompleteLabels) : result.decisions
   const noteEdits = mergeNoteEdits(result, draft.version === 4 ? draft.noteEdits : undefined)
+  const formEdits = mergeReviewedForms(result.formEdits, draft.version === 4 ? draft.formEdits : undefined)
   const removed = new Set((draft.version === 3 || draft.version === 4) ? draft.removedKeys : [])
   const added = (draft.version === 3 || draft.version === 4) ? draft.addedItems : []
   if (draft.version !== 1 && (draft.items.some(edit => edit.form && result.items.find(item => item.key === edit.key)?.kind !== "form") || added.some(item => item.form)))
@@ -82,7 +85,7 @@ function materializeResearchDraft(result: ResearchResult, draft: ResearchDraft, 
     if (count > 12) throw new Error("Keep at most twelve items in this preview.")
     if (!count && !result.removeReferences?.length && !result.target.plan) throw new Error("Keep at least one item in this preview.")
   }
-  const edited = { ...result, decisions, ...(noteEdits ? { noteEdits } : {}), title: draft.title, summary: draft.summary,
+  const edited = { ...result, decisions, ...(noteEdits ? { noteEdits } : {}), ...(formEdits ? { formEdits } : {}), title: draft.title, summary: draft.summary,
     items: [...result.items.filter(item => !removed.has(item.key)).map(item => {
       const edit = draft.items.find(edit => edit.key === item.key)
       return edit ? { ...item, title: edit.title, description: edit.description, dependsOn: prerequisites.get(item.key) ?? item.dependsOn,

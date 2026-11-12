@@ -1,4 +1,5 @@
 import "server-only"
+import { runFormSource } from "@/features/organization-forms/server"
 import { assertTableAnalysesCurrent } from "./knowledge-table-analysis"
 import { assertPersonalMemoryCurrent, assertOrganizationMemoryCurrent } from "./personal-memory"
 import { validateResearchResponse } from "../lib/research-response"
@@ -30,6 +31,11 @@ export async function assertResearchSourcesAccessible(context: ResearchContext, 
   const sources = result.dependencies.records
   const citations = result.sources.filter(source => source.kind === "workspace")
   try {
+    // Full before/after definitions remain form-editor data even in old conversations.
+    // History may differ from today's definition; current access, not old content equality, gates disclosure.
+    for (const edit of result.formEdits ?? []) await runFormSource(context.user.id, {
+      action: "read_form_source", organizationId: context.target.organizationId, formId: edit.referenceId.slice(9),
+    })
     await assertPersonalMemoryCurrent(context, result.dependencies.personalMemory)
     await assertOrganizationMemoryCurrent(context, result.dependencies.organizationMemory)
     if ((await inaccessibleNativeFiles(result.dependencies.nativeFileIds ?? [], context.user.id, { organizationId: context.target.organizationId, canvasId: context.canvasId })).size)

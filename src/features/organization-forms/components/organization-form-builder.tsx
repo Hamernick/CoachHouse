@@ -30,6 +30,7 @@ import styles from "./organization-form-builder.module.css"
 export function OrganizationFormBuilder({
   definition,
   disabled = false,
+  fixedTypeIds = [],
   onChange,
   preview: controlledPreview,
   onPreviewChange,
@@ -40,6 +41,7 @@ export function OrganizationFormBuilder({
   onPreviewChange?: (preview: boolean) => void
   showPreviewControl?: boolean
   disabled?: boolean
+  fixedTypeIds?: readonly string[]
   onChange: (value: FormDefinition) => void
 }) {
   const id = useId()
@@ -176,6 +178,7 @@ export function OrganizationFormBuilder({
                   >
                     <OrganizationFormQuestionEditor
                       question={question}
+                      typeDisabled={fixedTypeIds.includes(question.id)}
                       index={index}
                       definition={definition}
                       id={`${id}-${question.id}`}

@@ -14,3 +14,5 @@ export { ParticleResponsibilityPeople, ParticleResponsibilitySelector } from "..
 export { EMPTY_RESPONSIBILITY } from "../../../src/features/workspace-particles/lib/particle-responsibility"
 export { summarizeObjectiveProgress, summarizePlanWork, isParticleWork } from "../../../src/features/workspace-particles/lib/particle-progress"
 export { useParticleProgressClock } from "../../../src/features/workspace-particles/hooks/use-particle-progress-clock"
+
+export { proposalFormEditOperations } from "../../../src/features/workspace-particles/lib/particle-plan-form-edits"

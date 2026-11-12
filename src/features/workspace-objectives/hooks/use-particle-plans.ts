@@ -1,5 +1,5 @@
 "use client"
-import { proposalNoteEditOperations, planCommand, particleRegistry } from "@/features/workspace-particles/client"
+import { proposalFormEditOperations, proposalNoteEditOperations, planCommand, particleRegistry } from "@/features/workspace-particles/client"
 import { createParticle, newlyAttachedParticles, prepareParticlePlacementReveal, particlePlacementMeasurements, buildParticlePreset, DEFAULT_PRESET_FIELDS, type Particle, type ParticlePlan, type ParticlePlanning, type ParticlePreset, type useParticleFlow } from "@/features/workspace-particles/client"
 import { useObjectivePlanningAccess } from "./use-objective-planning-access"
 import { toast } from "@/lib/toast"
@@ -19,7 +19,7 @@ export function useParticlePlans(scope: ObjectiveScope, controls: PlanningContro
     try {
       noteOperations = planning.proposals.filter(proposal => proposal.status === "accepted" &&
         objective.data.planning?.proposals.some(previous => previous.id === proposal.id && previous.status === "pending"))
-        .flatMap(proposal => proposalNoteEditOperations(graph, proposal))
+        .flatMap(proposal => [...proposalNoteEditOperations(graph, proposal), ...proposalFormEditOperations(graph, proposal)])
     } catch (error) { toast.error(error instanceof Error ? error.message : "Reopen the note before accepting changes."); return false }
     const noteIds = new Set(noteOperations.flatMap(operation => operation.kind === "put_particle" ? [operation.particle.id] : []))
     const placed = newlyAttachedParticles(graph, objective, planning, created, particlePlacementMeasurements(controls.flow.current)).filter(item => !noteIds.has(item.id))

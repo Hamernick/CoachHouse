@@ -11,6 +11,7 @@ import { researchPlanOperations } from "@/features/workspace-particles"
 import type { ResponseInputItem } from "openai/resources/responses/responses"
 import { priceAiUsage, type AiUsage } from "@/features/ai-credits"
 import { generatedResearchSchema, researchResultSchema, type ResearchRequest, type ResearchSource } from "../research-types"
+import { withResearchEditableForms } from "./research-form-edit-context"
 import { bindResearch } from "../lib/research-contract"
 import { assertResearchOutputAvailability, researchProviderOutputSchema } from "./research-output-config"
 import { createResearchOutputBindings } from "../lib/research-data-view"
@@ -61,13 +62,19 @@ export async function runResearchProvider(input: {
     deadline.throwIfAborted()
     return canceled
   }
+  const initialPrompt = researchPrompt(input.context,input.request,prepared.records)
+  const formEditTurn = Boolean(JSON.parse(initialPrompt).outputs.formEditMode)
   const revalidate = async () => {
     deadline.throwIfAborted()
     const current = await knowledge.revalidate()
     deadline.throwIfAborted()
+    if (current && formEditTurn && input.context.editableForms?.size) {
+      const fresh = await withResearchEditableForms(input.context)
+      if ([...input.context.editableForms].some(([id, source]) => fresh.editableForms?.get(id)?.expectedRevision !== source.expectedRevision)) return false
+    }
     return current
   }
-  const messages:ResponseInputItem[]=[{role:"user",content:researchPrompt(input.context,input.request,prepared.records)}]
+  const messages:ResponseInputItem[]=[{role:"user",content:initialPrompt}]
   const publicSources: ResearchSource[] = []
   const evidence = (ids: readonly string[]) => [...knowledge.evidence(ids), ...publicSources]
   let responseId:string|null=null, toolCalls=0, repairUsed=false
@@ -172,12 +179,13 @@ export async function runResearchProvider(input: {
         const parsed=JSON.parse(text)
         format="schema"
         const draft=generatedResearchSchema.parse(researchProviderOutputSchema(supportsConversationReplies(input.request)).parse(parsed))
-        const ids=[...((draft.answerEvidenceIds ?? [])),...draft.removeReferences,...draft.items.flatMap(item=>[...item.evidenceIds,...(item.referenceId?[item.referenceId]:[])])]
+        const ids=[...((draft.answerEvidenceIds ?? [])),...draft.removeReferences,...draft.items.flatMap(item=>[...item.evidenceIds,...(item.referenceId?[item.referenceId]:[])]),
+          ...[...(input.context.editableForms ?? [])].filter(([, form]) => form.before && JSON.stringify(form.before) !== JSON.stringify(form.definition)).map(([id]) => id)]
         const decisions=new Map(input.context.graph.particles.flatMap(particle=>particle.type==="decision"?[[`particle:${particle.id}`,particle.data.outcomes] as const]:[]))
         repairIssue="relationships"
-        const bound=bindResearch(JSON.stringify(draft),evidence(ids),input.request.target,input.request.id,decisions)
+        const bound=bindResearch(JSON.stringify(draft),evidence(ids),input.request.target,input.request.id,decisions,input.context.editableForms)
         const candidate={...bound,...(bound.items.some(item=>item.kind==="data_view")?{outputBindings:createResearchOutputBindings(bound.items,randomUUID,input.context.dataViewSources)}:{})}
-        assertResearchOutputAvailability(candidate.items)
+        assertResearchOutputAvailability(candidate.items, Boolean(candidate.formEdits?.length))
         // Validate the full merged plan before a change proposal can be billed as successful.
         repairIssue="plan"
         if(candidate.items.length || candidate.removeReferences?.length)

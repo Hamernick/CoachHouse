@@ -8,6 +8,7 @@ import { knowledgePersonFieldSchema, knowledgePersonFieldsSchema, type Knowledge
 import type { KnowledgeAvailability } from "./lib/knowledge-availability"
 import { formDefinitionSchema } from "@/features/organization-forms"
 import { providerResearchFormSchema } from "./lib/research-form"
+import { researchFormPatchesSchema, researchFormEditsSchema } from "./lib/research-form-edits"
 import { researchDataViewSchema, researchOutputBindingsSchema } from "./lib/research-data-view"
 
 export const knowledgeKindSchema = z.enum(["organization", "person", "document", "calendar", "particle", "opportunity"])
@@ -58,6 +59,7 @@ export const generatedResearchSchema = z.strictObject({
   // Optional only for historical results; new provider responses must declare this.
   unfulfilled: unfulfilledOutputsSchema.optional(),
   noteEdits: researchNoteEditsSchema.nullable().optional(),
+  formEdits: researchFormPatchesSchema.nullable().optional(),
   decisions: researchDecisionsSchema,
   removeReferences: removeReferencesSchema,
   items: z.array(z.strictObject({ key: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/), title: z.string().min(1).max(240),
@@ -107,7 +109,7 @@ export const researchDependenciesSchema = z.strictObject({
   }).refine(record => !record.pdfStartPage || (record.id.startsWith("file:") && Boolean(record.detailFingerprint))).refine(record => !record.contactFields || (record.kind === "person" && new Set(record.contactFields.map(item => item.field)).size === record.contactFields.length))).max(256),
 })
 export type ResearchDependencies = z.infer<typeof researchDependenciesSchema>
-export const researchResultSchema = z.strictObject({ ...generatedResearchSchema.shape, decisions: researchDecisionsSchema.optional(), removeReferences: removeReferencesSchema.optional(), sources: z.array(researchSourceSchema).max(40), dependencies: researchDependenciesSchema.optional(), outputBindings: researchOutputBindingsSchema.optional(), target: researchTargetSchema, runId: z.uuid() })
+export const researchResultSchema = z.strictObject({ ...generatedResearchSchema.shape, formEdits: researchFormEditsSchema.nullable().optional(), decisions: researchDecisionsSchema.optional(), removeReferences: removeReferencesSchema.optional(), sources: z.array(researchSourceSchema).max(40), dependencies: researchDependenciesSchema.optional(), outputBindings: researchOutputBindingsSchema.optional(), target: researchTargetSchema, runId: z.uuid() })
 export type ResearchTarget = z.infer<typeof researchTargetSchema>
 export const researchHistorySchema = z.array(z.strictObject({
   id: z.uuid(), created_at: z.iso.datetime({ offset: true }),

@@ -1,3 +1,4 @@
+import { proposalFormEditOperations } from "./particle-plan-form-edits"
 import { createParticle, particleRegistry } from "./particle-registry"
 import type { Particle, ParticleGraph, ParticleOperation, ParticlePosition } from "../types"
 import { planFromProposal, particlePlanProposalSchema } from "./particle-plan-schema"
@@ -46,12 +47,20 @@ export function researchPlanOperations(graph:ParticleGraph,result:ResearchResult
       throw new Error("This note changed or requires its rich-text editor. Reopen the current note before proposing edits.")
     return { particleId, expectedRevision: edit.expectedRevision, content: edit.content }
   })
+  const formEdits = (result.formEdits ?? []).map(({ referenceId, ...edit }) => {
+    const particleId = referenceId.slice(9)
+    if (!plan?.particleIds.includes(particleId) || !result.items.some(item => item.kind === "reference" && item.referenceId === referenceId && !item.dependsOn.length) ||
+        !result.sources.some(source => source.kind === "workspace" && source.id === referenceId && source.revision === String(edit.expectedRevision)))
+      throw new Error("Form revisions require an existing, current plan member.")
+    return { ...edit, particleId }
+  })
+  proposalFormEditOperations(graph, { formEdits })
   const removed=new Set((result.removeReferences??[]).map(id=>id.slice(9)))
   if(removed.size && (!plan || [...removed].some(id=>!plan.particleIds.includes(id)))) throw new Error("Research removes an unavailable plan member.")
   // Saved runs from before declared branches used the registry’s unselected defaults.
   if(result.decisions===undefined) result={...result,decisions:result.items.filter(item=>item.kind==="decision").map(item=>({itemKey:item.key,
     outcomes:particleRegistry.decision.defaults().outcomes.map(outcome=>({key:outcome.id,label:outcome.label,next:[]}))}))}
-  const {sources,target,runId,dependencies:_dependencies,outputBindings:_outputBindings,...generated}=result
+  const {sources,target,runId,dependencies:_dependencies,outputBindings:_outputBindings,formEdits:_formEdits,...generated}=result
   bindResearch(JSON.stringify({...generated,decisions:result.decisions??[],removeReferences:result.removeReferences??[]}),sources,target,runId,
     new Map(graph.particles.flatMap(particle=>particle.type==="decision"?[[`particle:${particle.id}`,particle.data.outcomes] as const]:[])))
   if(!result.items.length && !removed.size && !plan) throw new Error("Answer the research questions before adding a plan.")
@@ -62,7 +71,7 @@ export function researchPlanOperations(graph:ParticleGraph,result:ResearchResult
     if(existing) {
       if(existing.type==="objective") throw new Error("An objective cannot be a plan member.")
       if(seen.has(existing.id)) throw new Error("Research repeats a workspace item.")
-      if(existing.canvasHidden && !previous && !noteEdits.some(edit => edit.particleId === existing.id))revealed.push({...existing,canvasHidden:false})
+      if(existing.canvasHidden && !previous && ![...noteEdits, ...formEdits].some(edit => edit.particleId === existing.id))revealed.push({...existing,canvasHidden:false})
       seen.add(existing.id);byKey.set(item.key,existing.id);continue
     }
     const id=uuid(),person=item.referenceId?.startsWith("person:")?item.referenceId.slice(7):null
@@ -95,7 +104,7 @@ export function researchPlanOperations(graph:ParticleGraph,result:ResearchResult
   const decisionLinks=(result.decisions ?? []).flatMap(decision=>decision.outcomes.flatMap(outcome=>outcome.next.map(target=>({source:byKey.get(decision.itemKey)!,target:byKey.get(target)!,outcome:outcome.key}))))
   // Body-only references preserve every existing relationship. They cannot
   // quietly reset incoming dependencies merely by appearing in the proposal.
-  const noteIds = new Set(noteEdits.map(edit => edit.particleId))
+  const noteIds = new Set([...noteEdits, ...formEdits].map(edit => edit.particleId))
   const replacedDependencies=new Set([...byKey.values()].filter(id => !noteIds.has(id)))
   const replacedDecisions=new Set((result.decisions??[]).map(decision=>byKey.get(decision.itemKey)!))
   const preservedLinks=(plan?.links??[]).filter(link=>!removed.has(link.source)&&!removed.has(link.target)&&
@@ -108,7 +117,9 @@ export function researchPlanOperations(graph:ParticleGraph,result:ResearchResult
     ...(plan?.optionalParticleIds ? { optionalParticleIds: plan.optionalParticleIds.filter(id => !removed.has(id)) } : {}),
     ...(plan?.assignments ? { assignments: plan.assignments.filter(item => !removed.has(item.particleId)) } : {}),
     authorId:actorId,createdAt:now,status:"pending",researchRunId:result.runId,summary:result.summary,
-    sources:combinedSources, ...((previous?.noteEdits?.length || noteEdits.length) ? { noteEdits:
+    sources:combinedSources,
+    ...((previous?.formEdits?.length || formEdits.length) ? { formEdits:
+      [...new Map([...(previous?.formEdits ?? []).filter(edit => !removed.has(edit.particleId)), ...formEdits].map(edit => [edit.particleId, edit])).values()] } : {}), ...((previous?.noteEdits?.length || noteEdits.length) ? { noteEdits:
       [...new Map([...(previous?.noteEdits??[]).filter(edit=>!removed.has(edit.particleId)),...noteEdits].map(edit=>[edit.particleId,edit])).values()] } : {})})
   const updated={...objective,data:{...objective.data,planning:{plans:objective.data.planning?.plans??[],proposals:[...(objective.data.planning?.proposals??[]).map(value=>value.id===previous?.id ? {...value,status:"superseded" as const,supersededBy:proposal.id,supersededAt:now} : value),proposal]}}}
   // Persist a collision-free fallback before browser measurement/ELK. Existing

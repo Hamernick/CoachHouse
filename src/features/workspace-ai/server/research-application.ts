@@ -1,4 +1,5 @@
 import "server-only"
+import { withResearchEditableForms } from "./research-form-edit-context"
 import { isResearchReply } from "../lib/research-response"
 import { researchPlacementSchema } from "../lib/research-placement"
 import { randomUUID } from "node:crypto"
@@ -46,7 +47,13 @@ export async function prepareResearchApplication(input: unknown, { prepareSource
   if (run.target.conversation) await requireResearchOutputDraft(result, context.user.id, request.draft)
   const dataViews = edited.items.some(item => item.kind === "data_view")
   assertResearchCapabilities(undefined, edited.items.some(item => item.kind === "form"), dataViews, edited.items.some(item=>item.kind==="data_view"&&item.dataView?.kind!=="projects"))
-  assertResearchOutputAvailability(edited.items)
+  assertResearchOutputAvailability(edited.items, Boolean(edited.formEdits?.length))
+  const stagedFormEdits = operations.flatMap(operation => operation.kind === "put_particle" && operation.particle.type === "objective" ? operation.particle.data.planning?.proposals.filter(proposal => proposal.status === "pending" && proposal.researchRunId === run.id).flatMap(proposal => proposal.formEdits ?? []) ?? [] : [])
+  if (stagedFormEdits.length) {
+    const eligible = await withResearchEditableForms({ ...context, target: result.target })
+    if (stagedFormEdits.some(edit => eligible.editableForms?.get(`particle:${edit.particleId}`)?.expectedRevision !== edit.expectedRevision))
+      throw new Error("This form is unavailable for AI edits. Reopen its current editor.")
+  }
   await assertResearchSourcesAccessible(context, result)
   if (dataViews) {
     await requireResearchOutputDraft(result, context.user.id, request.draft)

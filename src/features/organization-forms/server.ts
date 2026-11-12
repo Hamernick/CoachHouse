@@ -4,3 +4,6 @@ export { requireFormResponseSession, requireFormSourceSession } from "./server/r
 export { handleFormResponseExport } from "./server/response-export-route"
 
 export { runFormIntake, FormIntakeError } from "./server/intake-service"
+
+export { runFormSource } from "./server/source-service"
+export { formSourceSchema } from "./lib/form-source"

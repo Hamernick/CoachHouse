@@ -2,6 +2,7 @@ import { validateResearchRelationships } from "./research-relationships"
 import { validateResearchForms } from "./research-form"
 import { validateResearchDataViews } from "./research-data-view"
 import { validateResearchResponse } from "./research-response"
+import { materializeFormPatch, type ResearchFormSource } from "./research-form-edits"
 import { generatedResearchSchema, researchResultSchema, type KnowledgeRecord, type ResearchResult, type ResearchSource, type ResearchTarget } from "../research-types"
 
 export function searchKnowledge(records: KnowledgeRecord[], query: string, limit = 8) {
@@ -13,10 +14,33 @@ export function searchKnowledge(records: KnowledgeRecord[], query: string, limit
     return { ...record, content: (record.searchContent ?? record.content).slice(Number.isFinite(offset) ? offset : 0, (Number.isFinite(offset) ? offset : 0) + 480), score }
   }).filter(record => record.score > 0).sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, limit)
 }
-export function bindResearch(text: string, sources: ResearchSource[], target: ResearchTarget, runId: string, referenceDecisions: ReadonlyMap<string, ReadonlyArray<{ id: string; label: string }>> = new Map()): ResearchResult {
+export function bindResearch(text: string, sources: ResearchSource[], target: ResearchTarget, runId: string, referenceDecisions: ReadonlyMap<string, ReadonlyArray<{ id: string; label: string }>> = new Map(), referenceForms: ReadonlyMap<string, ResearchFormSource> = new Map()): ResearchResult {
   const result = generatedResearchSchema.parse(JSON.parse(text))
   validateResearchResponse(result)
+  // Unadded continuation drafts retain reviewed edits even when this turn changes another item.
+  if (result.responseKind !== "answer" && result.responseKind !== "clarify" && target.plan) {
+    for (const [id, form] of referenceForms) {
+      if (!form.before || JSON.stringify(form.before) === JSON.stringify(form.definition) ||
+          result.formEdits?.some(edit => edit.referenceId === id) || result.removeReferences.includes(id)) continue
+      if (!result.items.some(item => item.kind === "reference" && item.referenceId === id)) {
+        let key = "retained_form"
+        while (result.items.some(item => item.key === key)) key += "_"
+        result.items.push({ key, kind: "reference", referenceId: id, title: sources.find(source => source.id === id)?.title ?? "Form", description: "", evidenceIds: [id], dependsOn: [] })
+      }
+      result.formEdits = [...(result.formEdits ?? []), { referenceId: id, expectedRevision: form.expectedRevision, updates: [], additions: [], removals: [], order: null }]
+    }
+  }
   const noteEdits = result.noteEdits ?? []
+  const formEdits = (result.formEdits ?? []).map(edit => {
+    const source = referenceForms.get(edit.referenceId)
+    const item = result.items.find(item => item.kind === "reference" && item.referenceId === edit.referenceId)
+    if (!target.plan || result.responseKind === "answer" || result.responseKind === "clarify" || !source || !item ||
+        !sources.some(value => value.kind === "workspace" && value.id === edit.referenceId && value.revision === String(edit.expectedRevision)))
+      throw new Error("Form edits require a complete, editable member of the selected plan.")
+    if (item.dependsOn.length || result.decisions.some(decision => decision.itemKey === item.key))
+      throw new Error("Review form questions separately from relationship changes.")
+    return materializeFormPatch(edit, source)
+  })
   if (noteEdits.length && (result.responseKind === "answer" || result.responseKind === "clarify" || !target.plan))
     throw new Error("Note edits require an existing plan proposal.")
   if (new Set(noteEdits.map(edit => edit.referenceId)).size !== noteEdits.length)
@@ -61,5 +85,5 @@ export function bindResearch(text: string, sources: ResearchSource[], target: Re
   }
   validateResearchRelationships(result)
   const used = new Set([...(result.answerEvidenceIds ?? []), ...result.removeReferences, ...result.items.flatMap(item => [...item.evidenceIds, ...(item.referenceId ? [item.referenceId] : [])])])
-  return researchResultSchema.parse({ ...result, target, runId, sources: sources.filter(source => used.has(source.id)) })
+  return researchResultSchema.parse({ ...result, ...(result.formEdits != null ? { formEdits } : {}), target, runId, sources: sources.filter(source => used.has(source.id)) })
 }
