@@ -281,6 +281,30 @@ function pdfDependency(pdfStartPage: number, detailFingerprint = "c".repeat(64))
   return { id: pdfSource().id, kind: "document" as const, fingerprint: "b".repeat(64), detailFingerprint, pdfStartPage }
 }
 
+const calculation = (id = ID(10)) => ({ request: {
+  id: `particle:${id}`, budgetColumn: "budget", actualColumn: "actual", currencyColumn: "currency", periodColumn: "month",
+  currency: "USD" as const, amountUnit: "major" as const, period: "2026-11",
+}, fingerprint: "c".repeat(64) })
+
+it("retains and deduplicates inherited calculations when the next turn only answers", () => {
+  const analysis = calculation()
+  const merged = mergeConversationDependencies([dependencies, { ...dependencies, tableAnalyses: [analysis] }, { ...dependencies, tableAnalyses: [analysis] }])
+  expect(merged.tableAnalyses).toEqual([analysis])
+})
+
+it.each(["fingerprint", "declaration"])("rejects a conflicting inherited calculation %s", change => {
+  const original = calculation()
+  const changed = change === "fingerprint" ? { ...original, fingerprint: "d".repeat(64) }
+    : { ...original, request: { ...original.request, period: "2026-10" } }
+  expect(() => mergeConversationDependencies([{ ...dependencies, tableAnalyses: [original] }, { ...dependencies, tableAnalyses: [changed] }])).toThrow("calculation changed")
+})
+
+it("enforces the eight-calculation union bound without discarding an older source", () => {
+  const analyses = Array.from({ length: 8 }, (_, index) => calculation(ID(index + 10)))
+  expect(mergeConversationDependencies([dependencies, { ...dependencies, tableAnalyses: analyses }]).tableAnalyses).toHaveLength(8)
+  expect(() => mergeConversationDependencies([{ ...dependencies, tableAnalyses: analyses }, { ...dependencies, tableAnalyses: [calculation(ID(99))] }])).toThrow()
+})
+
 it("restores compact authorized PDF citations for explicit later-window continuation", async () => {
   const source = pdfSource()
   const reply: ResearchResult = { ...result, responseKind: "answer", items: [], sources: [source],

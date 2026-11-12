@@ -29,6 +29,7 @@ export function mergeConversationDependencies(values: ResearchDependencies[]) {
   const records = new Map<string, ResearchDependencies["records"][number]>()
   const identities = new Map<string, ResearchDependencies["records"][number]>()
   const views = new Map<string, NonNullable<ResearchDependencies["dataViews"]>[number]>()
+  const analyses = new Map<string, NonNullable<ResearchDependencies["tableAnalyses"]>[number]>()
   const contextParticleIds = new Set(values.flatMap(value => value.contextParticleIds ?? []))
   const nativeFileIds = new Set(values.flatMap(value => value.nativeFileIds ?? []))
   const memories = values.flatMap(value => value.personalMemory ? [value.personalMemory] : [])
@@ -39,6 +40,14 @@ export function mergeConversationDependencies(values: ResearchDependencies[]) {
     throw new Error("Conversation organization memory changed")
   for (const value of values) {
     if (value.contextFingerprint !== first.contextFingerprint) throw new Error("Conversation context changed")
+    for (const analysis of value.tableAnalyses ?? []) {
+      const prior = analyses.get(analysis.request.id)
+      // Match the tool's single declaration per source: neither a changed
+      // calculation nor an inherited fingerprint may be silently overwritten.
+      if (prior && (prior.fingerprint !== analysis.fingerprint || JSON.stringify(prior.request) !== JSON.stringify(analysis.request)))
+        throw new Error("Conversation calculation changed")
+      analyses.set(analysis.request.id, analysis)
+    }
     for (const view of value.dataViews ?? []) {
       if (views.has(view.viewId) && views.get(view.viewId)!.fingerprint !== view.fingerprint) throw new Error("Conversation source changed")
       views.set(view.viewId, view)
@@ -61,6 +70,7 @@ export function mergeConversationDependencies(values: ResearchDependencies[]) {
     }
   }
   return researchDependenciesSchema.parse({ ...first, ...(values.some(value => value.contextParticleIds !== undefined) ? { contextParticleIds: [...contextParticleIds].sort() } : {}), records: [...records.values()], ...(views.size ? { dataViews: [...views.values()] } : {}),
+    ...(analyses.size ? { tableAnalyses: [...analyses.values()] } : {}),
     ...(sharedMemories.length ? { organizationMemory: sharedMemories[0] } : {}),
     ...(memories.length ? { personalMemory: memories[0] } : {}),
     ...(nativeFileIds.size ? { nativeFileIds: [...nativeFileIds].sort() } : {}) })

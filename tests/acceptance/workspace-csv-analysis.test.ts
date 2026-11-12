@@ -10,6 +10,7 @@ vi.mock("@/lib/supabase/admin",()=>({createSupabaseAdminClient:(options:unknown)
 vi.mock("@/lib/logger",()=>({logger:{warn:mocks.warn}}))
 vi.mock("openai",()=>({default:class {responses={create:mocks.provider}}}))
 import { createKnowledgeTools } from "@/features/workspace-ai/server/knowledge-tools"
+import { mergeConversationDependencies } from "@/features/workspace-ai/lib/research-conversation"
 import { particleKnowledgeRecord } from "@/features/workspace-ai/server/knowledge-records"
 import { assertResearchSourcesAccessible } from "@/features/workspace-ai/server/research-result-access"
 import { runResearchProvider } from "@/features/workspace-ai/server/research-provider"
@@ -181,16 +182,22 @@ describe("complete uploaded CSV analysis",()=>{
   mocks.download.mockImplementation(async()=>{mocks.rpc.mockResolvedValue({data:{fileIds:[],sectionIds:[]},error:null});return {data:new Blob([bytes]),error:null}})
   const tools=createKnowledgeTools(context);expect((await tools.execute("read_workspace",args)).results[0]).toMatchObject({status:"unavailable"});expect(tools.sources.size).toBe(0)
  })
- it.each(["same-metadata-bytes","revision","revoked","deleted","unselected-row","bom"])("invalidates retained history and apply after %s",async kind=>{
+ it.each(["same-metadata-bytes","revision","revoked","deleted","unselected-row","bom"])("invalidates parent and reloaded child answers after %s changes",async kind=>{
   const tools=createKnowledgeTools(context);await tools.execute("read_workspace",args);const result=saved(tools)
-  await expect(assertResearchSourcesAccessible(context,result,"history")).resolves.toBeUndefined()
+  const current=createKnowledgeTools(context).dependencies()
+  expect(current.tableAnalyses).toBeUndefined()
+  const child=researchResultSchema.parse(JSON.parse(JSON.stringify({...result,runId:ID(92),dependencies:mergeConversationDependencies([current,result.dependencies!])})))
+  expect(child.dependencies?.tableAnalyses).toEqual(result.dependencies?.tableAnalyses)
+  for(const answer of [result,child])for(const purpose of ["history","apply"] as const)
+    await expect(assertResearchSourcesAccessible(context,answer,purpose)).resolves.toBeUndefined()
   if(kind==="same-metadata-bytes")setText(initial.replace("0.10,0.20","0.90,0.20"))
   if(kind==="unselected-row")setText(initial.replace("99,99","98,99"))
   if(kind==="bom")setText("\uFEFF"+initial)
   if(kind==="revision")file.updated_at="later"
   if(kind==="revoked")mocks.rpc.mockResolvedValue({data:{fileIds:[],sectionIds:[]},error:null})
   if(kind==="deleted")mocks.single.mockResolvedValue({data:null,error:null})
-  for(const purpose of ["history","apply"] as const)await expect(assertResearchSourcesAccessible(context,result,purpose)).rejects.toThrow()
+  for(const answer of [result,child])for(const purpose of ["history","apply"] as const)
+    await expect(assertResearchSourcesAccessible(context,answer,purpose)).rejects.toThrow()
   expect(await tools.revalidate()).toBe(false)
  })
  it("requires distinct declared roles and preserves the first declaration within a run",async()=>{

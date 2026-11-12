@@ -12,6 +12,7 @@ vi.mock("@/features/google-drive/server/google-api",()=>({refreshGoogleDriveAcce
 vi.mock("@/features/google-drive/server/token-crypto",()=>({decryptGoogleDriveSecret:mocks.decrypt}))
 vi.mock("openai",()=>({default:class {responses={create:mocks.provider}}}))
 import { createKnowledgeTools } from "@/features/workspace-ai/server/knowledge-tools"
+import { mergeConversationDependencies } from "@/features/workspace-ai/lib/research-conversation"
 import { particleKnowledgeRecord } from "@/features/workspace-ai/server/knowledge-records"
 import { assertResearchSourcesAccessible } from "@/features/workspace-ai/server/research-result-access"
 import { runResearchProvider } from "@/features/workspace-ai/server/research-provider"
@@ -165,9 +166,14 @@ describe("bounded connected Sheet budget analysis",()=>{
   await expect(readTableAnalysisSnapshot(id(1),id(2001),id(1),controller.signal)).rejects.toThrow()
   if(["actor","membership","connection"].includes(kind))expect(mocks.fetch).not.toHaveBeenCalled()
  })
- it.each(["amount","display-filter","range","view","identity","revoked","version","formula-result"])("invalidates persisted answers after %s changes",async kind=>{
+ it.each(["amount","display-filter","range","view","identity","revoked","version","formula-result"])("invalidates parent and reloaded child answers after %s changes",async kind=>{
   const tools=createKnowledgeTools(context);await tools.execute("read_workspace",args);const result=saved(tools)
-  await expect(assertResearchSourcesAccessible(context,result,"history")).resolves.toBeUndefined()
+  const current=createKnowledgeTools(context).dependencies()
+  expect(current.tableAnalyses).toBeUndefined()
+  const child=researchResultSchema.parse(JSON.parse(JSON.stringify({...result,runId:ID(92),dependencies:mergeConversationDependencies([current,result.dependencies!])})))
+  expect(child.dependencies?.tableAnalyses).toEqual(result.dependencies?.tableAnalyses)
+  for(const answer of [result,child])for(const purpose of ["history","apply"] as const)
+    await expect(assertResearchSourcesAccessible(context,answer,purpose)).resolves.toBeUndefined()
   if(kind==="amount"||kind==="formula-result")body.sheets[0].data[0].rowData[1].values[1].effectiveValue={numberValue:1}
   if(kind==="display-filter")body.sheets[0].data[0].rowData[1].values[4].formattedValue="Other"
   if(kind==="range")meta.source.rowCount=4
@@ -175,7 +181,8 @@ describe("bounded connected Sheet budget analysis",()=>{
   if(kind==="identity")mocks.single.mockResolvedValue({data:{...connection,google_subject:"other"},error:null})
   if(kind==="revoked")mocks.rpc.mockImplementation(()=>({abortSignal:async()=>({data:null,error:{code:"42501"}})}))
   if(kind==="version")mocks.file.mockResolvedValue({...file,version:"42"})
-  await expect(assertResearchSourcesAccessible(context,result,"history")).rejects.toThrow()
+  for(const answer of [result,child])for(const purpose of ["history","apply"] as const)
+    await expect(assertResearchSourcesAccessible(context,answer,purpose)).rejects.toThrow()
   expect(await tools.revalidate()).toBe(false)
  })
  it("computes all 500 bounded rows and refuses row 501",async()=>{

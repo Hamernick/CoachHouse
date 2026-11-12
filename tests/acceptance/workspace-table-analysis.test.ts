@@ -10,6 +10,7 @@ vi.mock("openai",()=>({default:class {responses={create:mocks.provider}}}))
 import { calculateTableBudget, tableAnalysisSnapshotSchema, type TableAnalysisSnapshot } from "@/features/workspace-data-views/lib/table-analysis"
 import { readTableAnalysisSnapshot } from "@/features/workspace-data-views/server/table-analysis"
 import { createKnowledgeTools } from "@/features/workspace-ai/server/knowledge-tools"
+import { mergeConversationDependencies } from "@/features/workspace-ai/lib/research-conversation"
 import { particleKnowledgeRecord } from "@/features/workspace-ai/server/knowledge-records"
 import { assertResearchSourcesAccessible } from "@/features/workspace-ai/server/research-result-access"
 import { runResearchProvider } from "@/features/workspace-ai/server/research-provider"
@@ -201,16 +202,24 @@ describe("authorized tool and retained financial evidence",()=>{
   const controller=new AbortController();controller.abort()
   await expect(readTableAnalysisSnapshot(id(1),id(2001),id(1),controller.signal)).rejects.toThrow()
  })
- it("withholds persisted answers after row/filter changes and access revocation",async()=>{
+ it("withholds parent and reloaded child answers after row/filter changes and access revocation",async()=>{
   const tools=createKnowledgeTools(context);await tools.execute("read_workspace",args)
   const result=researchResultSchema.parse({runId:ID(91),target:context.target,responseKind:"answer",answerEvidenceIds:[record.id],title:"Board finance",summary:"USD 0.30 budget and actual.",questions:[],unfulfilled:[],items:[],decisions:[],removeReferences:[],sources:[...tools.sources.values()],dependencies:tools.dependencies()})
-  await expect(assertResearchSourcesAccessible(context,result,"history")).resolves.toBeUndefined()
+  const current=createKnowledgeTools(context).dependencies()
+  expect(current.tableAnalyses).toBeUndefined()
+  const child=researchResultSchema.parse(JSON.parse(JSON.stringify({...result,runId:ID(92),dependencies:mergeConversationDependencies([current,result.dependencies!])})))
+  expect(child.dependencies?.tableAnalyses).toEqual(result.dependencies?.tableAnalyses)
+  for(const answer of [result,child])for(const purpose of ["history","apply"] as const)
+    await expect(assertResearchSourcesAccessible(context,answer,purpose)).resolves.toBeUndefined()
   snapshot.rows[0].revision="2"
-  await expect(assertResearchSourcesAccessible(context,result,"history")).rejects.toThrow()
+  for(const answer of [result,child])for(const purpose of ["history","apply"] as const)
+    await expect(assertResearchSourcesAccessible(context,answer,purpose)).rejects.toThrow()
   snapshot=base();snapshot.view.config.filter={column:"period",value:"2026-10"}
-  await expect(assertResearchSourcesAccessible(context,result,"history")).rejects.toThrow()
+  for(const answer of [result,child])for(const purpose of ["history","apply"] as const)
+    await expect(assertResearchSourcesAccessible(context,answer,purpose)).rejects.toThrow()
   snapshot=base();mocks.load.mockResolvedValue([])
-  await expect(assertResearchSourcesAccessible(context,result,"history")).rejects.toThrow()
+  for(const answer of [result,child])for(const purpose of ["history","apply"] as const)
+    await expect(assertResearchSourcesAccessible(context,answer,purpose)).rejects.toThrow()
  })
 })
 
