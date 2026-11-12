@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { ID, WORKSPACE, graph, particle } from "./fixtures/particle-fixtures"
 import type { ResearchContext } from "@/features/workspace-ai/server/research-context"
-import type { ResearchDependencies, ResearchRequest, ResearchResult } from "@/features/workspace-ai/research-types"
+import type { ResearchDependencies, ResearchRequest, ResearchResult, ResearchSource } from "@/features/workspace-ai/research-types"
 import { mergeConversationDependencies } from "@/features/workspace-ai/lib/research-conversation"
 const mocks = vi.hoisted(() => ({ canvas: vi.fn(), read: vi.fn(), snapshot: vi.fn(), rpc: vi.fn(), draft: vi.fn(), access: vi.fn(), context: vi.fn() }))
 vi.mock("@/features/ai-credits", () => ({ readAiRun: mocks.read }))
@@ -261,4 +261,130 @@ it("restores authorized history on a fresh request without changing the saved tr
   mocks.canvas.mockResolvedValue({ data: { state: {} } })
   expect((await getWorkspaceConversation(target, ID(1))).turns?.[0]).toMatchObject({ prompt: "Plan a garden", summary: result.summary, unavailable: false })
   expect(mocks.rpc.mock.calls.every(([name]) => name === "page_workspace_research_conversation" || name === "manage_workspace_research_conversation")).toBe(true)
+})
+
+function pdfSource(startPage = 1): ResearchSource {
+  return {
+    id: `file:${ID(30)}`, kind: "workspace", title: "Board packet", revision: "revision-1",
+    href: "/workspace?private-file-routing=not-model-context", checkedAt: "2026-11-12T12:00:00Z",
+    file: { size: 1048576, format: "pdf" },
+    evidence: {
+      version: 1, scope: "text", coverage: "excerpt", checkedAt: "2026-11-12T12:00:00Z", readAt: "2026-11-12T12:00:00Z", characters: 30,
+      pdf: { totalPages: 125, startPage, processedPages: 40, pages: [startPage], unreadPages: [startPage + 1] },
+      textCoverage: { availableCharacters: 1000, totalCharacters: null, ranges: [{ start: 10, end: 40 }], complete: false },
+      location: { kind: "reader_text", start: 10, end: 40 },
+    },
+  }
+}
+
+function pdfDependency(pdfStartPage: number, detailFingerprint = "c".repeat(64)) {
+  return { id: pdfSource().id, kind: "document" as const, fingerprint: "b".repeat(64), detailFingerprint, pdfStartPage }
+}
+
+it("restores compact authorized PDF citations for explicit later-window continuation", async () => {
+  const source = pdfSource()
+  const reply: ResearchResult = { ...result, responseKind: "answer", items: [], sources: [source],
+    dependencies: { ...dependencies, records: [pdfDependency(1)] } }
+  mocks.snapshot.mockResolvedValue({ id: ID(1), result: reply })
+  const prepared = await prepareResearchConversation(context, { ...request, prompt: "Read governance on pages 41 onward" }, { tools: tools(), records: [] })
+  expect(prepared.prepared.records).toEqual(expect.arrayContaining([expect.objectContaining({
+    sources: [{
+      id: source.id, title: source.title, revision: source.revision,
+      evidence: { coverage: "excerpt", pdf: source.evidence!.pdf, textCoverage: source.evidence!.textCoverage },
+    }],
+    conversation: [expect.objectContaining({ assistant: expect.not.objectContaining({ sources: expect.anything() }) })],
+  })]))
+  const serialized = JSON.stringify(prepared.prepared.records)
+  expect(serialized).not.toContain("private-file-routing")
+  expect(serialized).not.toContain(source.checkedAt)
+  expect(serialized).not.toContain("c".repeat(64))
+  expect(serialized).toMatch(/window|startPage/)
+  expect(prepared.prepared.tools.dependencies().records).toEqual([pdfDependency(1)])
+  expect(prepared.prepared.tools.execute).not.toHaveBeenCalled()
+  await prepared.prepared.tools.revalidate()
+  expect(mocks.access).toHaveBeenCalledWith(context, reply)
+})
+
+it("projects repeated historical PDF citations once while retaining both windows and answers", async () => {
+  const first = pdfSource(), next = pdfSource(41)
+  next.evidence!.pdf!.priorWindows = [{ ...first.evidence!.pdf!, textCoverage: first.evidence!.textCoverage! }]
+  const entries = [1, 2].map(turn => ({ id: ID(turn), rootId: ID(1), turn, createdAt: "2026-11-12T12:00:00Z", status: "succeeded", responseKind: "answer" }))
+  mocks.rpc.mockResolvedValue({ data: entries })
+  mocks.read.mockImplementation(async (id: string) => ({ id, status: "succeeded", prompt: `Question ${id}`, target: {
+    ...target, userId: ID(90), conversation: { id: ID(1), parentId: id === ID(1) ? null : ID(1), turn: id === ID(1) ? 1 : 2, draftRevision: 0 },
+  } }))
+  mocks.snapshot.mockImplementation(async (id: string) => ({ id, result: { ...result, runId: id, responseKind: "answer", items: [],
+    summary: id === ID(1) ? "Earlier answer" : "Later answer", sources: [id === ID(1) ? first : next],
+    dependencies: { ...dependencies, records: id === ID(1) ? [pdfDependency(1)] : [pdfDependency(1), pdfDependency(41, "d".repeat(64))] },
+  } }))
+  const prepared = await prepareResearchConversation(context, { ...request, id: ID(3), parentRunId: ID(2) }, { tools: tools(), records: [] })
+  expect(prepared.prepared.records).toEqual([expect.objectContaining({
+    conversation: [
+      expect.objectContaining({ assistant: expect.objectContaining({ summary: "Earlier answer" }) }),
+      expect.objectContaining({ assistant: expect.objectContaining({ summary: "Later answer" }) }),
+    ],
+    sources: [{ id: first.id, title: first.title, revision: first.revision,
+      evidence: { coverage: "excerpt", pdf: next.evidence!.pdf, textCoverage: next.evidence!.textCoverage } }],
+  })])
+  const serialized = JSON.stringify(prepared.prepared.records)
+  expect(serialized.split(first.id)).toHaveLength(2)
+  expect(serialized.split('"sourceInstruction"')).toHaveLength(2)
+  expect(serialized).not.toContain("private-file-routing")
+})
+
+it("preserves separate PDF window fingerprints across turns and metadata-only observations", () => {
+  const first = pdfDependency(1), next = pdfDependency(41, "d".repeat(64))
+  const metadata = { id: first.id, kind: first.kind, fingerprint: first.fingerprint }
+  for (const records of [[first, next, metadata], [metadata, next, first], [next, first, first]]) {
+    const merged = mergeConversationDependencies(records.map(record => ({ ...dependencies, records: [record] })))
+    expect(merged.records.filter(record => record.detailFingerprint)).toEqual(expect.arrayContaining([first, next]))
+    expect(merged.records.filter(record => record.detailFingerprint)).toHaveLength(2)
+  }
+})
+
+it.each(["metadata", "kind", "same window"])("rejects changed PDF %s dependencies instead of replacing saved authority", change => {
+  const first = pdfDependency(1)
+  const changed = change === "metadata" ? { ...pdfDependency(41), fingerprint: "e".repeat(64) }
+    : change === "kind" ? { ...pdfDependency(41), kind: "organization" as const }
+    : pdfDependency(1, "e".repeat(64))
+  expect(() => mergeConversationDependencies([{ ...dependencies, records: [first] }, { ...dependencies, records: [changed] }])).toThrow("changed")
+})
+
+it("rejects PDF continuation beyond the existing dependency bound without dropping earlier windows", () => {
+  const windows = Array.from({ length: 256 }, (_, index) => pdfDependency(index * 40 + 1))
+  expect(mergeConversationDependencies([{ ...dependencies, records: windows }]).records).toHaveLength(256)
+  expect(() => mergeConversationDependencies([{ ...dependencies, records: windows }, { ...dependencies, records: [pdfDependency(10241)] }])).toThrow()
+})
+
+it("retains prior physical pages and local offsets when a continued answer cites a later PDF window", async () => {
+  const first = pdfSource(), next = pdfSource(41)
+  next.evidence!.textCoverage!.ranges = [{ start: 100, end: 130 }]
+  next.evidence!.location = { kind: "reader_text", start: 100, end: 130 }
+  const reply: ResearchResult = { ...result, responseKind: "answer", items: [], sources: [first], dependencies: { ...dependencies, records: [pdfDependency(1)] } }
+  mocks.snapshot.mockResolvedValue({ id: ID(1), result: reply })
+  const currentTools = { ...tools(), evidence: () => [next], dependencies: () => ({ ...dependencies, records: [pdfDependency(41, "d".repeat(64))] }) }
+  const prepared = await prepareResearchConversation(context, request, { tools: currentTools, records: [] })
+  const retained = prepared.prepared.tools.evidence([first.id])
+  expect(retained).toHaveLength(1)
+  expect(retained[0].evidence).toMatchObject({ coverage: "excerpt", textCoverage: next.evidence!.textCoverage,
+    pdf: { startPage: 41, pages: [41], unreadPages: [42], priorWindows: [{ startPage: 1, pages: [1], unreadPages: [2], textCoverage: first.evidence!.textCoverage }] } })
+  expect(retained[0].evidence?.location).toBeUndefined()
+  expect(first.evidence?.pdf?.priorWindows).toBeUndefined()
+  expect(first.evidence?.textCoverage?.ranges).toEqual([{ start: 10, end: 40 }])
+  expect(prepared.prepared.tools.dependencies().records).toEqual(expect.arrayContaining([pdfDependency(1), pdfDependency(41, "d".repeat(64))]))
+})
+
+it("keeps every observed PDF window when the current run already read two windows", async () => {
+  const first = pdfSource(), middle = pdfSource(41), last = pdfSource(81)
+  last.evidence!.pdf!.priorWindows = [{ ...middle.evidence!.pdf!, textCoverage: middle.evidence!.textCoverage! }]
+  const reply: ResearchResult = { ...result, responseKind: "answer", items: [], sources: [first], dependencies: { ...dependencies, records: [pdfDependency(1)] } }
+  mocks.snapshot.mockResolvedValue({ id: ID(1), result: reply })
+  const currentTools = { ...tools(), evidence: () => [last] }
+  const prepared = await prepareResearchConversation(context, request, { tools: currentTools, records: [] })
+  const retained = prepared.prepared.tools.evidence([first.id])[0].evidence!
+  expect(retained.pdf).toMatchObject({ startPage: 81, pages: [81], unreadPages: [82],
+    priorWindows: [{ startPage: 1, pages: [1], unreadPages: [2] }, { startPage: 41, pages: [41], unreadPages: [42] }] })
+  expect(retained.pdf?.priorWindows?.every(window => window.textCoverage.complete === false)).toBe(true)
+  expect(retained.textCoverage?.complete).toBe(false)
+  expect(last.evidence!.pdf!.priorWindows).toHaveLength(1)
 })

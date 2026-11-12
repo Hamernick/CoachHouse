@@ -22,7 +22,9 @@ export function useResearchDraftCheckpoint(result: ResearchResult | null, target
     const version = ++epoch.current
     const cancel = () => { epoch.current = version + 1 }
     if (!result || loaded === base) { setBusy(false); if (pending.current) setUncertain(true); return cancel }
-    setBusy(true); setError(null); setConflict(false); setUncertain(false); setCheckpoint(empty); pending.current = null
+    // Clearing the checkpoint also invalidates its loaded identity. Otherwise
+    // A → pending B → A can reuse A's old identity with an empty checkpoint.
+    setLoaded(null); setBusy(true); setError(null); setConflict(false); setUncertain(false); setCheckpoint(empty); pending.current = null
     void accessWorkspaceResearchDraft(result.runId, target).then(reply => {
       if (epoch.current !== version || current.current !== base) return
       if ("error" in reply) { setError(reply.error); return }

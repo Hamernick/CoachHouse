@@ -27,6 +27,7 @@ export function mergeConversationDependencies(values: ResearchDependencies[]) {
   const first = values[0]
   if (!first) throw new Error("Conversation dependencies unavailable")
   const records = new Map<string, ResearchDependencies["records"][number]>()
+  const identities = new Map<string, ResearchDependencies["records"][number]>()
   const views = new Map<string, NonNullable<ResearchDependencies["dataViews"]>[number]>()
   const contextParticleIds = new Set(values.flatMap(value => value.contextParticleIds ?? []))
   const nativeFileIds = new Set(values.flatMap(value => value.nativeFileIds ?? []))
@@ -43,15 +44,20 @@ export function mergeConversationDependencies(values: ResearchDependencies[]) {
       views.set(view.viewId, view)
     }
     for (const record of value.records) {
-      const prior = records.get(record.id)
-      if (prior && (prior.kind !== record.kind || prior.fingerprint !== record.fingerprint ||
-        (prior.detailFingerprint && record.detailFingerprint && prior.detailFingerprint !== record.detailFingerprint))) throw new Error("Conversation source changed")
+      const identity = identities.get(record.id)
+      if (identity && (identity.kind !== record.kind || identity.fingerprint !== record.fingerprint)) throw new Error("Conversation source changed")
+      identities.set(record.id, record)
+      // PDF text fingerprints include the physical window. Keep each observed
+      // window for canonical reread instead of comparing unrelated text origins.
+      const key = JSON.stringify([record.id, record.pdfStartPage ?? null])
+      const prior = records.get(key)
+      if (prior?.detailFingerprint && record.detailFingerprint && prior.detailFingerprint !== record.detailFingerprint) throw new Error("Conversation source changed")
       const fields = new Map((prior?.contactFields ?? []).map(field => [field.field, field]))
       for (const field of record.contactFields ?? []) {
         if (fields.has(field.field) && fields.get(field.field)!.fingerprint !== field.fingerprint) throw new Error("Conversation contact changed")
         fields.set(field.field, field)
       }
-      records.set(record.id, { ...prior, ...record, ...(fields.size ? { contactFields: [...fields.values()] } : {}) })
+      records.set(key, { ...prior, ...record, ...(fields.size ? { contactFields: [...fields.values()] } : {}) })
     }
   }
   return researchDependenciesSchema.parse({ ...first, ...(values.some(value => value.contextParticleIds !== undefined) ? { contextParticleIds: [...contextParticleIds].sort() } : {}), records: [...records.values()], ...(views.size ? { dataViews: [...views.values()] } : {}),

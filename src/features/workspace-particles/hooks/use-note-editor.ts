@@ -21,6 +21,7 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
   const attempt = useRef<Attempt | null>(null)
   const flight = useRef<Promise<boolean> | null>(null)
   const epoch = useRef(0)
+  const session = useRef(0)
   const mounted = useRef(true)
   const dirty = Boolean(detail && !sameNoteContent(draft, detail.body))
   const canEdit = Boolean(note && (note.source.kind === "module_note" || editable))
@@ -31,6 +32,11 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
   const reload = useCallback(async (quiet = false) => {
     const ticket = ++epoch.current
     if (!quiet) {
+      // A source change or explicit reload starts a new editor session. An old
+      // request may still commit, but cannot update or queue work in this one.
+      session.current++
+      flight.current = null
+      setPending(false)
       setError(null)
       setDetail(null)
       current.current.detail = null
@@ -56,7 +62,7 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
       if (!quiet && mounted.current && ticket === epoch.current) setError(failure instanceof Error ? failure.message : "Unable to load this note.")
     }
   }, [note, organizationId])
-  const invalidate = useCallback(() => { epoch.current++ }, [])
+  const invalidate = useCallback(() => { epoch.current++; session.current++ }, [])
   useEffect(() => {
     mounted.current = true
     void reload()
@@ -64,7 +70,10 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
   }, [reload, invalidate])
 
   const save = useCallback(async (): Promise<boolean> => {
+    const ticket = session.current
+    const isCurrent = () => mounted.current && ticket === session.current
     if (flight.current) { if (!await flight.current) return false }
+    if (!isCurrent()) return false
     if (!note || !current.current.detail) return false
     if (sameNoteContent(current.current.draft, current.current.detail.body)) return true
     if (!canEdit) return false
@@ -78,12 +87,12 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
           const request = attempt.current ?? { detail: snapshot.detail, body: snapshot.draft, id: crypto.randomUUID() }
           attempt.current = request
           const next = await writeNote(note, request.detail, request.body, request.id)
+          if (!isCurrent()) return false
           if (!next) throw new Error("Unable to confirm this note.")
           attempt.current = null
           const unchanged = sameNoteContent(current.current.draft, request.body)
           current.current.detail = next
           if (unchanged) current.current.draft = next.body
-          if (!mounted.current) return true
           setDetail(next)
           if (unchanged) setDraft(next.body)
           setError(null)
@@ -92,10 +101,11 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
         router.refresh()
         return Boolean(current.current.detail && sameNoteContent(current.current.draft, current.current.detail.body))
       } catch (failure) {
+        if (!isCurrent()) return false
         if (failure instanceof NoteSaveError && !failure.retryable) attempt.current = null
-        if (mounted.current) setError(failure instanceof Error ? failure.message : "Note not saved. Your draft is still here.")
+        setError(failure instanceof Error ? failure.message : "Note not saved. Your draft is still here.")
         return false
-      } finally { if (mounted.current) setPending(false) }
+      } finally { if (isCurrent()) setPending(false) }
     }
     const request = run()
     flight.current = request
@@ -124,12 +134,16 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
     return () => { window.removeEventListener(NOTES_CHANGED_EVENT, refresh); window.removeEventListener("focus", refresh) }
   }, [note, origin, reload])
   const remove = async () => {
+    const ticket = session.current
+    const isCurrent = () => mounted.current && ticket === session.current
     if (flight.current) await flight.current
+    if (!isCurrent()) return false
     const snapshot = current.current.detail
     if (!note || !snapshot || !canEdit) return false
     setPending(true)
     try {
       await writeNote(note, snapshot, null, crypto.randomUUID())
+      if (!isCurrent()) return false
       attempt.current = null
       current.current = { detail: null, draft: { content: "" } }
       setDetail(null); setDraft({ content: "" }); setError(null)
@@ -137,9 +151,10 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
       router.refresh()
       return true
     } catch (failure) {
+      if (!isCurrent()) return false
       setError(failure instanceof Error ? failure.message : "Unable to delete this note.")
       return false
-    } finally { setPending(false) }
+    } finally { if (isCurrent()) setPending(false) }
   }
   return { detail, draft, initialBody, generation, dirty, pending, error, canEdit, update, reload, save, remove }
 }
