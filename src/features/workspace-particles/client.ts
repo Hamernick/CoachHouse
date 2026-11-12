@@ -1,3 +1,4 @@
+export { proposalNoteEditOperations } from "./lib/particle-plan-note-edits"
 export { ParticleFocusedPreview } from "./components/particle-focused-preview"
 export * from "./lib"
 export { planCommand } from "./lib/particle-plan-command"

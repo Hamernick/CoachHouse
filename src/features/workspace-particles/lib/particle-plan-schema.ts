@@ -3,6 +3,9 @@ import { researchSourceSchema } from "@/lib/workspace/research-source-schema"
 import { particleResponsibilitySchema } from "./particle-responsibility"
 
 const members = z.array(z.uuid()).max(250).refine(ids => new Set(ids).size === ids.length, "Plan members must be unique.")
+export const particlePlanNoteEditSchema = z.strictObject({
+  particleId: z.uuid(), expectedRevision: z.number().int().nonnegative(), content: z.string().max(6000),
+})
 const contents = { title: z.string().trim().min(1).max(240), particleIds: members,
   optionalParticleIds: members.optional(),
   assignments: z.array(z.strictObject({ particleId: z.uuid(), responsibility: particleResponsibilitySchema })).max(250).optional(),
@@ -21,9 +24,13 @@ export const particlePlanSchema = z.strictObject({
 export const particlePlanProposalSchema = z.strictObject({
   id: z.uuid(), planId: z.uuid(), baseRevision: z.number().int().nonnegative().nullable(),
   ...contents, authorId: z.uuid(), createdAt: z.iso.datetime(),
+  noteEdits: z.array(particlePlanNoteEditSchema).max(4).optional(),
   status: z.enum(["pending", "accepted", "rejected"]),
   reviewedBy: z.uuid().optional(), reviewedAt: z.iso.datetime().optional(),
-}).refine(validAssignments, "Assignments must reference distinct plan members.").refine(value => value.status === "pending"
+}).refine(validAssignments, "Assignments must reference distinct plan members.")
+  .refine(value => new Set(value.noteEdits?.map(edit => edit.particleId)).size === (value.noteEdits?.length ?? 0) &&
+    (value.noteEdits ?? []).every(edit => value.particleIds.includes(edit.particleId)), "Note edits must reference distinct plan members.")
+  .refine(value => value.status === "pending"
   ? !value.reviewedBy && !value.reviewedAt
   : Boolean(value.reviewedBy && value.reviewedAt), "Review requires an actor and timestamp.")
 export const particlePlanningSchema = z.strictObject({

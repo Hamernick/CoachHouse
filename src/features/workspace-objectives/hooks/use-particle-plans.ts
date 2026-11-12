@@ -1,7 +1,8 @@
 "use client"
-import { planCommand, particleRegistry } from "@/features/workspace-particles/client"
+import { proposalNoteEditOperations, planCommand, particleRegistry } from "@/features/workspace-particles/client"
 import { createParticle, newlyAttachedParticles, prepareParticlePlacementReveal, particlePlacementMeasurements, buildParticlePreset, DEFAULT_PRESET_FIELDS, type Particle, type ParticlePlan, type ParticlePlanning, type ParticlePreset, type useParticleFlow } from "@/features/workspace-particles/client"
 import { useObjectivePlanningAccess } from "./use-objective-planning-access"
+import { toast } from "@/lib/toast"
 import type { ObjectiveScope } from "../island-types"
 
 export type PlanningControls = ReturnType<typeof useParticleFlow>["controls"]
@@ -14,9 +15,17 @@ export function useParticlePlans(scope: ObjectiveScope, controls: PlanningContro
   const update = async (objective: ObjectiveParticle, planning: ParticlePlanning, created?: Particle) => {
     const graph = controls.getCurrentGraph()
     if (!graph) return Promise.resolve(false)
-    const placed = newlyAttachedParticles(graph, objective, planning, created, particlePlacementMeasurements(controls.flow.current))
+    let noteOperations: ReturnType<typeof proposalNoteEditOperations>
+    try {
+      noteOperations = planning.proposals.filter(proposal => proposal.status === "accepted" &&
+        objective.data.planning?.proposals.some(previous => previous.id === proposal.id && previous.status === "pending"))
+        .flatMap(proposal => proposalNoteEditOperations(graph, proposal))
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Reopen the note before accepting changes."); return false }
+    const noteIds = new Set(noteOperations.flatMap(operation => operation.kind === "put_particle" ? [operation.particle.id] : []))
+    const placed = newlyAttachedParticles(graph, objective, planning, created, particlePlacementMeasurements(controls.flow.current)).filter(item => !noteIds.has(item.id))
     const reveal = prepareParticlePlacementReveal(controls.flow)
     const saved = await controls.commit([
+      ...noteOperations,
       ...placed.map(particle => ({ kind: "put_particle" as const, particle, expectedRevision: graph.particles.find(item => item.id === particle.id)?.revision ?? null })),
       { kind: "put_particle", particle: { ...objective, data: { ...objective.data, planning } }, expectedRevision: objective.revision },
     ], { optimistic: true })

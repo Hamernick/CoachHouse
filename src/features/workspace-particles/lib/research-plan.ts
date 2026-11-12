@@ -32,6 +32,16 @@ export function researchPlanOperations(graph:ParticleGraph,result:ResearchResult
   if(objective.revision!==result.target.revision) throw new Error("Objective changed. Research again from the current objective before adding this proposal.")
   const plan=result.target.plan?objective.data.planning?.plans.find(plan=>plan.id===result.target.plan!.id):undefined
   if(result.target.plan && (!plan || plan.revision!==result.target.plan.revision)) throw new Error("Plan changed. Research again from the current plan.")
+  const noteEdits = (result.noteEdits ?? []).map(edit => {
+    const particleId = edit.referenceId.slice(9)
+    const particle = graph.particles.find(item => item.id === particleId)
+    if (!plan?.particleIds.includes(particleId) || particle?.type !== "activity" ||
+        particle.data.widget?.kind !== "notes" || particle.data.widget.source.kind !== "workspace" ||
+        particle.data.widget.source.html !== undefined || particle.data.widget.source.content.length > 6000 ||
+        particle.revision !== edit.expectedRevision)
+      throw new Error("This note changed or requires its rich-text editor. Reopen the current note before proposing edits.")
+    return { particleId, expectedRevision: edit.expectedRevision, content: edit.content }
+  })
   const removed=new Set((result.removeReferences??[]).map(id=>id.slice(9)))
   if(removed.size && (!plan || [...removed].some(id=>!plan.particleIds.includes(id)))) throw new Error("Research removes an unavailable plan member.")
   // Saved runs from before declared branches used the registry’s unselected defaults.
@@ -48,7 +58,7 @@ export function researchPlanOperations(graph:ParticleGraph,result:ResearchResult
     if(existing) {
       if(existing.type==="objective") throw new Error("An objective cannot be a plan member.")
       if(seen.has(existing.id)) throw new Error("Research repeats a workspace item.")
-      if(existing.canvasHidden)revealed.push({...existing,canvasHidden:false})
+      if(existing.canvasHidden && !noteEdits.some(edit => edit.particleId === existing.id))revealed.push({...existing,canvasHidden:false})
       seen.add(existing.id);byKey.set(item.key,existing.id);continue
     }
     const id=uuid(),person=item.referenceId?.startsWith("person:")?item.referenceId.slice(7):null
@@ -79,7 +89,10 @@ export function researchPlanOperations(graph:ParticleGraph,result:ResearchResult
   }
   const links=result.items.flatMap(item=>item.dependsOn.map(parent=>({source:byKey.get(parent)!,target:byKey.get(item.key)!})))
   const decisionLinks=(result.decisions ?? []).flatMap(decision=>decision.outcomes.flatMap(outcome=>outcome.next.map(target=>({source:byKey.get(decision.itemKey)!,target:byKey.get(target)!,outcome:outcome.key}))))
-  const replacedDependencies=new Set(byKey.values())
+  // Body-only references preserve every existing relationship. They cannot
+  // quietly reset incoming dependencies merely by appearing in the proposal.
+  const noteIds = new Set(noteEdits.map(edit => edit.particleId))
+  const replacedDependencies=new Set([...byKey.values()].filter(id => !noteIds.has(id)))
   const replacedDecisions=new Set((result.decisions??[]).map(decision=>byKey.get(decision.itemKey)!))
   const preservedLinks=(plan?.links??[]).filter(link=>!removed.has(link.source)&&!removed.has(link.target)&&
     (link.outcome?!replacedDecisions.has(link.source):!replacedDependencies.has(link.target)))
@@ -90,7 +103,7 @@ export function researchPlanOperations(graph:ParticleGraph,result:ResearchResult
     ...(plan?.optionalParticleIds ? { optionalParticleIds: plan.optionalParticleIds.filter(id => !removed.has(id)) } : {}),
     ...(plan?.assignments ? { assignments: plan.assignments.filter(item => !removed.has(item.particleId)) } : {}),
     authorId:actorId,createdAt:now,status:"pending",researchRunId:result.runId,summary:result.summary,
-    sources:combinedSources})
+    sources:combinedSources, ...(noteEdits.length ? { noteEdits } : {})})
   const updated={...objective,data:{...objective.data,planning:{plans:objective.data.planning?.plans??[],proposals:[...(objective.data.planning?.proposals??[]),proposal]}}}
   // Persist a collision-free fallback before browser measurement/ELK. Existing
   // and referenced cards remain fixed, including manual and locked positions.

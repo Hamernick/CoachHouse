@@ -24,6 +24,7 @@ export function ResearchDraftEditor({ draft, result, disabled, onChange }: {
     setFocusKey(null)
   }, [draft, focusKey, id])
   const items = [...draft.items.filter(item => !draft.removedKeys.includes(item.key)), ...draft.addedItems]
+  const noteEdits = draft.noteEdits ?? result.noteEdits ?? []
   const candidates = [...result.items.filter(item => item.kind === "reference"), ...items]
   const change = (value: EditableDraft) => { setUndo(null); onChange(value) }
   const edit = (key: string, update: Partial<Item>) => change({ ...draft,
@@ -59,6 +60,20 @@ export function ResearchDraftEditor({ draft, result, disabled, onChange }: {
       <Textarea id={`${id}-summary`} value={draft.summary} rows={2} maxLength={1500} className="rounded-xl px-3 py-2 text-base"
         onChange={event => change({ ...draft, summary: event.target.value })} />
     </label>
+    {noteEdits.length > 0 && <section aria-label="Edit existing note bodies" className="space-y-3 border-t border-border pt-3">
+      <p className="text-xs text-muted-foreground">Replace each note’s full plain-text body after this plan proposal is accepted. The same note updates everywhere it is used.</p>
+      {noteEdits.map((note, index) => {
+        const title = result.sources.find(source => source.id === note.referenceId)?.title
+          ?? result.items.find(item => item.kind === "reference" && item.referenceId === note.referenceId)?.title ?? "Existing note"
+        return <label key={note.referenceId} htmlFor={`${id}-note-body-${index}`} className="block space-y-1 text-xs">
+          <span className="break-words">Replacement body for {title}</span>
+          <Textarea id={`${id}-note-body-${index}`} name={`note-body-${index}`} value={note.content} rows={6} maxLength={6000}
+            className="rounded-xl px-3 py-2 text-base" onChange={event => change({ ...draft,
+              noteEdits: noteEdits.map(edit => edit.referenceId === note.referenceId ? { ...edit, content: event.target.value } : edit),
+            })} />
+        </label>
+      })}
+    </section>}
     {items.map((item, index) => {
       const removalError = researchRemovalError({ ...result, decisions: [...(result.decisions ?? []).filter(decision => !draft.decisions.some(edit => edit.itemKey === decision.itemKey)), ...draft.decisions] }, item.key)
       return <div key={item.key} className="space-y-2 border-t border-border pt-3">

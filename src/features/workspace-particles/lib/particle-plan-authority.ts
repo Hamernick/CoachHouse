@@ -1,4 +1,5 @@
 import type { ParticleGraph } from "../types"
+import { proposalNoteAcceptanceError, proposalNoteStagingError } from "./particle-plan-note-edits"
 
 export type PlanningActor = { userId: string; isOrganizationOwner: boolean }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -45,16 +46,29 @@ export function particlePlanningPermissionError(before: ParticleGraph, after: Pa
         return "Proposal authorship, research origin, and base revision cannot be changed."
       if (!actor.isOrganizationOwner && proposal.authorId !== actor.userId)
         return "Only the author or organization owner can edit this proposal."
-      if (updated.status === "pending") continue
+      if (updated.status === "pending") {
+        const error = proposalNoteStagingError(before, after, updated, old?.plans.find(item => item.id === proposal.planId)?.particleIds)
+        if (error) return error
+        continue
+      }
       if (!actor.isOrganizationOwner || updated.reviewedBy !== actor.userId || updated.reviewedAt !== now)
         return "Only the organization owner can review proposals."
-      if (updated.status === "rejected") continue
+      if (!same(updated.noteEdits, proposal.noteEdits)) return "Review the saved note changes before accepting or rejecting them."
+      if (updated.status === "rejected") {
+        const error = proposalNoteStagingError(before, after, proposal, undefined, false)
+        if (error) return error
+        continue
+      }
       const base = old?.plans.find(item => item.id === proposal.planId)
       if ((base?.revision ?? null) !== proposal.baseRevision)
         return "The accepted plan changed. Create a fresh proposal before accepting."
       const accepted = value?.plans.find(item => item.id === proposal.planId)
       if (!accepted || accepted.title !== updated.title || !same(accepted.particleIds, updated.particleIds) || !same(accepted.optionalParticleIds, updated.optionalParticleIds) || !same(accepted.assignments, updated.assignments) || !same(accepted.links, updated.links) || !same(accepted.sources, updated.sources) || accepted.researchRunId !== updated.researchRunId || accepted.summary !== updated.summary)
         return "Accept the proposal and its plan changes together."
+      if (proposal.noteEdits?.some(edit => !base?.particleIds.includes(edit.particleId)))
+        return "Note revisions require existing members of the accepted plan."
+      const noteError = proposalNoteAcceptanceError(before, after, proposal, now)
+      if (noteError) return noteError
     }
     for (const proposal of value?.proposals ?? []) {
       if (old?.proposals.some(item => item.id === proposal.id)) continue
@@ -63,6 +77,8 @@ export function particlePlanningPermissionError(before: ParticleGraph, after: Pa
       const base = old?.plans.find(item => item.id === proposal.planId)
       if ((base?.revision ?? null) !== proposal.baseRevision)
         return "The plan changed. Refresh before submitting your proposal."
+      const noteError = proposalNoteStagingError(before, after, proposal, base?.particleIds)
+      if (noteError) return noteError
     }
   }
   return null

@@ -1,7 +1,7 @@
 import { isResearchReply } from "./research-response"
 import { z } from "zod"
 import { formDefinitionSchema } from "@/features/organization-forms"
-import type { ResearchResult } from "../research-types"
+import { researchResultSchema, type ResearchResult } from "../research-types"
 
 import { mergeResearchBranches, researchBranchDraftSchema } from "./research-branch-draft"
 import { validateResearchRelationships } from "./research-relationships"
@@ -21,7 +21,8 @@ export const researchDraftSchema = z.discriminatedUnion("version", [
   z.strictObject({ version: z.literal(3), ...copy, items: z.array(linkedItem).max(12),
     addedItems: z.array(linkedItem).max(12), removedKeys: z.array(copyItem.shape.key).max(12) }),
   z.strictObject({ version: z.literal(4), ...copy, items: z.array(linkedItem).max(12),
-    addedItems: z.array(linkedItem).max(12), removedKeys: z.array(copyItem.shape.key).max(12), decisions: researchBranchDraftSchema }),
+    addedItems: z.array(linkedItem).max(12), removedKeys: z.array(copyItem.shape.key).max(12), decisions: researchBranchDraftSchema,
+    noteEdits: researchResultSchema.shape.noteEdits }),
 ])
 // Recovery preserves unfinished copy exactly. It never becomes an applicable
 // proposal until the strict draft schema and semantic checks pass again.
@@ -38,6 +39,7 @@ export type ResearchDraft = z.infer<typeof researchDraftSchema>
 export function createResearchDraft(result: ResearchResult): Extract<ResearchDraft, { version: 4 }> {
   if (isResearchReply(result)) throw new Error("Chat replies have no editable plan draft.")
   return { version: 4, decisions: structuredClone((result.decisions ?? []).filter(decision => result.items.some(item => item.key === decision.itemKey && item.kind === "decision"))), title: result.title, summary: result.summary, addedItems: [], removedKeys: [],
+    ...(result.noteEdits ? { noteEdits: structuredClone(result.noteEdits) } : {}),
     items: result.items.filter(item => item.kind !== "reference").map(({ key, title, description, dependsOn, form }) => ({ key, title, description, dependsOn: [...dependsOn], ...(form ? { form: structuredClone(form) } : {}) })) }
 }
 export function applyResearchDraft(result: ResearchResult, input?: ResearchDraft): ResearchResult {
@@ -61,6 +63,7 @@ function materializeResearchDraft(result: ResearchResult, draft: ResearchDraft, 
     throw new Error("Preview items changed. Reopen the saved research.")
   const prerequisites = new Map(draft.version !== 1 ? draft.items.map(item => [item.key, item.dependsOn] as const) : [])
   const decisions = draft.version === 4 ? mergeResearchBranches(result, draft.decisions, allowIncompleteLabels) : result.decisions
+  const noteEdits = mergeNoteEdits(result, draft.version === 4 ? draft.noteEdits : undefined)
   const removed = new Set((draft.version === 3 || draft.version === 4) ? draft.removedKeys : [])
   const added = (draft.version === 3 || draft.version === 4) ? draft.addedItems : []
   if (draft.version !== 1 && (draft.items.some(edit => edit.form && result.items.find(item => item.key === edit.key)?.kind !== "form") || added.some(item => item.form)))
@@ -79,7 +82,7 @@ function materializeResearchDraft(result: ResearchResult, draft: ResearchDraft, 
     if (count > 12) throw new Error("Keep at most twelve items in this preview.")
     if (!count && !result.removeReferences?.length && !result.target.plan) throw new Error("Keep at least one item in this preview.")
   }
-  const edited = { ...result, decisions, title: draft.title, summary: draft.summary,
+  const edited = { ...result, decisions, ...(noteEdits ? { noteEdits } : {}), title: draft.title, summary: draft.summary,
     items: [...result.items.filter(item => !removed.has(item.key)).map(item => {
       const edit = draft.items.find(edit => edit.key === item.key)
       return edit ? { ...item, title: edit.title, description: edit.description, dependsOn: prerequisites.get(item.key) ?? item.dependsOn,
@@ -89,6 +92,16 @@ function materializeResearchDraft(result: ResearchResult, draft: ResearchDraft, 
   validateResearchForms(edited.items, allowIncompleteLabels)
   if (!allowIncompleteLabels) validateResearchDataViews(edited.items)
   return edited
+}
+
+/** Preview copy may replace content, never the saved note identities or revisions. */
+function mergeNoteEdits(result: ResearchResult, edits: ResearchResult["noteEdits"]): ResearchResult["noteEdits"] {
+  if (edits == null) return result.noteEdits
+  const original = result.noteEdits ?? []
+  if (edits.length !== original.length || new Set(edits.map(edit => edit.referenceId)).size !== edits.length ||
+    edits.some(edit => !original.some(value => value.referenceId === edit.referenceId && value.expectedRevision === edit.expectedRevision)))
+    throw new Error("Keep the proposed note identities and revisions. Reopen research to change the selected notes.")
+  return original.map(value => ({ ...value, content: edits.find(edit => edit.referenceId === value.referenceId)!.content }))
 }
 
 /** Fixed references and branch definitions cannot be silently rewritten by removal. */

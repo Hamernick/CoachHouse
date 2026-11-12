@@ -16,6 +16,19 @@ export function searchKnowledge(records: KnowledgeRecord[], query: string, limit
 export function bindResearch(text: string, sources: ResearchSource[], target: ResearchTarget, runId: string, referenceDecisions: ReadonlyMap<string, ReadonlyArray<{ id: string; label: string }>> = new Map()): ResearchResult {
   const result = generatedResearchSchema.parse(JSON.parse(text))
   validateResearchResponse(result)
+  const noteEdits = result.noteEdits ?? []
+  if (noteEdits.length && (result.responseKind === "answer" || result.responseKind === "clarify" || !target.plan))
+    throw new Error("Note edits require an existing plan proposal.")
+  if (new Set(noteEdits.map(edit => edit.referenceId)).size !== noteEdits.length)
+    throw new Error("A note can only be edited once per proposal.")
+  for (const edit of noteEdits) {
+    const item = result.items.find(item => item.kind === "reference" && item.referenceId === edit.referenceId)
+    const source = sources.find(source => source.kind === "workspace" && source.id === edit.referenceId)
+    if (!item || !source || source.revision !== String(edit.expectedRevision))
+      throw new Error("Note edit source changed. Reopen the current plan.")
+    if (item.dependsOn.length || result.decisions.some(decision => decision.itemKey === item.key))
+      throw new Error("Review note content separately from its relationship changes.")
+  }
   validateResearchForms(result.items)
   validateResearchDataViews(result.items)
   const keys = new Set(result.items.map(item => item.key)), evidence = new Set(sources.map(source => source.id))

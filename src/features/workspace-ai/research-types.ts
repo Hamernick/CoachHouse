@@ -44,6 +44,11 @@ const researchDecisionsSchema = z.array(z.strictObject({
 })).max(6)
 const unfulfilledOutputsSchema = z.array(z.string().trim().min(1).max(300)).max(8)
 
+export const researchNoteEditsSchema = z.array(z.strictObject({
+  referenceId: z.string().regex(/^particle:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
+  expectedRevision: z.number().int().nonnegative(), content: z.string().max(6000),
+})).max(4)
+
 export const generatedResearchSchema = z.strictObject({
   responseKind: z.enum(["proposal", "answer", "clarify"]).optional(),
   answerEvidenceIds: z.array(z.string().min(1).max(200)).max(8).optional(),
@@ -51,6 +56,7 @@ export const generatedResearchSchema = z.strictObject({
   questions: z.array(z.string().max(300)).max(5),
   // Optional only for historical results; new provider responses must declare this.
   unfulfilled: unfulfilledOutputsSchema.optional(),
+  noteEdits: researchNoteEditsSchema.nullable().optional(),
   decisions: researchDecisionsSchema,
   removeReferences: removeReferencesSchema,
   items: z.array(z.strictObject({ key: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/), title: z.string().min(1).max(240),
