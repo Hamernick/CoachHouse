@@ -1,3 +1,7 @@
+import { draftKey } from "../../../src/features/organization-document-collaboration/lib/draft-storage"
+import { applyDocumentSteps } from "../../../src/features/organization-document-collaboration/lib"
+import { documentSchema, serializeDocument } from "../../../src/features/organization-document-collaboration/lib/schema"
+import type { DocumentSession, DocumentSyncInput } from "../../../src/features/organization-document-collaboration/types"
 import { test, expect, type Page } from "@playwright/test"
 import type { AiDocumentProposal, AiDocumentRequest } from "../../../src/features/workspace-ai/types"
 import type { RoadmapSection } from "../../../src/lib/roadmap"
@@ -9,8 +13,10 @@ import { notice, now } from "../../acceptance/fixtures/opportunity-match-fixture
 
 // Controlled transport only. Canonical action/SQL authorization is covered by
 // the existing workspace-ai-save and disposable workspace-ai suites.
-async function setup(page: Page, seed?: { title: string; content: string }, source: Pick<RoadmapSection, "documentSource" | "driveSource"> = {}) {
+async function setup(page: Page, seed?: { title: string; content: string }, source: Pick<RoadmapSection, "documentSource" | "driveSource"> = {}, collaboration = false) {
   let saved = structuredClone({ ...(seed ? { ...section, title: seed.title, content: seed.content + section.content } : section), ...source }), writes = 0, attempts = 0, allowed = true, loseReply = false, driveReads = 0
+  let session: DocumentSession | null = null, generations = 0, syncWrites = 0, syncCalls = 0
+  let holdSync: Promise<void> | null = null, releaseSync = () => {}, heldSync = false, failSave = false, denyLive = false
   const requests: AiDocumentRequest[] = [], runs = new Map<string, AiDocumentProposal>()
   const revision = () => new Date(Date.parse(section.lastUpdated!) + 1000 * (writes + 1)).toISOString()
   await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort())
@@ -20,6 +26,32 @@ async function setup(page: Page, seed?: { title: string; content: string }, sour
   })
   await page.route("**/fixture/core-access", route => allowed
     ? route.fulfill({ json: { ...scope, canEdit: true } }) : route.fulfill({ status: 403, json: {} }))
+  await page.route("**/api/account/document-presence", route => route.fulfill({ json: { participants: [] } }))
+  await page.route("**/api/account/document-collaboration", async route => {
+    const input = route.request().postDataJSON() as DocumentSyncInput
+    syncCalls++
+    if (holdSync) { heldSync = true; await holdSync; heldSync = false }
+    if (!allowed || denyLive) return route.fulfill({ json: { code: "denied", error: "Access revoked. Local edits retained." } })
+    if (resolveCoreDocumentSource(saved) !== "editor") return route.fulfill({ json: { code: "invalid", error: "Source changed" } })
+    const invalidated = session && session.section_revision !== saved.lastUpdated && session.section_content !== saved.content
+    if (input.generation && (invalidated || input.generation !== session?.generation))
+      return route.fulfill({ json: { code: "external_change", error: "Document changed. Local edits retained." } })
+    if (invalidated) session = null
+    if (!session && input.initialDocument) {
+      if (input.expectedRevision !== saved.lastUpdated) return route.fulfill({ json: { code: "external_change", error: "Revision changed" } })
+      session = { generation: `generation-${++generations}`, version: 0, document: input.initialDocument, steps: [], section_revision: saved.lastUpdated, section_content: saved.content }
+    }
+    if (session && input.steps?.length && input.version === session.version) {
+      session = applyDocumentSteps(session, input.steps, input.clientId)
+      saved = { ...saved, content: serializeDocument(documentSchema.nodeFromJSON(session.document)), lastUpdated: revision() }
+      session.section_revision = saved.lastUpdated
+      session.section_content = saved.content
+      syncWrites++
+    }
+    const projected = session && input.generation ? { ...session, steps: session.steps.slice(input.version) } : session
+    return route.fulfill({ json: { section: saved, session: projected, participants: [], userId: scope.userId,
+      capabilities: { canView: true, canEdit: true, canViewHistory: true, reason: "editable" } } })
+  })
   await page.route("**/__fixture/**", async route => {
     const path = new URL(route.request().url()).pathname
     const body = route.request().method() === "POST" ? route.request().postDataJSON() : {}
@@ -29,6 +61,7 @@ async function setup(page: Page, seed?: { title: string; content: string }, sour
     if (path.endsWith("/read")) return route.fulfill({ json: runs.get(body.id) })
     if (path.endsWith("/save")) {
       attempts++
+      if (failSave) return route.fulfill({ status: 503, json: { error: "Save unavailable" } })
       expect(body.sectionId).toBe(section.id)
       expect(body.expectedOrganizationId).toBe(scope.organizationId)
       expect(body.expectedUserId).toBe(scope.userId)
@@ -56,10 +89,12 @@ async function setup(page: Page, seed?: { title: string; content: string }, sour
     runs.set(run.id, run)
     return route.fulfill({ json: { proposal: run } })
   })
-  await page.goto("/")
+  await page.goto(collaboration ? "/?collaboration" : "/")
   if (resolveCoreDocumentSource(source) === "editor") await expect(page.locator('[contenteditable="true"]').first()).toContainText("Manual commitments")
   else await expect(page.getByRole("button", { name: "Close document", exact: true })).toBeVisible()
-  return { requests, runs, get driveReads() { return driveReads }, get saved() { return saved }, get writes() { return writes }, get attempts() { return attempts },
+  return { requests, runs, get generations() { return generations }, get syncWrites() { return syncWrites }, get syncCalls() { return syncCalls }, get heldSync() { return heldSync },
+    hold: () => { holdSync = new Promise<void>(resolve => { releaseSync = resolve }) },
+    release: () => { holdSync = null; releaseSync() }, failSave: (value: boolean) => { failSave = value }, denyLive: () => { denyLive = true }, get driveReads() { return driveReads }, get saved() { return saved }, get writes() { return writes }, get attempts() { return attempts },
     lose: () => { loseReply = true }, revoke: () => { allowed = false },
     collaborate: () => { saved = { ...saved, content: saved.content + "<p>Collaborator addition</p>", lastUpdated: revision() } },
   }
@@ -248,4 +283,149 @@ for (const [name, source] of [
   expect(state.writes).toBe(0)
   if (source.driveSource) expect(state.driveReads).toBeGreaterThan(0)
   else expect(state.driveReads).toBe(0)
+})
+
+
+async function capturedApply(page: Page, proposal: AiDocumentProposal) {
+  return page.evaluate(value => window.p03DocumentProbe.applyCaptured(value), proposal)
+}
+
+test("live document hands AI to canonical save, remounts after receipt, then resumes collaboration", async ({ page }) => {
+  const state = await setup(page, undefined, { documentSource: "editor", driveSource: retainedDrive }, true)
+  await generate(page)
+  const generation = state.generations
+  await page.getByRole("button", { name: "Apply to editor", exact: true }).click()
+  const editor = page.locator('[contenteditable="true"]').first()
+  await expect(editor).toContainText("Neighbors grow food.")
+  await expect.poll(() => state.writes).toBe(1)
+  await expect.poll(() => state.generations).toBeGreaterThan(generation)
+  await expect(page.getByRole("region", { name: "AI document assistance" }).getByRole("status")).toHaveText("Saved")
+  expect(state.syncWrites).toBe(0)
+  expect(state.saved.content).toContain(retained)
+  expect(state.saved.driveSource).toEqual(retainedDrive)
+  await editor.press("ControlOrMeta+End")
+  await editor.pressSequentially(" Manual follow-up")
+  await expect.poll(() => state.syncWrites).toBe(1)
+  await page.reload()
+  await expect(editor).toContainText("Neighbors grow food.")
+  await expect(editor).toContainText("Manual follow-up")
+  expect(state.writes).toBe(1)
+  expect(state.driveReads).toBe(0)
+})
+
+test("live document failed save stays reviewed and exact receipt retry survives reload", async ({ page }) => {
+  const state = await setup(page, undefined, {}, true)
+  await generate(page)
+  const generation = state.generations
+  state.failSave(true)
+  await page.getByRole("button", { name: "Apply to editor", exact: true }).click()
+  await expect.poll(() => state.attempts).toBeGreaterThan(0)
+  await expect(page.locator('[contenteditable="true"]').first()).toContainText("Neighbors grow food.")
+  expect(state.generations).toBe(generation)
+  expect(state.writes).toBe(0)
+  state.failSave(false)
+  state.lose()
+  await expect.poll(() => state.writes, { timeout: 15000 }).toBe(1)
+  await page.reload()
+  await expect(page.locator('[contenteditable="true"]').first()).toContainText("Neighbors grow food.")
+  await mode(page)
+  await expect(page.getByRole("region", { name: "AI document assistance" }).getByRole("status")).toHaveText("Saved")
+  await expect.poll(() => state.generations).toBeGreaterThan(generation)
+  expect(state.writes).toBe(1)
+  expect(state.requests).toHaveLength(1)
+  expect(state.syncWrites).toBe(0)
+})
+
+test("live local edits reject a retained apply callback without losing content", async ({ page }) => {
+  const state = await setup(page, undefined, {}, true)
+  await generate(page)
+  await page.evaluate(() => window.p03DocumentProbe.capture())
+  state.hold()
+  const editor = page.locator('[contenteditable="true"]').first()
+  await editor.press("ControlOrMeta+End")
+  await editor.pressSequentially(" Unsaved local answer")
+  expect(await capturedApply(page, state.runs.get(state.requests[0].id)!)).toBe(false)
+  await expect(editor).toContainText("Unsaved local answer")
+  expect(state.writes).toBe(0)
+  state.release()
+  await expect.poll(() => state.syncWrites).toBe(1)
+})
+
+test("live clean in-flight sync rejects replacement until the request completes", async ({ page }) => {
+  const state = await setup(page, undefined, {}, true)
+  await generate(page)
+  await page.evaluate(() => window.p03DocumentProbe.capture())
+  state.hold()
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  await expect.poll(() => state.heldSync).toBe(true)
+  expect(await capturedApply(page, state.runs.get(state.requests[0].id)!)).toBe(false)
+  expect(state.writes).toBe(0)
+  state.release()
+  await expect.poll(() => state.heldSync).toBe(false)
+  await page.getByRole("button", { name: "Apply to editor", exact: true }).click()
+  await expect.poll(() => state.writes).toBe(1)
+})
+
+test("live revoked controller and unmounted editor reject retained apply callbacks", async ({ page }) => {
+  const state = await setup(page, undefined, {}, true)
+  await generate(page)
+  await page.evaluate(() => window.p03DocumentProbe.capture())
+  state.denyLive()
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  await expect(page.getByRole("alert")).toContainText("Access revoked")
+  expect(await capturedApply(page, state.runs.get(state.requests[0].id)!)).toBe(false)
+  await page.getByRole("button", { name: "Close document", exact: true }).click()
+  expect(await capturedApply(page, state.runs.get(state.requests[0].id)!)).toBe(false)
+  expect(state.writes).toBe(0)
+})
+
+test("live remote save conflicts with AI draft and explicit discard reopens canonical content", async ({ page }) => {
+  const state = await setup(page, undefined, {}, true)
+  await generate(page)
+  state.collaborate()
+  await page.getByRole("button", { name: "Apply to editor", exact: true }).click()
+  await expect(page.getByRole("button", { name: "Review changes", exact: true })).toBeVisible()
+  expect(state.writes).toBe(0)
+  await page.getByRole("button", { name: "Review changes", exact: true }).click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("region", { name: "Saved version" })).toContainText("Collaborator addition")
+  await expect(dialog.getByRole("region", { name: "Your draft" })).toContainText("Neighbors grow food.")
+  await dialog.getByRole("button", { name: "Discard draft and use saved", exact: true }).click()
+  await expect(page.locator('[contenteditable="true"]').first()).toContainText("Collaborator addition")
+  await page.reload()
+  await expect(page.locator('[contenteditable="true"]').first()).toContainText("Collaborator addition")
+  expect(state.writes).toBe(0)
+})
+
+
+test("live recovery refuses AI replacement until the earlier draft is explicitly resolved", async ({ page }) => {
+  const state = await setup(page, undefined, {}, true)
+  await generate(page)
+  await page.getByRole("button", { name: "Close document", exact: true }).click()
+  const draft = { schema: 1, actorId: scope.userId, organizationId: scope.organizationId, sectionId: section.id,
+    clientId: "earlier-tab", generation: null, version: 0, savedAt: Date.now(), content: "<p>Earlier local answer</p>", budgetRows: [] }
+  const key = draftKey(draft)
+  await page.evaluate(({ key, draft }) => localStorage.setItem(key, JSON.stringify(draft)), { key, draft })
+  await page.getByRole("button", { name: "Reopen document", exact: true }).click()
+  await expect(page.getByRole("button", { name: "Restore earlier draft", exact: true })).toBeEnabled()
+  await page.evaluate(() => window.p03DocumentProbe.capture())
+  expect(await capturedApply(page, state.runs.get(state.requests[0].id)!)).toBe(false)
+  expect(await page.evaluate(key => localStorage.getItem(key), key)).toContain("Earlier local answer")
+  expect(state.writes).toBe(0)
+  await page.getByRole("button", { name: "Keep saved document", exact: true }).click()
+  await expect(page.locator('[contenteditable="true"]').first()).toContainText("Manual commitments")
+  expect(await capturedApply(page, state.runs.get(state.requests[0].id)!)).toBe(true)
+  await expect.poll(() => state.writes).toBe(1)
+})
+
+test("live failed proposal admission releases the clean editor without saving", async ({ page }) => {
+  const state = await setup(page, undefined, {}, true)
+  await generate(page)
+  await page.evaluate(() => window.p03DocumentProbe.capture())
+  const proposal = state.runs.get(state.requests[0].id)!
+  expect(await capturedApply(page, { ...proposal, target: { ...proposal.target, userId: "another-actor" } })).toBe(false)
+  await expect(page.locator('[contenteditable="true"]').first()).toContainText("Improve this sentence.")
+  expect(state.writes).toBe(0)
+  expect(await capturedApply(page, proposal)).toBe(true)
+  await expect.poll(() => state.writes).toBe(1)
 })

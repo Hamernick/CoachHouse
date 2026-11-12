@@ -13,7 +13,7 @@ import { Step } from "@tiptap/pm/transform"
 import { backgroundRetryDelay, startBackgroundPolling } from "@/lib/background-polling"
 import { documentPollingInterval, documentPresenceInterval } from "../lib/polling"
 import { loadOrganizationDocumentVersions } from "../server/actions"
-import type { DocumentScope, DocumentSyncResult, DocumentParticipant, DocumentTransport } from "../types"
+import type { DocumentScope, DocumentSyncResult, DocumentParticipant, DocumentTransport, DocumentReplacementControl } from "../types"
 
 export const defaultDocumentTransport: DocumentTransport = { sync: syncDocumentOverHttp, presence: documentPresenceOverHttp, leave: async (scope, clientId) => { await documentPresenceOverHttp({ ...scope, clientId, version: 0, leave: true }) }, versions: loadOrganizationDocumentVersions }
 
@@ -40,6 +40,9 @@ export function useOrganizationDocumentCollaborationController(scope: DocumentSc
   const editorRef = useRef<Editor | null>(null)
   const generation = useRef<string | null>(null)
   const busy = useRef(false)
+  const replacing = useRef(false)
+  const replacementAccess = useRef({ ready, canEdit, accessDenied, accessRevoked, recovery })
+  replacementAccess.current = { ready, canEdit, accessDenied, accessRevoked, recovery }
   const failures = useRef(0)
   const retryAt = useRef(0)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -151,7 +154,7 @@ export function useOrganizationDocumentCollaborationController(scope: DocumentSc
 
   const sync = useCallback(async (force = false) => {
     const editor = editorRef.current
-    if (!editor || editor.isDestroyed || busy.current || blocked.current) return
+    if (!editor || editor.isDestroyed || busy.current || blocked.current || replacing.current) return
     if (!force && Date.now() < retryAt.current) return
     if (!generation.current) {
       if (!canEdit) await open()
@@ -249,6 +252,34 @@ export function useOrganizationDocumentCollaborationController(scope: DocumentSc
     } finally { busy.current = false }
   }, [acceptSection, canEdit, clientId, open, transport, persistDraft, userId])
 
+  const beginCanonicalReplacement = useCallback<DocumentReplacementControl["begin"]>(expected => {
+    const editor = editorRef.current
+    const access = replacementAccess.current
+    const saved = lastSaved.current?.section
+    if (!mounted.current || lifetime.current?.signal.aborted || !access.ready || !access.canEdit ||
+      access.accessDenied || access.accessRevoked || access.recovery || lastSaved.current?.capabilities?.canEdit === false ||
+      lastSaved.current?.userId !== userId || blocked.current || busy.current ||
+      initializing.current || replacing.current || dirty.current || budgetDraft.current ||
+      !editor || editor.isDestroyed || !editor.isEditable || !generation.current ||
+      sendableSteps(editor.state) || saved?.lastUpdated !== expected.revision || saved.content !== expected.content) return null
+    let uploading = false
+    editor.state.doc.descendants(node => {
+      if (node.type.name === "image" && (node.attrs.uploading || String(node.attrs.src).startsWith("blob:"))) uploading = true
+    })
+    if (uploading) return null
+    replacing.current = true
+    clearTimeout(saveTimer.current)
+    editor.setEditable(false)
+    // Only the caller that failed to stage a replacement releases this lifetime.
+    // Successful staging unmounts it; the canonical acknowledgement opens a new one.
+    return () => {
+      if (!mounted.current || editor.isDestroyed || !replacing.current) return
+      replacing.current = false
+      const latest = replacementAccess.current
+      editor.setEditable(latest.canEdit && !latest.accessDenied && !latest.accessRevoked && !blocked.current && !latest.recovery)
+    }
+  }, [userId])
+
   const scheduleSave = useCallback(() => {
     clearTimeout(saveTimer.current)
     saveTimer.current = setTimeout(() => void sync(), 400)
@@ -327,5 +358,5 @@ export function useOrganizationDocumentCollaborationController(scope: DocumentSc
     setBudgetConflict(null); blocked.current = false; setError(null)
     void sync(true)
   }
-  return { recovery, discardRecovery, persistDraft, draftWarning, presenceUnavailable, accessDenied, budgetConflict, resolveBudgetConflict, loaded, ready, error, status, participants, onReady, sync, retry, blocked: blocked.current, editorRef, dirty, savedSection, budgetRows, changeBudgetRows }
+  return { beginCanonicalReplacement, recovery, discardRecovery, persistDraft, draftWarning, presenceUnavailable, accessDenied, budgetConflict, resolveBudgetConflict, loaded, ready, error, status, participants, onReady, sync, retry, blocked: blocked.current, editorRef, dirty, savedSection, budgetRows, changeBudgetRows }
 }

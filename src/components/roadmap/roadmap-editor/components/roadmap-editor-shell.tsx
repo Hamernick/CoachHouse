@@ -4,8 +4,8 @@ import { resolveCoreDocumentSource } from "@/lib/roadmap/core-document-source"
 import { useCanvasDocumentSource } from "@/components/workspace/workspace-canvas-source-context"
 
 import { organizationDocumentCollaborationEnabled } from "@/lib/feature-flags"
-import { OrganizationDocumentCollaborationPanel } from "@/features/organization-document-collaboration/client"
-import { useState, type ComponentType, type RefObject } from "react"
+import { OrganizationDocumentCollaborationPanel, type DocumentReplacementControl } from "@/features/organization-document-collaboration/client"
+import { useCallback, useEffect, useState, type ComponentType, type RefObject } from "react"
 import type { RichTextEditorProps } from "@/components/rich-text-editor/types"
 import LoaderCircle from "lucide-react/dist/esm/icons/loader-circle"
 import { GoogleDriveMark } from "@/components/roadmap/core-document-source/google-drive-mark"
@@ -43,6 +43,7 @@ type RoadmapEditorShellProps = {
   headerTextRef: RefObject<HTMLDivElement | null>
   status: RoadmapSectionStatus
   canEdit: boolean
+  onReplacementControl: (control: DocumentReplacementControl | null) => void
   onCollaborationPending: (pending: boolean) => void
   onSavedSection: (section: RoadmapSection) => void
   onStatusChange: (nextStatus: RoadmapSectionStatus) => void
@@ -79,6 +80,7 @@ export function RoadmapEditorShell({
   onStatusChange,
   onSavedSection,
   onCollaborationPending,
+  onReplacementControl,
   statusSelectDisabled,
   isHydrated,
   isCalendarSection,
@@ -94,6 +96,14 @@ export function RoadmapEditorShell({
   sectionIcon: SectionIcon,
 }: RoadmapEditorShellProps) {
   const [livePending, setLivePending] = useState(false)
+  const handlePendingChange = useCallback((pending: boolean) => {
+    setLivePending(pending)
+    onCollaborationPending(pending)
+  }, [onCollaborationPending])
+  useEffect(() => {
+    if (activeDraft.aiRunId) handlePendingChange(false)
+    return () => onCollaborationPending(false)
+  }, [activeDraft.aiRunId, handlePendingChange, onCollaborationPending])
   const [sourceOverride, setSourceOverride] = useState<RoadmapSection | null>(
     null
   )
@@ -228,10 +238,10 @@ export function RoadmapEditorShell({
                 onReplace={canEdit ? chooseDrive : undefined}
                 replacing={source.pending}
               /> : <a href={linked.webViewLink} target="_blank" rel="noopener noreferrer">Open {linked.name} in Google Drive</a>
-            ) : organizationDocumentCollaborationEnabled && sourceScope ? (
+            ) : organizationDocumentCollaborationEnabled && sourceScope && !activeDraft.aiRunId ? (
               !isHydrated ? <p className="text-muted-foreground text-sm">Opening document…</p> : <OrganizationDocumentCollaborationPanel key={`${sourceScope.organizationId}:${activeSection.id}`}
                 organizationId={sourceScope.organizationId} userId={sourceScope.userId} section={sourceSection} canEdit={canEdit} hideTextEditor={isBudgetSection} initialDraft={isDirty ? activeDraft : undefined}
-                onSavedSection={onSavedSection} onPendingChange={pending => { setLivePending(pending); onCollaborationPending(pending) }} editorProps={editorProps} />
+                onSavedSection={onSavedSection} onPendingChange={handlePendingChange} onReplacementControl={onReplacementControl} editorProps={editorProps} />
             ) : isBudgetSection ? (
               <RoadmapBudgetTableEditor
                 rows={activeDraft.budgetRows}

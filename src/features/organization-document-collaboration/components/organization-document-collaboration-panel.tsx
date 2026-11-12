@@ -1,5 +1,5 @@
 "use client"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { RoadmapBudgetTableEditor } from "@/components/roadmap/roadmap-budget-table-editor"
 import { uploadOrgMedia } from "@/lib/organization/org-media"
 import { normalizeRoadmapBudgetRows } from "@/lib/roadmap/budget"
@@ -8,11 +8,12 @@ import { Button } from "@/components/ui/button"
 import { DocumentDraftRecovery, type RecoverableDocumentDraft } from "./document-draft-recovery"
 import type { RichTextEditorProps } from "@/components/rich-text-editor/types"
 import type { RoadmapSection } from "@/lib/roadmap"
-import type { DocumentTransport } from "../types"
+import type { DocumentTransport, DocumentReplacementControl } from "../types"
 import { DocumentVersionHistory } from "./document-version-history"
 import { useOrganizationDocumentCollaborationController } from "../hooks/use-organization-document-collaboration-controller"
 
-function DocumentPanel({ section, organizationId, userId, onPendingChange, onSavedSection, editorProps, canEdit = true, initialDraft, hideTextEditor = false, transport }: {
+function DocumentPanel({ section, organizationId, userId, onPendingChange, onReplacementControl, onSavedSection, editorProps, canEdit = true, initialDraft, hideTextEditor = false, transport }: {
+  onReplacementControl?: (control: DocumentReplacementControl | null) => void;
   hideTextEditor?: boolean; initialDraft?: RecoverableDocumentDraft; canEdit?: boolean; editorProps?: Partial<RichTextEditorProps>; onSavedSection?: (section: RoadmapSection) => void;
   transport?: DocumentTransport; section: RoadmapSection; organizationId: string; userId: string; onPendingChange?: (pending: boolean) => void
 }) {
@@ -21,14 +22,20 @@ function DocumentPanel({ section, organizationId, userId, onPendingChange, onSav
   const scope = useMemo(() => ({ organizationId, sectionId: section.id }), [organizationId, section.id])
   const controller = useOrganizationDocumentCollaborationController(scope, userId, transport, canEdit)
   const recoveredDraft = legacyDraft ?? controller.recovery
+  const recovering = useRef(Boolean(recoveredDraft))
+  recovering.current = Boolean(recoveredDraft)
   const editable = canEdit && !controller.accessDenied && !controller.blocked
   const discardDraft = () => { setLegacyDraft(null); controller.discardRecovery() }
-  const { loaded, ready, error, status, onReady, sync, editorRef } = controller
+  const { loaded, ready, error, status, onReady, sync, editorRef, beginCanonicalReplacement } = controller
   const statusInToolbar = Boolean(editorProps?.toolbarPortalId) && !hideTextEditor && ready && editable && !recoveredDraft
   const statusContent = <>
     <span>{ready && !editable && !error ? "View only" : status}</span>
     {controller.presenceUnavailable ? <span className="text-xs text-muted-foreground">Live cursors unavailable</span> : null}
   </>
+  useEffect(() => {
+    onReplacementControl?.({ begin: expected => recovering.current ? null : beginCanonicalReplacement(expected) })
+    return () => onReplacementControl?.(null)
+  }, [beginCanonicalReplacement, onReplacementControl])
   useEffect(() => { onPendingChange?.(controller.dirty.current) }, [status, onPendingChange, controller.dirty])
   useEffect(() => { if (controller.savedSection && !recoveredDraft) onSavedSection?.(controller.savedSection) }, [controller.savedSection, onSavedSection, recoveredDraft])
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">

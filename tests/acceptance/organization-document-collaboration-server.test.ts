@@ -106,6 +106,22 @@ describe("durable collaboration action", () => {
     expect(session.version).toBe(1)
     expect(documentSchema.nodeFromJSON(session.document).textContent).toBe("Hello world")
   })
+  it.each([
+    { documentSource: "editor", driveSource: { provider: "google_drive", fileId: "retained-file", name: "Earlier source", webViewLink: "https://docs.google.com/document/d/retained-file/edit" }, editable: true },
+    { documentSource: "google_drive", driveSource: undefined, editable: false },
+    { documentSource: "google_drive", driveSource: { provider: "google_drive", fileId: "active-file", name: "Active source", webViewLink: "https://docs.google.com/document/d/active-file/edit" }, editable: false },
+    { documentSource: undefined, driveSource: { provider: "google_drive", fileId: "legacy-file", name: "Legacy source", webViewLink: "https://docs.google.com/document/d/legacy-file/edit" }, editable: false },
+  ])("uses canonical source selection for collaboration: $documentSource / $editable", async ({ editable, ...source }) => {
+    organization.profile = { roadmap: { sections: [{ id: sectionId, content: "<p>Hello</p>", lastUpdated: session.section_revision, ...source }] } }
+    const result = await syncOrganizationDocument(input())
+    if (editable) {
+      expect(result).toMatchObject({ session: { version: 1 }, section: { documentSource: "editor", driveSource: source.driveSource } })
+      expect(rpc).toHaveBeenCalledOnce()
+    } else {
+      expect(result).toMatchObject({ code: "invalid" })
+      expect(rpc).not.toHaveBeenCalled()
+    }
+  })
   it("preserves local work rather than overwriting an external body update", async () => {
     organization.profile = { roadmap: { sections: [{ id: sectionId, content: "External only copy", lastUpdated: "2026-10-14T01:00:00Z" }] } }
     expect(await syncOrganizationDocument(input())).toMatchObject({ code: "external_change" })

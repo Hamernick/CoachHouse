@@ -32,3 +32,8 @@ export type DocumentTransport = {
   leave: (scope: DocumentScope, clientId: string) => Promise<void>;
   versions: (scope: DocumentScope) => Promise<{ versions: DocumentVersion[] } | { error: string }>;
 }
+
+/** Atomically pause a clean live editor before an existing canonical writer takes over. */
+export type DocumentReplacementControl = {
+  begin: (expected: { revision: string | null; content: string }) => (() => void) | null
+}

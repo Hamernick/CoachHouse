@@ -283,7 +283,7 @@ export function useRoadmapEditorState({
   }, [activeSection, canEdit, saveSectionById])
 
   useRoadmapEditorAutosave({
-    canEdit: canEdit && loadedStorageKey === storageKey && !(organizationDocumentCollaborationEnabled && sourceScope),
+    canEdit: canEdit && loadedStorageKey === storageKey && (!organizationDocumentCollaborationEnabled || !sourceScope || Boolean(activeDraft?.aiRunId)),
     activeSection,
     activeDraft,
     isDirty,

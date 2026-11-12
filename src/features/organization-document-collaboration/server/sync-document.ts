@@ -1,5 +1,6 @@
 import "server-only"
 
+import { resolveCoreDocumentSource } from "@/lib/roadmap/core-document-source"
 import { randomUUID } from "node:crypto"
 import { revalidatePath, revalidateTag } from "next/cache"
 import { normalizeRoadmapBudgetRows, roadmapBudgetRowsEqual } from "@/lib/roadmap/budget"
@@ -31,7 +32,7 @@ export async function syncOrganizationDocument(input: DocumentSyncInput): Promis
       const profile = organization.data.profile ?? {}
       const section = resolveRoadmapSections(profile).find(item => item.id === input.sectionId)
       if (!section) throw new DocumentOperationError("invalid", "Document no longer exists. Your local edits have not been discarded.")
-      if (section.driveSource) throw new DocumentOperationError("invalid", "This document is now connected to Google Drive. Your local edits have not been discarded.")
+      if (resolveCoreDocumentSource(section) !== "editor") throw new DocumentOperationError("invalid", "This document is now connected to Google Drive. Your local edits have not been discarded.")
       let session = stored.data as DocumentSession | null
       const invalidated = session && session.section_revision !== section.lastUpdated && session.section_content !== section.content
       if (input.generation && (invalidated || session?.generation !== input.generation)) {
