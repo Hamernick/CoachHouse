@@ -79,9 +79,13 @@ export function researchRequestFits(params: OpenAI.Responses.ResponseCreateParam
 
 /** Quote checks known context; admission repeats with the actual submitted request. */
 export function assertInitialResearchRequestFits(context: ResearchContext, request: Pick<ResearchRequest, "prompt" | "skill" | "target" | "publicResearch" | "parentRunId">, config: Config, selectedContext: readonly unknown[] = []) {
-  if (request.publicResearch && !researchRequestFits(researchPublicRequest(request.publicResearch,config.tariff.model,config.maxOutputTokens),config.maxInputBytes)) throw new ResearchRecoveryError("context_too_large")
+  if (!initialResearchRequestFits(context, request, config, selectedContext)) throw new ResearchRecoveryError("context_too_large")
+}
+
+export function initialResearchRequestFits(context: ResearchContext, request: Pick<ResearchRequest, "prompt" | "skill" | "target" | "publicResearch" | "parentRunId">, config: Config, selectedContext: readonly unknown[] = []) {
+  if (request.publicResearch && !researchRequestFits(researchPublicRequest(request.publicResearch,config.tariff.model,config.maxOutputTokens),config.maxInputBytes)) return false
   const params = researchProviderRequest(config, [{role:"user",content:researchPrompt(context, request, selectedContext)}], 0, false, supportsConversationReplies(request),hasResearchTableSources(context,selectedContext))
-  if (!researchRequestFits(params, config.maxInputBytes)) throw new ResearchRecoveryError("context_too_large")
+  return researchRequestFits(params, config.maxInputBytes)
 }
 
 /** Exposing a calculation shape is not a source grant; execution rereads authority. */

@@ -5,6 +5,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { researchConversationLinkSchema } from "../lib/research-conversation"
 import { prepareResearchConversation } from "./research-conversation"
 import { prepareComposerContext } from "./composer-context"
+import { fitSelectedDocumentContext } from "./composer-context-budget"
 import { createHash } from "node:crypto"
 import { z } from "zod"
 import { AiAdmissionDenied, reserveAiRun,claimAiRun,settleAiRun,correlateAiResearchResponse,reconcileAiRun,readAiRun } from "@/features/ai-credits"
@@ -15,7 +16,7 @@ import { researchConfig } from "./research-config"
 import { runResearchProvider } from "./research-provider"
 import { readAiRequestBody } from "./request-body"
 import { assertResearchProvenance, assertResearchSourcesAccessible } from "./research-result-access"
-import { assertInitialResearchRequestFits } from "./research-provider-request"
+import { assertInitialResearchRequestFits, initialResearchRequestFits } from "./research-provider-request"
 import { ResearchRecoveryError, researchRecoveryResponse } from "./research-recovery"
 import { researchChatStream } from "./research-chat-stream"
 import { researchProgressStream } from "./research-progress-stream"
@@ -80,7 +81,7 @@ export async function handleWorkspaceResearch(request:Request) {
       || (config.embedding ? input.embeddingApproval!==config.tariff.version : input.embeddingApproval!==undefined)) throw new ResearchRecoveryError("pricing_changed")
     const selectedContext = await prepareComposerContext(context,input.context,request.signal)
     const conversation = await prepareResearchConversation(context,input,selectedContext)
-    const preparedContext = conversation.prepared
+    const preparedContext = fitSelectedDocumentContext(conversation.prepared, records => initialResearchRequestFits(context,input,config,records))
     request.signal.throwIfAborted()
     assertInitialResearchRequestFits(context,input,config,preparedContext.records)
     const target={...input.target,kind:"particle_research",userId:context.user.id,canvasId:context.canvasId,...(conversation.link ? {conversation:conversation.link} : {})}

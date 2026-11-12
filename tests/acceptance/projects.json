@@ -765,6 +765,7 @@
       "tests/acceptance/workspace-research-data-views.test.ts",
       "tests/acceptance/workspace-research-decisions.test.ts",
       "tests/acceptance/workspace-research-draft-checkpoint.test.ts",
+      "tests/acceptance/workspace-research-drive-continuation.test.ts",
       "tests/acceptance/workspace-research-evidence.test.ts",
       "tests/acceptance/workspace-research-existing-views.test.ts",
       "tests/acceptance/workspace-research-files.test.ts",
