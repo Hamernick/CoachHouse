@@ -14,6 +14,8 @@ import { extractKnowledgeDocx, MAX_KNOWLEDGE_DOCX_BYTES } from "./knowledge-docx
 
 import { extractKnowledgePdf, KnowledgePdfError, MAX_KNOWLEDGE_PDF_BYTES } from "./knowledge-pdf"
 
+import { isDriveKnowledgeRecord, readKnowledgeDrive } from "./knowledge-drive"
+
 type FileDetail = KnowledgeRecord & { csvBytes?: { contentHash:string; byteLength:number } }
 
 /** Enforce actual PDF bytes while downloading, before buffering or parsing them. */
@@ -58,6 +60,7 @@ async function readKnowledgeFileContent(context:ResearchContext,record:Knowledge
   if(!record.id.startsWith("file:")) {
     if(pdfStartPage !== undefined) throw Error("PDF window requires a PDF file")
     if(requireCsv) throw Error("CSV requires a file reference")
+    if (isDriveKnowledgeRecord(record)) return readKnowledgeDrive(context,record,signal)
     return readKnowledgeTableMetadata(context,record)
   }
   const {supabase,target}=context

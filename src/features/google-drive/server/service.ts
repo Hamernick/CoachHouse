@@ -4,6 +4,7 @@ import {
   downloadGoogleDriveThumbnail,
 } from "./file-content"
 import "server-only"
+import { downloadGoogleDriveKnowledgeText } from "./knowledge-reader"
 
 import { createHash, randomBytes } from "node:crypto"
 import type { SupabaseClient } from "@supabase/supabase-js"
@@ -24,6 +25,7 @@ import {
   getGoogleDriveConfig,
   getGoogleDrivePickerConfig,
   GOOGLE_DRIVE_SCOPES,
+  GOOGLE_DRIVE_SCOPE,
 } from "./config"
 import {
   exchangeGoogleDriveCode,
@@ -214,21 +216,25 @@ export async function completeGoogleDriveConnection(input: {
 
 async function getConnection(
   admin: AdminClient,
-  userId: string
+  userId: string,
+  signal?: AbortSignal,
 ): Promise<ConnectionRow> {
+  signal?.throwIfAborted()
   const { data, error } = await admin
     .from("google_drive_connections")
     .select("*")
     .eq("user_id", userId)
     .eq("status", "connected")
     .maybeSingle()
+  signal?.throwIfAborted()
   if (error) throw new GoogleDriveError("provider_unavailable", 503)
   if (!data) throw new GoogleDriveError("google_revoked", 409)
   return data
 }
 
-async function getAccessToken(admin: AdminClient, userId: string) {
-  const connection = await getConnection(admin, userId)
+async function getAccessToken(admin: AdminClient, userId: string, signal?: AbortSignal) {
+  const connection = await getConnection(admin, userId, signal)
+  if (signal && !connection.granted_scopes.includes(GOOGLE_DRIVE_SCOPE)) throw new GoogleDriveError("scope_denied", 403)
   if (
     !connection.refresh_token_ciphertext ||
     !connection.refresh_token_iv ||
@@ -247,7 +253,9 @@ async function getAccessToken(admin: AdminClient, userId: string) {
     connectionAad(userId)
   )
   try {
-    const accessToken = await refreshGoogleDriveAccessToken(refreshToken)
+    signal?.throwIfAborted()
+    const accessToken = signal ? await refreshGoogleDriveAccessToken(refreshToken, signal) : await refreshGoogleDriveAccessToken(refreshToken)
+    signal?.throwIfAborted()
     await admin
       .from("google_drive_connections")
       .update({
@@ -255,8 +263,10 @@ async function getAccessToken(admin: AdminClient, userId: string) {
         last_error_code: null,
       })
       .eq("id", connection.id)
+    signal?.throwIfAborted()
     return { accessToken, connection }
   } catch (error) {
+    signal?.throwIfAborted()
     if (error instanceof GoogleDriveError && error.code === "google_revoked") {
       await disconnectGoogleDrive({
         admin,
@@ -506,6 +516,38 @@ export async function getGoogleDriveFileContent(input: {
     input.userId
   )
   return downloadGoogleDriveDocumentContent(accessToken, ids[0])
+}
+
+/** Selected grounding reads use only the acting user's current Google identity. */
+export async function readGoogleDriveKnowledgeDocument(input: { userId: string; fileId: unknown; signal?: AbortSignal }) {
+  input.signal?.throwIfAborted()
+  const ids = normalizeGoogleDriveFileIds([input.fileId])
+  if (!ids) throw new GoogleDriveError("invalid", 400)
+  const signal = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(30_000)]) : AbortSignal.timeout(30_000)
+  const admin = createSupabaseAdminClient({ actorId: input.userId, requestTimeoutMs: 10_000 })
+  const { accessToken, connection } = await getAccessToken(admin, input.userId, signal)
+  const file = await getGoogleDriveFile(accessToken, ids[0], signal)
+  signal.throwIfAborted()
+  if (file.status !== "available" || !file.version || !file.modifiedAt)
+    throw new GoogleDriveError("file_not_authorized", 403)
+  const text = await downloadGoogleDriveKnowledgeText(accessToken, file, signal)
+  signal.throwIfAborted()
+  const currentFile = await getGoogleDriveFile(accessToken, ids[0], signal)
+  signal.throwIfAborted()
+  if (currentFile.status !== "available" || currentFile.id !== file.id || currentFile.mimeType !== file.mimeType)
+    throw new GoogleDriveError("file_not_authorized", 403)
+  if (currentFile.version !== file.version || currentFile.modifiedAt !== file.modifiedAt
+    || currentFile.name !== file.name || currentFile.webViewLink !== file.webViewLink)
+    throw new GoogleDriveError("provider_unavailable", 503)
+  const current = await getConnection(admin, input.userId, signal)
+  if (!current.granted_scopes.includes(GOOGLE_DRIVE_SCOPE)) throw new GoogleDriveError("scope_denied", 403)
+  if (current.id !== connection.id || current.google_subject !== connection.google_subject || current.connected_at !== connection.connected_at
+    || current.refresh_token_ciphertext !== connection.refresh_token_ciphertext)
+    throw new GoogleDriveError("google_revoked", 409)
+  signal.throwIfAborted()
+  return { ...text, fileId: file.id, name: file.name, mimeType: file.mimeType, webViewLink: file.webViewLink,
+    providerVersion: file.version, modifiedAt: file.modifiedAt,
+    executionIdentity: sha256(`google-drive-viewer:${connection.id}:${connection.google_subject}:${new Date(connection.connected_at).getTime()}`) }
 }
 
 // Interactive linked reads always use the current viewer's own connection.

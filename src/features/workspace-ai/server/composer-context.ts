@@ -2,6 +2,7 @@ import "server-only"
 import { resolvePeopleDisplayImages } from "@/lib/people/display-images"
 import { composerContextReferencesSchema, type ComposerContextItem, type ComposerContextReference } from "@/lib/workspace/composer-context"
 import { knowledgeLoader, readKnowledgeRecord } from "./knowledge-records"
+import { isDriveKnowledgeRecord } from "./knowledge-drive"
 import { teamKnowledgeRecords } from "./knowledge-context-records"
 import type { DocumentRetrieval } from "./document-retrieval"
 import { createKnowledgeTools } from "./knowledge-tools"
@@ -18,7 +19,7 @@ export async function revalidateComposerContext(context: ResearchContext, refere
   return refs.filter((ref, index) => {
     const result = results[index]
     return result.status === "fulfilled" && result.value?.revision === ref.revision
-      && (result.value.contentAvailable || Boolean(result.value.file))
+      && (result.value.contentAvailable || Boolean(result.value.file) || isDriveKnowledgeRecord(result.value))
   })
 }
 
@@ -34,8 +35,8 @@ export async function listComposerContext(context: ResearchContext, query: strin
     if (group === "Particles" && particle?.canvasHidden) return []
     if (search && !`${record.title} ${group} ${record.searchContent ?? ""}`.toLocaleLowerCase().includes(search)) return []
     return [{ id: record.id, revision: record.revision, title: record.title, group,
-      available: record.contentAvailable || Boolean(record.file),
-      detail: record.id.includes(":proposal:") ? "Proposed" : record.id.startsWith("person:team:") ? "Team" : group === "People" ? "Contact" : record.id.startsWith("file:") ? "Uploaded file" : undefined }]
+      available: record.contentAvailable || Boolean(record.file) || isDriveKnowledgeRecord(record),
+      detail: record.id.includes(":proposal:") ? "Proposed" : record.id.startsWith("person:team:") ? "Team" : group === "People" ? "Contact" : isDriveKnowledgeRecord(record) ? "Google Drive" : record.id.startsWith("file:") ? "Uploaded file" : undefined }]
   }))
   // Bound each category independently so people cannot crowd documents out.
   const limited = items.filter((item,i) => items.slice(0,i).filter(other => other.group === item.group).length < 20)

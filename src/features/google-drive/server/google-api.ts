@@ -4,10 +4,23 @@ import { OAuth2Client, type TokenPayload } from "google-auth-library"
 import { normalizeGoogleDriveWebViewLink } from "../lib"
 import { GoogleDriveError, type GoogleDriveErrorCode } from "../types"
 import { getGoogleDriveConfig, GOOGLE_DRIVE_SCOPE } from "./config"
+import { readBoundedGoogleDriveResponse } from "./knowledge-reader"
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token"
 const GOOGLE_REQUEST_TIMEOUT_MS = 10_000
 const GOOGLE_REVOKE_TIMEOUT_MS = 5_000
+
+async function boundedGoogleObject(response: Response, signal: AbortSignal) {
+  try {
+    const parsed: unknown = JSON.parse((await readBoundedGoogleDriveResponse(response, 65536, signal)).toString("utf8"))
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid provider metadata")
+    signal.throwIfAborted()
+    return parsed as Record<string, unknown>
+  } catch {
+    signal.throwIfAborted()
+    throw new GoogleDriveError("provider_unavailable", 503)
+  }
+}
 
 type TokenResponse = {
   access_token?: string
@@ -25,11 +38,14 @@ async function googleRequest(
   try {
     response = await fetch(url, {
       ...init,
+      ...(init.signal ? { cache: "no-store", redirect: "error" } : {}),
       signal: init.signal ?? AbortSignal.timeout(GOOGLE_REQUEST_TIMEOUT_MS),
     })
   } catch {
+    init.signal?.throwIfAborted()
     throw new GoogleDriveError("provider_unavailable", 503)
   }
+  if (!response.ok && init.signal) await response.body?.cancel().catch(() => undefined)
   if (response.status === 401) throw new GoogleDriveError("google_revoked", 409)
   if (response.status === 400 && errors[400]) {
     const code = errors[400]
@@ -80,10 +96,13 @@ export async function exchangeGoogleDriveCode(code: string, verifier: string) {
   return { tokens, subject: payload.sub, email: payload.email, scopes }
 }
 
-export async function refreshGoogleDriveAccessToken(refreshToken: string) {
+export async function refreshGoogleDriveAccessToken(refreshToken: string, signal?: AbortSignal) {
+  signal?.throwIfAborted()
   const config = getGoogleDriveConfig()
+  const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(GOOGLE_REQUEST_TIMEOUT_MS)]) : undefined
   const response = await googleRequest(TOKEN_URL, {
     method: "POST",
+    ...(requestSignal ? { signal: requestSignal } : {}),
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       refresh_token: refreshToken,
@@ -92,7 +111,8 @@ export async function refreshGoogleDriveAccessToken(refreshToken: string) {
       grant_type: "refresh_token",
     }),
   }, { 400: "google_revoked" })
-  const tokens = (await response.json()) as TokenResponse
+  const tokens = (requestSignal ? await boundedGoogleObject(response, requestSignal) : await response.json()) as TokenResponse
+  if (signal && tokens.scope !== undefined && !tokens.scope.split(" ").includes(GOOGLE_DRIVE_SCOPE)) throw new GoogleDriveError("scope_denied", 403)
   if (!tokens.access_token) throw new GoogleDriveError("google_revoked", 409)
   return tokens.access_token
 }
@@ -110,15 +130,18 @@ export async function revokeGoogleDriveToken(token: string) {
   }
 }
 
-export async function getGoogleDriveFile(accessToken: string, fileId: string) {
+export async function getGoogleDriveFile(accessToken: string, fileId: string, signal?: AbortSignal) {
+  signal?.throwIfAborted()
+  const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(GOOGLE_REQUEST_TIMEOUT_MS)]) : undefined
   const fields =
     "id,name,mimeType,modifiedTime,webViewLink,thumbnailLink,driveId,trashed,version"
   const response = await googleRequest(
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=${fields}`,
-    { headers: { authorization: `Bearer ${accessToken}` } },
+    { headers: { authorization: `Bearer ${accessToken}` },
+      ...(requestSignal ? { signal: requestSignal } : {}) },
     { 403: "file_not_authorized", 404: "file_not_authorized" },
   )
-  const file = (await response.json()) as Record<string, unknown>
+  const file = (requestSignal ? await boundedGoogleObject(response, requestSignal) : await response.json()) as Record<string, unknown>
   const webViewLink = normalizeGoogleDriveWebViewLink(file.webViewLink)
   let thumbnailLink: string | null = null
   if (typeof file.thumbnailLink === "string") {

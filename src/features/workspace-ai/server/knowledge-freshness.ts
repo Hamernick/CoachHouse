@@ -12,6 +12,7 @@ import { knowledgeLoader, particleKnowledgeRecord } from "./knowledge-records"
 import { initialResearchParticleIds } from "./knowledge-particle-files"
 import { inaccessibleNativeFiles, nativeFilesForRecords, particleNativeFileDependencies } from "@/lib/organization/particle-file-dependencies"
 
+import { isDriveKnowledgeRecord } from "./knowledge-drive"
 import { knowledgeFingerprint, researchContextFingerprint } from "./research-dependencies"
 
 const unavailable = () => new Error("Research context changed or is unavailable. Reopen research before continuing.")
@@ -114,7 +115,7 @@ export function createKnowledgeFreshness(initial: ResearchContext, signal?: Abor
           await Promise.all(entries.slice(index, index + 4).map(async ({ record, detail, contactFields }) => {
             const checkedRecord = await read(load, record)
             for (const [field,fingerprint] of contactFields ?? []) if (knowledgePersonFieldFingerprint(checkedRecord,field) !== fingerprint) throw new KnowledgeChangedError()
-            if (detail && (record.id.startsWith("file:") || record.id.startsWith("particle:"))) {
+            if (detail && (record.id.startsWith("file:") || record.id.startsWith("particle:") || isDriveKnowledgeRecord(record))) {
               const checked = await readKnowledgeFile(current, record, detail.fileText ? undefined : fileCache, signal, detail.pdfText?.startPage)
               if (!sameRecord(checked, detail)) throw unavailable()
             }

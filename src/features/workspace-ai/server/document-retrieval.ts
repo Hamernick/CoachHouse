@@ -1,4 +1,5 @@
 import "server-only"
+import { isDriveKnowledgeRecord } from "./knowledge-drive"
 import { createHash } from "node:crypto"
 import { z } from "zod"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
@@ -65,7 +66,7 @@ export function createDocumentRetrieval(context: ResearchContext, options: Docum
   return {
     scope,
     accepts(record: KnowledgeRecord) {
-      return qualified.has(record.id) && record.kind === "document" && /^document:[^:\s]+$/.test(record.id)
+      return !isDriveKnowledgeRecord(record) && qualified.has(record.id) && record.kind === "document" && /^document:[^:\s]+$/.test(record.id)
     },
     eligible(record: KnowledgeRecord) {
       return this.accepts(record) && record.contentAvailable && Boolean(record.revision) && Boolean(record.content.trim())

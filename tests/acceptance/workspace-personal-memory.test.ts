@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({ rpc: vi.fn(), revalidate: vi.fn(), provider: v
 vi.mock("openai", () => ({ default: class { responses = { create: mocks.provider } } }))
 vi.mock("@/lib/auth/request-context", () => ({ resolveAuthenticatedAppContext: mocks.actor }))
 vi.mock("@/features/workspace-ai/server/knowledge-tools", () => ({ createKnowledgeTools: () => ({
+  sources: new Map(),
   revalidate: mocks.revalidate, dependencies: () => ({ version: 1, contextFingerprint: "a".repeat(64), records: [] }), evidence: () => [], execute: vi.fn(),
 }) }))
 import { prepareComposerContext } from "@/features/workspace-ai/server/composer-context"

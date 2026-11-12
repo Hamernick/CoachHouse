@@ -1,5 +1,7 @@
 import "server-only"
 
+export { readGoogleDriveKnowledgeDocument } from "./server/service"
+
 export {
   normalizeGoogleDriveFileIds,
   normalizeGoogleDriveOAuthCallbackInput,

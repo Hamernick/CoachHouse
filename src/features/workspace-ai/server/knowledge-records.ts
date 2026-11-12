@@ -20,6 +20,7 @@ import { inaccessibleNativeFiles, nativeFilesForRecords, particleNativeFileDepen
 
 import { NATIVE_DOCUMENT_READER_CHARACTERS } from "@/lib/workspace/research-source-schema"
 import { nativeDocumentText } from "./document-passages"
+import { driveKnowledgeRecord } from "./knowledge-drive"
 
 const plain = (value: string) => value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()
 const text = (value: unknown) => typeof value === "string" ? value : ""
@@ -93,8 +94,11 @@ export function knowledgeLoader(context: ResearchContext) {
       const access = await resolveOrganizationDocumentStorageAccess({ supabase, orgId: target.organizationId })
       if ("error" in access) throw new Error(access.error)
       if (!access.hasStorageAccess) return []
-      const sections = page ? [] : resolveRoadmapSections(result.profile).filter(section => section.content.trim() && resolveCoreDocumentSource(section) === "editor" && (!exactId || exactId === `document:${section.id}`))
+      const sections = page ? [] : resolveRoadmapSections(result.profile).filter(section =>
+        (resolveCoreDocumentSource(section) === "google_drive" ? Boolean(section.driveSource) : Boolean(section.content.trim())) && (!exactId || exactId === `document:${section.id}`))
       const core = (await filterAiDocumentCopies(sections, target.organizationId, context.user.id, { organizationId: context.target.organizationId, canvasId: context.canvasId })).map(section => {
+        const linked = driveKnowledgeRecord(section)
+        if (linked) return linked
         const native = nativeDocumentText(section.content)
         return { ...record(`document:${section.id}`, kind, section.title, native.content, section.lastUpdated, getDocumentEditorHref(section.slug)), nativeParagraphs: native.nativeParagraphs }
       })
