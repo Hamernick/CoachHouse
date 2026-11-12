@@ -24,6 +24,29 @@ describe("AI draft application into the existing core editor",() => {
     expect(input.sectionsRef.current[0].content).not.toBe(input.proposal.content)
     expect(input.draftsRef.current[input.activeIdRef.current].requiresPrivateSave).toBe(true)
   })
+  const retainedDrive = { provider: "google_drive", fileId: "retained_file_123", name: "Earlier source", webViewLink: "https://docs.google.com/document/d/retained_file_123/edit" } as const
+  it.each([
+    ["legacy editor", {}, true],
+    ["explicit editor retaining Drive", { documentSource: "editor", driveSource: retainedDrive }, true],
+    ["legacy Drive", { driveSource: retainedDrive }, false],
+    ["active Drive", { documentSource: "google_drive", driveSource: retainedDrive }, false],
+    ["active Drive without metadata", { documentSource: "google_drive", driveSource: null }, false],
+  ] as const)("applies only to the selected local source: %s", (_label, source, allowed) => {
+    const input = fixture()
+    Object.assign(input.sectionsRef.current[0], source)
+    const original = structuredClone(input.sectionsRef.current)
+    expect(applyRoadmapAiProposal(input)).toBe(allowed)
+    expect(input.sectionsRef.current).toEqual(original)
+    expect(input.setDrafts).toHaveBeenCalledTimes(allowed ? 1 : 0)
+    if (allowed) expect(input.draftsRef.current[input.activeIdRef.current].content).toBe(input.proposal.content)
+  })
+  it("refuses a source switch after generation without discarding the saved local body", () => {
+    const input = fixture(), original = input.sectionsRef.current[0].content
+    Object.assign(input.sectionsRef.current[0], { documentSource: "google_drive", driveSource: null })
+    expect(applyRoadmapAiProposal(input)).toBe(false)
+    expect(input.sectionsRef.current[0].content).toBe(original)
+    expect(input.setDrafts).not.toHaveBeenCalled()
+  })
   it("preserves newer local edits and refuses a repeated application",() => {
     const input=fixture()
     input.draftsRef.current[input.activeIdRef.current].content="<p>My unsaved edit</p>"

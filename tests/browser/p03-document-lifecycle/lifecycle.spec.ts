@@ -1,17 +1,23 @@
 import { test, expect, type Page } from "@playwright/test"
 import type { AiDocumentProposal, AiDocumentRequest } from "../../../src/features/workspace-ai/types"
-import { section, scope, retained } from "./actions"
+import type { RoadmapSection } from "../../../src/lib/roadmap"
+import { resolveCoreDocumentSource } from "../../../src/lib/roadmap/core-document-source"
+import { section, scope, retained, retainedDrive } from "./actions"
 import { opportunityApplicationSeed } from "../../../src/features/workspace-finance/lib/opportunity-application"
 import { parseNsfApplicationInstructions } from "../../../src/features/workspace-finance/lib/application-instructions"
 import { notice, now } from "../../acceptance/fixtures/opportunity-match-fixtures"
 
 // Controlled transport only. Canonical action/SQL authorization is covered by
 // the existing workspace-ai-save and disposable workspace-ai suites.
-async function setup(page: Page, seed?: { title: string; content: string }) {
-  let saved = structuredClone(seed ? { ...section, title: seed.title, content: seed.content + section.content } : section), writes = 0, attempts = 0, allowed = true, loseReply = false
+async function setup(page: Page, seed?: { title: string; content: string }, source: Pick<RoadmapSection, "documentSource" | "driveSource"> = {}) {
+  let saved = structuredClone({ ...(seed ? { ...section, title: seed.title, content: seed.content + section.content } : section), ...source }), writes = 0, attempts = 0, allowed = true, loseReply = false, driveReads = 0
   const requests: AiDocumentRequest[] = [], runs = new Map<string, AiDocumentProposal>()
   const revision = () => new Date(Date.parse(section.lastUpdated!) + 1000 * (writes + 1)).toISOString()
   await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort())
+  await page.route("**/api/integrations/google-drive/roadmap-content?**", route => {
+    driveReads++
+    return route.fulfill({ json: { content: "<p>Remote source preview</p>" } })
+  })
   await page.route("**/fixture/core-access", route => allowed
     ? route.fulfill({ json: { ...scope, canEdit: true } }) : route.fulfill({ status: 403, json: {} }))
   await page.route("**/__fixture/**", async route => {
@@ -51,8 +57,9 @@ async function setup(page: Page, seed?: { title: string; content: string }) {
     return route.fulfill({ json: { proposal: run } })
   })
   await page.goto("/")
-  await expect(page.locator('[contenteditable="true"]').first()).toContainText("Manual commitments")
-  return { requests, runs, get saved() { return saved }, get writes() { return writes }, get attempts() { return attempts },
+  if (resolveCoreDocumentSource(source) === "editor") await expect(page.locator('[contenteditable="true"]').first()).toContainText("Manual commitments")
+  else await expect(page.getByRole("button", { name: "Close document", exact: true })).toBeVisible()
+  return { requests, runs, get driveReads() { return driveReads }, get saved() { return saved }, get writes() { return writes }, get attempts() { return attempts },
     lose: () => { loseReply = true }, revoke: () => { allowed = false },
     collaborate: () => { saved = { ...saved, content: saved.content + "<p>Collaborator addition</p>", lastUpdated: revision() } },
   }
@@ -188,4 +195,57 @@ test("P08 worksheet retains source requirements, unknown answers and manual HTML
   expect(state.saved.id).toBe(section.id)
   expect(state.saved.title).toBe(seed.title)
   expect(state.writes).toBe(1)
+})
+
+
+test("inactive Drive reference permits local AI apply, save and reopen without provider reads", async ({ page }) => {
+  const state = await setup(page, undefined, { documentSource: "editor", driveSource: retainedDrive })
+  await generate(page)
+  await page.getByRole("button", { name: "Apply to editor", exact: true }).click()
+  await expect.poll(() => state.writes).toBe(1)
+  expect(state.saved).toMatchObject({ id: section.id, documentSource: "editor", driveSource: retainedDrive })
+  expect(state.saved.content).toContain(retained)
+  await page.reload()
+  await expect(page.locator('[contenteditable="true"]').first()).toContainText("Neighbors grow food.")
+  await mode(page)
+  await expect(page.getByRole("region", { name: "AI document assistance" }).getByRole("status")).toHaveText("Saved")
+  expect(state.driveReads).toBe(0)
+  expect(state.writes).toBe(1)
+})
+
+test("inactive Drive reference allows explicit collaborator conflict review and save", async ({ page }) => {
+  const state = await setup(page, undefined, { documentSource: "editor", driveSource: retainedDrive })
+  await generate(page)
+  state.collaborate()
+  await page.getByRole("button", { name: "Apply to editor", exact: true }).click()
+  await page.getByRole("button", { name: "Review changes", exact: true }).click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("region", { name: "Saved version" })).toContainText("Collaborator addition")
+  await expect(dialog.getByRole("region", { name: "Your draft" })).toContainText("Neighbors grow food.")
+  expect(state.writes).toBe(0)
+  await expect(dialog.getByRole("button", { name: "Save reviewed draft", exact: true })).toBeEnabled()
+  await dialog.getByRole("button", { name: "Save reviewed draft", exact: true }).click()
+  await expect.poll(() => state.writes).toBe(1)
+  expect(state.saved).toMatchObject({ documentSource: "editor", driveSource: retainedDrive })
+  await page.reload()
+  await expect(page.locator('[contenteditable="true"]').first()).toContainText("Neighbors grow food.")
+  expect(state.driveReads).toBe(0)
+})
+
+for (const [name, source] of [
+  ["legacy Drive", { driveSource: retainedDrive }],
+  ["active Drive", { documentSource: "google_drive", driveSource: retainedDrive }],
+  ["missing Drive metadata", { documentSource: "google_drive", driveSource: null }],
+] as const) test(`${name} never exposes the retained local body or AI editor`, async ({ page }) => {
+  const state = await setup(page, undefined, source)
+  if (source.driveSource) await expect(page.getByText("Remote source preview", { exact: true })).toBeVisible()
+  else await expect(page.getByText("Google Drive document unavailable. Choose another document to continue.", { exact: true })).toBeVisible()
+  await expect(page.getByText("Manual commitments", { exact: true })).toHaveCount(0)
+  await expect(page.locator('[contenteditable="true"]')).toHaveCount(1) // Planning input only.
+  await page.getByRole("button", { name: "Add files and more", exact: true }).click()
+  await expect(page.getByRole("button", { name: "Work on a document…", exact: true })).toHaveCount(0)
+  expect(state.requests).toHaveLength(0)
+  expect(state.writes).toBe(0)
+  if (source.driveSource) expect(state.driveReads).toBeGreaterThan(0)
+  else expect(state.driveReads).toBe(0)
 })

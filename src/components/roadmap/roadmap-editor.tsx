@@ -63,7 +63,7 @@ function RoadmapEditorSession(props: RoadmapEditorProps) {
   const aiTarget = useMemo(() => props.sourceScope && activeSection ? {
     ...props.sourceScope, sectionId: activeSection.id, title: activeSection.title, revision: activeSection.lastUpdated,
   } : null,[props.sourceScope,activeSection])
-  useAiDocumentBridge(access.state === "ready" && contextActive && aiTarget && activeDraft && !isCalendarSection && !isBudgetSection && !activeSection?.driveSource && canEdit ? {
+  useAiDocumentBridge(access.state === "ready" && contextActive && aiTarget && activeDraft && !isCalendarSection && !isBudgetSection && activeSection && resolveCoreDocumentSource(activeSection) === "editor" && canEdit ? {
     target: aiTarget, content: activeDraft.content, dirty: isDirty, saving: Boolean(savingId), apply: applyAiProposal,application:aiApplication,
   } : null)
 

@@ -104,6 +104,7 @@ export function RoadmapEditorShell({
       ? sourceOverride
       : activeSection
   useCanvasDocumentSource("editor", sourceScope && !isCalendarSection && resolveCoreDocumentSource(sourceSection) === "editor" ? sourceSection.id : null)
+  const driveSelected = resolveCoreDocumentSource(sourceSection) === "google_drive"
   const linked = sourceSection.driveSource
   function chooseDrive() {
     if (
@@ -218,8 +219,8 @@ export function RoadmapEditorShell({
           body={
             isCalendarSection ? (
               <RoadmapCalendar />
-            ) : linked ? (
-              sourceScope ? <LinkedDriveDocumentEditor
+            ) : driveSelected ? (
+              !linked ? <p role="status" className="p-3 text-sm text-muted-foreground">Google Drive document unavailable. Choose another document to continue.</p> : sourceScope ? <LinkedDriveDocumentEditor
                 key={`${sourceScope.userId}:${sourceScope.organizationId}:${sourceSection.id}:${linked.fileId}`}
                 scope={sourceScope}
                 section={sourceSection}

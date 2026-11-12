@@ -3,6 +3,7 @@
 import { useCallback,useEffect,useMemo,useRef,useState,type Dispatch,type RefObject,type SetStateAction,type TransitionStartFunction } from "react"
 import { saveRoadmapSectionAction } from "@/actions/roadmap"
 import type { AiDocumentApplication } from "@/features/workspace-ai/client"
+import { resolveCoreDocumentSource } from "@/lib/roadmap/core-document-source"
 import type { RoadmapSection, RoadmapSectionStatus } from "@/lib/roadmap"
 import { hasMeaningfulRoadmapBudgetRows } from "@/lib/roadmap/budget"
 import { toast } from "@/lib/toast"
@@ -80,7 +81,7 @@ export function useRoadmapSave({sourceScope,canEdit,isPending,savingId,sectionsR
     const latest=conflict.section
     const draft=draftsRef.current[sectionId]
     if (choice !== "retry") {
-      if (!latest || !draft || (choice === "reviewed" && latest.driveSource)) return
+      if (!latest || !draft || (choice === "reviewed" && resolveCoreDocumentSource(latest) !== "editor")) return
       sectionsRef.current=sectionsRef.current.map(entry=>entry.id===sectionId ? latest : entry)
       draftsRef.current={...draftsRef.current,[sectionId]:choice === "saved" ? createDraft(latest) : {
         ...draft,lastUpdated:latest.lastUpdated,requiresPrivateSave:true,

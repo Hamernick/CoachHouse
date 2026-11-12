@@ -1,5 +1,6 @@
 "use client"
 
+import { resolveCoreDocumentSource } from "@/lib/roadmap/core-document-source"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle,DialogTrigger } from "@/components/ui/dialog"
@@ -43,7 +44,7 @@ export function RoadmapConflictReview({conflict,draft,onResolve}: {
           <DialogFooter className="flex-wrap">
             <Button variant="ghost" className={actionClass} onClick={()=>setOpen(false)}>Keep editing</Button>
             <Button variant="secondary" className={actionClass} onClick={()=>{onResolve("saved");setOpen(false)}}>Discard draft and use saved</Button>
-            <Button className={actionClass} disabled={Boolean(latest.driveSource)} onClick={()=>{onResolve("reviewed");setOpen(false)}}>Save reviewed draft</Button>
+            <Button className={actionClass} disabled={resolveCoreDocumentSource(latest) !== "editor"} onClick={()=>{onResolve("reviewed");setOpen(false)}}>Save reviewed draft</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>}
