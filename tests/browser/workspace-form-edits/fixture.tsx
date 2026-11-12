@@ -59,13 +59,13 @@ function App() {
   const proposal = objective.data.planning!.proposals.at(-1)
   return <main className="particle-ui mx-auto max-w-xl space-y-4 p-6">
     <p>Local fixture. Simulated generation and browser persistence; no provider or production connection.</p>
-    <Button onClick={() => setOwner(!owner)}>{owner ? "Use member role" : "Use owner role"}</Button>
-    <Button onClick={() => setFail(true)}>Fail next save</Button>
-    <Button onClick={() => void commit([{ kind: "put_particle", expectedRevision: form.revision, particle: { ...form, title: "Manual change" } }])}>Concurrent manual edit</Button>
+    <Button color="secondary" onClick={() => setOwner(!owner)}>{owner ? "Use member role" : "Use owner role"}</Button>
+    <Button color="secondary" onClick={() => setFail(true)}>Fail next save</Button>
+    <Button color="secondary" onClick={() => void commit([{ kind: "put_particle", expectedRevision: form.revision, particle: { ...form, title: "Manual change" } }])}>Concurrent manual edit</Button>
     {error && <p role="alert">{error}</p>}
     {!proposal && <><ResearchDraftEditor result={result} draft={draft} disabled={false} onChange={value => { setDraft(value); localStorage.setItem("form-draft", JSON.stringify(value)) }} />
       <ResearchReview result={applyResearchDraft(result, draft)} />
-      <Button onClick={() => { try { void commit(researchPlanOperations(current.current, applyResearchDraft(result, draft), scope.userId, new Date().toISOString(), () => crypto.randomUUID()), result.runId) } catch (cause) { setError(String(cause)) } }}>Add proposal</Button></>}
+      <Button color="secondary" onClick={() => { try { void commit(researchPlanOperations(current.current, applyResearchDraft(result, draft), scope.userId, new Date().toISOString(), () => crypto.randomUUID()), result.runId) } catch (cause) { setError(String(cause)) } }}>Add proposal</Button></>}
     {proposal?.status === "pending" && <ParticlePlanBranch objective={objective} proposal={proposal} plan={planFromProposal(proposal)} controls={controls} actions={actions} userId={scope.userId} />}
     <section aria-label="Saved form"><h2>Saved form</h2><OrganizationFormBuilder definition={form.data.widget.definition} disabled onChange={() => undefined} /></section>
     <output data-testid="graph" hidden>{JSON.stringify(graph)}</output>
