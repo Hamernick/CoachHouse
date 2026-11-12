@@ -1,6 +1,6 @@
 # Open Work Index
 
-- **P04 coordination:** existing worker chat `01a1d1c4-29dc-7c22-bbb4-f5cad465adee` starts identity/unknown-outcome inspection from `ced1af76`. Exact whole-file reservation and worktree confirmation pending; no overlap with completed P03 reservations. Canonical PRD remains assignment authority.
+- **P04 coordination:** existing worker chat `01a1d1c4-29dc-7c22-bbb4-f5cad465adee` starts identity/unknown-outcome inspection from `ced1af76`. Eight exact intake/identity/recovery/test files reserved; isolated worktree `coach-house-platform-mvp-p04-sheets-20261112-a` confirmed. Preserve native retry and P03 authoring; no writer exposure before provider guarantees are established. Canonical PRD remains assignment authority.
 
 - **P10 current continuation:** supported local document/form authoring qualified at `ddadcb21`: form2112ed8c, fixturecbd0f1e2, document75c87061 and static-preview compatibilityddadcb21.19 document/4 form browser cases,44 document unit cases,25 paired SQL assertions, reused form consumer proof, combined TypeScript and Graphify pass. All reservations returned; P03 held. Canonical PRD owns exact receipt/support limits and remaining hosted/provider/full-schema/release gates. P04 intake/destinations/Sheets remain excluded.
 
