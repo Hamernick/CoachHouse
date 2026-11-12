@@ -1,6 +1,6 @@
 import { createParticle, particleRegistry } from "./particle-registry"
 import type { Particle, ParticleGraph, ParticleOperation, ParticlePosition } from "../types"
-import { particlePlanProposalSchema } from "./particle-plan-schema"
+import { planFromProposal, particlePlanProposalSchema } from "./particle-plan-schema"
 import { bindResearch, researchViewBinding } from "@/features/workspace-ai"
 import { validateParticleGraph } from "./graph-validation"
 import type { ResearchResult } from "@/features/workspace-ai/client"
@@ -30,7 +30,11 @@ export function researchPlanOperations(graph:ParticleGraph,result:ResearchResult
   if(objective?.type!=="objective" || graph.workspaceId!==result.target.organizationId) throw new Error("Objective unavailable.")
   if(objective.data.planning?.proposals.some(p=>p.researchRunId===result.runId) || objective.data.planning?.plans.some(p=>p.researchRunId===result.runId)) return []
   if(objective.revision!==result.target.revision) throw new Error("Objective changed. Research again from the current objective before adding this proposal.")
-  const plan=result.target.plan?objective.data.planning?.plans.find(plan=>plan.id===result.target.plan!.id):undefined
+  const accepted=result.target.plan?objective.data.planning?.plans.find(plan=>plan.id===result.target.plan!.id):undefined
+  const previous=result.target.proposalId ? objective.data.planning?.proposals.find(value=>value.id===result.target.proposalId) : undefined
+  if(result.target.proposalId && (!previous || previous.status!=="pending" || previous.authorId!==actorId || previous.planId!==result.target.plan?.id ||
+    (accepted?.revision??null)!==previous.baseRevision)) throw new Error("This pending proposal changed. Reopen the current proposal.")
+  const plan=previous?planFromProposal(previous):accepted
   if(result.target.plan && (!plan || plan.revision!==result.target.plan.revision)) throw new Error("Plan changed. Research again from the current plan.")
   const noteEdits = (result.noteEdits ?? []).map(edit => {
     const particleId = edit.referenceId.slice(9)
@@ -58,7 +62,7 @@ export function researchPlanOperations(graph:ParticleGraph,result:ResearchResult
     if(existing) {
       if(existing.type==="objective") throw new Error("An objective cannot be a plan member.")
       if(seen.has(existing.id)) throw new Error("Research repeats a workspace item.")
-      if(existing.canvasHidden && !noteEdits.some(edit => edit.particleId === existing.id))revealed.push({...existing,canvasHidden:false})
+      if(existing.canvasHidden && !previous && !noteEdits.some(edit => edit.particleId === existing.id))revealed.push({...existing,canvasHidden:false})
       seen.add(existing.id);byKey.set(item.key,existing.id);continue
     }
     const id=uuid(),person=item.referenceId?.startsWith("person:")?item.referenceId.slice(7):null
@@ -98,13 +102,15 @@ export function researchPlanOperations(graph:ParticleGraph,result:ResearchResult
     (link.outcome?!replacedDecisions.has(link.source):!replacedDependencies.has(link.target)))
   const combinedSources=[...new Map([...(plan?.sources??[]),...result.sources].map(source=>[source.id,source])).values()]
   if(combinedSources.length>40) throw new Error("This revision exceeds the plan’s 40-source limit. Narrow the research before adding it.")
-  const proposal=particlePlanProposalSchema.parse({id:uuid(),planId:plan?.id??uuid(),baseRevision:plan?.revision??null,title:result.title,
+  const proposal=particlePlanProposalSchema.parse({id:uuid(),planId:plan?.id??uuid(),baseRevision:previous ? previous.baseRevision : plan?.revision??null,title:result.title,
+    ...(previous ? {supersedesProposalId:previous.id} : {}),
     particleIds:[...new Set([...(plan?.particleIds??[]).filter(id=>!removed.has(id)),...byKey.values()])],links:[...preservedLinks,...links,...decisionLinks],
     ...(plan?.optionalParticleIds ? { optionalParticleIds: plan.optionalParticleIds.filter(id => !removed.has(id)) } : {}),
     ...(plan?.assignments ? { assignments: plan.assignments.filter(item => !removed.has(item.particleId)) } : {}),
     authorId:actorId,createdAt:now,status:"pending",researchRunId:result.runId,summary:result.summary,
-    sources:combinedSources, ...(noteEdits.length ? { noteEdits } : {})})
-  const updated={...objective,data:{...objective.data,planning:{plans:objective.data.planning?.plans??[],proposals:[...(objective.data.planning?.proposals??[]),proposal]}}}
+    sources:combinedSources, ...((previous?.noteEdits?.length || noteEdits.length) ? { noteEdits:
+      [...new Map([...(previous?.noteEdits??[]).filter(edit=>!removed.has(edit.particleId)),...noteEdits].map(edit=>[edit.particleId,edit])).values()] } : {})})
+  const updated={...objective,data:{...objective.data,planning:{plans:objective.data.planning?.plans??[],proposals:[...(objective.data.planning?.proposals??[]).map(value=>value.id===previous?.id ? {...value,status:"superseded" as const,supersededBy:proposal.id,supersededAt:now} : value),proposal]}}}
   // Persist a collision-free fallback before browser measurement/ELK. Existing
   // and referenced cards remain fixed, including manual and locked positions.
   let scene = { ...graph, particles: graph.particles.map(item => item.id === updated.id ? updated : revealed.find(value => value.id === item.id) ?? item) }

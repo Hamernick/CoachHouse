@@ -41,7 +41,7 @@ export type ResearchComposer = {
 }
 type Props = { parentRunId?: string; restoreRunId?: string; autoStart?: boolean; onRunChange?: (id: string, status: string) => void; context?: ComposerContextReference[]; children?: (composer: ResearchComposer) => ReactNode; target: ResearchTarget; userId: string; planContext?: ResearchPlanContext; stale?: boolean; initialPrompt?: string; onPromptChange?: (prompt: string) => void; onProposal: (result: ResearchResult, draft?: ResearchDraft, placement?: ResearchPlacement) => Promise<boolean>; onClose: () => void }
 type RunResponse = { run?: unknown; error?: string; failure?: { code?: unknown } }
-const scopeIdentity = (target: ResearchTarget) => target.mode === "new_objective" ? `${target.organizationId}:new_objective:${target.canvasId ?? "default"}` : `${target.organizationId}:${target.objectiveId}:${target.plan?.id ?? "new"}`
+const scopeIdentity = (target: ResearchTarget) => target.mode === "new_objective" ? `${target.organizationId}:new_objective:${target.canvasId ?? "default"}` : `${target.organizationId}:${target.objectiveId}:${target.plan?.id ?? "new"}${target.proposalId ? `:proposal:${target.proposalId}` : ""}`
 const identity = (target: ResearchTarget) => `${scopeIdentity(target)}:${target.revision}:${target.plan?.revision ?? ""}`
 const initialResearchSkill = (target: ResearchTarget): ResearchRequest["skill"] => target.plan || target.mode === "new_objective" ? "planning" : "research"
 
@@ -82,9 +82,9 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
   const checkingRun = useRef<string | null>(null), readVersion = useRef(0)
   const working = useRef(false), activeRun = useRef<string | null>(null)
   const streamAbort = useRef<AbortController | null>(null)
-  const key = target.mode === "new_objective" ? `workspace-research:${userId}:${scopeIdentity(target)}` : `workspace-research:${userId}:${target.organizationId}:${target.objectiveId}${target.plan ? `:plan:${target.plan.id}` : ""}`
+  const key = target.mode === "new_objective" ? `workspace-research:${userId}:${scopeIdentity(target)}` : `workspace-research:${userId}:${target.organizationId}:${target.objectiveId}${target.plan ? `:plan:${target.plan.id}${target.proposalId ? `:proposal:${target.proposalId}` : ""}` : ""}`
   const { organizationId, objectiveId, revision } = target
-  const planId = target.plan?.id, planRevision = target.plan?.revision
+  const planId = target.plan?.id, planRevision = target.plan?.revision, proposalId = target.proposalId
   const mode = target.mode, canvasId = target.mode === "new_objective" ? target.canvasId : null
   const retain = (id: string | null) => {
     if (!alive.current) return
@@ -235,13 +235,13 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
       if (parsed.success) { activeRun.current = parsed.data; setRunId(parsed.data); restoreSavedRun(parsed.data) }
       else if (stored) sessionStorage.removeItem(key)
     } catch { /* Browser storage is optional. */ }
-    if (!restoreRunId) void quoteWorkspaceResearch(mode === "new_objective" ? {mode, organizationId, revision, canvasId} : {organizationId, objectiveId:objectiveId!, revision, ...(planId !== undefined && planRevision !== undefined ? {plan:{id:planId,revision:planRevision}} : {})}).then(value => {
+    if (!restoreRunId) void quoteWorkspaceResearch(mode === "new_objective" ? {mode, organizationId, revision, canvasId} : {organizationId, objectiveId:objectiveId!, revision, ...(proposalId ? {proposalId} : {}), ...(planId !== undefined && planRevision !== undefined ? {plan:{id:planId,revision:planRevision}} : {})}).then(value => {
       if (!current) return
       if ("error" in value) setError(value.error ?? "Research unavailable.")
       else {setQuote(value);setPublicAvailable(Boolean(value.publicResearchAvailable))}
     }).catch(() => { if (current) setError("Research pricing could not be loaded. Reopen research to retry.") })
     return () => { current = false; alive.current = false; activeRun.current = null; streamAbort.current?.abort() }
-  }, [key, organizationId, objectiveId, revision, planId, planRevision, mode, canvasId, setPublicAvailable, restoreRunId, parentRunId, autoStart])
+  }, [key, organizationId, objectiveId, revision, planId, planRevision, proposalId, mode, canvasId, setPublicAvailable, restoreRunId, parentRunId, autoStart])
   const autoStarted = useRef(false)
   const submitInitialTurn = useEffectEvent(() => { void start() })
   useEffect(() => {

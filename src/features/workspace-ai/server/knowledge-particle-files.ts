@@ -1,3 +1,4 @@
+import { researchSelectedPlan } from "./research-selected-plan"
 import "server-only"
 import { inaccessibleParticleDocuments } from "@/lib/organization/particle-document-audience"
 import { retainedParticleFiles } from "@/lib/organization/particle-ai-origins"
@@ -14,10 +15,10 @@ export function initialResearchParticleIds(context: ResearchContext): string[] {
   if (!context.objective) return []
   const root = `particle:${context.objective.id}`
   const planning = context.objective.data.planning
-  const selected = planning?.plans.find(plan => plan.id === context.target.plan?.id)
+  const selected = researchSelectedPlan(context, context.target, true)
   return [...new Set([
     root,
-    ...(selected ? [`${root}:plan:${selected.id}`, ...selected.particleIds.map(id => `particle:${id}`)]
+    ...(selected ? [context.target.proposalId ? `${root}:proposal:${context.target.proposalId}` : `${root}:plan:${selected.id}`, ...selected.particleIds.map(id => `particle:${id}`)]
       : (planning?.plans ?? []).slice(0, 4).map(plan => `${root}:plan:${plan.id}`)),
     ...(planning?.proposals ?? []).filter(proposal => proposal.status === "pending").slice(0, 4)
       .map(proposal => `${root}:proposal:${proposal.id}`),

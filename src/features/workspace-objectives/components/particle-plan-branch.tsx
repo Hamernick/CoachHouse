@@ -30,7 +30,7 @@ export function ParticlePlanBranch({ objective, plan, proposal, controls, action
   const planning = planningOf(objective)
   const branchStates=particlePlanBranchStates(plan,controls.graph?.particles ?? [])
   const progress = summarizePlanWork([plan], controls.graph?.particles ?? [])
-  const editable = controls.canEdit && !controls.error && (proposal ? actions.owner || proposal.authorId === userId : actions.owner)
+  const editable = controls.canEdit && !controls.error && (proposal ? proposal.status === "pending" && (actions.owner || proposal.authorId === userId) : actions.owner)
   const save = (value: ParticlePlan, created?: Particle) => proposal
     ? actions.update(objective, { ...planning, proposals: planning.proposals.map(item => item.id === proposal.id ? { ...item, title: value.title, particleIds: value.particleIds, assignments: value.assignments, optionalParticleIds: value.optionalParticleIds, ...(value.links ? { links: value.links } : {}) } : item) }, created)
     : actions.savePlan(objective, value, created)
@@ -77,6 +77,12 @@ export function ParticlePlanBranch({ objective, plan, proposal, controls, action
   }
   const review = (status: "accepted" | "rejected") => {
     if (!proposal) return
+    const current = controls.getCurrentGraph()?.particles.find(item => item.id === objective.id)
+    if (current?.type !== "objective" || current.revision !== objective.revision ||
+        current.data.planning?.proposals.find(item => item.id === proposal.id)?.status !== "pending") {
+      toast.error("This proposal changed. Reopen the current proposal before reviewing.")
+      return
+    }
     void actions.update(objective, {
       plans: status === "accepted" ? (planning.plans.some(item => item.id === proposal.planId) ? planning.plans.map(item => item.id === proposal.planId ? { ...plan, id: proposal.planId } : item) : [...planning.plans, { ...plan, id: proposal.planId }]) : planning.plans,
       proposals: planning.proposals.map(item => item.id === proposal.id ? { ...item, status, reviewedBy: userId, reviewedAt: new Date().toISOString() } : item),
@@ -89,7 +95,7 @@ export function ParticlePlanBranch({ objective, plan, proposal, controls, action
   const addedLinks = (plan.links ?? []).filter(link => !(base?.links ?? []).some(value => linkKey(value) === linkKey(link)))
   const removedLinks = (base?.links ?? []).filter(link => !(plan.links ?? []).some(value => linkKey(value) === linkKey(link)))
   const unchanged = proposal && !proposal.noteEdits?.length && base && plan.title === base.title && JSON.stringify(plan.particleIds) === JSON.stringify(base.particleIds) && JSON.stringify(plan.optionalParticleIds) === JSON.stringify(base.optionalParticleIds) && JSON.stringify(plan.assignments) === JSON.stringify(base.assignments) && JSON.stringify(plan.links) === JSON.stringify(base.links) && plan.summary === base.summary && JSON.stringify(plan.sources) === JSON.stringify(base.sources)
-  const stale = proposal && ((planning.plans.find(item => item.id === proposal.planId)?.revision ?? null) !== proposal.baseRevision ||
+  const stale = proposal && (proposal.status !== "pending" || (planning.plans.find(item => item.id === proposal.planId)?.revision ?? null) !== proposal.baseRevision ||
     proposal.noteEdits?.some(edit => controls.graph?.particles.find(item => item.id === edit.particleId)?.revision !== edit.expectedRevision))
   const focusedId = controls.canvasSelectedId ?? controls.selectedId
   const selected = plan.particleIds.includes(focusedId ?? "")

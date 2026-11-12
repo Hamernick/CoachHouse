@@ -1,4 +1,5 @@
 import "server-only"
+import { researchSelectedPlan } from "./research-selected-plan"
 import { supportsConversationReplies } from "../lib/research-response"
 import { getParticleCapabilityCatalog } from "@/features/workspace-particles"
 import { researchSkills } from "../lib/research-skills"
@@ -23,12 +24,15 @@ export function researchContextProjection(context: ResearchContext, target = con
   const plans = context.objective.data.planning?.plans ?? []
   const pending = context.objective.data.planning?.proposals.filter(proposal => proposal.status === "pending") ?? []
   const selected = target.plan
-  const plan = selected ? context.objective.data.planning?.plans.find(value => value.id === selected.id) : undefined
+  const plan = researchSelectedPlan(context, target)
+  const proposal = target.proposalId ? pending.find(value => value.id === target.proposalId) : undefined
   if (selected && (!plan || plan.revision !== selected.revision)) throw new Error("This plan changed. Reopen research from the current plan.")
   const particles = new Map(context.graph.particles.map(particle => [particle.id, particle]))
   const noteEditInstructions = "Only selectedPlan members explicitly carrying editableNote support body revisions. When the user requests a note-body change, include noteEdits:[{referenceId: exact member ID, expectedRevision: editableNote.expectedRevision, content: complete revised plain-text body}]. Preserve all unmentioned wording; provide the full body, not an instruction or excerpt. At most four notes, 6000 characters each. Include a matching reference item with dependsOn:[]; note-body references preserve all existing relationships and cannot change relationships in the same proposal. No title, status, assignment, form or rich-text edit is authorized. Other sources use their existing editors. Without requested body changes use noteEdits:[]. Add stages these exact changes for owner review; only acceptance changes the saved bodies. Existing status and decision selections cannot be edited by this proposal."
   let editableNotes = 0
-  const selectedPlan = plan ? { id: plan.id, revision: plan.revision, title: plan.title, links: (plan.links ?? []).map(link => ({ ...link, source: `particle:${link.source}`, target: `particle:${link.target}` })),
+  const selectedPlan = plan ? { id: plan.id, revision: plan.revision, title: plan.title,
+    ...(proposal ? { state: "pending", proposalId: proposal.id, baseRevision: proposal.baseRevision, noteEdits: proposal.noteEdits ?? [],
+      instruction: "Refine this pending proposal. Add replaces it for review; it never accepts work. Preserve unmentioned members, assignments, links and note edits. Reuse existing particle reference IDs. The accepted baseline remains separate." } : {}), links: (plan.links ?? []).map(link => ({ ...link, source: `particle:${link.source}`, target: `particle:${link.target}` })),
     members: plan.particleIds.map(id => {
       const particle = particles.get(id)
       if (!particle) throw new Error("This plan has an unavailable member. Refresh the workspace before researching.")

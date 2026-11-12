@@ -23,18 +23,21 @@ export function storedConversationTarget(context: ResearchContext, raw: {
   if (!raw.target.conversation || raw.target.organizationId !== context.target.organizationId ||
       raw.target.userId !== context.user.id || raw.target.canvasId !== context.canvasId)
     throw new ResearchRecoveryError("scope_mismatch")
-  const { organizationId, revision, objectiveId, plan } = raw.target
+  const { organizationId, revision, objectiveId, plan, proposalId } = raw.target
   return researchTargetSchema.parse(raw.target.mode === "new_objective"
     ? { mode: "new_objective", organizationId, canvasId: raw.target.canvasId, revision }
-    : { organizationId, objectiveId, revision, ...(plan ? { plan } : {}) })
+    : { organizationId, objectiveId, revision, ...(plan ? { plan } : {}), ...(proposalId ? { proposalId } : {}) })
 }
 
 export function nextConversationTarget(context: ResearchContext, runId: string, target: ResearchTarget): ResearchTarget {
   const saved = savedConversationPlan(context, runId)
   if (!saved) return target
   if (!saved.plan) {
-    if (saved.objective.data.planning?.proposals.find(proposal => proposal.researchRunId === runId)?.status === "pending")
-      throw new Error("Accept the proposed plan on the board before revising it in chat.")
+    const proposal = saved.objective.data.planning?.proposals.find(value => value.researchRunId === runId)
+    const base = saved.objective.data.planning?.plans.find(plan => plan.id === proposal?.planId)
+    if (proposal?.status === "pending" && proposal.authorId === context.user.id && (base?.revision ?? null) === proposal.baseRevision)
+      return { organizationId: context.target.organizationId, objectiveId: saved.objective.id, revision: saved.objective.revision,
+        plan: { id: proposal.planId, revision: proposal.baseRevision ?? 0 }, proposalId: proposal.id }
     throw new ResearchRecoveryError("conversation_changed")
   }
   return { organizationId: context.target.organizationId, objectiveId: saved.objective.id,

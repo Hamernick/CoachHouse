@@ -1,5 +1,6 @@
 import { readWorkspaceBoardForProjection } from "@/lib/organization/particle-board-read"
 import "server-only"
+import { researchSelectedPlan } from "./research-selected-plan"
 import type { ComposableDataView } from "@/features/workspace-data-views"
 import { withResearchDataViewSources } from "./research-data-view-sources"
 import { resolveAuthenticatedAppContext } from "@/lib/auth/request-context"
@@ -39,7 +40,7 @@ export async function loadResearchContext(target: ResearchTarget, requireRevisio
     return objective?.type === "objective" ? [{ graph: parsed.value, objective, canvasId: canvas.id }] : []
   })
   if (matches.length !== 1 || (requireRevision && matches[0].objective.revision !== target.revision)) throw new Error("This objective changed. Reopen research from the current objective.")
-  const selectedPlan = target.plan ? matches[0].objective.data.planning?.plans.find(plan => plan.id === target.plan!.id) : undefined
+  const selectedPlan = requireRevision ? researchSelectedPlan({ ...actor, ...matches[0], target }) : undefined
   if (requireRevision && target.plan && (!selectedPlan || selectedPlan.revision !== target.plan.revision))
     throw new Error("This plan changed. Reopen research from the current plan.")
   const context = await authorizeResearchFileContext({ ...actor, ...matches[0], target })

@@ -20,3 +20,5 @@ export {
 
 
 export { researchPlanOperations } from "./lib/research-plan"
+
+export { planFromProposal } from "./lib/particle-plan-schema"

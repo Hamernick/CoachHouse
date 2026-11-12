@@ -122,6 +122,7 @@ try {
   runSql("supabase/migrations/20261105220000_workspace_chat_replies.sql")
   runSql("supabase/migrations/20261112170000_workspace_ai_member_defaults.sql")
   runSql("supabase/migrations/20261112171000_workspace_ai_purchase_reconciliation.sql")
+  runSql("supabase/migrations/20261112180000_workspace_pending_proposal_continuation.sql")
   // Synthetic test-only ceiling. Production requires explicit operator configuration.
   run("psql", ["-h",socketDirectory,"-p",port,"-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1","-q"],
     { input: "update public.ai_credit_policy set org_daily_provider_microdollars=10000000;" })
@@ -132,6 +133,7 @@ try {
   runSql("supabase/tests/workspace-new-objective-research.assertions.sql")
   runSql("supabase/tests/workspace-research-conversations.assertions.sql")
   runSql("supabase/tests/workspace-chat-messages.assertions.sql")
+  runSql("supabase/tests/workspace-pending-proposal-continuation.assertions.sql")
   runSql("supabase/tests/workspace-chat-replies.assertions.sql")
   const args=["-h",socketDirectory,"-p",port,"-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1","-q"]
   run("psql",args,{input:`
@@ -247,6 +249,42 @@ try {
   runSql("supabase/tests/workspace-ai-provider-exposure.assertions.sql")
   await testResearchDraftRace({run, args, postgresDirectory})
   await testProviderExposureRaces({run, args, postgresDirectory})
+
+  // Exercise the retained parent-row lock and unique turn constraint with two
+  // real sessions, independently of wallet admission's single-running-run cap.
+  const pendingOrg = "00000000-0000-0000-0000-000000000001"
+  const pendingRoot = "87000000-0000-4000-8000-000000000001"
+  const pendingObjective = "87000000-0000-4000-8000-000000000002"
+  const pendingPlan = "87000000-0000-4000-8000-000000000003"
+  const pendingProposal = "87000000-0000-4000-8000-000000000004"
+  const pendingScope = { kind: "particle_research", userId: pendingOrg, organizationId: pendingOrg, canvasId: null }
+  const rootScope = { ...pendingScope, mode: "new_objective", revision: 0,
+    conversation: { id: pendingRoot, parentId: null, turn: 1, draftRevision: 0 } }
+  const pendingBoard = { particleGraph: { particles: [{ id: pendingObjective, type: "objective", revision: 3,
+    data: { planning: { plans: [], proposals: [{ id: pendingProposal, planId: pendingPlan, baseRevision: null,
+      authorId: pendingOrg, researchRunId: pendingRoot, status: "pending" }] } } }] } }
+  run("psql", args, { input: `insert into public.workspace_ai_runs(id,org_id,actor_id,request_hash,task,target,status,prompt,proposal,tariff,max_credits,max_provider_microdollars)
+    values('${pendingRoot}','${pendingOrg}','${pendingOrg}',repeat('a',64),'plan','${JSON.stringify(rootScope)}','succeeded','Pending race','{}','{}',1,1000);
+    insert into public.organization_workspace_boards(org_id,state) values('${pendingOrg}','${JSON.stringify(pendingBoard)}')
+      on conflict(org_id) do update set state=excluded.state;` })
+  const pendingTarget = { ...pendingScope, objectiveId: pendingObjective, revision: 3,
+    plan: { id: pendingPlan, revision: 0 }, proposalId: pendingProposal,
+    conversation: { id: pendingRoot, parentId: pendingRoot, turn: 2, draftRevision: 0 } }
+  const continuePending = suffix => new Promise(resolve => {
+    const child = spawn(join(postgresDirectory, "psql"), args, { stdio: ["pipe", "pipe", "pipe"] })
+    let error = ""
+    child.stderr.on("data", chunk => { error += chunk }); child.stdout.resume()
+    child.on("error", error => resolve({ code: -1, error: error.message }))
+    child.on("close", code => resolve({ code, error }))
+    child.stdin.end(`begin; insert into public.workspace_ai_runs(id,org_id,actor_id,request_hash,task,target,status,prompt,tariff,max_credits,max_provider_microdollars)
+      values('87000000-0000-4000-8000-00000000000${suffix}','${pendingOrg}','${pendingOrg}',repeat('b',64),'plan','${JSON.stringify(pendingTarget)}','reserved','Competing continuation','{}',1,1000);
+      select pg_sleep(0.15); commit;`)
+  })
+  const pendingRace = await Promise.all([continuePending(5), continuePending(6)])
+  if (pendingRace.filter(result => result.code === 0).length !== 1 || !pendingRace.some(result => /duplicate key/.test(result.error)))
+    throw new Error(`Pending continuation race failed: ${JSON.stringify(pendingRace)}`)
+  run("psql", args, { input: `select public.assert_ai((select count(*)=1 from public.workspace_ai_runs
+    where target->'conversation'->>'parentId'='${pendingRoot}'),'one pending continuation wins the parent lock and turn uniqueness');` })
 
   console.log("[workspace-ai] Provider exposure, failed/canceled costs, UTC rollover and organization/platform races; Owner/member limits, stale edits, replay, UTC periods and capped concurrency; purchases, plan/application, accounting, cancellation and recovery passed.")
 } finally {

@@ -43,7 +43,7 @@ export async function readResearchRun(id:string,target:ResearchTarget) {
   const savedProcessing = savedResearchProcessing(run.tariff, run.max_credits)
   const processing = savedProcessing ? { processing: savedProcessing } : {}
   if(run.id!==id || run.target.mode!==target.mode || (target.mode==="new_objective" && run.target.canvasId!==target.canvasId) || run.target.objectiveId!==target.objectiveId || run.target.organizationId!==target.organizationId ||
-    run.target.plan?.id!==target.plan?.id ||
+    run.target.plan?.id!==target.plan?.id || run.target.proposalId!==target.proposalId ||
     (run.target.userId!==undefined && run.target.userId!==context.user.id) || (run.target.canvasId!==undefined && run.target.canvasId!==context.canvasId)) throw new ResearchRecoveryError("scope_mismatch")
   if ((target.mode === "new_objective" || run.target.conversation) && run.status === "succeeded") {
     const applied = context.graph.particles.find(p => p.type === "objective" &&

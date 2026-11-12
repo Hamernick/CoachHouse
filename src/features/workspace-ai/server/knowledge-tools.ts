@@ -1,3 +1,4 @@
+import { researchSelectedPlan } from "./research-selected-plan"
 import "server-only"
 import { readKnowledgeTableAnalysis } from "./knowledge-table-analysis"
 import { validateKnowledgeToolResult } from "../lib/knowledge-tool-contract"
@@ -25,7 +26,7 @@ export function createKnowledgeTools(context: ResearchContext, signal?: AbortSig
       checkedAt: retained.checkedAt, kind: "workspace", evidence: retained, ...(item.file ? { file: item.file } : {}) })
   }
   const baselineAt = new Date().toISOString()
-  const selected = context.target.plan ? context.objective?.data.planning?.plans.find(plan => plan.id === context.target.plan!.id) : undefined
+  const selected = researchSelectedPlan(context)
   const members = new Set(selected?.particleIds ?? [])
   for (const particle of context.graph.particles) if (members.has(particle.id)) {
     const item = particleKnowledgeRecord(particle)

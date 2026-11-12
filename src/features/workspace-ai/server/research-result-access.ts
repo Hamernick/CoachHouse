@@ -15,7 +15,7 @@ import { inaccessibleNativeFiles } from "@/lib/organization/particle-file-depend
 export function assertResearchProvenance(result: ResearchResult, id: string, target: ResearchTarget) {
   validateResearchResponse(result)
   if (result.target.mode !== target.mode || (target.mode === "new_objective" && (result.target.mode !== "new_objective" || result.target.canvasId !== target.canvasId)) || result.runId !== id || result.target.organizationId !== target.organizationId ||
-      result.target.objectiveId !== target.objectiveId || result.target.revision !== target.revision ||
+      result.target.proposalId !== target.proposalId || result.target.objectiveId !== target.objectiveId || result.target.revision !== target.revision ||
       result.target.plan?.id !== target.plan?.id || result.target.plan?.revision !== target.plan?.revision)
     throw new ResearchRecoveryError("invalid_result")
 }

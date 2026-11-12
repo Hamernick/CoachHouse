@@ -7,6 +7,7 @@ vi.mock("@/lib/organization/active-org", () => ({ canEditOrganization: mocks.edi
 vi.mock("@/features/workspace-management", () => ({ allWorkspaceStates: mocks.canvases }))
 vi.mock("@/features/workspace-ai/server/research-data-view-sources", async original => ({ ...await original<typeof import("@/features/workspace-ai/server/research-data-view-sources")>(), withResearchDataViewSources:mocks.hydrate }))
 import { loadResearchContext } from "@/features/workspace-ai/server/research-context"
+import { assertResearchProvenance } from "@/features/workspace-ai/server/research-result-access"
 import { researchContextFingerprint } from "@/features/workspace-ai/server/research-dependencies"
 import { researchPrompt } from "@/features/workspace-ai/server/research-prompt"
 import { assertInitialResearchRequestFits } from "@/features/workspace-ai/server/research-provider-request"
@@ -167,4 +168,47 @@ describe("unsaved objective admission", () => {
     await expect(loadResearchContext(target)).rejects.toThrow(/editable workspace/)
     expect(mocks.board).not.toHaveBeenCalled()
   })
+})
+
+it("selects pending members without promoting them into the accepted plan", async () => {
+  const current = selectedGraph(), objective = current.particles[0]
+  if (objective.type !== "objective") throw Error()
+  const accepted = structuredClone(objective.data.planning!.plans[0])
+  const note = current.particles.find(item => item.id === ID(3))!
+  if (note.type !== "activity") throw Error()
+  note.data.widget = { kind: "notes", source: { kind: "workspace", content: "Original body" } }
+  objective.data.planning!.proposals = [{ id: ID(80), planId: ID(50), baseRevision: 3, authorId: ID(90), createdAt: "2026-11-12T12:00:00Z", status: "pending",
+    title: "Pending changes", particleIds: [ID(3)], links: [], noteEdits: [{ particleId: ID(3), expectedRevision: 0, content: "Staged body" }] }]
+  mocks.canvases.mockReturnValue([{ id: null, state: { particleGraph: current } }])
+  const pendingTarget = { ...target, proposalId: ID(80) }
+  const context = await loadResearchContext(pendingTarget)
+  const prompt = JSON.parse(researchPrompt(context, { target: pendingTarget, prompt: "Refine this", skill: "planning" }))
+  expect(prompt.objective.selectedPlan).toMatchObject({ state: "pending", proposalId: ID(80), baseRevision: 3, title: "Pending changes",
+    members: [{ id: `particle:${ID(3)}` }], noteEdits: [{ particleId: ID(3), expectedRevision: 0, content: "Staged body" }] })
+  expect(context.objective.data.planning!.plans[0]).toEqual(accepted)
+  expect(() => researchPrompt({ ...context, inaccessibleParticleIds: new Set([`particle:${ID(3)}`]) }, { target: pendingTarget, prompt: "Refine", skill: "planning" })).toThrow(/unavailable/)
+  const changed = structuredClone(context.graph)
+  changed.particles.find(item => item.id === ID(3))!.revision++
+  expect(() => researchPrompt({ ...context, graph: changed }, { target: pendingTarget, prompt: "Refine", skill: "planning" })).toThrow(/changed/)
+
+  expect(researchContextFingerprint(context)).not.toBe(researchContextFingerprint(context, target))
+  objective.data.planning!.proposals[0].authorId = ID(91)
+  await expect(loadResearchContext(pendingTarget)).rejects.toThrow(/pending proposal changed/)
+})
+it("refuses superseded pending context for generation while allowing private historical recovery", async () => {
+  const current = selectedGraph(), objective = current.particles[0]
+  if (objective.type !== "objective") throw Error()
+  objective.data.planning!.proposals = [{ id: ID(80), planId: ID(50), baseRevision: 3, authorId: ID(90), createdAt: "2026-11-12T12:00:00Z", status: "superseded",
+    supersededBy: ID(81), supersededAt: "2026-11-12T12:01:00Z", title: "Old pending changes", particleIds: [ID(3)], links: [] }]
+  mocks.canvases.mockReturnValue([{ id: null, state: { particleGraph: current } }])
+  await expect(loadResearchContext({ ...target, proposalId: ID(80) })).rejects.toThrow(/pending proposal changed/)
+  expect((await loadResearchContext({ ...target, proposalId: ID(80) }, false)).objective.id).toBe(ID(1))
+})
+
+it("binds a saved result to its exact pending proposal target", () => {
+  const pendingTarget = { ...target, proposalId: ID(80) }
+  const proposal = { target: pendingTarget, runId: ID(90), title: "Refinement", summary: "Review first", questions: [], items: [], decisions: [], sources: [] }
+  expect(() => assertResearchProvenance(proposal, ID(90), pendingTarget)).not.toThrow()
+  expect(() => assertResearchProvenance(proposal, ID(90), target)).toThrow()
+  expect(() => assertResearchProvenance(proposal, ID(90), { ...pendingTarget, proposalId: ID(81) })).toThrow()
 })

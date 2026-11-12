@@ -413,3 +413,82 @@ describe("selected note provider contract", () => {
     expect(researchProviderRequest(config, [first, { role: "user", content: fake }]).text?.format).not.toHaveProperty("schema.properties.noteEdits")
   })
 })
+
+describe("pending proposal supersession", () => {
+  function pending(accepted = true) {
+    const value = fixture(), { objective } = proposalOf(value)
+    const plan = objective.data.planning!.plans[0]
+    const note = value.particles[1]
+    if (note.type !== "activity") throw Error()
+    note.data.widget = { kind: "notes", source: { kind: "workspace", content: "Canonical body" } }
+    objective.data.planning!.proposals = [{ particleIds: plan.particleIds, links: plan.links, id: ID(80), planId: plan.id, baseRevision: accepted ? plan.revision : null,
+      authorId: actor.userId, createdAt: NOW, status: "pending", researchRunId: ID(71), title: "Pending title",
+      assignments: [{ particleId: ID(2), responsibility: { version: 1, ownerId: ID(701), contributorIds: [] } }],
+      noteEdits: accepted ? [{ particleId: ID(2), expectedRevision: 0, content: "Previously reviewed replacement" }] : undefined,
+    }]
+    if (!accepted) objective.data.planning!.plans = []
+    return value
+  }
+  function revise(value: ParticleGraph, extra: Partial<ResearchResult> = {}) {
+    const { objective, proposal } = proposalOf(value)
+    return result({ runId: ID(72), title: "Refined pending title", sources: [],
+      target: { organizationId: WORKSPACE, objectiveId: objective.id, revision: objective.revision,
+        plan: { id: proposal.planId, revision: proposal.baseRevision ?? 0 }, proposalId: proposal.id }, ...extra })
+  }
+  function replace(value: ParticleGraph, research = revise(value)) {
+    let id = 300
+    return researchPlanOperations(value, research, actor.userId, NOW, () => ID(id++))
+  }
+  it.each([true, false])("replaces one pending proposal with the same plan, preserving history and unmentioned work (accepted baseline %s)", async accepted => {
+    const before = pending(accepted), research = revise(before)
+    const after = await write(before, replace(before, research), false, research.runId)
+    const old = proposalOf(before).proposal, planning = proposalOf(after).objective.data.planning!
+    expect(planning.plans).toEqual(proposalOf(before).objective.data.planning!.plans)
+    expect(planning.proposals).toHaveLength(2)
+    expect(planning.proposals[0]).toEqual({ ...old, status: "superseded", supersededBy: ID(300), supersededAt: NOW })
+    expect(planning.proposals[1]).toMatchObject({ planId: old.planId, baseRevision: old.baseRevision, supersedesProposalId: old.id, status: "pending",
+      particleIds: old.particleIds, links: old.links, assignments: old.assignments, title: research.title, ...(old.noteEdits ? { noteEdits: old.noteEdits } : {}) })
+    expect(after.particles.slice(1)).toEqual(before.particles.slice(1))
+    expect(replace(after, research)).toEqual([])
+    const staleReview = { ...proposalOf(after).objective, data: { ...proposalOf(after).objective.data, planning: {
+      plans: [planFromProposal(old)], proposals: planning.proposals.map(item => item.id === old.id
+        ? { ...old, status: "accepted" as const, reviewedBy: actor.userId, reviewedAt: NOW } : item),
+    } } }
+    await expect(write(after, [{ kind: "put_particle", particle: staleReview, expectedRevision: staleReview.revision }])).rejects.toThrow(/changed|history|review|origin/i)
+  })
+  it("stages a pending first-plan note revision and applies it only on owner acceptance", async () => {
+    const before = pending(false), research = revise(before, { items: [reference(2)], sources: [source(2)],
+      noteEdits: [{ referenceId: `particle:${ID(2)}`, expectedRevision: 0, content: "Refined body" }] })
+    const after = await write(before, replace(before, research), false, research.runId)
+    const objective = proposalOf(after).objective, planning = objective.data.planning!, proposal = planning.proposals[1]
+    expect(getParticleNotes(after.particles[1])).toMatchObject({ content: "Canonical body" })
+    const reviewOps: ParticleOperation[] = [...proposalNoteEditOperations(after, proposal), { kind: "put_particle", expectedRevision: objective.revision,
+      particle: { ...objective, data: { ...objective.data, planning: { plans: [planFromProposal(proposal)],
+        proposals: planning.proposals.map(p => p.id === proposal.id ? { ...p, status: "accepted", reviewedAt: NOW, reviewedBy: actor.userId } : p) } } } }]
+    await expect(write(after, reviewOps, false)).rejects.toThrow(/owner/)
+    const saved = await write(after, reviewOps)
+    expect(getParticleNotes(saved.particles[1])).toMatchObject({ content: "Refined body" })
+    expect(proposalOf(saved).objective.data.planning!.plans[0].id).toBe(proposal.planId)
+  })
+  it.each(["accepted", "rejected", "superseded", "author", "base", "note"])("refuses changed %s before replacing pending work", change => {
+    const value = pending(), research = revise(value), { objective, proposal } = proposalOf(value)
+    if (change === "author") proposal.authorId = ID(91)
+    else if (change === "base") objective.data.planning!.plans[0].revision++
+    else if (change === "note") { value.particles[1].revision++; value.revision++ }
+    else proposal.status = change as "accepted" | "rejected" | "superseded"
+    if (change === "note") return expect(write(value, replace(value, research), true, research.runId)).rejects.toThrow(/changed/)
+    expect(() => replace(value, research)).toThrow(/changed/)
+  })
+  it("refuses detached terminalization and simultaneous source-body writes", async () => {
+    const value = pending(), research = revise(value), ops = replace(value, research)
+    const detached = structuredClone(ops)
+    const changed = detached.find(op => op.kind === "put_particle" && op.particle.type === "objective")!
+    if (changed.kind !== "put_particle" || changed.particle.type !== "objective") throw Error()
+    changed.particle.data.planning!.proposals.pop()
+    await expect(write(value, detached, true, research.runId)).rejects.toThrow(/together|replace/i)
+    const note = structuredClone(value.particles[1])
+    if (note.type !== "activity") throw Error()
+    note.data.widget = { kind: "notes", source: { kind: "workspace", content: "Unreviewed" } }
+    await expect(write(value, [...ops, { kind: "put_particle", particle: note, expectedRevision: note.revision }], true, research.runId)).rejects.toThrow(/preserve/i)
+  })
+})

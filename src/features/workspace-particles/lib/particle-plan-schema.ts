@@ -25,14 +25,17 @@ export const particlePlanProposalSchema = z.strictObject({
   id: z.uuid(), planId: z.uuid(), baseRevision: z.number().int().nonnegative().nullable(),
   ...contents, authorId: z.uuid(), createdAt: z.iso.datetime(),
   noteEdits: z.array(particlePlanNoteEditSchema).max(4).optional(),
-  status: z.enum(["pending", "accepted", "rejected"]),
+  status: z.enum(["pending", "accepted", "rejected", "superseded"]),
+  supersedesProposalId: z.uuid().optional(), supersededBy: z.uuid().optional(), supersededAt: z.iso.datetime().optional(),
   reviewedBy: z.uuid().optional(), reviewedAt: z.iso.datetime().optional(),
 }).refine(validAssignments, "Assignments must reference distinct plan members.")
   .refine(value => new Set(value.noteEdits?.map(edit => edit.particleId)).size === (value.noteEdits?.length ?? 0) &&
     (value.noteEdits ?? []).every(edit => value.particleIds.includes(edit.particleId)), "Note edits must reference distinct plan members.")
-  .refine(value => value.status === "pending"
+  .refine(value => value.status === "pending" || value.status === "superseded"
   ? !value.reviewedBy && !value.reviewedAt
   : Boolean(value.reviewedBy && value.reviewedAt), "Review requires an actor and timestamp.")
+  .refine(value => value.status === "superseded" ? Boolean(value.supersededBy && value.supersededBy !== value.id && value.supersededAt)
+    : !value.supersededBy && !value.supersededAt, "Supersession requires a replacement and timestamp.")
 export const particlePlanningSchema = z.strictObject({
   plans: z.array(particlePlanSchema).max(40),
   proposals: z.array(particlePlanProposalSchema).max(100),

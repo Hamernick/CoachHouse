@@ -1,3 +1,4 @@
+import { researchSelectedPlan } from "./research-selected-plan"
 import "server-only"
 import { assertTableAnalysesCurrent } from "./knowledge-table-analysis"
 import type { TableAnalysisRequest } from "@/lib/workspace/table-analysis-schema"
@@ -35,7 +36,7 @@ export function createKnowledgeFreshness(initial: ResearchContext, signal?: Abor
     if (next.size > 256) throw unavailable()
     for (const id of next) nativeFileIds.add(id)
   }
-  const selected = initial.objective?.data.planning?.plans.find(plan => plan.id === initial.target.plan?.id)
+  const selected = researchSelectedPlan(initial)
   for (const id of selected?.particleIds ?? []) {
     const particle = initial.graph.particles.find(item => item.id === id)
     if (particle) {

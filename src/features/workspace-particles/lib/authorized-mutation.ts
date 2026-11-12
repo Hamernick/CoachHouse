@@ -85,6 +85,7 @@ export async function prepareAuthorizedParticleMutation({
           const old = previous?.type === "objective" ? previous.data.planning?.proposals ?? [] : []
           item.data.planning.proposals = item.data.planning.proposals.map(proposal => {
             const prior = old.find(value => value.id === proposal.id)
+            if (proposal.status === "superseded" && prior?.status === "pending") return { ...proposal, supersededAt: now }
             return proposal.status !== "pending" && prior?.status === "pending"
               ? { ...proposal, reviewedAt: now, reviewedBy: planningActor?.userId ?? proposal.reviewedBy }
               : !prior ? { ...proposal, createdAt: now } : proposal

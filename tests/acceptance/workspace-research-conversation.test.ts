@@ -127,7 +127,10 @@ it("does not silently accept a pending proposal or create a different plan", asy
   const current = savedContext("pending")
   mocks.context.mockResolvedValue(current)
   mocks.snapshot.mockResolvedValue({ id: ID(1), result: null, appliedObjectiveId: ID(8) })
-  expect(await prepareWorkspaceConversationTurn(target, ID(1))).toEqual({ error: "Accept the proposed plan on the board before revising it in chat." })
+  expect(await prepareWorkspaceConversationTurn(target, ID(1))).toEqual({ target: {
+    organizationId: WORKSPACE, objectiveId: ID(8), revision: 3, plan: { id: ID(9), revision: 0 }, proposalId: ID(10),
+  } })
+  expect(current.graph.particles[0]).toEqual(savedContext("pending").graph.particles[0])
   const accepted = savedContext()
   await expect(prepareResearchConversation(accepted, { ...request, target: { organizationId: WORKSPACE, objectiveId: ID(8), revision: 3, plan: { id: ID(99), revision: 2 } } }, { tools: tools(), records: [] })).rejects.toMatchObject({ code: "conversation_changed" })
 })
@@ -411,4 +414,80 @@ it("keeps every observed PDF window when the current run already read two window
   expect(retained.pdf?.priorWindows?.every(window => window.textCoverage.complete === false)).toBe(true)
   expect(retained.textCoverage?.complete).toBe(false)
   expect(last.evidence!.pdf!.priorWindows).toHaveLength(1)
+})
+
+function documentSource(start = 0, end = 100): ResearchSource {
+  return { id: `document:${ID(70)}`, kind: "workspace", title: "Linked document", revision: "2026-11-12T12:00:00Z",
+    href: "/workspace/documents/private-routing", checkedAt: "2026-11-12T12:00:01Z", evidence: {
+      version: 1, coverage: "excerpt", scope: "text", checkedAt: "2026-11-12T12:00:01Z", readAt: "2026-11-12T12:00:01Z", characters: end - start,
+      textCoverage: { totalCharacters: 1000, availableCharacters: 1000, ranges: [{ start, end }], complete: false },
+    } }
+}
+function documentReply(source: ResearchSource): ResearchResult {
+  return { ...result, responseKind: "answer", items: [], sources: [source], dependencies: { ...dependencies,
+    records: [{ id: source.id, kind: "document", fingerprint: "b".repeat(64), detailFingerprint: "c".repeat(64) }] } }
+}
+it("projects native/Drive document coverage once without provider identity, URLs or source text", async () => {
+  const first = documentSource(), second = documentSource(50, 200)
+  const internal = { ...first, drive: { fileId: "private-drive-id", executionIdentity: "private-account", bindingFingerprint: "private-binding", contentHash: "private-hash" }, content: "PRIVATE SOURCE BODY" }
+  mocks.rpc.mockResolvedValue({ data: [1, 2].map(turn => ({ id: ID(turn), rootId: ID(1), turn, createdAt: "2026-11-12T12:00:00Z", status: "succeeded", responseKind: "answer" })) })
+  mocks.read.mockImplementation(async (id: string) => ({ id, status: "succeeded", prompt: "Read next", target: { ...target, userId: ID(90),
+    conversation: { id: ID(1), parentId: id === ID(1) ? null : ID(1), turn: id === ID(1) ? 1 : 2, draftRevision: 0 } } }))
+  mocks.snapshot.mockImplementation(async (id: string) => ({ id, result: documentReply(id === ID(1) ? internal : second) }))
+  const prepared = await prepareResearchConversation(context, { ...request, id: ID(3), parentRunId: ID(2) }, { tools: tools(), records: [] })
+  expect(prepared.prepared.records).toEqual([expect.objectContaining({ sources: [{ id: first.id, title: first.title, revision: first.revision,
+    evidence: { coverage: "excerpt", textCoverage: { totalCharacters: 1000, availableCharacters: 1000, ranges: [{ start: 0, end: 200 }], complete: false } } }] })])
+  const text = JSON.stringify(prepared.prepared.records)
+  for (const privateValue of ["private-drive-id", "private-account", "private-binding", "private-hash", first.href, first.checkedAt, "PRIVATE SOURCE BODY", "c".repeat(64)]) expect(text).not.toContain(privateValue)
+  expect(text.split(first.id)).toHaveLength(2)
+  expect(prepared.prepared.tools.execute).not.toHaveBeenCalled()
+  expect(first.evidence!.textCoverage!.ranges).toEqual([{ start: 0, end: 100 }])
+  await prepared.prepared.tools.revalidate()
+  expect(mocks.access).toHaveBeenCalledTimes(2)
+})
+it("unions current and retained native document ranges without inventing complete coverage", async () => {
+  const first = documentSource(), next = documentSource(200, 300)
+  mocks.snapshot.mockResolvedValue({ id: ID(1), result: documentReply(first) })
+  const prepared = await prepareResearchConversation(context, request, { tools: { ...tools(), evidence: () => [next] }, records: [] })
+  const saved = prepared.prepared.tools.evidence([first.id])[0]
+  expect(saved.evidence).toMatchObject({ coverage: "excerpt", characters: 200, textCoverage: {
+    ranges: [{ start: 0, end: 100 }, { start: 200, end: 300 }], complete: false } })
+  expect(next.evidence!.textCoverage!.ranges).toEqual([{ start: 200, end: 300 }])
+})
+it.each(["revision", "reader origin"])("refuses document range union after a changed %s", async change => {
+  const first = documentSource(), next = documentSource(200, 300)
+  if (change === "revision") next.revision = "changed"
+  else next.evidence!.textCoverage!.availableCharacters = 900
+  mocks.snapshot.mockResolvedValue({ id: ID(1), result: documentReply(first) })
+  const prepared = await prepareResearchConversation(context, request, { tools: { ...tools(), evidence: () => [next] }, records: [] })
+  expect(() => prepared.prepared.tools.evidence([first.id])).toThrow()
+})
+it("retains read coverage when a later document citation contains metadata only", async () => {
+  const first = documentSource(), next = { ...documentSource(), evidence: undefined }
+  mocks.snapshot.mockResolvedValue({ id: ID(1), result: documentReply(first) })
+  const prepared = await prepareResearchConversation(context, request, { tools: { ...tools(), evidence: () => [next] }, records: [] })
+  expect(prepared.prepared.tools.evidence([first.id])[0].evidence).toEqual(first.evidence)
+})
+it("continues with the exact human-reviewed note body and pinned source revision", async () => {
+  const noteEdits = [{ referenceId: `particle:${ID(71)}`, expectedRevision: 7, content: "Original proposed body" }]
+  const current = savedContext()
+  const objective = current.graph.particles[0]
+  if (objective.type !== "objective") throw new Error("fixture")
+  objective.data.planning!.proposals = []
+  const selectedTarget = { organizationId: WORKSPACE, objectiveId: ID(8), revision: 3, plan: { id: ID(9), revision: 2 } }
+  const proposal = { ...result, target: selectedTarget, noteEdits }
+  const raw = await mocks.read()
+  mocks.read.mockResolvedValue({ ...raw, target: { ...selectedTarget, canvasId: null, userId: ID(90), conversation: raw.target.conversation } })
+  const draft = createResearchDraft(proposal)
+  draft.noteEdits![0].content = "Human reviewed\nExact full body."
+  mocks.snapshot.mockResolvedValue({ id: ID(1), result: proposal })
+  mocks.draft.mockResolvedValue({ draft, revision: 4, attempted: false })
+  const prepared = await prepareResearchConversation({ ...current, target: selectedTarget }, { ...request, target: selectedTarget }, { tools: tools(), records: [] })
+  expect(prepared.prepared.records).toEqual([expect.objectContaining({ conversation: [expect.objectContaining({ assistant: expect.objectContaining({
+    noteEdits: [{ ...noteEdits[0], content: "Human reviewed\nExact full body." }],
+  }) })] })])
+  expect(prepared.link?.draftRevision).toBe(4)
+  expect(noteEdits[0].content).toBe("Original proposed body")
+  mocks.access.mockRejectedValue(new Error("Note source changed"))
+  await expect(prepared.prepared.tools.revalidate()).rejects.toThrow("Note source changed")
 })

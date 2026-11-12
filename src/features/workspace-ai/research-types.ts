@@ -13,11 +13,12 @@ import { researchDataViewSchema, researchOutputBindingsSchema } from "./lib/rese
 export const knowledgeKindSchema = z.enum(["organization", "person", "document", "calendar", "particle", "opportunity"])
 export const existingResearchTargetSchema = z.strictObject({ organizationId: z.uuid(), objectiveId: z.uuid(), revision: z.number().int().nonnegative(),
   plan: z.strictObject({ id: z.uuid(), revision: z.number().int().nonnegative() }).optional(),
+  proposalId: z.uuid().optional(),
   mode: z.never().optional(),
 })
 export const newObjectiveTargetSchema = z.strictObject({
   mode: z.literal("new_objective"), organizationId: z.uuid(), canvasId: z.uuid().nullable(),
-  revision: z.number().int().nonnegative(), objectiveId: z.never().optional(), plan: z.never().optional(),
+  revision: z.number().int().nonnegative(), objectiveId: z.never().optional(), plan: z.never().optional(), proposalId: z.never().optional(),
 })
 export const researchTargetSchema = z.union([existingResearchTargetSchema, newObjectiveTargetSchema])
 export type ExistingResearchTarget = z.infer<typeof existingResearchTargetSchema>
