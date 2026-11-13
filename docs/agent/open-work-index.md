@@ -1,5 +1,7 @@
 # Open Work Index
 
+- November13 P03 reports authenticated staging document/form persistence, conflict recovery and revocation passed; final receipt/helper integration pending. P04 receives the new synthetic org/form and targeted cleanup after acknowledgment, then P08 follows. Existing users/data and production remain preserved; exact current-source/egress/migration checks precede P04 runtime. [Authoritative checkpoint](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
+
 - November13 P10 integrated P02 Memory persistence `74dbe0fc` and P08 cited submission timing `9e6f9d95`; exact worker evidence reused, combined types/manifest/Graphify pass, six reservations returned. [Current PRD checkpoint](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12) records receipt and limits. P03 staging authoring needs no migration; existing synthetic-account reuse is being checked after admin provisioning failed consent enforcement. No root jobs or production changes.
 
 - November13 staging approval: user authorizes required staging schema/synthetic acceptance changes only with zero production effects. P03 must prove target/integration isolation and pin the minimal migration set before writes; otherwise stop and report. No Docker, production, deployment or paid/provider activation. See the [current PRD authorization](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
