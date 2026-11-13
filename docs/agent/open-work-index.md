@@ -1,5 +1,7 @@
 # Open Work Index
 
+- November13 P04 native staging publish/intake/retry/review/correction/51-row export/denial/withdrawal passed; hydration fix integrated `70c8e1d3`, new regression registered `4d170c3b`,196tests reused and finaltypes pass. Private synthetic history retained; P08 adopted scope/cleanup. Graphify deferred until P08 browser completes. [Current PRD evidence and limits](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
+
 - November13 P04 native publication passed; intake paused on suspected pre-hydration input loss. Three exact component/SSR-test/browser-test files reserved for causal verification and bounded fix. Existing response evidence preserved; P08 waits for runtime. [Current PRD](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
 
 - November13 P04 applied the single approved full-export RPC migration to isolated staging; exact function and service-only permissions independently verified. Native collection/export acceptance and fixture cleanup are underway on guarded3153. Production unchanged; see [current PRD](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
