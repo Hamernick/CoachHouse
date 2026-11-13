@@ -13,6 +13,8 @@ export function OrganizationFormIntake({ formId, versionId, definition, organiza
   formId: string; versionId: string; definition: FormDefinition; organization: string; audience?: "public" | "guest"
 }) {
   const id = useId(); const root = useRef<HTMLFormElement>(null); const busy = useRef(false)
+  const [ready, setReady] = useState(false)
+  useEffect(() => { setReady(true) }, [])
   const [answers, setAnswers] = useState<FormAnswer[]>([])
   const [issues, setIssues] = useState<FormAnswerIssue[]>([])
   const [deleted, setDeleted] = useState(false)
@@ -27,7 +29,7 @@ export function OrganizationFormIntake({ formId, versionId, definition, organiza
     return () => window.removeEventListener("beforeunload", warn)
   }, [answers.length, done, retry])
   async function submit() {
-    if (busy.current || done || deleted) return
+    if (!ready || busy.current || done || deleted) return
     const checked = validateFormAnswers(snapshot, normalizeFormAnswerInputs(snapshot, answers))
     if (!retry && !checked.ok) {
       setIssues(checked.issues)
@@ -55,7 +57,7 @@ export function OrganizationFormIntake({ formId, versionId, definition, organiza
   if (done) return <p role="status" className="py-3 text-sm">Response received. Thank you.</p>
   return <form ref={root} aria-label="Submit form" className="flex min-w-0 flex-col gap-5" noValidate
     onSubmit={(event) => { event.preventDefault(); void submit() }}>
-    <fieldset disabled={pending || Boolean(retry)} className="flex min-w-0 flex-col gap-5">
+    <fieldset disabled={!ready || pending || Boolean(retry)} className="flex min-w-0 flex-col gap-5">
       <legend className="sr-only">Your answers</legend>
       {snapshot.questions.map((question) => <OrganizationFormAnswerField key={question.id} id={`${id}-${question.id}`}
         question={question} value={answers.find((answer) => answer.questionId === question.id)?.value}
@@ -68,6 +70,6 @@ export function OrganizationFormIntake({ formId, versionId, definition, organiza
     <p className="text-muted-foreground text-xs leading-relaxed">{organization} receives your answers privately in Coach House and keeps them until deleted. Contact the organization about your response.</p>
     {error && <p role="alert" className="text-destructive text-sm">{error}{retry && " Keep this page open while retrying."}</p>}
     {issues.some((issue) => !issue.questionId) && <p role="alert" className="text-destructive text-sm">{issues.find((issue) => !issue.questionId)?.message}</p>}
-    <Button size="lg" color="primary" type="submit" className="min-h-11 w-fit rounded-xl" disabled={pending}>{pending && <LoaderIcon aria-hidden className="animate-spin motion-reduce:animate-none" />}{retry ? "Retry submission" : "Submit"}</Button>
+    <Button size="lg" color="primary" type="submit" className="min-h-11 w-fit rounded-xl" disabled={!ready || pending}>{pending && <LoaderIcon aria-hidden className="animate-spin motion-reduce:animate-none" />}{retry ? "Retry submission" : "Submit"}</Button>
   </form>
 }
