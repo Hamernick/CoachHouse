@@ -1,5 +1,7 @@
 # Open Work Index
 
+- November13 P04 applied the single approved full-export RPC migration to isolated staging; exact function and service-only permissions independently verified. Native collection/export acceptance and fixture cleanup are underway on guarded3153. Production unchanged; see [current PRD](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
+
 - November13 P03 authenticated helpers integrated `cb65170a`; manual staging document/form save/reload/conflict/revocation and independent SQL evidence verified/reused. P04 owns transferred synthetic fixture cleanup and3153. Three helper reservations returned to P10; Graphify deferred until P04/P08 live checks finish. [PRD checkpoint](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
 
 - November13 P03 reports authenticated staging document/form persistence, conflict recovery and revocation passed; final receipt/helper integration pending. P04 receives the new synthetic org/form and targeted cleanup after acknowledgment, then P08 follows. Existing users/data and production remain preserved; exact current-source/egress/migration checks precede P04 runtime. [Authoritative checkpoint](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
