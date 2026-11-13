@@ -1,5 +1,7 @@
 # Open Work Index
 
+- November13 P10 integrated P02 Memory persistence `74dbe0fc` and P08 cited submission timing `9e6f9d95`; exact worker evidence reused, combined types/manifest/Graphify pass, six reservations returned. [Current PRD checkpoint](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12) records receipt and limits. P03 staging authoring needs no migration; existing synthetic-account reuse is being checked after admin provisioning failed consent enforcement. No root jobs or production changes.
+
 - November13 staging approval: user authorizes required staging schema/synthetic acceptance changes only with zero production effects. P03 must prove target/integration isolation and pin the minimal migration set before writes; otherwise stop and report. No Docker, production, deployment or paid/provider activation. See the [current PRD authorization](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
 
 - November13 environment correction: Docker startup canceled by user; P03 confirms none started or mutated. Existing Next.js/Supabase staging requires exact schema/dependency preparation and separate hosted-write approval. P02 native PostgreSQL Memory tests report three distinct passing cases and cleanup; commit/integration checks pending. See the current [PRD ownership contract](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
