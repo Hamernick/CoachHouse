@@ -530,5 +530,227 @@
     "priorReceiptSha256": "20743c401deedecc3557ab563efcb4c3d23550b57dd11e1fd22bd4ce7c3b7041",
     "unrelatedFailureTreeCheckRevision": "98b0c331 (before consuming later P03 composer changes)",
     "nextComparableSlice": "Check known shared fixture exports and current consumer selectors statically before reserving runtime. Initial45s fixture timeouts and the legacy45.4s selector timeout were avoidable harness rework; no comparative speedup estimate or new instrumentation."
+  },
+  "mvpP08AuthenticatedVerification": {
+    "date": "2026-11-13",
+    "completedAt": "2026-11-13T16:27:50.841800+00:00",
+    "workerSourceCommit": "9e3d3e119e9d3da1e02d22a9d1a56efa3c87332b",
+    "sourceHashes": {
+      "tests/browser/p03-authenticated-authoring/launch.mjs": "83062675ce3da52bcc0e53602326666a05141239eef66ae7b41e3ce9f7128fcd",
+      "src/features/workspace-finance/lib/application-instructions.ts": "69603b66413d4911d68e200a5f8f6b1cb4caf623b1f18a3322e387d5134a468e",
+      "src/features/workspace-finance/lib/opportunity-application.ts": "97da931de491dece15a72dcf75b15509324b4e6ff767858dc5fda85f1694a2f9",
+      "src/features/workspace-finance/server/application-instructions.ts": "4f65706a86980626b7fc6936cc821272c4b61ad2725b8a13b5cc81846c4748fb",
+      "src/features/workspace-finance/server/opportunity-application.ts": "4e7b6adfe9f0da192fdb32dbde5e7d3faefca8622939faa7392f863c3ae2e916",
+      "src/features/workspace-finance/server/resource-matches.ts": "4f045ab949ed58c702699e089da3ee2c9fd464ccf3b8c57b04ef86f1c08a2f4f",
+      "src/features/workspace-finance/components/resource-opportunity-matches.tsx": "81e822f0641035432d1067b08373180edafe5d1f64168b45ea5fe31f826b1c69",
+      "src/actions/roadmap.ts": "3acbfe707a5b2bf8685ee4e68c6890ca01b1843310fb9d37a44ed4ccdaee0eff",
+      "src/components/roadmap/roadmap-editor.tsx": "44a8a439647d170d84eba06e52434feb7c129780dcc1d0f6f81c64d3e4bee810"
+    },
+    "actualAcceptance": {
+      "environment": "Established localhost3153 Next.js app with the approved coach-house-staging Supabase project; actual authenticated synthetic owner and canonical writes/readback, no mocked application actions or imported seed substitute.",
+      "source": "Grants.gov notice364243 / NSF27-500 MRI, fetched through existing production discovery and preparation adapters. Preparation only; futureJanuary4-29,2027 window and5pm submitting-organization-local cutoff retained, actual timezone/eligibility unknown.",
+      "journey": [
+        "Created a fresh isolated named workspace and one clearly labeled synthetic activity resource in the adopted test organization.",
+        "Actual public search returned2validnotices and explicitpartialdetailwarning; selectedMRI with eligibility unknown.",
+        "Saved MRI through production action; reopened the same saved match after fullreload using ordinaryresourceEditdetails/canvas navigation.",
+        "Production prepareResourceApplication refreshed actual public sources and created one stable private canonical application document.",
+        "Inserted one explicitly synthetic R1workingnote through the real editor input; existingcanonicaleditorautosaved.",
+        "Fullreload reopened the same document with one manualnote, all other visibletext, requirementrefs, citations, futurewindow and awardexceptions intact.",
+        "Independentread-onlySQL verified singleidentity, in_progress/private, revisionadvancedoneditandstableonreload; all19otherroadmapsections and protectedrecords unchanged."
+      ],
+      "publicReadCount": 9,
+      "manualEditOnly": true,
+      "modelCalls": 0,
+      "submissions": 0,
+      "protectedResponseCount": 51,
+      "canonicalContentSha256": "11b92b9c1588d0d8f6e5744112367514ad638e412e03c93b1e687f6724380fbc"
+    },
+    "guard": {
+      "commit": "9e3d3e119e9d3da1e02d22a9d1a56efa3c87332b",
+      "sourceHash": "83062675ce3da52bcc0e53602326666a05141239eef66ae7b41e3ce9f7128fcd",
+      "defaultOff": true,
+      "syntax": "Node22 --check exit0",
+      "selfTests": {
+        "syntax": "Node22 --check exit0",
+        "default": {
+          "checks": "P03 egress checks passed",
+          "publicMriReads": false,
+          "offlineDispatches": 0,
+          "networkDispatched": false
+        },
+        "optIn": {
+          "checks": "P03 egress checks passed",
+          "publicMriReads": true,
+          "offlineDispatches": 12,
+          "networkDispatched": false
+        },
+        "lint": "Scoped ESLint exit0,no diagnostics",
+        "diff": "git diff --check clean"
+      },
+      "methods": "2exact publicGrantsPOST and3exactNSFGET endpoints; fixed publicMRIsearch/numericdetailbody; no credentials; approvedmanualNSFredirects only; rawpublicsockets/nativeHTTP bypass denied.",
+      "actualSourceCaptures": "All9responsebodies verified complete with exactSHA256/bytecounts;6GrantsPOST200s + NSF301/301/200. Privatebodyfiles only, no customer/stagingpayload capture.",
+      "publicSharingOverride": "Omitted on controlledrestart; no public page reopened.",
+      "ai": "Disabled; production/model/payment/authenticatedprovider egress remains blocked.",
+      "browserDeniedOrigins": [
+        "https://unpkg.com",
+        "https://va.vercel-scripts.com"
+      ]
+    },
+    "publicResponses": [
+      {
+        "checkedAt": "2026-11-13T16:00:28.216Z",
+        "url": "https://api.grants.gov/v1/api/search2",
+        "method": "POST",
+        "status": 200,
+        "bytes": 15721,
+        "complete": true,
+        "sha256": "5fc6048f5f919dd8e13d09df031b71bba4c0f1c064be46d5d209da0316a5a43d",
+        "privateBodyPath": ".tmp/mvp-p08/authenticated-case/public-source-reads/86214-001.body"
+      },
+      {
+        "checkedAt": "2026-11-13T16:00:28.343Z",
+        "url": "https://api.grants.gov/v1/api/fetchOpportunity",
+        "method": "POST",
+        "status": 200,
+        "bytes": 8185,
+        "complete": true,
+        "sha256": "fc108fd862c08dcb1aab1406fae731417cb2799878b3240e5165630610f0261b",
+        "privateBodyPath": ".tmp/mvp-p08/authenticated-case/public-source-reads/86214-002.body"
+      },
+      {
+        "checkedAt": "2026-11-13T16:00:28.463Z",
+        "url": "https://api.grants.gov/v1/api/fetchOpportunity",
+        "method": "POST",
+        "status": 200,
+        "bytes": 79613,
+        "complete": true,
+        "sha256": "4d44a82570b8e579c352d1a8b3d195569ba1960ad24906727d792eabc6fe1d1a",
+        "privateBodyPath": ".tmp/mvp-p08/authenticated-case/public-source-reads/86214-003.body"
+      },
+      {
+        "checkedAt": "2026-11-13T16:00:28.777Z",
+        "url": "https://api.grants.gov/v1/api/fetchOpportunity",
+        "method": "POST",
+        "status": 200,
+        "bytes": 321513,
+        "complete": true,
+        "sha256": "26d11bceb67510ce6439eb0816fde12c2863e23df7dfde9c3a0bca172856f621",
+        "privateBodyPath": ".tmp/mvp-p08/authenticated-case/public-source-reads/86214-004.body"
+      },
+      {
+        "checkedAt": "2026-11-13T16:02:10.852Z",
+        "url": "https://api.grants.gov/v1/api/fetchOpportunity",
+        "method": "POST",
+        "status": 200,
+        "bytes": 8185,
+        "complete": true,
+        "sha256": "f7011d366520a787ba2753d786aa05a77a27b70d2f3f57fb9bda96f435f7a947",
+        "privateBodyPath": ".tmp/mvp-p08/authenticated-case/public-source-reads/86214-005.body"
+      },
+      {
+        "checkedAt": "2026-11-13T16:11:42.674Z",
+        "url": "https://api.grants.gov/v1/api/fetchOpportunity",
+        "method": "POST",
+        "status": 200,
+        "bytes": 8185,
+        "complete": true,
+        "sha256": "26a0ad8a31b9f7e1fa0e58868d4f663a7995bf64ec1337ba4273b7063cbbb02f",
+        "privateBodyPath": ".tmp/mvp-p08/authenticated-case/public-source-reads/86214-006.body"
+      },
+      {
+        "checkedAt": "2026-11-13T16:11:42.866Z",
+        "url": "https://www.nsf.gov/publications/pub_summ.jsp?ods_key=nsf27500",
+        "method": "GET",
+        "status": 301,
+        "bytes": 240,
+        "complete": true,
+        "sha256": "eee74f963c123e4f18b08aee5a9c846309226259ce6b87eacce0cc8505de1815",
+        "privateBodyPath": ".tmp/mvp-p08/authenticated-case/public-source-reads/86214-007.body"
+      },
+      {
+        "checkedAt": "2026-11-13T16:11:42.906Z",
+        "url": "https://www.nsf.gov/ods/nsf27500",
+        "method": "GET",
+        "status": 301,
+        "bytes": 674,
+        "complete": true,
+        "sha256": "a0f9c7d605e50a009f3382be4d0cc8cdaf732be7c3ecf1412663b11f1a14623f",
+        "privateBodyPath": ".tmp/mvp-p08/authenticated-case/public-source-reads/86214-008.body"
+      },
+      {
+        "checkedAt": "2026-11-13T16:11:42.931Z",
+        "url": "https://www.nsf.gov/funding/opportunities/mri-major-research-instrumentation-program/nsf27-500/solicitation",
+        "method": "GET",
+        "status": 200,
+        "bytes": 102616,
+        "complete": true,
+        "sha256": "741f386200eecd7344c2505d903d63eea308694dd65d6637b0060f2455317ce5",
+        "privateBodyPath": ".tmp/mvp-p08/authenticated-case/public-source-reads/86214-009.body"
+      }
+    ],
+    "preservation": {
+      "sameCanonicalApplicationId": true,
+      "applicationIdAndActorOrgFormVersionIds": "Retained only in ignored private evidence, never copied into this public summary.",
+      "allOtherRoadmapSectionsUnchanged": true,
+      "otherProfileFormPageMembershipsAnd51ResponsesUnchanged": true,
+      "withdrawnPageRemainsPrivate": true,
+      "retainedP04FormVersionResponsesHistory": "Not modified or deleted; existing P04 withdrawal/full-export proof reused and protected record fingerprints unchanged during manualedit/reload.",
+      "freshScopeRetained": "One new named workspace/activity,2publicnotice matches(one saved),one linked opportunity andone applicationdocument; canonical test history retained, no Auth/user/membership deletion/reset.",
+      "cleanupOwner": "P08; bounded-browsercleanup completed, staginghistoryretention preserved for P10.",
+      "runtimeCleanup": "All3browsercontexts closed; verified onlyP08processgroup86212/rootbeforeSIGTERM; localhost3153listener absent. OldP04group75122 stopped only after cwd/PGIDverification and P10review. No existingotherpreview disturbed."
+    },
+    "limitations": [
+      "Initialcustomworkspace reload put the managedresource offscreen; Recenter alone did not restore it. CanonicalSQL proved it persisted. OrdinaryRecenter/Zoom/resourceActions-Editdetails then Opportunities recovered the same saved match. No renderer changes or forced clicks; navigation difficulty remains documented.",
+      "Resourceinspector initially interceptedSave; closed through ordinarycontrolbefore anysave dispatch. ExplicitdocumentSave attempt found the alreadyautosavedstate; canonicalSQL confirmed actualautosave before reload, no blind retry.",
+      "An initialread-onlymembershipfingerprint query used the wrong ordering column, returned400andmade no writes; correctedto deterministicrowJSONordering.",
+      "This proves authenticated unpaid manual application work. Actualmodel-generated factualdrafts/AIrefinement, completequestion-levelportal/PDF coverage, submission and fullMVP/hostedrelease gates remain unqualified.",
+      "The providersearch contained another unusable detail and honestlyreportedpartialcoverage. A futurepreparationwindow is not current submission availability; no eligibility, win probability, award or funding claim."
+    ],
+    "evidenceHashes": {
+      "journey-private.json": "435980557e54755549723ad9dd7f503091f615182585aeb1eb1e4ed4d2c67da1",
+      "protected-scope-private.json": "c53ee7057c7b1d5b493eaf925ce2a682558f32469c3e366ccea1a96178f714aa",
+      "guard-verification.json": "e9c9282111e8348d497941b6211251b39dcfa6c8b5dfebf098a047375a85db05",
+      "guard.patch": "e315c4ed310c2d4a7ffcc896837d8355bc916a73c297d45a1c4820a357ee76a3",
+      "guard-default.log": "6b4e6b8e9a411b08fca0bb0c1676a00d69ea6511504f16c2d43f2bc9817b9025",
+      "guard-opt-in.log": "a2c286a88c7f395f6f8c74428a753279f2f716a45731ffee1d27c94fb1f28eed",
+      "guard-lint.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "post-reload-canonical-private.json": "597db612c6886da401246351810842ae4e08cbcb8b8ed6eba9af29de5dc6d76f",
+      "application-before-manual-private.json": "14a66a5031c6f9945d9397d8fb1ad33927f37bd3f27b3011916a559e9c5e5128",
+      "application-after-autosave-private.json": "9dca272f03a385dd573dc4de58fb681242b0315eae452ccf2bbda856ec00965b",
+      "application-after-manual-private.json": "9dca272f03a385dd573dc4de58fb681242b0315eae452ccf2bbda856ec00965b",
+      "independent-readback-private.json": "be8209dd19111c6f103cc5b523969415177bd4995c1c057c88954e5113a99687",
+      "runtime-cleanup-private.json": "9dbeadb5f760b06991a2d82081fc95c2b70530784ef2e163a739c6f78cbbb56a",
+      "manual-note-reopened.png": "b90e87045fab6a8ac0bbf591aeed26a32629b0740dc4ac917abb43f0ea7526ae",
+      "published-timing-reopened.png": "568853c3d671d12d975ccd7eb97ffed1f22a2d16a8c180408616707b7ff84cf9",
+      "reload-state.png": "1c068660750c2c1536dc1b8a53e1b2dc5647a8dddf6bc51aae32476d6f3d1019",
+      "recovery-viewport.png": "6250e59daf3c08ca907326213998ba9e2cd74c711189f92943888c6cc4eb58e8",
+      "public-source-reads/receipts.jsonl": "424b3d4597a239a921fc1f3705d3ddacc98e715665e98370a27c1f7ebb8abb40",
+      "read-application-state.py": "698a58ddf260899f15a06c204521900dcbac9244872036885da0dc9215a91e04",
+      "combined-root-graph.log": "afc1a2be9d2065696a68279a43787198c3f9f8b828e67d6b0925428ab84c2e5a"
+    },
+    "reusedVerification": [
+      "61focused timing/source/server cases + scopedlint at71a382e6; no changedfinance/appwriter source since those checks.",
+      "P10 combined typegate passed before browser; currentguardJS syntax/offlinedispatch/lint verified. OnecombinedGraphify result pendingP10; no duplicateworkerheavychecks."
+    ],
+    "efficiency": "Reused approvedsyntheticidentity/org/runtime and maintainedguard/helpers; no newAuth/environment/service. CanonicalSQL distinguishedpersisteddatafromviewportdifficulty; no recreatingrecords, weakeningassertions or duplicatebroadtests. Futurecomparablecases should closeinspectorbeforeSave, useActions/Editdetails forresourcecontext, and observecanonicalautosavebeforeexplicitSave; no comparative speedupclaimed.",
+    "combinedRootGraph": {
+      "command": "graphify update . (P10 combined integration root)",
+      "exitCode": 0,
+      "nodes": 32583,
+      "edges": 108207,
+      "communities": 1130,
+      "verifiedAstHashes": 5,
+      "scope": "3P03 authenticated helpers including integratedP08guard13589ed4 and2P04hydrationfiles; all5 current AST hashes match.",
+      "expectedWarning": "Hydration SSR test yields no symbols.",
+      "log": "/Users/calebhamernick/Development/coach-house-platform-mvp-integration-20261112/.tmp/mvp-integration-20261112/authenticated-graph.log",
+      "logSha256": "afc1a2be9d2065696a68279a43787198c3f9f8b828e67d6b0925428ab84c2e5a",
+      "duplicateWorkerGraphRun": false,
+      "source": "P10 final result supplied after actual browser cleanup; public9capture body hashes/bytes/completeness independently verified by P10."
+    },
+    "combinedRootTypes": {
+      "result": "P10 confirmed rootTypeScript gate passed before guardedbrowser; application/sourcewriter types unchanged by guard-only JS extension.",
+      "workerSupplement": "Node22 guard syntax, actual-wrapper offline default/opt-in tests and scopedESLint passed; no duplicated fulltypes/browser/regression group."
+    },
+    "priorReceiptSha256": "36205168037739e30fd202ee48159087357e08a85ce5ec67658b841920033983"
   }
 }
