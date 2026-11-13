@@ -1,0 +1,5 @@
+"use client"
+export { GoogleMailPanel } from "./components"
+export type { MailDraft, MailRecord, MailSummary } from "./types"
+export { GoogleMailView } from "./components/google-mail-panel"
+export { useGoogleMailController } from "./hooks/use-google-mail-controller"

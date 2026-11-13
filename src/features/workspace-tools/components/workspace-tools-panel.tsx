@@ -2,6 +2,7 @@
 
 import { useCallback, useState, type ReactNode } from "react"
 
+import { useGoogleMailController } from "@/features/google-mail/client"
 import { useWorkspaceToolsController } from "../hooks/use-workspace-tools-controller"
 import type { WorkspaceToolsInput } from "../types"
 import { WorkspaceToolRow } from "./workspace-tool-row"
@@ -11,9 +12,12 @@ type WorkspaceToolsPanelProps = {
 }
 
 export function WorkspaceToolsPanel({ input }: WorkspaceToolsPanelProps) {
+  // Keep private unsaved mail state above Installed/Available reparenting.
+  const googleMailController = useGoogleMailController()
   const [googleCalendarConnected, setGoogleCalendarConnected] = useState<
     boolean | null
   >(null)
+  const [googleMailConnected, setGoogleMailConnected] = useState<boolean | null>(null)
   const [googleDriveConnected, setGoogleDriveConnected] = useState<
     boolean | null
   >(null)
@@ -28,7 +32,8 @@ export function WorkspaceToolsPanel({ input }: WorkspaceToolsPanelProps) {
   } = useWorkspaceToolsController(
     input,
     googleDriveConnected,
-    googleCalendarConnected
+    googleCalendarConnected,
+    googleMailConnected
   )
 
   return (
@@ -40,8 +45,10 @@ export function WorkspaceToolsPanel({ input }: WorkspaceToolsPanelProps) {
             <WorkspaceToolRow
               key={tool.id}
               tool={tool}
+              googleMailController={googleMailController}
               onGoogleDriveConnectionChange={handleGoogleDriveConnectionChange}
               onGoogleCalendarConnectionChange={setGoogleCalendarConnected}
+              onGoogleMailConnectionChange={setGoogleMailConnected}
               stripeConnection={stripeConnection}
             />
           ))}
@@ -54,8 +61,10 @@ export function WorkspaceToolsPanel({ input }: WorkspaceToolsPanelProps) {
             <WorkspaceToolRow
               key={tool.id}
               tool={tool}
+              googleMailController={googleMailController}
               onGoogleDriveConnectionChange={handleGoogleDriveConnectionChange}
               onGoogleCalendarConnectionChange={setGoogleCalendarConnected}
+              onGoogleMailConnectionChange={setGoogleMailConnected}
               stripeConnection={stripeConnection}
             />
           ))}

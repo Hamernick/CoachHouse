@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { WorkspaceFinanceStripeConnection } from "@/features/workspace-finance"
 
 import type { WorkspaceToolDefinition, WorkspaceToolsInput } from "../types"
+import { GoogleMailView, type useGoogleMailController } from "@/features/google-mail/client"
 import { GoogleCalendarPanel } from "@/features/google-calendar/client"
 
 import { GoogleDriveConnection } from "./google-drive-connection"
@@ -16,11 +17,15 @@ export function WorkspaceToolRow({
   tool,
   onGoogleDriveConnectionChange,
   onGoogleCalendarConnectionChange,
+  onGoogleMailConnectionChange,
+  googleMailController,
   stripeConnection,
 }: {
+  googleMailController: ReturnType<typeof useGoogleMailController>
   tool: WorkspaceToolDefinition
   onGoogleDriveConnectionChange: (connected: boolean) => void
   onGoogleCalendarConnectionChange: (connected: boolean) => void
+  onGoogleMailConnectionChange: (connected: boolean) => void
   stripeConnection: WorkspaceToolsInput["stripeConnection"]
 }) {
   const router = useRouter()
@@ -35,6 +40,9 @@ export function WorkspaceToolRow({
       </div>
     )
   }
+
+  if (tool.id === "google-mail")
+    return <GoogleMailView controller={googleMailController} brand={<WorkspaceToolBrandIcon toolId={tool.id} />} onConnectionChange={onGoogleMailConnectionChange} />
 
   if (tool.id === "google-calendar")
     return (

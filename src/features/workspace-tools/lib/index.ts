@@ -2,6 +2,12 @@ import type { WorkspaceToolDefinition, WorkspaceToolsInput } from "../types"
 
 export const WORKSPACE_TOOL_DEFINITIONS: readonly WorkspaceToolDefinition[] = [
   {
+    id: "google-mail",
+    name: "Gmail",
+    description: "Read email and send reviewed drafts.",
+    searchTerms: ["gmail", "email", "mail", "drafts", "google"],
+  },
+  {
     id: "google-calendar",
     name: "Google Calendar",
     description: "Your schedule alongside board events.",

@@ -1,0 +1,176 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { GoogleMailError, type MailConnection, type MailDraft, type MailIdentity, type MailRecord } from "@/features/google-mail/types"
+import { composeMail, normalizeGoogleMailInput } from "@/features/google-mail/lib/message"
+import { inspectMail, matchesMailReceipt } from "@/features/google-mail/lib/reviewed-action"
+vi.mock("server-only", () => ({}))
+const mocks = vi.hoisted(() => ({ store: { getMailConnection: vi.fn(), getMailRecord: vi.fn(), createMailRecord: vi.fn(), editMailRecord: vi.fn(), approveMailRecord: vi.fn(), claimMailRecord: vi.fn(), settleMailRecord: vi.fn(), listMailRecords: vi.fn() }, token: vi.fn(), provider: { listMailMessages: vi.fn(), readMailMessage: vi.fn(), readMailThread: vi.fn(), sendMailMessage: vi.fn() } }))
+vi.mock("@/features/google-mail/server/store", () => mocks.store)
+vi.mock("@/features/google-mail/server/oauth", () => ({ mailAccessToken: mocks.token }))
+vi.mock("@/features/google-mail/server/google-api", () => mocks.provider)
+vi.mock("@/features/google-mail/server/config", () => ({ mailConfigured: () => true }))
+import { approveMail, sendMail, recoverMail, readMail, searchMail, saveMailDraft, reopenMail, mailSummary, getMailIdentity } from "@/features/google-mail/server/service"
+const actor = { actorId: "10000000-0000-4000-8000-000000000001", orgId: "10000000-0000-4000-8000-000000000002" }
+const identity: MailIdentity = { ...actor, subject: "subject", email: "sender@example.org", connectionRevision: "rev1" }
+const draft = (): MailDraft => ({ to: ["to@example.org"], cc: ["cc@example.org"], bcc: ["bcc@example.org"], subject: "Résumé — hello", text: "Hello\nSecond line", html: "<p>Hello</p><img src=\"cid:pic\">", attachments: [{ name: "résumé.bin", mimeType: "application/octet-stream", data: Buffer.from([0, 1, 255, 13, 10]).toString("base64") }, { name: "pic.png", mimeType: "image/png", data: "YWJj", contentId: "pic" }] })
+let record: MailRecord
+let connection: MailConnection
+beforeEach(() => {
+  vi.resetAllMocks()
+  connection = { actorId: actor.actorId, subject: identity.subject, email: identity.email, revision: identity.connectionRevision, status: "connected", scopes: [], refreshSecret: {} }
+  record = { id: "10000000-0000-4000-8000-000000000003", revision: 1, identity: { ...identity }, draft: draft(), state: "draft", raw: null, digest: null, messageId: "<stable@coachhouse.invalid>", providerMessageId: null, providerThreadId: null, updatedAt: "2026-11-13T00:00:00Z" }
+  mocks.store.getMailConnection.mockImplementation(async () => structuredClone(connection))
+  mocks.store.getMailRecord.mockImplementation(async () => structuredClone(record))
+  mocks.token.mockResolvedValue("token")
+  mocks.store.approveMailRecord.mockImplementation(async (_i, _id, revision, approval) => {
+    if (revision !== record.revision) throw new GoogleMailError("draft_conflict", 409)
+    Object.assign(record, approval, { state: "approved" }); return structuredClone(record)
+  })
+  mocks.store.claimMailRecord.mockImplementation(async (_i, _id, revision, digest) => {
+    if (revision !== record.revision || digest !== record.digest) throw new GoogleMailError("approval_required", 409)
+    const claimed = record.state === "approved"; if (claimed) record.state = "dispatching"
+    return { record: structuredClone(record), claimed }
+  })
+  mocks.store.settleMailRecord.mockImplementation(async (_i, _id, _digest, receipt) => { Object.assign(record, receipt); return structuredClone(record) })
+  mocks.provider.sendMailMessage.mockResolvedValue({ id: "provider1", threadId: "thread1" })
+})
+describe("Gmail exact reviewed MIME", () => {
+  it("round trips all recipients, both bodies, Unicode names and binary/inline attachments", async () => {
+    const input = draft(), composed = composeMail(input, identity.email, record.messageId)
+    const parsed = await inspectMail({ id: "1", threadId: "2", labelIds: [], raw: composed.raw })
+    expect(parsed).toMatchObject({ to: input.to, cc: input.cc, bcc: input.bcc, subject: input.subject, text: input.text, html: input.html, attachments: input.attachments, messageId: record.messageId })
+    expect(composeMail(input, identity.email, record.messageId)).toEqual(composed)
+  })
+  it.each(["to", "cc", "bcc", "subject", "text", "html", "attachments"])("binds changed %s into a different approval digest", field => {
+    const original = draft(), changed = structuredClone(original)
+    if (["to", "cc", "bcc"].includes(field)) changed[field as "to"] = ["changed@example.org"]
+    else if (field === "attachments") changed.attachments[0].data = "eHl6"
+    else changed[field as "text"] = "changed"
+    expect(composeMail(changed, identity.email, record.messageId).digest).not.toBe(composeMail(original, identity.email, record.messageId).digest)
+  })
+  it.each(["subject", "to", "name"])("refuses header injection through %s", field => {
+    const input = draft()
+    if (field === "subject") input.subject = "Hello\r\nBcc: other@example.org"
+    if (field === "to") input.to = ["to@example.org\r\nBcc: other@example.org"]
+    if (field === "name") input.attachments[0].name = "x\r\nContent-Type: text/html"
+    expect(() => normalizeGoogleMailInput(input)).toThrow("invalid_draft")
+  })
+  it("refuses malformed attachment bytes and incomplete reply identity", () => {
+    expect(() => normalizeGoogleMailInput({ ...draft(), attachments: [{ name: "x", mimeType: "text/plain", data: "truncated!" }] })).toThrow()
+    expect(() => normalizeGoogleMailInput({ ...draft(), threadId: "abc123" })).toThrow()
+    expect(() => normalizeGoogleMailInput({ ...draft(), attachments: [{ name: "x", mimeType: "text/" + "a".repeat(1000), data: "YWJj" }] })).toThrow()
+  })
+  it("folds long Unicode subjects and recipients without changing their values", async () => {
+    const input = { ...draft(), subject: "界".repeat(300), to: Array.from({ length: 50 }, (_, index) => `${index}${"x".repeat(60)}@example.org`) }
+    const composed = composeMail(input, identity.email, record.messageId)
+    const source = Buffer.from(composed.raw, "base64url").toString("utf8")
+    expect(source.split("\r\n").every(line => Buffer.byteLength(line) <= 998)).toBe(true)
+    expect((source.match(/=\?UTF-8\?B\?[^?]*\?=/g) ?? []).every(word => word.length <= 75)).toBe(true)
+    expect(await inspectMail({ id: "1", threadId: "2", labelIds: [], raw: composed.raw })).toMatchObject({ subject: input.subject, to: input.to })
+  })
+  it("displays an HTML-only source as safe text without changing its original", async () => {
+    const raw = Buffer.from('From: one@example.org\r\nTo: two@example.org\r\nSubject: HTML\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<p>Hello reader</p><img src="https://external.invalid/tracker">').toString("base64url")
+    const result = await inspectMail({ id: "1", threadId: "2", labelIds: [], raw })
+    expect(result.text).toContain("Hello reader")
+    expect(result.text).not.toContain("<p>")
+  })
+  it("requires unique positive Sent content evidence, not just a Message-ID", async () => {
+    Object.assign(record, composeMail(record.draft, identity.email, record.messageId))
+    const message = { id: "provider1", threadId: "thread1", labelIds: ["SENT"], raw: record.raw! }
+    expect(await matchesMailReceipt(record, message)).toBe(true)
+    expect(await matchesMailReceipt(record, { ...message, labelIds: [] })).toBe(false)
+    expect(await matchesMailReceipt(record, { ...message, raw: composeMail({ ...draft(), to: ["other@example.org"] }, identity.email, record.messageId).raw })).toBe(false)
+  })
+})
+describe("Gmail reviewed service and recovery", () => {
+  it("approves exact saved bytes then sends once across simultaneous requests and replays", async () => {
+    const approved = await approveMail(actor, record.id, 1)
+    await Promise.all([sendMail(actor, record.id, 1, approved.digest!), sendMail(actor, record.id, 1, approved.digest!)])
+    await sendMail(actor, record.id, 1, approved.digest!)
+    expect(mocks.provider.sendMailMessage).toHaveBeenCalledTimes(1)
+    expect(mocks.provider.sendMailMessage).toHaveBeenCalledWith("token", approved.raw, undefined, undefined)
+    expect(record.state).toBe("accepted")
+  })
+  it("rejects stale review before approving or sending", async () => {
+    record.revision = 2
+    await expect(approveMail(actor, record.id, 1)).rejects.toThrow("draft_conflict")
+    expect(mocks.store.approveMailRecord).not.toHaveBeenCalled()
+    expect(mocks.provider.sendMailMessage).not.toHaveBeenCalled()
+  })
+  it("requires reapproval after reconnect", async () => {
+    connection.revision = "reconnected"
+    await expect(approveMail(actor, record.id, 1)).rejects.toThrow("connection_changed")
+    expect(mocks.store.approveMailRecord).not.toHaveBeenCalled()
+  })
+  it("refuses revoked access before disclosure, draft save, review or dispatch", async () => {
+    mocks.token.mockRejectedValue(new GoogleMailError("reconnect_required", 409))
+    await expect(readMail(actor, "id")).rejects.toThrow("reconnect_required")
+    await expect(searchMail(actor, "in:inbox")).rejects.toThrow("reconnect_required")
+    await expect(saveMailDraft(actor, record.id, draft())).rejects.toThrow("reconnect_required")
+    await expect(reopenMail(actor, record.id)).rejects.toThrow("reconnect_required")
+    await expect(approveMail(actor, record.id, 1)).rejects.toThrow("reconnect_required")
+    await expect(sendMail(actor, record.id, 1, "bad")).rejects.toThrow("reconnect_required")
+    expect(mocks.provider.sendMailMessage).not.toHaveBeenCalled()
+  })
+  it("blocks disclosure when connection changes during a provider read", async () => {
+    mocks.provider.listMailMessages.mockImplementation(async () => { connection.revision = "changed"; return { messages: [] } })
+    await expect(searchMail(actor, "in:inbox")).rejects.toThrow("connection_changed")
+  })
+  it("keeps a lost send reply unknown with no second dispatch", async () => {
+    const approved = await approveMail(actor, record.id, 1)
+    mocks.provider.sendMailMessage.mockRejectedValue(new GoogleMailError("send_unknown", 409))
+    await expect(sendMail(actor, record.id, 1, approved.digest!)).rejects.toThrow("send_unknown")
+    expect(record.state).toBe("unknown")
+    await sendMail(actor, record.id, 1, approved.digest!)
+    expect(mocks.provider.sendMailMessage).toHaveBeenCalledTimes(1)
+  })
+  it("keeps a lost receipt-store reply dispatching, never resendable", async () => {
+    const approved = await approveMail(actor, record.id, 1)
+    mocks.store.settleMailRecord.mockRejectedValue(new Error("database timeout"))
+    await expect(sendMail(actor, record.id, 1, approved.digest!)).rejects.toThrow("send_unknown")
+    expect(record.state).toBe("dispatching")
+    await sendMail(actor, record.id, 1, approved.digest!)
+    expect(mocks.provider.sendMailMessage).toHaveBeenCalledTimes(1)
+  })
+  it.each([{ messages: [] }, { messages: [{ id: "a" }, { id: "b" }] }, { messages: [{ id: "a" }], nextPageToken: "more" }])("keeps absent/ambiguous/incomplete recovery unknown (%j)", async found => {
+    Object.assign(record, composeMail(record.draft, identity.email, record.messageId), { state: "unknown" })
+    mocks.provider.listMailMessages.mockResolvedValue(found)
+    expect((await recoverMail(actor, record.id)).state).toBe("unknown")
+    expect(mocks.provider.sendMailMessage).not.toHaveBeenCalled()
+    expect(mocks.store.settleMailRecord).not.toHaveBeenCalled()
+  })
+  it("withholds unknown recovery data if access changes during empty search", async () => {
+    Object.assign(record, composeMail(record.draft, identity.email, record.messageId), { state: "unknown" })
+    mocks.provider.listMailMessages.mockImplementation(async () => { connection.revision = "revoked"; return { messages: [] } })
+    await expect(recoverMail(actor, record.id)).rejects.toThrow("connection_changed")
+  })
+  it("allows reconnect from summary without disclosing history on provider revocation", async () => {
+    mocks.token.mockRejectedValue(new GoogleMailError("reconnect_required", 409))
+    expect(await mailSummary(actor)).toEqual({ configured: true, connected: false, email: null, orgId: actor.orgId, records: [], nextCursor: null })
+    expect(mocks.store.listMailRecords).not.toHaveBeenCalled()
+  })
+  it("recovers a unique exact Sent message and reopens without another send", async () => {
+    Object.assign(record, composeMail(record.draft, identity.email, record.messageId), { state: "unknown" })
+    mocks.provider.listMailMessages.mockResolvedValue({ messages: [{ id: "provider1", threadId: "thread1" }] })
+    mocks.provider.readMailMessage.mockResolvedValue({ id: "provider1", threadId: "thread1", labelIds: ["SENT"], raw: record.raw })
+    expect((await recoverMail(actor, record.id)).state).toBe("sent")
+    expect((await reopenMail(actor, record.id)).providerMessageId).toBe("provider1")
+    expect(mocks.provider.sendMailMessage).not.toHaveBeenCalled()
+  })
+  it("returns only current credential-free identity for shared consumers", async () => {
+    expect(await getMailIdentity(actor)).toEqual(identity)
+    expect(await getMailIdentity(actor)).not.toHaveProperty("refreshSecret")
+  })
+  it("retains the complete original when MIME exceeds supported parser bounds", async () => {
+    const raw = Buffer.from(`From: source@example.org\r\nX-Large: ${"a".repeat(70000)}\r\n\r\nOriginal bytes`).toString("base64url")
+    mocks.provider.readMailMessage.mockResolvedValue({ id: "1", threadId: "2", labelIds: [], raw })
+    const result = await readMail(actor, "1")
+    expect(result).toMatchObject({ message: { raw }, unavailableReason: "unsupported_message" })
+    expect(result).not.toHaveProperty("replyDraft")
+  })
+  it("history lists only bounded metadata and retains pagination", async () => {
+    const page = { records: [{ id: record.id, revision: 1, subject: record.draft.subject, state: "draft", updatedAt: record.updatedAt }], nextCursor: record.id }
+    mocks.store.listMailRecords.mockResolvedValue(page)
+    expect(await mailSummary(actor, record.id)).toMatchObject(page)
+    expect(mocks.store.listMailRecords).toHaveBeenCalledWith(identity, record.id)
+  })
+})

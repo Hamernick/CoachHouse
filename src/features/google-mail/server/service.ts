@@ -1,0 +1,135 @@
+import "server-only"
+import { GoogleMailError, type MailDraft, type MailIdentity, type MailRecord } from "../types"
+import { composeMail, normalizeGoogleMailInput } from "../lib/message"
+import { inspectMail, matchesMailReceipt, replyToMail } from "../lib/reviewed-action"
+import { getMailConnection, getMailRecord, createMailRecord, editMailRecord, approveMailRecord, claimMailRecord, settleMailRecord, listMailRecords } from "./store"
+import { mailAccessToken } from "./oauth"
+import { listMailMessages, readMailMessage, readMailThread, sendMailMessage } from "./google-api"
+import { mailConfigured } from "./config"
+type Actor = { actorId: string; orgId: string }
+export async function currentMailIdentity(actor: Actor) {
+  const connection = await getMailConnection(actor.actorId, actor.orgId)
+  if (!connection || connection.status !== "connected") throw new GoogleMailError("reconnect_required", 409)
+  const identity: MailIdentity = { ...actor, subject: connection.subject, email: connection.email, connectionRevision: connection.revision }
+  return { connection, identity }
+}
+async function recheck(identity: MailIdentity) {
+  const current = await currentMailIdentity(identity)
+  if (JSON.stringify(current.identity) !== JSON.stringify(identity)) throw new GoogleMailError("connection_changed", 409)
+}
+export async function mailSummary(actor: Actor, cursor?: string) {
+  if (!mailConfigured()) return { configured: false, connected: false, email: null, orgId: actor.orgId, records: [], nextCursor: null }
+  const connection = await getMailConnection(actor.actorId, actor.orgId)
+  if (!connection || connection.status !== "connected") return { configured: true, connected: false, email: null, orgId: actor.orgId, records: [], nextCursor: null }
+  const { identity } = await currentMailIdentity(actor)
+  try { await mailAccessToken(connection) } catch (error) {
+    if (!(error instanceof GoogleMailError) || !["reconnect_required", "permission_required"].includes(error.code)) throw error
+    await recheck(identity)
+    return { configured: true, connected: false, email: null, orgId: actor.orgId, records: [], nextCursor: null }
+  }
+  const history = await listMailRecords(identity, cursor)
+  await recheck(identity)
+  return { configured: true, connected: true, email: connection.email, orgId: actor.orgId, ...history }
+}
+export function publicMailRecord(record: MailRecord) { const { raw: _raw, ...result } = record; return result }
+export async function searchMail(actor: Actor, query: string, pageToken?: string, signal?: AbortSignal) {
+  const { identity, connection } = await currentMailIdentity(actor), token = await mailAccessToken(connection)
+  await recheck(identity)
+  const result = await listMailMessages(token, query, pageToken, signal)
+  await recheck(identity)
+  return result
+}
+export async function readMail(actor: Actor, id: string, signal?: AbortSignal) {
+  const { identity, connection } = await currentMailIdentity(actor), token = await mailAccessToken(connection)
+  await recheck(identity)
+  const message = await readMailMessage(token, id, signal)
+  let display: Awaited<ReturnType<typeof replyToMail>> | { unavailableReason: string }
+  try { display = await replyToMail(message, identity.email) } catch (error) {
+    if (!(error instanceof GoogleMailError) || !["unsupported_message", "message_too_large"].includes(error.code)) throw error
+    display = { unavailableReason: error.code }
+  }
+  await recheck(identity)
+  return { message, ...display }
+}
+export async function saveMailDraft(actor: Actor, id: string, input: unknown, revision?: number) {
+  const { identity, connection } = await currentMailIdentity(actor)
+  await mailAccessToken(connection)
+  await recheck(identity)
+  const draft = normalizeGoogleMailInput(input)
+  return revision === undefined ? createMailRecord(identity, id, draft) : editMailRecord(identity, id, revision, draft)
+}
+async function verifyReply(identity: MailIdentity, token: string, draft: MailDraft) {
+  if (!draft.threadId) return
+  const thread = await readMailThread(token, draft.threadId)
+  const messages = await Promise.all(thread.messages.map(inspectMail))
+  const source = messages.find(message => message.messageId === draft.inReplyTo)
+  if (!source || source.subject !== draft.subject || !draft.references?.includes(source.messageId)) throw new GoogleMailError("stale_reply", 409)
+  await recheck(identity)
+}
+export async function approveMail(actor: Actor, id: string, revision: number) {
+  const { identity, connection } = await currentMailIdentity(actor)
+  const record = await getMailRecord(identity, id)
+  if (record.revision !== revision) throw new GoogleMailError("draft_conflict", 409)
+  if (record.identity.connectionRevision !== identity.connectionRevision) throw new GoogleMailError("connection_changed", 409)
+  const token = await mailAccessToken(connection)
+  await verifyReply(identity, token, record.draft)
+  await recheck(identity)
+  return approveMailRecord(identity, id, revision, composeMail(record.draft, identity.email, record.messageId))
+}
+export async function sendMail(actor: Actor, id: string, revision: number, digest: string, signal?: AbortSignal) {
+  const { identity, connection } = await currentMailIdentity(actor)
+  const token = await mailAccessToken(connection)
+  await recheck(identity)
+  signal?.throwIfAborted()
+  const claim = await claimMailRecord(identity, id, revision, digest)
+  if (!claim.claimed) return claim.record
+  // Once claimed, even interruption before HTTP is retained: no lease expiry can resend.
+  let sent: { id: string; threadId: string }
+  try {
+    await recheck(identity)
+    if (!claim.record.raw) throw new GoogleMailError("invalid_approval")
+    sent = await sendMailMessage(token, claim.record.raw, claim.record.draft.threadId, signal)
+  } catch {
+    await settleMailRecord(identity, id, digest, { state: "unknown" }).catch(() => {})
+    throw new GoogleMailError("send_unknown", 409)
+  }
+  // Lost persistence response leaves dispatching, not a retryable draft.
+  try { return await settleMailRecord(identity, id, digest, { state: "accepted", providerMessageId: sent.id, providerThreadId: sent.threadId }) }
+  catch { throw new GoogleMailError("send_unknown", 409) }
+}
+export async function recoverMail(actor: Actor, id: string, signal?: AbortSignal) {
+  const { identity, connection } = await currentMailIdentity(actor)
+  const record = await getMailRecord(identity, id)
+  if (!["dispatching", "unknown", "accepted", "sent"].includes(record.state)) return record
+  const token = await mailAccessToken(connection)
+  await recheck(identity)
+  let ids: string[]
+  if (record.providerMessageId) ids = [record.providerMessageId]
+  else {
+    const found = await listMailMessages(token, `in:sent rfc822msgid:${record.messageId}`, undefined, signal)
+    // Incomplete or multiple results cannot establish unique positive evidence.
+    await recheck(identity)
+    if (found.nextPageToken || found.messages.length !== 1) return record
+    ids = found.messages.map(message => message.id)
+  }
+  const message = await readMailMessage(token, ids[0], signal)
+  const matches = await matchesMailReceipt(record, message)
+  await recheck(identity)
+  if (!matches) return record
+  return settleMailRecord(identity, id, record.digest!, { state: "sent", providerMessageId: message.id, providerThreadId: message.threadId })
+}
+export async function reopenMail(actor: Actor, id: string) {
+  const { identity, connection } = await currentMailIdentity(actor)
+  await mailAccessToken(connection)
+  const record = await getMailRecord(identity, id)
+  await recheck(identity)
+  return record
+}
+
+/** Public connector identity for shared capability consumers; never returns credentials. */
+export async function getMailIdentity(actor: Actor) {
+  const { identity, connection } = await currentMailIdentity(actor)
+  await mailAccessToken(connection)
+  await recheck(identity)
+  return identity
+}

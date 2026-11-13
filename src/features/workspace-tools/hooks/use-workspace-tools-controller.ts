@@ -11,7 +11,8 @@ import type { WorkspaceToolsInput } from "../types"
 export function useWorkspaceToolsController(
   input: WorkspaceToolsInput,
   googleDriveConnected: boolean | null,
-  googleCalendarConnected: boolean | null = null
+  googleCalendarConnected: boolean | null = null,
+  googleMailConnected: boolean | null = null
 ) {
   const normalizedInput = useMemo(
     () => normalizeWorkspaceToolsInput(input),
@@ -25,7 +26,9 @@ export function useWorkspaceToolsController(
       ? stripeConnected
       : toolId === "google-calendar"
         ? googleCalendarConnected === true
-        : googleDriveConnected === true
+        : toolId === "google-drive"
+          ? googleDriveConnected === true
+          : toolId === "google-mail" && googleMailConnected === true
 
   return {
     availableTools: WORKSPACE_TOOL_DEFINITIONS.filter((tool) => !isInstalled(tool.id)),

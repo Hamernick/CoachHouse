@@ -8,12 +8,21 @@ import {
   WORKSPACE_TOOL_DEFINITIONS,
   workspaceToolMatchesQuery,
 } from "@/features/workspace-tools"
+import { useWorkspaceToolsController } from "@/features/workspace-tools/hooks/use-workspace-tools-controller"
+import { GoogleMailPanel } from "@/features/google-mail/client"
 import { GoogleCalendarPanel } from "@/features/google-calendar/components/google-calendar-panel"
 
 vi.mock("@/features/google-calendar/hooks/use-google-calendar-controller", () => ({
   useGoogleCalendarController: () => ({
     summary: { configured: true, connected: true, enabled: true, selectedCalendars: [{ id: "primary", name: "Calendar" }] },
     pending: false, error: null, perform: vi.fn(), refresh: vi.fn(),
+  }),
+}))
+
+vi.mock("@/features/google-mail/hooks/use-google-mail-controller", () => ({
+  useGoogleMailController: () => ({
+    mounted: false, summary: null, pending: null, error: null, record: null, draft: null,
+    dirty: false, read: null, messages: [], sendUncertain: false,
   }),
 }))
 
@@ -31,8 +40,9 @@ describe("workspace-tools feature contract", () => {
     expect(markup).toContain('aria-checked="true"')
     expect(markup).toContain("Sync on")
   })
-  it("keeps unreleased Stripe hidden while offering Calendar and Drive", () => {
+  it("keeps unreleased Stripe hidden while offering Gmail, Calendar and Drive", () => {
     expect(WORKSPACE_TOOL_DEFINITIONS.map((tool) => tool.id)).toEqual([
+      "google-mail",
       "google-calendar",
       "google-drive",
     ])
@@ -51,6 +61,33 @@ describe("workspace-tools feature contract", () => {
         workspaceToolMatchesQuery(tool, "calendar")
       ).map((tool) => tool.id)
     ).toEqual(["google-calendar"])
+  })
+
+  it("finds Gmail independently of Calendar and Drive", () => {
+    expect(WORKSPACE_TOOL_DEFINITIONS.filter(tool => workspaceToolMatchesQuery(tool, "email")).map(tool => tool.id)).toEqual(["google-mail"])
+    expect(WORKSPACE_TOOL_DEFINITIONS.filter(tool => workspaceToolMatchesQuery(tool, "drafts")).map(tool => tool.id)).toEqual(["google-mail"])
+  })
+
+  it("keeps Gmail controls unavailable before hydration and does not expose private email content", () => {
+    const markup = renderToStaticMarkup(createElement(GoogleMailPanel))
+    expect(markup).toContain("Loading…")
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Open Gmail<\/button>/)
+    expect(markup).not.toContain("Send reviewed email")
+    expect(markup).not.toContain('name="message"')
+  })
+
+  it.each([
+    [true, false, false, "google-drive"],
+    [false, true, false, "google-calendar"],
+    [false, false, true, "google-mail"],
+    [true, true, true, "google-mail,google-calendar,google-drive"],
+    [false, false, false, ""],
+  ] as const)("classifies connector state independently (%s/%s/%s)", (drive, calendar, mail, installed) => {
+    function Probe() {
+      const tools = useWorkspaceToolsController({ stripeConnection: { state: "not_configured" } }, drive, calendar, mail)
+      return createElement("div", { "data-installed": tools.installedTools.map(tool => tool.id).join(",") })
+    }
+    expect(renderToStaticMarkup(createElement(Probe))).toContain(`data-installed="${installed}"`)
   })
 
   it("reuses the authorized Finance Stripe owner", () => {

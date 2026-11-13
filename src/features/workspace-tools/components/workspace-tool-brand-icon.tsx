@@ -1,4 +1,4 @@
-import { siGooglecalendar, siGoogledrive, siStripe } from "@/lib/brand-icons"
+import { siGmail, siGooglecalendar, siGoogledrive, siStripe } from "@/lib/brand-icons"
 
 import { cn } from "@/lib/utils"
 
@@ -6,6 +6,7 @@ import type { WorkspaceToolId } from "../types"
 
 const TOOL_BRANDS = {
   stripe: siStripe,
+  "google-mail": siGmail,
   "google-calendar": siGooglecalendar,
   "google-drive": siGoogledrive,
 } as const
