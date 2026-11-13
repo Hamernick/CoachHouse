@@ -1,5 +1,7 @@
 # Open Work Index
 
+- November13 P04 native publication passed; intake paused on suspected pre-hydration input loss. Three exact component/SSR-test/browser-test files reserved for causal verification and bounded fix. Existing response evidence preserved; P08 waits for runtime. [Current PRD](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
+
 - November13 P04 applied the single approved full-export RPC migration to isolated staging; exact function and service-only permissions independently verified. Native collection/export acceptance and fixture cleanup are underway on guarded3153. Production unchanged; see [current PRD](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
 
 - November13 P03 authenticated helpers integrated `cb65170a`; manual staging document/form save/reload/conflict/revocation and independent SQL evidence verified/reused. P04 owns transferred synthetic fixture cleanup and3153. Three helper reservations returned to P10; Graphify deferred until P04/P08 live checks finish. [PRD checkpoint](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
