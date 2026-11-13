@@ -1,5 +1,7 @@
 # Open Work Index
 
+- **MVP owner correction — November13:** user confirms P01/P02/P03/P04/P07/P08/P09/P10 chats open; P10 is connecting P01/P07 IDs, not launching replacements. P04 export implementation continues; P02/P03/P08 unpaid acceptance preparation and P09 concrete sandbox prerequisites assigned. P05/P06 await P10 scoped startup instructions. Current canonical PRD supersedes older held/unassigned routing below.
+
 - **P04 current direction — November13:** Coach House is canonical for native form responses; complete collection/review and full selected-version CSV export with normal question columns. Existing page export covers only50responses. P04 resumes existing lane with10 exact export/UI/test/RPC-type/migration files allocated; one bounded complete selected-version snapshot, no silent truncation. Sheets copies are optional follow-up, and Google support/preview work is off the MVP critical path. [Current PRD amendment](../plans/2026-10-27-particle-system-execution-spec.md#native-form-response-storage--november13).
 
 - **P10 current continuation:** supported local document/form authoring qualified at `ddadcb21`: form2112ed8c, fixturecbd0f1e2, document75c87061 and static-preview compatibilityddadcb21.19 document/4 form browser cases,44 document unit cases,25 paired SQL assertions, reused form consumer proof, combined TypeScript and Graphify pass. All reservations returned; P03 held. Canonical PRD owns exact receipt/support limits and remaining hosted/provider/full-schema/release gates. P04 intake/destinations/Sheets remain excluded.
