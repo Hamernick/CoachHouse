@@ -44,6 +44,7 @@ export type WorkspaceFunctions = {
   organization_form_viewer_access: { Args: { p_actor_id: string; p_command: Json }; Returns: Json }
   organization_form_review_access: { Args: { p_actor_id: string; p_command: Json }; Returns: Json }
   organization_form_recovery: { Args: { p_actor_id: string; p_command: Json }; Returns: Json }
+  organization_form_response_export: { Args: { p_actor_id: string; p_version_id: string }; Returns: Json }
   organization_form_intake: { Args: { p_actor_id: string | null; p_command: Json }; Returns: Json }
   read_workspace_page_document: { Args: { p_asset_id: string; p_audience: string; p_actor_id?: string | null }; Returns: Json }
   read_workspace_page_image: { Args: { p_asset_id: string; p_audience: string; p_actor_id?: string | null }; Returns: Json }

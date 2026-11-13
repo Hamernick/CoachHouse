@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createFormVersion } from "@/features/organization-forms"
-import { exportFormResponsePage, FormResponseExportSizeError } from "@/features/organization-forms/lib/form-response-export"
+import { exportAllFormResponses, exportFormResponsePage, FormResponseExportSizeError } from "@/features/organization-forms/lib/form-response-export"
 import { handleFormResponseExport } from "@/features/organization-forms/server/response-export-route"
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), auth: vi.fn() }))
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: mocks.rpc }) }))
@@ -94,5 +94,48 @@ describe("response page export", () => {
   it("fails closed if the canonical read returns a different version", async () => {
     mocks.rpc.mockResolvedValue({ data: { ...page, version: { ...version, id: id(81) } } })
     expect((await handleFormResponseExport(request())).status).toBe(503)
+  })
+})
+
+
+describe("all-response snapshot export", () => {
+  const snapshot = (count: number) => ({ ...page, next: null, count,
+    responses: Array.from({ length: count }, (_, i) => ({ ...response, id: id(1000 + i) })) })
+  it.each([0, 50, 51, 101, 10000])("exports every row of a complete %i-row snapshot", count => {
+    const csv = exportAllFormResponses(snapshot(count), version.id)
+    expect((csv.match(/Joan/g) ?? []).length).toBe(count)
+  })
+  it.each([
+    { ...snapshot(51), count: 52 }, { ...snapshot(51), next: id(4) },
+    { ...snapshot(51), version: { ...version, id: id(81) } },
+    { ...snapshot(51), responses: [response, response], count: 2 },
+    snapshot(10001),
+  ])("refuses incomplete, foreign, duplicate or excessive snapshots", value => {
+    expect(() => exportAllFormResponses(value, version.id)).toThrow()
+  })
+  it("uses one actor-bound RPC for all responses, never a page cursor", async () => {
+    mocks.rpc.mockResolvedValue({ data: snapshot(101) })
+    const result = await handleFormResponseExport(request(`versionId=${version.id}&scope=all`))
+    expect(result.status).toBe(200)
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("organization_form_response_export", { p_actor_id: id(1), p_version_id: version.id })
+    expect(result.headers.get("content-disposition")).toContain(`responses-${version.id}-all.csv`)
+    expect((await result.text()).match(/Joan/g)).toHaveLength(101)
+  })
+  it.each([`scope=all&before=${id(2)}`, "scope=page", "scope=all&scope=all"])("rejects incompatible export scope %s", async query => {
+    expect((await handleFormResponseExport(request(`versionId=${version.id}&${query}`))).status).toBe(400)
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+  it.each([["54000", 413], ["42501", 403], ["network", 503]])("refuses %s without any CSV or private error", async (code, status) => {
+    mocks.rpc.mockResolvedValue({ error: { code, message: "private answers" } })
+    const result = await handleFormResponseExport(request(`versionId=${version.id}&scope=all`))
+    expect(result.status).toBe(status)
+    expect(result.headers.get("content-disposition")).toBeNull()
+    expect(await result.text()).not.toContain("private answers")
+  })
+  it("does not downgrade an invalid all-response snapshot to a page export", async () => {
+    mocks.rpc.mockResolvedValue({ data: { ...snapshot(51), count: 52 } })
+    const result = await handleFormResponseExport(request(`versionId=${version.id}&scope=all`))
+    expect(result.status).toBe(503)
+    expect(mocks.rpc).toHaveBeenCalledTimes(1)
   })
 })

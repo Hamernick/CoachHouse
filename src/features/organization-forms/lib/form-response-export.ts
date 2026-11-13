@@ -1,11 +1,17 @@
-import { formResponsePageSchema } from "./form-intake"
+import { z } from "zod"
+import { formResponsePageSchema, formResponseSchema } from "./form-intake"
 import { validateFormAnswers } from "./form-answers"
 import { displayChoiceAnswer } from "./form-other-answer"
 import { displayGridAnswer } from "./form-grid-answers"
 import type { FormAnswer } from "./form-answers"
 import type { FormSnapshotQuestion } from "./form-version"
 
-/** One authorized response page, never an implied full-dataset export. */
+/** Both export scopes are bounded and fail as a whole; no truncated downloads. */
+export const FORM_RESPONSE_EXPORT_ROW_LIMIT = 10_000
+export const formResponseExportSnapshotSchema = formResponsePageSchema.extend({
+  responses: z.array(formResponseSchema).max(FORM_RESPONSE_EXPORT_ROW_LIMIT), next: z.null(),
+  count: z.int().nonnegative().max(FORM_RESPONSE_EXPORT_ROW_LIMIT),
+}).refine(value => value.count === value.responses.length, "Incomplete export snapshot")
 export const FORM_RESPONSE_EXPORT_LIMIT = 16 * 1024 * 1024
 export class FormResponseExportSizeError extends Error {}
 
@@ -24,7 +30,14 @@ function answer(question: FormSnapshotQuestion, value: FormAnswer["value"] | und
 }
 
 export function exportFormResponsePage(input: unknown, versionId: string): string {
-  const page = formResponsePageSchema.parse(input)
+  return serializeResponses(formResponsePageSchema.parse(input), versionId)
+}
+
+export function exportAllFormResponses(input: unknown, versionId: string): string {
+  return serializeResponses(formResponseExportSnapshotSchema.parse(input), versionId)
+}
+
+function serializeResponses(page: { version: import("./form-version").FormVersion; responses: import("./form-intake").FormResponse[] }, versionId: string): string {
   if (page.version.id !== versionId || new Set(page.responses.map(row => row.id)).size !== page.responses.length)
     throw new Error("Invalid export identity")
   const questions = page.version.definition.questions

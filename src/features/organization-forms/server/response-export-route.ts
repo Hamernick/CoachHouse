@@ -1,10 +1,12 @@
 import "server-only"
 import { z } from "zod"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
-import { exportFormResponsePage, FormResponseExportSizeError } from "../lib/form-response-export"
+import { exportAllFormResponses, exportFormResponsePage, FormResponseExportSizeError } from "../lib/form-response-export"
 import { FormIntakeError, runFormIntake } from "./intake-service"
 
-const querySchema = z.strictObject({ versionId: z.uuid(), before: z.uuid().optional() })
+import { readAllFormResponses } from "./response-export-service"
+
+const querySchema = z.strictObject({ versionId: z.uuid(), before: z.uuid().optional(), scope: z.literal("all").optional() }).refine(value => !value.scope || !value.before)
 const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", Vary: "Cookie, Origin, Sec-Fetch-Site" }
 const failed = (status: number, error: string) => Response.json({ error }, { status, headers })
 
@@ -23,15 +25,17 @@ export async function handleFormResponseExport(request: Request) {
     if (error || !data.user) return failed(401, "Sign in to export responses.")
     // This canonical reader locks and checks the current form-specific authority.
     // No organization-owner shortcut, client answer upload, or cached browser data.
-    const page = await runFormIntake(data.user.id, { action: "responses", ...query.data })
-    const csv = exportFormResponsePage(page, query.data.versionId)
+    const { versionId, before, scope } = query.data
+    const page = scope === "all" ? await readAllFormResponses(data.user.id, versionId)
+      : await runFormIntake(data.user.id, { action: "responses", versionId, ...(before ? { before } : {}) })
+    const csv = scope === "all" ? exportAllFormResponses(page, versionId) : exportFormResponsePage(page, versionId)
     return new Response(csv, { headers: { ...headers, "Content-Type": "text/csv; charset=utf-8",
-      "Content-Disposition": `attachment; filename="responses-${query.data.versionId}-${query.data.before ?? "latest"}.csv"` } })
+      "Content-Disposition": `attachment; filename="responses-${query.data.versionId}-${query.data.scope ?? query.data.before ?? "latest"}.csv"` } })
   } catch (error) {
-    if (error instanceof FormResponseExportSizeError) return failed(413, "This page is too large to export.")
+    if (error instanceof FormResponseExportSizeError) return failed(413, "These responses are too large to export. No file was downloaded.")
     if (error instanceof FormIntakeError && [400, 401, 403].includes(error.status))
       return failed(error.status, error.status === 400 ? "Refresh responses before exporting." : "Response access is no longer available.")
     // No answers, identifiers from the body, or provider errors in logs/errors.
-    return failed(503, "Unable to export this page. Try again.")
+    return failed(503, "Unable to export responses. Try again.")
   }
 }
