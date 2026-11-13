@@ -118,6 +118,22 @@ export function mergeCalendarPage(
   return [...events.values()]
 }
 export const CALENDAR_ERROR_MESSAGES: Record<string, string> = {
+  upgrade_permission_denied: "Google did not grant the requested event permissions. Your existing connection is unchanged.",
+  availability_permission_required: "This connection does not have permission to check availability.",
+  write_permission_required: "This connection does not have permission to create or edit Google events.",
+  invalid_event: "Check the event fields, times and recurrence scope.",
+  invalid_time_zone: "Use a valid timezone and matching timestamp offset.",
+  unsupported_recurrence_scope: "Choose this event, this instance or the whole series. Following events are not supported.",
+  unsupported_event_type: "This type of Google event cannot be edited here.",
+  connection_changed: "Your Calendar connection changed. Refresh and review the event again.",
+  event_conflict: "The Google event changed. Refresh and review your changes again.",
+  google_412: "The Google event changed. Refresh and review your changes again.",
+  action_conflict: "This review changed or expired. Reopen it before continuing.",
+  action_store_unavailable: "The saved action could not be read. Reopen recent actions before trying again.",
+  action_unavailable: "This Calendar action is unavailable.",
+  incomplete_events: "Google did not return a complete event list.",
+  incomplete_availability: "Availability could not be verified for every selected calendar.",
+  canceled: "The request stopped. Check any dispatched action before trying again.",
   not_configured: "Google Calendar isn’t enabled for Coach House yet.",
   unauthorized: "Sign in again to manage your calendar.",
   invalid_state: "This connection request expired. Connect again.",

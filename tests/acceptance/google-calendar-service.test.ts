@@ -144,6 +144,9 @@ beforeEach(() => {
     CALENDAR_EXPORT_SCOPE: "export",
     CALENDAR_LIST_SCOPE: "list",
     CALENDAR_READ_SCOPE: "read",
+    CALENDAR_AVAILABILITY_SCOPE: "availability",
+    CALENDAR_WRITE_SCOPE: "write",
+    hasCalendarReadScopes: (scopes: string[]) => scopes.includes("read") && scopes.includes("list"),
   }))
   vi.stubEnv(
     "GOOGLE_CALENDAR_TOKEN_ENCRYPTION_KEYS",

@@ -5,6 +5,10 @@ export const CALENDAR_READ_SCOPE =
   "https://www.googleapis.com/auth/calendar.events.readonly"
 export const CALENDAR_LIST_SCOPE =
   "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+export const CALENDAR_AVAILABILITY_SCOPE =
+  "https://www.googleapis.com/auth/calendar.events.freebusy"
+export const CALENDAR_WRITE_SCOPE =
+  "https://www.googleapis.com/auth/calendar.events"
 export const CALENDAR_EXPORT_SCOPE =
   "https://www.googleapis.com/auth/calendar.app.created"
 export function calendarConfig() {
@@ -48,4 +52,10 @@ export function calendarConfigured() {
   } catch {
     return false
   }
+}
+
+export function hasCalendarReadScopes(scopes: string[]) {
+  const full = scopes.includes("https://www.googleapis.com/auth/calendar")
+  return full || ((scopes.includes(CALENDAR_READ_SCOPE) || scopes.includes(CALENDAR_WRITE_SCOPE)) &&
+    (scopes.includes(CALENDAR_LIST_SCOPE) || scopes.includes("https://www.googleapis.com/auth/calendar.calendarlist")))
 }

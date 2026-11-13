@@ -1,5 +1,6 @@
 "use client"
 import { useState } from "react"
+import LoaderCircleIcon from "lucide-react/dist/esm/icons/loader-circle"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -15,6 +16,7 @@ import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import type { CalendarController } from "../hooks/use-google-calendar-controller"
 import { calendarErrorMessage } from "../lib"
 import { GoogleCalendarSettings } from "./google-calendar-settings"
+import { CalendarEventWorkbench } from "./calendar-event-workbench"
 
 export function GoogleCalendarDialog({
   open,
@@ -28,11 +30,13 @@ export function GoogleCalendarDialog({
   const { summary, error, pending, perform } = controller
   const [disconnecting, setDisconnecting] = useState(false)
   const [settingsKey, setSettingsKey] = useState(0)
+  const [eventDraftDirty, setEventDraftDirty] = useState(false)
   return (
     <Dialog
       open={open}
       onOpenChange={(value) => {
         if (!pending) {
+          if (!value && eventDraftDirty && !window.confirm("Discard the unsaved calendar draft?")) return
           setDisconnecting(false)
           onOpenChange(value)
         }
@@ -141,6 +145,28 @@ export function GoogleCalendarDialog({
               key={settingsKey}
               controller={controller}
               onSaved={() => setSettingsKey((value) => value + 1)}
+            />
+            <div className="grid gap-2">
+              <p className="text-muted-foreground text-xs">
+                Availability checks and event changes require additional Google consent.
+              </p>
+              <Button
+                variant="outline"
+                className="min-h-11 h-auto whitespace-normal"
+                disabled={pending}
+                onClick={() => {
+                  if (eventDraftDirty && !window.confirm("Leave the unsaved calendar draft to review Google permissions?")) return
+                  void perform("connect", { upgrade: true })
+                }}
+              >
+                {pending ? <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : null}
+                Allow availability and event changes
+              </Button>
+            </div>
+            <CalendarEventWorkbench
+              key={[summary.activeOrgId, summary.email, summary.enabled, ...summary.selectedCalendars.map((calendar) => calendar.id)].join("|")}
+              summary={summary}
+              onDirtyChange={setEventDraftDirty}
             />
             <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
               <Button

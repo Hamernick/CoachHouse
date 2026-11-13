@@ -3,19 +3,23 @@ import { OAuth2Client } from "google-auth-library"
 import { CalendarError, type CalendarChoice } from "../types"
 import {
   calendarConfig,
-  CALENDAR_LIST_SCOPE,
-  CALENDAR_READ_SCOPE,
+  hasCalendarReadScopes,
 } from "./config"
 
 export async function googleFetch(url: string, init: RequestInit = {}) {
+  if (init.signal?.aborted) throw new CalendarError("canceled", 499)
   let response: Response
   try {
     response = await fetch(url, {
       ...init,
       cache: "no-store",
-      signal: AbortSignal.timeout(10000),
+      redirect: "error",
+      signal: init.signal
+        ? AbortSignal.any([init.signal, AbortSignal.timeout(10000)])
+        : AbortSignal.timeout(10000),
     })
   } catch {
+    if (init.signal?.aborted) throw new CalendarError("canceled", 499)
     throw new CalendarError("provider_unavailable", 503)
   }
   if (response.status === 401)
@@ -60,9 +64,7 @@ export async function exchangeCalendarCode(code: string, verifier: string) {
     throw new CalendarError("authorization_denied")
   const scopes = (tokens.scope ?? "").split(" ")
   if (
-    ![CALENDAR_READ_SCOPE, CALENDAR_LIST_SCOPE].every((scope) =>
-      scopes.includes(scope)
-    )
+    !hasCalendarReadScopes(scopes)
   )
     throw new CalendarError("scope_denied")
   try {
@@ -101,23 +103,26 @@ export async function calendarRequest<T>(
   path: string,
   init: RequestInit = {}
 ): Promise<T> {
+  const headers = new Headers(init.headers)
+  headers.set("authorization", "Bearer " + token)
+  headers.set("content-type", "application/json")
   const response = await googleFetch(
     "https://www.googleapis.com/calendar/v3/" + path,
     {
       ...init,
-      headers: {
-        ...init.headers,
-        authorization: "Bearer " + token,
-        "content-type": "application/json",
-      },
+      headers,
     }
   )
-  if ([404, 410, 409].includes(response.status))
+  if ([404, 410, 409, 412].includes(response.status))
     throw new CalendarError("google_" + response.status, response.status)
   if (!response.ok) throw new CalendarError("provider_unavailable", 503)
-  return response.status === 204
-    ? (undefined as T)
-    : ((await response.json()) as T)
+  if (response.status === 204) return undefined as T
+  try {
+    return (await response.json()) as T
+  } catch {
+    if (init.signal?.aborted) throw new CalendarError("canceled", 499)
+    throw new CalendarError("provider_unavailable", 503)
+  }
 }
 export async function listCalendarChoices(
   token: string

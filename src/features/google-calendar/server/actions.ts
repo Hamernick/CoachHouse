@@ -8,7 +8,7 @@ import { env } from "@/lib/env"
 import { logger } from "@/lib/logger"
 import { CalendarError } from "../types"
 import { normalizeCalendarSettings } from "../lib"
-import { calendarConfig, CALENDAR_LIST_SCOPE, CALENDAR_READ_SCOPE } from "./config"
+import { calendarConfig, hasCalendarReadScopes } from "./config"
 import {
   calendarChoices,
   calendarSummary,
@@ -17,9 +17,10 @@ import {
   saveCalendarSettings,
   setCalendarEnabled,
 } from "./service"
-import { completeCalendarConnection, startCalendarConnection } from "./oauth"
+import { cancelCalendarConnectionIntent, completeCalendarConnection, startCalendarConnection } from "./oauth"
 import { checked } from "./store"
 import { syncCalendar } from "./sync"
+import { readLiveCalendarEvents, readCalendarAvailability } from "./live-reader"
 
 type Operation =
   | "connection"
@@ -29,6 +30,8 @@ type Operation =
   | "enabled"
   | "disconnect"
   | "events"
+  | "live-events"
+  | "availability"
   | "sync"
 function failure(error: unknown) {
   const normalized =
@@ -71,10 +74,32 @@ export function calendarHandler(operation: Operation) {
       let result: unknown
       if (operation === "connection")
         result = await calendarSummary(userId, orgId)
-      else if (operation === "connect")
-        result = { url: await startCalendarConnection(userId) }
+      else if (operation === "connect") {
+        const input: unknown = await request.json()
+        if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some((key) => key !== "upgrade") || ("upgrade" in input && typeof input.upgrade !== "boolean")) throw new CalendarError("invalid")
+        result = { url: await startCalendarConnection(userId, "upgrade" in input && input.upgrade === true) }
+      }
       else if (operation === "calendars")
         result = { calendars: await calendarChoices(userId) }
+      else if (operation === "live-events" || operation === "availability") {
+        const input = {
+          calendarIds: request.nextUrl.searchParams.getAll("calendarId"),
+          from: request.nextUrl.searchParams.get("from"),
+          to: request.nextUrl.searchParams.get("to"),
+          timeZone: request.nextUrl.searchParams.get("timeZone"),
+        }
+        const readContext = {
+          userId, orgId, signal: request.signal,
+          authorize: async () => {
+            const current = await context(request, cookies)
+            if (current.userId !== userId || current.orgId !== orgId)
+              throw new CalendarError("workspace_changed", 409)
+          },
+        }
+        result = operation === "live-events"
+          ? await readLiveCalendarEvents(readContext, input)
+          : await readCalendarAvailability(readContext, input)
+      }
       else if (operation === "events") {
         const from = request.nextUrl.searchParams.get("from") ?? ""
         const to = request.nextUrl.searchParams.get("to") ?? ""
@@ -118,16 +143,16 @@ export async function calendarCallback(request: NextRequest) {
   const destination = new URL("/workspace?drawer=tools", request.url)
   try {
     const { userId } = await context(request, cookies)
-    if (request.nextUrl.searchParams.has("error"))
+    if (request.nextUrl.searchParams.has("error")) {
+      await cancelCalendarConnectionIntent(userId, request.nextUrl.searchParams.get("state") ?? "")
       throw new CalendarError("authorization_denied")
+    }
     const reportedScope = request.nextUrl.searchParams.get("scope")
     // This hint can reject an incomplete grant without consuming one-time state.
     // The token response still authoritatively validates permissions on success.
     if (
       reportedScope !== null &&
-      ![CALENDAR_READ_SCOPE, CALENDAR_LIST_SCOPE].every((scope) =>
-        reportedScope.split(/\s+/).includes(scope)
-      )
+      !hasCalendarReadScopes(reportedScope.split(/\s+/))
     )
       throw new CalendarError("scope_denied")
     await completeCalendarConnection(
