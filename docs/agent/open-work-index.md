@@ -1,5 +1,7 @@
 # Open Work Index
 
+- **November13 current authenticated batch complete:** P03 manual authoring, P04 native responses/full CSV and P08 real-source application/manual edit/reload qualified within recorded staging limits. P08 receipt integrated `fab637f2`/`04804026`; combined Graphify and existing types pass, reservations released, runtime stopped, private test history preserved. [Current PRD results, remaining gates and ownership](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12). Earlier pending graph/runtime entries below are historical.
+
 - November13 P04 native staging publish/intake/retry/review/correction/51-row export/denial/withdrawal passed; hydration fix integrated `70c8e1d3`, new regression registered `4d170c3b`,196tests reused and finaltypes pass. Private synthetic history retained; P08 adopted scope/cleanup. Graphify deferred until P08 browser completes. [Current PRD evidence and limits](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
 
 - November13 P04 native publication passed; intake paused on suspected pre-hydration input loss. Three exact component/SSR-test/browser-test files reserved for causal verification and bounded fix. Existing response evidence preserved; P08 waits for runtime. [Current PRD](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
