@@ -9,12 +9,13 @@ import { startMailConnection, completeMailConnection } from "./oauth"
 import { mailSummary, searchMail, readMail, saveMailDraft, approveMail, sendMail, recoverMail, reopenMail, publicMailRecord } from "./service"
 const id = z.uuid(), revision = z.number().int().positive(), digest = z.string().regex(/^[a-f0-9]{64}$/)
 const mutationSchemas = {
-  connect: z.strictObject({ organizationId: id }), disconnect: z.strictObject({ organizationId: id }),
-  create: z.strictObject({ organizationId: id, id, draft: z.unknown() }),
-  edit: z.strictObject({ organizationId: id, id, revision, draft: z.unknown() }),
-  approve: z.strictObject({ organizationId: id, id, revision }),
-  send: z.strictObject({ organizationId: id, id, revision, digest }),
-  recover: z.strictObject({ organizationId: id, id }),
+  connect: z.strictObject({ organizationId: id }).transform(body => ({ ...body, operation: "connect" as const })),
+  disconnect: z.strictObject({ organizationId: id }).transform(body => ({ ...body, operation: "disconnect" as const })),
+  create: z.strictObject({ organizationId: id, id, draft: z.unknown() }).transform(body => ({ ...body, operation: "create" as const })),
+  edit: z.strictObject({ organizationId: id, id, revision, draft: z.unknown() }).transform(body => ({ ...body, operation: "edit" as const })),
+  approve: z.strictObject({ organizationId: id, id, revision }).transform(body => ({ ...body, operation: "approve" as const })),
+  send: z.strictObject({ organizationId: id, id, revision, digest }).transform(body => ({ ...body, operation: "send" as const })),
+  recover: z.strictObject({ organizationId: id, id }).transform(body => ({ ...body, operation: "recover" as const })),
 }
 async function context(request: NextRequest, cookies: NextResponse) {
   const supabase = createSupabaseRouteHandlerClient(request, cookies)
@@ -65,13 +66,13 @@ export async function mailHandler(request: NextRequest, operation: string) {
       if (!parsed.success) throw new GoogleMailError("invalid_request", 422)
       const body = parsed.data
       if (body.organizationId !== actor.orgId) throw new GoogleMailError("workspace_changed", 409)
-      if (operation === "connect") result = { url: await startMailConnection(actor) }
-      else if (operation === "disconnect") { await mailStore(actor, { op: "disconnect" }); result = { ok: true } }
-      else if (operation === "create" && "id" in body && "draft" in body) result = { record: publicMailRecord(await saveMailDraft(actor, body.id, body.draft)) }
-      else if (operation === "edit" && "draft" in body && "revision" in body) result = { record: publicMailRecord(await saveMailDraft(actor, body.id, body.draft, body.revision)) }
-      else if (operation === "approve" && "revision" in body) result = { record: publicMailRecord(await approveMail(actor, body.id, body.revision)) }
-      else if (operation === "send" && "digest" in body) result = { record: publicMailRecord(await sendMail(actor, body.id, body.revision, body.digest, request.signal)) }
-      else if (operation === "recover" && "id" in body) result = { record: publicMailRecord(await recoverMail(actor, body.id, request.signal)) }
+      if (body.operation === "connect") result = { url: await startMailConnection(actor) }
+      else if (body.operation === "disconnect") { await mailStore(actor, { op: "disconnect" }); result = { ok: true } }
+      else if (body.operation === "create" && "id" in body && "draft" in body) result = { record: publicMailRecord(await saveMailDraft(actor, body.id, body.draft)) }
+      else if (body.operation === "edit" && "draft" in body && "revision" in body) result = { record: publicMailRecord(await saveMailDraft(actor, body.id, body.draft, body.revision)) }
+      else if (body.operation === "approve" && "revision" in body) result = { record: publicMailRecord(await approveMail(actor, body.id, body.revision)) }
+      else if (body.operation === "send" && "digest" in body) result = { record: publicMailRecord(await sendMail(actor, body.id, body.revision, body.digest, request.signal)) }
+      else if (body.operation === "recover" && "id" in body) result = { record: publicMailRecord(await recoverMail(actor, body.id, request.signal)) }
       else throw new GoogleMailError("invalid_request", 422)
     }
     response = NextResponse.json(result, { headers: { "cache-control": "no-store" } })
