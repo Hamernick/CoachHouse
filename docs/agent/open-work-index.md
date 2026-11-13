@@ -1,5 +1,7 @@
 # Open Work Index
 
+- November13 staging approval: user authorizes required staging schema/synthetic acceptance changes only with zero production effects. P03 must prove target/integration isolation and pin the minimal migration set before writes; otherwise stop and report. No Docker, production, deployment or paid/provider activation. See the [current PRD authorization](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
+
 - November13 environment correction: Docker startup canceled by user; P03 confirms none started or mutated. Existing Next.js/Supabase staging requires exact schema/dependency preparation and separate hosted-write approval. P02 native PostgreSQL Memory tests report three distinct passing cases and cleanup; commit/integration checks pending. See the current [PRD ownership contract](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
 
 - **MVP owner correction — November13:** user confirms P01/P02/P03/P04/P07/P08/P09/P10 chats open; P10 is connecting P01/P07 IDs, not launching replacements. P04 export implementation continues; P02/P03/P08 unpaid acceptance preparation and P09 concrete sandbox prerequisites assigned. P05/P06 await P10 scoped startup instructions. Current canonical PRD supersedes older held/unassigned routing below.
