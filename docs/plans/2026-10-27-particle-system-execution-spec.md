@@ -156,6 +156,32 @@ Exclusively extend P05 ownership by the following nine whole files (31 total), c
 
 P06 has no ownership of these shared Tools/env/icon files. Its initial ten Calendar files remain allocated; send the promised exact reviewed-write/panel/controller/store/migration/test path list before extending that slice. `20261113030000_google_calendar_actions.sql` is the proposed noncolliding local migration name, not yet an implementation or apply allocation. Both workers continue without a new common framework; P10 retains shared generated types, manifests, AI/particle capability bindings, packages and integration gates.
 
+**P06 reviewed-event interaction allocation — November13:** extend P06 by19 exact whole files (29 total), disjoint from all31 P05 files. Compose the event workbench inside the existing Calendar dialog; preserve current connection/settings/export/disconnect flows and mobile/accessibility behavior. The usable slice includes fresh selected-event read → review exact create/update → explicit confirmation → durable result/unknown state → reopen. Bind actor/org/provider subject/current connection revision and immutable payload hash to each reviewed operation; acquire one durable dispatch claim. Update only reviewed fields with the reviewed event identity and If-Match precondition; stale or changed edits require a new review. Unknown create/update results reconcile through authoritative GET evidence only, never a blind repeat POST/PATCH. A client-chosen event ID or a missing event is insufficient proof that a prior write had no effect. Preserve actual timezone, all-day semantics, participants and recurrence scope; unsupported scopes must explicitly refuse before review/dispatch rather than silently editing a whole series or dropping fields. Existing sync lease changes may conservatively invalidate a review; do not rewrite connection/lease semantics to bypass that check.
+
+The additive local migration may implement Calendar-specific private action/approval/receipt storage with current actor/organization/closure checks and atomic transitions; current source exports/OAuth/token storage remain unchanged. Missing provider scopes remain permission-required. Local controlled provider and disposable SQL verification are allowed; no real Calendar reads/writes, scope activation, persistent migration or test against production. No Docker. Distinguish fixture browser, SQL and eventual actual-provider evidence. P10 retains acceptance manifest/generated types and batches final integration checks after the cohesive implementation settles.
+
+- `src/features/google-calendar/components/google-calendar-dialog.tsx`
+- `src/features/google-calendar/lib/index.ts`
+- `src/features/google-calendar/components/calendar-event-workbench.tsx`
+- `src/features/google-calendar/hooks/use-calendar-workbench.ts`
+- `src/features/google-calendar/reviewed-types.ts`
+- `src/features/google-calendar/server/reviewed-contract.ts`
+- `src/features/google-calendar/server/reviewed-store.ts`
+- `src/features/google-calendar/server/reviewed-events.ts`
+- `src/features/google-calendar/server/reviewed-route.ts`
+- `src/app/api/integrations/google-calendar/actions/route.ts`
+- `src/app/api/integrations/google-calendar/actions/[operationId]/route.ts`
+- `supabase/migrations/20261113030000_google_calendar_actions.sql`
+- `supabase/tests/google-calendar-actions.test.sql`
+- `tests/acceptance/google-calendar-reviewed-events.test.ts`
+- `tests/browser/p06-calendar/fixture.tsx`
+- `tests/browser/p06-calendar/calendar.spec.ts`
+- `tests/browser/p06-calendar/playwright.config.ts`
+- `tests/browser/p06-calendar/vite.config.ts`
+- `tests/browser/p06-calendar/index.html`
+
+**P05 MIME dependency allocation — November13:** exclusively transfer `package.json` and `pnpm-lock.yaml` to P05 for the concrete received-mail parsing dependency only: runtime `mailparser` and development `@types/mailparser`, with exact resolved versions recorded in its existing receipt. P05 now owns33 exact files. Use Node22 and existing pnpm conventions; preserve scripts, package-manager version and unrelated dependency versions. No independent P10/P06 install/lock edits until this reservation is returned. Do not implement an ad-hoc arbitrary MIME parser. Bound provider response/raw-message bytes, parse work and retained attachment/body data; hostile HTML remains untrusted and must not be rendered unsanitized. Parser adoption does not authorize external fetching of email content/attachments or provider activation. Report any consequential transitive/runtime compatibility issue before broadening package changes. The deterministic composer must bind the actual encoded bytes to the reviewed structured draft. No new shared mail framework is allocated.
+
 ### Ownership, not a fixed number of chats
 
 P01–P09 are stable delivery responsibilities, not nine untouched features or nine mandatory single-chat tasks. A chat continues through complete internal outcomes while productive; finishing a helper, test or slice does not end ownership. Use independent subagents with disjoint whole-file writes. If context, interruption or a concrete blocker requires continuation, the next chat inherits the same area and this checkpoint. Do not create another plan or fragment the work merely to count completed tasks.
