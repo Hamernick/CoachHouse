@@ -1,5 +1,7 @@
 # Open Work Index
 
+- **November13 P05/P06 assigned:** user-created chats own isolated local Gmail and Calendar implementation at `f3b011bf`;22/10 exact exclusive files and shared boundaries are in the [current PRD](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12). Outgoing chat delivery is unavailable; allocations recorded, acknowledgment pending. No provider or persistent-schema activation.
+
 - **November13 current authenticated batch complete:** P03 manual authoring, P04 native responses/full CSV and P08 real-source application/manual edit/reload qualified within recorded staging limits. P08 receipt integrated `fab637f2`/`04804026`; combined Graphify and existing types pass, reservations released, runtime stopped, private test history preserved. [Current PRD results, remaining gates and ownership](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12). Earlier pending graph/runtime entries below are historical.
 
 - November13 P04 native staging publish/intake/retry/review/correction/51-row export/denial/withdrawal passed; hydration fix integrated `70c8e1d3`, new regression registered `4d170c3b`,196tests reused and finaltypes pass. Private synthetic history retained; P08 adopted scope/cleanup. Graphify deferred until P08 browser completes. [Current PRD evidence and limits](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
