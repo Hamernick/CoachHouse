@@ -1,5 +1,7 @@
 # Open Work Index
 
+- November13 environment correction: Docker startup canceled by user; P03 confirms none started or mutated. Existing Next.js/Supabase staging requires exact schema/dependency preparation and separate hosted-write approval. P02 native PostgreSQL Memory tests report three distinct passing cases and cleanup; commit/integration checks pending. See the current [PRD ownership contract](../plans/2026-10-27-particle-system-execution-spec.md#parallel-ownership-and-execution--november12).
+
 - **MVP owner correction — November13:** user confirms P01/P02/P03/P04/P07/P08/P09/P10 chats open; P10 is connecting P01/P07 IDs, not launching replacements. P04 export implementation continues; P02/P03/P08 unpaid acceptance preparation and P09 concrete sandbox prerequisites assigned. P05/P06 await P10 scoped startup instructions. Current canonical PRD supersedes older held/unassigned routing below.
 
 - **P04 current direction — November13:** native full selected-version CSV export integrated `d993ca8b` and locally qualified:195unit/11unique browser/8SQLgroups+5races, final app/affected types and Graphify10hashes pass. Complete within10000rows/16MiB, overflow refuses; page export preserved. All10reservations returned. Migration remains unapplied to persistent databases; authenticated Next acceptance follows P03 isolated target. Sheets copies optional, no Google dependency. [Current PRD](../plans/2026-10-27-particle-system-execution-spec.md#native-form-response-storage--november13).
