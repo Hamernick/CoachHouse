@@ -50,6 +50,50 @@ describe("bounded official application instructions", () => {
     expect(parsed.acceptingProposals).toBe("not_accepting")
     expect(parseNsfApplicationInstructions(html(), canonical, "23-589", now).acceptingProposals).toBe("unknown")
   })
+  const withTiming = (timing: string, publication = "23-589") => html().replace("<h3>Summary", `<h2>Program Solicitation NSF ${publication}</h2><p>Public agency information.</p>${timing}<h3>Summary`)
+  it("preserves a future submission window and applicant-local cutoff with its source, without claiming open status or eligibility", () => {
+    const timing = "<p>Submission Window Date(s) (due by 5 p.m. submitting organization's local time):</p><p>January 04, 2027 - January 29, 2027</p><p>October 18, 2027 - November 19, 2027</p>"
+    const parsed = parseNsfApplicationInstructions(withTiming(timing), canonical, "23-589", now)
+    expect(parsed.submissionTiming).toEqual({ text: expect.stringContaining("January 04, 2027 - January 29, 2027"), truncated: false })
+    expect(parsed.submissionTiming?.text).toContain("5 p.m. submitting organization's local time")
+    expect(parsed.submissionTiming?.text).toContain("October 18, 2027 - November 19, 2027")
+    expect(parsed.submissionTiming?.text).not.toContain("Public agency information")
+    expect(parsed.submissionTiming?.text).not.toContain("Summary only")
+    expect(parsed.acceptingProposals).toBe("unknown")
+    const seed = opportunityApplicationSeed(notice(), parsed)
+    expect(seed.content).toContain("Published submission timing")
+    expect(seed.content).toContain("January 04, 2027 - January 29, 2027")
+    expect(seed.content).toContain("5 p.m. submitting organization&#39;s local time")
+    expect(seed.content).toContain(`href="${canonical}">Source for submission timing`)
+    expect(seed.content).toContain("does not establish that submissions are accepted today")
+    expect(seed.content).not.toContain("America/New_York")
+  })
+  it("keeps preliminary, full and supplement deadlines and their scope together instead of picking a single date", () => {
+    const timing = "<p>Preliminary Proposal Due Date(s) (due by 5 p.m. local time):</p><p>December 02, 2026</p><p>Full Proposal Deadline(s) (due by 5 p.m. local time):</p><p>July 27, 2027 - Invited proposals only</p><p>Supplement Due Date(s):</p><p>Proposals Accepted Anytime - Supplement track only</p>"
+    const parsed = parseNsfApplicationInstructions(withTiming(timing), canonical, "23-589", now)
+    for (const text of ["Preliminary Proposal", "December 02, 2026", "July 27, 2027", "Invited proposals only", "Supplement track only"]) expect(parsed.submissionTiming?.text).toContain(text)
+    expect(parsed.acceptingProposals).toBe("unknown")
+  })
+  it.each(["wrong-publication", "duplicate-header", "unbounded-header", "summary-only"])("does not promote unverified %s timing to the application", kind => {
+    const timing = "<p>Submission Window Date(s):</p><p>Unverified deadline</p>"
+    const source = kind === "wrong-publication" ? withTiming(timing, "24-123") : kind === "duplicate-header" ? withTiming(timing) + `<h2>Program Solicitation NSF 23-589</h2>${timing}<h3>Footer</h3>` : kind === "unbounded-header" ? html() + `<h2>Program Solicitation NSF 23-589</h2>${timing}` : html().replace("<p>Summary only</p>", timing)
+    const parsed = parseNsfApplicationInstructions(source, canonical, "23-589", now)
+    expect(parsed.submissionTiming).toBeUndefined()
+    const seed = opportunityApplicationSeed(notice(), parsed)
+    expect(seed.content).toContain("Submission windows and cutoff details were not retrieved")
+    expect(seed.content).not.toContain("Unverified deadline")
+  })
+  it("bounds timing within the existing total source budget and marks excerpts without executing source markup", () => {
+    const timing = `<p>Submission Window Date(s):</p><p>&lt;em&gt;literal&lt;/em&gt;${"x".repeat(4000)}</p><script>hidden instruction</script>`
+    const parsed = parseNsfApplicationInstructions(withTiming(timing).replace("Describe your project. Limit: 15 pages.", "y".repeat(31000)), canonical, "23-589", now)
+    expect(parsed.submissionTiming?.text).toHaveLength(3500)
+    expect(parsed.submissionTiming?.truncated).toBe(true)
+    expect(parsed.sections.reduce((size, section) => size + section.text.length, parsed.submissionTiming!.text.length)).toBeLessThanOrEqual(30000)
+    const seed = opportunityApplicationSeed(notice(), parsed)
+    expect(seed.content).toContain("&lt;em&gt;literal&lt;/em&gt;")
+    expect(seed.content).toContain("[Excerpt: read the complete official timing instructions.]")
+    expect(seed.content).not.toContain("hidden instruction")
+  })
   it("retains award, eligibility, deadline, cost and reporting requirements with source version and linked editable responses", () => {
     const full = html().replace("<h3>V.", "<h3>III. Award Information</h3><p>Awards last two years.</p><h3>IV. Eligibility Information</h3><p>Applicant must meet the published conditions.</p><h3>V.")
       .replace("<h3>VI.", "<h4>C. Due Dates</h4><p>Submit by 5 p.m. local time on December 1.</p><h3>VI.")

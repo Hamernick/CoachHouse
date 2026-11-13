@@ -7,6 +7,7 @@ export type ApplicationInstructions = {
   checkedAt: string
   acceptingProposals: "not_accepting" | "unknown"
   sourceVersion?: string
+  submissionTiming?: { text: string; truncated: boolean }
   missingSections?: string[]
   sections: { title: string; text: string; truncated: boolean }[]
 }
@@ -42,6 +43,20 @@ export function parseNsfApplicationInstructions(html: string, sourceUrl: string,
   if ([...clean.matchAll(/<h2>([\s\S]*?)<\/h2>/g)].some(match => /^Not currently accepting proposals$/i.test(headingText(match[1])))) unavailable.acceptingProposals = "not_accepting"
   const headings = [...clean.matchAll(/<h3>([\s\S]*?)<\/h3>/g)].filter(heading => heading.index! > titles[0].index!)
   const boundaries = [...clean.matchAll(/<h[123]>/g)]
+  // Timing often lives above the table of contents, outside numbered section V.
+  // Keep the literal wording: an applicant-local cutoff is not a known timezone.
+  const publicationHeaders = [...clean.matchAll(/<h2>([\s\S]*?)<\/h2>/g)].filter(heading => heading.index! > titles[0].index! && headingText(heading[1]) === `Program Solicitation NSF ${publication}`)
+  if (publicationHeaders.length === 1) {
+    const header = publicationHeaders[0], end = boundaries.find(next => next.index! > header.index!)
+    if (end) {
+      const body = clean.slice(header.index! + header[0].length, end.index)
+      const timing = [...body.matchAll(/<p>([\s\S]*?)<\/p>/g)].find(part => /^(?:(?:Full|Preliminary) Proposal (?:Deadline|Due Date)|(?:Letters? of Intent|Supplement) Due Date|Submission Window Date)(?:\(s\))?\s*(?:\(|:)/i.test(headingText(part[1])))
+      if (timing) {
+        const text = stripHtml(body.slice(timing.index)).trim()
+        unavailable.submissionTiming = { text: text.slice(0, 3500), truncated: text.length > 3500 }
+      }
+    }
+  }
   const preparation = headings.findIndex(match => /^V\.\s+Proposal Preparation And Submission Instructions$/i.test(headingText(match[1])))
   if (preparation < 0) return unavailable
   const expected = [
@@ -50,7 +65,7 @@ export function parseNsfApplicationInstructions(html: string, sourceUrl: string,
     { title: "V. Proposal Preparation And Submission Instructions", pattern: /^V\.\s+Proposal Preparation And Submission Instructions$/i },
     { title: "VII. Award Administration Information", pattern: /^VII\.\s+Award Administration Information$/i },
   ]
-  let remaining = 30000
+  let remaining = 30000 - (unavailable.submissionTiming?.text.length ?? 0)
   const sections: ApplicationInstructions["sections"] = [], missingSections: string[] = []
   let hasPreparation = false
   // Reserve the preparation budget first; missing supporting sections remain explicit.
