@@ -99,6 +99,7 @@
       "tests/acceptance/organization-closure-drive-context.test.ts",
       "tests/acceptance/organization-closure-private-storage-link.test.ts",
       "tests/acceptance/organization-coach-options.test.ts",
+      "tests/acceptance/organization-form-intake-hydration.test.ts",
       "tests/acceptance/organization-form-scale.test.ts",
       "tests/acceptance/organization-geocoding-cron-route.test.ts",
       "tests/acceptance/organization-kanban-visibility.test.ts",
