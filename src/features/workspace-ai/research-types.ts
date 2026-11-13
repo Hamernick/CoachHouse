@@ -1,3 +1,4 @@
+import { researchGoogleMailDependencySchema } from "./lib/research-google-mail-contract"
 import { researchPublicBriefSchema } from "./lib/research-public-brief"
 import { z } from "zod"
 import { tableAnalysisRequestSchema, tableAnalysisDependencySchema } from "@/lib/workspace/table-analysis-schema"
@@ -93,6 +94,7 @@ export const providerWorkingResearchSchema = generatedResearchSchema.extend({ un
 // Server-authored dependency metadata; never part of the model output schema.
 export const researchDependenciesSchema = z.strictObject({
   version: z.literal(1),
+  googleMail: researchGoogleMailDependencySchema.optional(),
   personalMemory: personalMemoryDependencySchema.optional(),
   organizationMemory: organizationMemoryDependencySchema.optional(),
   contextFingerprint: z.string().regex(/^[a-f0-9]{64}$/),

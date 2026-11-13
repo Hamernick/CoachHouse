@@ -1,4 +1,6 @@
 import "server-only"
+import { createResearchGoogleMailTools, assertResearchGoogleMailResult } from "./research-google-mail"
+import { isResearchGoogleMailTool, mergeResearchGoogleMailDependencies, type ResearchGoogleMailDependency } from "../lib/research-google-mail-contract"
 import { createDocumentEmbedding, type DocumentEmbeddingConfig, type DocumentEmbeddingTransport } from "./document-embedding"
 import { createDocumentRetrieval, type DocumentRetrievalOptions } from "./document-retrieval"
 import { researchPublicRequest, publicResearchEvidence } from "./research-public-request"
@@ -28,7 +30,7 @@ import { createResearchAnswerPhaseGate, researchAnswerText } from "./research-an
 import { supportsConversationReplies } from "../lib/research-response"
 
 export async function runResearchProvider(input: {
-  preparedContext?: Omit<Awaited<ReturnType<typeof prepareComposerContext>>, "records"> & { records: readonly unknown[] };
+  preparedContext?: Omit<Awaited<ReturnType<typeof prepareComposerContext>>, "records"> & { records: readonly unknown[]; googleMail?: ResearchGoogleMailDependency };
   request: ResearchRequest; context: ResearchContext; config: DocumentEmbeddingConfig;
   documentEmbedding?: { qualifiedSourceIds: ReadonlySet<string>; qualifiedScope?: DocumentRetrievalOptions["qualifiedScope"]; transport: DocumentEmbeddingTransport };
   onResponse:(id:string)=>Promise<void>; isCanceled:()=>Promise<boolean>;
@@ -53,6 +55,8 @@ export async function runResearchProvider(input: {
   if (retrieval && input.preparedContext) input.preparedContext.tools.attachDocumentRetrieval(retrieval)
   const prepared = input.preparedContext ?? await prepareComposerContext(input.context,input.request.context,deadline,retrieval)
   const knowledge=prepared.tools, config=input.config
+  const mail = createResearchGoogleMailTools(input.context, deadline)
+  const hasPersonalSources = () => Boolean(mail.dependency() || input.preparedContext?.googleMail)
   // Readers may finish late or convert aborts into unavailable-source results.
   // Fence each asynchronous stage before starting more work or returning a proposal.
   const isCanceled = async () => {
@@ -67,6 +71,7 @@ export async function runResearchProvider(input: {
   const revalidate = async () => {
     deadline.throwIfAborted()
     const current = await knowledge.revalidate()
+    try { await mail.revalidate() } catch { return false }
     deadline.throwIfAborted()
     if (current && formEditTurn && input.context.editableForms?.size) {
       const fresh = await withResearchEditableForms(input.context)
@@ -76,7 +81,7 @@ export async function runResearchProvider(input: {
   }
   const messages:ResponseInputItem[]=[{role:"user",content:initialPrompt}]
   const publicSources: ResearchSource[] = []
-  const evidence = (ids: readonly string[]) => [...knowledge.evidence(ids), ...publicSources]
+  const evidence = (ids: readonly string[]) => [...knowledge.evidence(ids), ...publicSources, ...[...mail.sources.values()].filter(source => ids.includes(source.id))]
   let responseId:string|null=null, toolCalls=0, repairUsed=false
   const diagnose = (round: number, category: "provider" | "validation" | "admission", reason: ResearchRepairIssue | "evidence_metadata" | "max_output_tokens" | "content_filter" | "provider_incomplete" | "provider_failed" | "source_freshness" | "request_size" | "reservation_limit", detail?: ReturnType<typeof researchFormatDiagnostic> | { requestBytes: number; maximumBytes: number }) => {
     // Fixed categories only: provider prose, source content and exceptions are private.
@@ -94,7 +99,7 @@ export async function runResearchProvider(input: {
     // Public search is a distinct first request. Later private-context calls
     // never receive an external tool, regardless of pricing configuration.
     const isPublic = round === 0 && Boolean(input.request.publicResearch)
-    const params=isPublic ? researchPublicRequest(input.request.publicResearch!,config.tariff.model,config.maxOutputTokens) : researchProviderRequest(config,messages,round,repairUsed,supportsConversationReplies(input.request),hasResearchTableSources(input.context,[...prepared.records,...knowledge.sources.values()]))
+    const params=isPublic ? researchPublicRequest(input.request.publicResearch!,config.tariff.model,config.maxOutputTokens) : researchProviderRequest(config,messages,round,repairUsed,supportsConversationReplies(input.request),hasResearchTableSources(input.context,[...prepared.records,...knowledge.sources.values()]),hasPersonalSources())
     const available=params.tools ?? []
     // Bound the whole serialized request, including schemas and returned tool
     // content. The reservation uses one input token per allowed byte; this is
@@ -114,7 +119,7 @@ export async function runResearchProvider(input: {
     const stream=await client.responses.create(params,{signal:deadline,headers:{"X-Client-Request-Id":`${input.request.id}:${round}`}})
     let terminal:OpenAI.Responses.Response|null=null
     const answerPhase = createResearchAnswerPhaseGate()
-    const partial=!isPublic && input.onPartial ? createResearchItemProgress({publish:input.onPartial,revalidate,isCanceled,evidence,allowedDataView:source=>source.kind==="projects"||Boolean(input.context.dataViewSources?.some(value=>value.viewId===source.sourceViewId&&value.source.kind===source.kind&&value.canCreate))}) : null
+    const partial=!isPublic && !hasPersonalSources() && input.onPartial ? createResearchItemProgress({publish:input.onPartial,revalidate,isCanceled,evidence,allowedDataView:source=>source.kind==="projects"||Boolean(input.context.dataViewSources?.some(value=>value.viewId===source.sourceViewId&&value.source.kind===source.kind&&value.canCreate))}) : null
     try {
     for await(const event of stream) {
       if(event.type==="response.created") {responseId=event.response.id;await input.onResponse(responseId)}
@@ -192,7 +197,11 @@ export async function runResearchProvider(input: {
           researchPlanOperations(input.context.graph,candidate,input.context.user.id,new Date().toISOString(),randomUUID)
         // Server evidence metadata failures cannot be repaired by a model.
         repairIssue=null
-        result=researchResultSchema.parse({...candidate,dependencies:knowledge.dependencies()})
+        const dependencies = knowledge.dependencies()
+        const googleMail = mergeResearchGoogleMailDependencies([dependencies.googleMail, mail.dependency()])
+        const verified = researchResultSchema.parse({...candidate,dependencies:{...dependencies,...(googleMail ? { googleMail } : {})}})
+        assertResearchGoogleMailResult(verified)
+        result=verified
       } catch(error) {
         // Invalid output remains unbillable; format details contain no source data.
         diagnose(round,"validation",repairIssue ?? "evidence_metadata",repairIssue==="format"?researchFormatDiagnostic(error,format):undefined)
@@ -211,7 +220,11 @@ export async function runResearchProvider(input: {
       if(++toolCalls>8) return {canceled:false,usage,responseId,result:null}
       let output:unknown
       input.onPhase?.(call.name === "search_workspace" ? "searching" : "reading")
-      try {const args=JSON.parse(call.arguments);output=validateKnowledgeToolResult(call.name,await knowledge.execute(call.name,args),{organizationId:input.context.target.organizationId,canvasId:input.context.canvasId??null},args)} catch {output=unavailableKnowledgeToolResult}
+      try {
+        const args=JSON.parse(call.arguments)
+        output=isResearchGoogleMailTool(call.name) ? await mail.execute(call.name,args)
+          : validateKnowledgeToolResult(call.name,await knowledge.execute(call.name,args),{organizationId:input.context.target.organizationId,canvasId:input.context.canvasId??null},args)
+      } catch {output=isResearchGoogleMailTool(call.name) ? { unavailable:true, note:"Personal Gmail source unavailable. No source content or action is confirmed." } : unavailableKnowledgeToolResult}
       // A tool's safe fallback must not swallow the run deadline or continue a
       // canceled request. Keep measured usage; unknown provider usage still throws.
       if(await isCanceled()) return {canceled:true,usage,responseId,result:null}

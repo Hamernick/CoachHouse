@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { mergeResearchGoogleMailDependencies } from "./research-google-mail-contract"
 import { researchTargetSchema, researchDependenciesSchema, type ResearchDependencies, type ResearchResult } from "../research-types"
 import type { ConversationMessage } from "./conversation-messages"
 
@@ -26,6 +27,7 @@ export type ResearchConversationTurn = ResearchConversationEntry & {
 export function mergeConversationDependencies(values: ResearchDependencies[]) {
   const first = values[0]
   if (!first) throw new Error("Conversation dependencies unavailable")
+  const googleMail = mergeResearchGoogleMailDependencies(values.map(value => value.googleMail))
   const records = new Map<string, ResearchDependencies["records"][number]>()
   const identities = new Map<string, ResearchDependencies["records"][number]>()
   const views = new Map<string, NonNullable<ResearchDependencies["dataViews"]>[number]>()
@@ -69,7 +71,7 @@ export function mergeConversationDependencies(values: ResearchDependencies[]) {
       records.set(key, { ...prior, ...record, ...(fields.size ? { contactFields: [...fields.values()] } : {}) })
     }
   }
-  return researchDependenciesSchema.parse({ ...first, ...(values.some(value => value.contextParticleIds !== undefined) ? { contextParticleIds: [...contextParticleIds].sort() } : {}), records: [...records.values()], ...(views.size ? { dataViews: [...views.values()] } : {}),
+  return researchDependenciesSchema.parse({ ...first, ...(googleMail ? { googleMail } : {}), ...(values.some(value => value.contextParticleIds !== undefined) ? { contextParticleIds: [...contextParticleIds].sort() } : {}), records: [...records.values()], ...(views.size ? { dataViews: [...views.values()] } : {}),
     ...(analyses.size ? { tableAnalyses: [...analyses.values()] } : {}),
     ...(sharedMemories.length ? { organizationMemory: sharedMemories[0] } : {}),
     ...(memories.length ? { personalMemory: memories[0] } : {}),

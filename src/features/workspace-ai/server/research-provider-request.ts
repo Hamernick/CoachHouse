@@ -1,4 +1,6 @@
 import "server-only"
+import { env } from "@/lib/env"
+import { personalMailInstruction, researchGoogleMailToolDescriptors } from "../lib/research-google-mail-contract"
 import { researchPublicRequest } from "./research-public-request"
 import type OpenAI from "openai"
 import { zodTextFormat } from "openai/helpers/zod"
@@ -40,11 +42,14 @@ function hasEditableContext(messages: ResponseInputItem[], kind: "editableNote" 
 }
 
 /** One request shape for admission and dispatch; schemas count toward input capacity. */
-export function researchProviderRequest(config: Config, messages: ResponseInputItem[], round = 0, repairUsed = false, conversation = false, tableAnalysis = false): ResearchProviderRequest {
+export function researchProviderRequest(config: Config, messages: ResponseInputItem[], round = 0, repairUsed = false, conversation = false, tableAnalysis = false, personalRead = false): ResearchProviderRequest {
   const tools: Tool[] = !repairUsed && round < config.maxRounds - 1 ? knowledgeToolDescriptors.map(tool => ({
     type: "function", name: tool.name, description: tool.description + (tableAnalysis && tool.name === "read_workspace" ? tableAnalysisToolDescription : ""),
     parameters: z.toJSONSchema(tool.name === "read_workspace" && !tableAnalysis ? tool.providerInputSchema.omit({tableAnalysis:true}) : tool.providerInputSchema), strict: true,
   })) : []
+  if (conversation && env.GOOGLE_MAIL_ENABLED === "true" && !repairUsed && round < config.maxRounds - 1) tools.push(...researchGoogleMailToolDescriptors.map(tool => ({
+    type: "function" as const, name: tool.name, description: tool.description, parameters: z.toJSONSchema(tool.providerInputSchema), strict: true,
+  })))
   const first = messages[0]
   let formEditMode: string | undefined
   if (first && "role" in first && first.role === "user" && "content" in first && typeof first.content === "string") {
@@ -55,11 +60,12 @@ export function researchProviderRequest(config: Config, messages: ResponseInputI
   // A selected form-edit turn uses one typed form schema, not a duplicate creation schema.
   const outputSchema = formEdit ? availableSchema.extend({ items: providerResearchSchema.shape.items }) : availableSchema
   const noteSchema = hasEditableContext(messages, "editableNote") ? outputSchema : outputSchema.omit({ noteEdits: true })
-  const formatSchema = formEdit ? noteSchema : noteSchema.omit({ formEdits: true })
+  const selectedSchema = formEdit ? noteSchema : noteSchema.omit({ formEdits: true })
+  const formatSchema = personalRead ? selectedSchema.extend({ responseKind: z.enum(["answer", "clarify"]) }) : selectedSchema
   const params: ResearchProviderRequest = {model:config.tariff.model,store:false,stream:true,service_tier:"default",
     // Explicit mode without breakpoints avoids unpriced cache writes on this model.
     ...(config.tariff.model === "gpt-6.1-sol" ? {prompt_cache_options:{mode:"explicit" as const}} : {}),
-    instructions:researchDataViewInstructions(researchFormOutputsEnabled() ? researchFormInstructions : researchInstructions, researchDataViewOutputsEnabled()) + (conversation ? `\n${conversationResponseInstructions}` : "") + (tableAnalysis ? `\n${tableAnalysisInstructions}` : ""),input:messages,tools,
+    instructions:researchDataViewInstructions(researchFormOutputsEnabled() ? researchFormInstructions : researchInstructions, researchDataViewOutputsEnabled()) + (conversation ? `\n${conversationResponseInstructions}` : "") + (tableAnalysis ? `\n${tableAnalysisInstructions}` : "") + (conversation && (env.GOOGLE_MAIL_ENABLED === "true" || personalRead) ? `\n${personalMailInstruction}` : ""),input:messages,tools,
     max_output_tokens:config.maxOutputTokens,include:["reasoning.encrypted_content"],
     text:{format:zodTextFormat(formatSchema,"workspace_research")},
   }

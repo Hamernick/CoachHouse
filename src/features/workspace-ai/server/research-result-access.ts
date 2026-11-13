@@ -1,4 +1,5 @@
 import "server-only"
+import { assertResearchGoogleMailCurrent, assertResearchGoogleMailResult } from "./research-google-mail"
 import { runFormSource } from "@/features/organization-forms/server"
 import { assertTableAnalysesCurrent } from "./knowledge-table-analysis"
 import { assertPersonalMemoryCurrent, assertOrganizationMemoryCurrent } from "./personal-memory"
@@ -31,6 +32,8 @@ export async function assertResearchSourcesAccessible(context: ResearchContext, 
   const sources = result.dependencies.records
   const citations = result.sources.filter(source => source.kind === "workspace")
   try {
+    assertResearchGoogleMailResult(result)
+    await assertResearchGoogleMailCurrent(context, result.dependencies.googleMail)
     // Full before/after definitions remain form-editor data even in old conversations.
     // History may differ from today's definition; current access, not old content equality, gates disclosure.
     for (const edit of result.formEdits ?? []) await runFormSource(context.user.id, {
