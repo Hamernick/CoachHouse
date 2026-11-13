@@ -140,6 +140,22 @@ The shared behavioral contract is: bind an immutable reviewed payload and action
 
 **P10 shared boundaries:** retain exclusive ownership of acceptance manifests, generated database types, shared environment configuration, particle capability catalog/research bindings, canonical PRD/mirrors/log/index, package/lock files, workspace-tools entrypoints and existing shared auth/Google adapter facades. P05 may propose the existing workspace-tools integration for Gmail, but may not edit it until whole-file allocation. P06 does not edit Gmail files, Calendar OAuth/config/token storage, historical migration files or unrelated sync/export code without an exact extension. Local migration authoring is allocated only to P05 `20261113020000_google_mail.sql`; it is not authorization to apply it to staging or production. P10 sequences future migration/type integration and resource-heavy checks; existing passing evidence remains valid unless affected inputs change.
 
+**P05 usable-entry extension and worker acknowledgment — November13:** both P05 and P06 have read and acknowledged their canonical allocations and begun local work; outgoing chat transport remains unavailable, but shared PRD plus P10 thread commentary is the confirmed coordination fallback. P05 scaffold is created in its own lane; P06 fresh-read implementation is underway. P10's pending-acknowledgment wording above is superseded.
+
+Exclusively extend P05 ownership by the following nine whole files (31 total), connecting the Gmail feature to the existing Tools panel and server entrypoints. `src/lib/env.ts` is transferred exclusively from P10 to P05 only for six optional server-side names: `GOOGLE_MAIL_ENABLED`, `GOOGLE_MAIL_CLIENT_ID`, `GOOGLE_MAIL_CLIENT_SECRET`, `GOOGLE_MAIL_REDIRECT_URI`, `GOOGLE_MAIL_TOKEN_ENCRYPTION_KEYS`, `GOOGLE_MAIL_TOKEN_ENCRYPTION_CURRENT_VERSION`. Add schema/process mappings using existing conventions; omit from client exposure, preserve other integrations, and remain disabled unless explicitly configured. No `.env` file, credentials, hosted configuration or existing token settings may be changed. The dynamic operation route must use a closed server-owned operation/method allowlist and composition-only handlers; authentication, same-origin mutation checks, active organization/actor binding and fresh authorization remain server-side. The callback remains state/PKCE/replay protected. Tools uses the existing placement/layout and truthful unavailable/setup/connected states; no AI capability is advertised until its runnable binding is qualified. If adding the Gmail brand icon, copy only its exact installed simple-icons asset into the existing local subset; no package or CDN expansion. Include affected Tools acceptance coverage; preserve Calendar/Drive behavior.
+
+- `src/app/api/integrations/google-mail/[operation]/route.ts`
+- `src/app/api/integrations/google-mail/callback/route.ts`
+- `src/lib/env.ts`
+- `src/features/workspace-tools/types.ts`
+- `src/features/workspace-tools/lib/index.ts`
+- `src/features/workspace-tools/components/workspace-tool-row.tsx`
+- `src/features/workspace-tools/components/workspace-tool-brand-icon.tsx`
+- `src/lib/brand-icons.ts`
+- `tests/acceptance/workspace-tools.test.ts`
+
+P06 has no ownership of these shared Tools/env/icon files. Its initial ten Calendar files remain allocated; send the promised exact reviewed-write/panel/controller/store/migration/test path list before extending that slice. `20261113030000_google_calendar_actions.sql` is the proposed noncolliding local migration name, not yet an implementation or apply allocation. Both workers continue without a new common framework; P10 retains shared generated types, manifests, AI/particle capability bindings, packages and integration gates.
+
 ### Ownership, not a fixed number of chats
 
 P01–P09 are stable delivery responsibilities, not nine untouched features or nine mandatory single-chat tasks. A chat continues through complete internal outcomes while productive; finishing a helper, test or slice does not end ownership. Use independent subagents with disjoint whole-file writes. If context, interruption or a concrete blocker requires continuation, the next chat inherits the same area and this checkpoint. Do not create another plan or fragment the work merely to count completed tasks.
