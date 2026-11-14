@@ -5,6 +5,9 @@ import { researchFormTargetSchema, researchFormResultSchema, researchRequestSche
 import { bindResearchFormResponse, researchFormCommand } from "../../src/features/workspace-ai/lib/research-contract"
 import { appliedResearchFormTarget, assertResearchFormConversation, researchFormRunTargetSchema } from "../../src/features/workspace-ai/server/conversation-target"
 
+import { formContentPatchSchema, formQuestionPatchSchema } from "../../src/features/organization-forms/lib/form-schema"
+import { researchFormContentPatchSchema, researchFormPatchSchema } from "../../src/features/workspace-ai/lib/research-form-edits"
+
 const fixture = organizationFormLifecycleFixture()
 const createTarget = { schemaVersion: 2 as const, mode: "create_form" as const, organizationId: fixture.actors.organizationId, canvasId: null }
 const editTarget = { ...createTarget, mode: "edit_form" as const, source: fixture.standalone.reference, sourceRevision: fixture.standalone.source.revision }
@@ -25,6 +28,12 @@ function root(target = createTarget as typeof createTarget | typeof editTarget) 
 const receipt = { ...fixture.standalone.created, operationId: id(100) }
 
 describe("form AI v2 binding (contract mechanics, not persistence or authorization proof)", () => {
+  it("uses the shared model patch schema and retains the legacy field order", () => {
+    expect(researchFormContentPatchSchema).toBe(formContentPatchSchema)
+    for (const key of ["updates", "additions", "removals", "order"] as const)
+      expect(researchFormPatchSchema.shape[key]).toBe(formQuestionPatchSchema.shape[key])
+    expect(Object.keys(researchFormPatchSchema.shape)).toEqual(["referenceId", "expectedRevision", "updates", "additions", "removals", "order"])
+  })
   it("accepts standalone create/edit without objective or placement and keeps live admission closed", () => {
     for (const target of [createTarget, editTarget]) {
       expect(researchFormTargetSchema.parse(target)).toEqual(target)

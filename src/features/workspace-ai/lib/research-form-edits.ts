@@ -1,30 +1,15 @@
 import { z } from "zod"
-import { formDefinitionSchema, formQuestionSchema, formSourceContentSchema, type FormDefinition } from "@/features/organization-forms"
-import { providerResearchFormSchema } from "./research-form"
+import { formDefinitionSchema, formQuestionSchema, formSourceContentSchema, formQuestionPatchSchema, formContentPatchSchema, type FormDefinition } from "@/features/organization-forms"
 
 const referenceId = z.string().regex(/^particle:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
 const expectedRevision = z.number().int().nonnegative()
-const axis = z.strictObject({ id: z.uuid(), label: z.string().max(240) })
-// Null and omitted fields retain their current values; neither means deletion.
-const update = z.strictObject({
-  id: z.uuid(), label: z.string().max(240).nullable().optional(), required: z.boolean().nullable().optional(),
-  options: z.array(z.string().max(240)).max(50).nullable().optional(), allowOther: z.boolean().nullable().optional(),
-  rows: z.array(axis).max(20).nullable().optional(), columns: z.array(axis).max(10).nullable().optional(),
-  min: z.number().int().min(0).max(1).nullable().optional(), max: z.number().int().min(2).max(10).nullable().optional(),
-  lowerLabel: z.string().max(120).nullable().optional(), upperLabel: z.string().max(120).nullable().optional(),
-})
+// Preserve the legacy parsed field order and identity wrapper. Question edits
+// share the domain schema; no second model patch protocol or numeric source CAS.
 export const researchFormPatchSchema = z.strictObject({
-  referenceId, expectedRevision, updates: z.array(update).max(50),
-  additions: providerResearchFormSchema.shape.questions,
-  removals: z.array(z.uuid()).max(50), order: z.array(z.uuid()).max(50).nullable(),
+  referenceId, expectedRevision, ...formQuestionPatchSchema.shape,
 })
 export const researchFormPatchesSchema = z.array(researchFormPatchSchema).max(1)
-/** Standalone edits reuse the same explicit patch operations. Model output has
- * no source identity/revision. Omitted/null metadata and fields are preserved. */
-export const researchFormContentPatchSchema = researchFormPatchSchema.omit({ referenceId: true, expectedRevision: true }).extend({
-  title: formSourceContentSchema.shape.title.nullable().optional(),
-  description: formSourceContentSchema.shape.description.nullable().optional(),
-})
+export const researchFormContentPatchSchema = formContentPatchSchema
 export const researchFormEditSchema = z.strictObject({
   referenceId, expectedRevision, before: formDefinitionSchema, definition: formDefinitionSchema,
 })
