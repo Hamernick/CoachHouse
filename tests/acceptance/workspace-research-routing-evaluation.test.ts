@@ -135,7 +135,7 @@ describe("AR-14 receipt grading", () => {
     values[0].checks[key] = 1
     const report = scoreRoutingComparison(protocol, values)
     expect(report.hardFailure).toBe(true)
-    if (!("strata" in report)) throw Error("Missing strata")
+    if (!("strata" in report) || !report.strata) throw Error("Missing strata")
     expect(report.strata[0].eligible).not.toContain("A")
   })
   it("counts failures, retries, classifier calls, full task cost and apply latency", () => {
@@ -143,7 +143,7 @@ describe("AR-14 receipt grading", () => {
     values[0].attempts.unshift({ elapsedMs: 500, costMicrodollars: 91, modelCalls: 2, outcome: "failed", usable: false })
     values[0].timing = { firstUsefulPreviewMs: 550, terminalMs: 600, savedMs: 1200, appliedMs: 1500 }
     const report = scoreRoutingComparison(protocol, values)
-    if (!("strata" in report)) throw Error("Missing strata")
+    if (!("strata" in report) || !report.strata) throw Error("Missing strata")
     const summary = report.strata[0].arms.A
     expect(summary).toMatchObject({ p50Ms: 120, p95Ms: 1500, maxCost: 101, modelCalls: 5, firstAttemptRate: 2 / 3 })
     expect(report.strata[0].eligible).not.toContain("A")
@@ -155,7 +155,7 @@ describe("AR-14 receipt grading", () => {
     failed.checks.manualEditsPreserved = false
     failed.rubric.fidelity = 0.1
     const report = scoreRoutingComparison(protocol, values)
-    if (!("strata" in report)) throw Error("Missing strata")
+    if (!("strata" in report) || !report.strata) throw Error("Missing strata")
     const group = report.strata.find(item => item.group === "held_out/ambiguous/volunteer-workflow")!
     expect(group.eligible).toEqual(["A"])
   })
