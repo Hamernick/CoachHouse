@@ -269,3 +269,114 @@ select oid::regprocedure::text,encode(sha256(convert_to(pg_get_functiondef(oid),
  ('organization_form_source_command','organization_form_source_command_before_closure','guard_workspace_form_sources',
   'organization_form_viewer_access_before_closure','organization_form_recovery_before_closure','commit_workspace_page_before_closure');
 \ir ../migrations/20261113040000_independent_form_sources.sql
+
+-- Connected page-service provenance reader prerequisites. These are the exact
+-- relevant production definitions from 20261022120000, 20261106100000,
+-- 20261106120000 + the 20261106130000 authority amendment, 20261106140000,
+-- and 20261107110000. No synthetic empty readers or source-access fallback.
+begin;
+create function public.ai_credit_immutable() returns trigger language plpgsql as $$
+begin raise exception 'AI ledger history is immutable'; end $$;
+create table public.workspace_particle_ai_origins (
+ org_id uuid not null,
+ record_id text not null check(length(record_id) between 45 and 125),
+ run_id uuid not null,
+ dependencies jsonb,
+ captured_at timestamptz not null default clock_timestamp(),
+ primary key(org_id,record_id,run_id),
+ check(dependencies is null or (jsonb_typeof(dependencies)='object' and octet_length(dependencies::text)<=150000))
+);
+alter table public.workspace_particle_ai_origins enable row level security;
+alter table public.workspace_particle_ai_origins force row level security;
+revoke all on public.workspace_particle_ai_origins from public,anon,authenticated,service_role;
+-- No cascade from mutable plan membership, chat presentation, or source rows.
+create trigger workspace_particle_ai_origins_immutable before update or delete on public.workspace_particle_ai_origins
+ for each row execute function public.ai_credit_immutable();
+create trigger workspace_particle_ai_origins_retained before truncate on public.workspace_particle_ai_origins
+ for each statement execute function public.ai_credit_immutable();
+
+create function public.workspace_particle_array(value jsonb) returns jsonb
+language sql immutable set search_path='' as $$
+ select case when jsonb_typeof(value)='array' then value else '[]'::jsonb end;
+$$;
+create or replace function public.read_workspace_particle_ai_files(p_org_id uuid,p_actor_id uuid,p_record_ids text[])
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+begin
+ if auth.role() is distinct from 'service_role' or p_actor_id is null
+  or p_actor_id is distinct from public.organization_activity_actor_id()
+  or not public.can_read_workspace_particle_origins(p_org_id,p_actor_id) then
+  raise exception 'Particle source access denied.' using errcode='42501';end if;
+ if p_record_ids is null or cardinality(p_record_ids)>500 or exists(select 1 from unnest(p_record_ids) id where id is null or length(id)>125) then
+  raise exception 'Invalid particle source request.' using errcode='22023';end if;
+ return (with recursive reachable(root_id,record_id) as (
+  select distinct record_id,record_id from public.workspace_particle_ai_origins
+   where org_id=p_org_id and record_id=any(p_record_ids)
+  union
+  -- UNION deduplicates each root/record pair, terminating cycles and diamonds.
+  -- Every hop stays in this organization. Never resolve a dependency by title.
+  select r.root_id,dependency.id from reachable r
+   join public.workspace_particle_ai_origins o on o.org_id=p_org_id and o.record_id=r.record_id
+   cross join lateral (
+    select entry->>'id' as id from jsonb_array_elements(case when jsonb_typeof(o.dependencies->'records')='array' then o.dependencies->'records' else '[]'::jsonb end) entry
+    union
+    select value from jsonb_array_elements_text(case when jsonb_typeof(o.dependencies->'contextParticleIds')='array' then o.dependencies->'contextParticleIds' else '[]'::jsonb end)
+   ) dependency
+   where dependency.id like 'particle:%'
+ ), origins as (
+  select r.root_id as record_id,o.dependencies from reachable r
+   join public.workspace_particle_ai_origins o on o.org_id=p_org_id and o.record_id=r.record_id
+ ), files as (
+  select record_id,value as file_id from origins cross join lateral jsonb_array_elements_text(case when jsonb_typeof(dependencies->'nativeFileIds')='array' then dependencies->'nativeFileIds' else '[]'::jsonb end)
+  union
+  select record_id,substr(value->>'id',6) from origins cross join lateral jsonb_array_elements(case when jsonb_typeof(dependencies->'records')='array' then dependencies->'records' else '[]'::jsonb end)
+   where value->>'id' like 'file:%'
+ ), records as (
+  select record_id,
+   -- Recorded transitive inputs are conservative unions across retained runs.
+   -- Missing historical/implicit inputs still prevent completeness claims.
+   false as complete,
+   coalesce((select jsonb_agg(distinct file_id order by file_id) from files where files.record_id=o.record_id
+    and file_id ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'),'[]'::jsonb) as file_ids
+  from origins o group by record_id
+ ) select coalesce(jsonb_agg(jsonb_build_object('id',record_id,'fileIds',file_ids,'complete',complete) order by record_id),'[]'::jsonb) from records);
+end $$;
+revoke all on function public.read_workspace_particle_ai_files(uuid,uuid,text[]) from public,anon,authenticated;
+grant execute on function public.read_workspace_particle_ai_files(uuid,uuid,text[]) to service_role;
+create function public.workspace_particle_document_origins(p_org uuid,p_record_ids text[])
+returns table(record_id text,section_id text) language sql stable security definer set search_path='' as $$
+ with recursive reachable(root_id,record_id) as (
+  select distinct record_id,record_id from public.workspace_particle_ai_origins
+   where org_id=p_org and record_id=any(p_record_ids)
+  union
+  select r.root_id,dependency.id from reachable r
+   join public.workspace_particle_ai_origins o on o.org_id=p_org and o.record_id=r.record_id
+   cross join lateral (
+    select entry->>'id' id from jsonb_array_elements(public.workspace_particle_array(o.dependencies->'records')) entry
+    union select value from jsonb_array_elements_text(public.workspace_particle_array(o.dependencies->'contextParticleIds'))
+   ) dependency where dependency.id like 'particle:%'
+ )
+ select distinct r.root_id,regexp_replace(entry->>'id','^(document|roadmap):','')
+ from reachable r join public.workspace_particle_ai_origins o on o.org_id=p_org and o.record_id=r.record_id
+ cross join lateral jsonb_array_elements(public.workspace_particle_array(o.dependencies->'records')) entry
+ where entry->>'id' ~ '^(document|roadmap):';
+$$;
+revoke all on function public.workspace_particle_document_origins(uuid,text[]) from public,anon,authenticated,service_role;
+
+create function public.read_workspace_particle_ai_documents(p_org_id uuid,p_actor_id uuid,p_record_ids text[])
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+begin
+ if auth.role() is distinct from 'service_role' or p_actor_id is null
+  or p_actor_id is distinct from public.organization_activity_actor_id()
+  or not public.can_read_workspace_particle_origins(p_org_id,p_actor_id) then
+  raise exception 'Particle source access denied.' using errcode='42501';end if;
+ if p_record_ids is null or cardinality(p_record_ids)>500
+  or exists(select 1 from unnest(p_record_ids) id where id is null or length(id)>125 or length(id)=0) then
+  raise exception 'Invalid particle source request.' using errcode='22023';end if;
+ return (select coalesce(jsonb_agg(jsonb_build_object('id',record_id,'documentIds',ids,'complete',false) order by record_id),'[]'::jsonb)
+  from (select record_id,jsonb_agg(section_id order by section_id) ids
+   from public.workspace_particle_document_origins(p_org_id,p_record_ids) group by record_id) sources);
+end $$;
+revoke all on function public.read_workspace_particle_ai_documents(uuid,uuid,text[]) from public,anon,authenticated;
+grant execute on function public.read_workspace_particle_ai_documents(uuid,uuid,text[]) to service_role;
+
+commit;
