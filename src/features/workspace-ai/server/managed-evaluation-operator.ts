@@ -267,7 +267,7 @@ const operatorConfig = z.object({
     cachedMicrodollarsPerMillion: z.number(), outputMicrodollarsPerMillion: z.number(), microdollarsPerCredit: z.number() }).strict(),
   receiptPath: absolutePath, credentialPath: absolutePath,
   bridge: z.object({ python: z.literal("/usr/local/bin/python3"), path: absolutePath, custodyPath: absolutePath,
-    sha256: z.literal("32e736fb478371c11b98b5fcf1705bbf96f19b322693335e77f92323e108f370"),
+    sha256: z.literal("4f29fd23a937c77bf918dbd33d78ef0ba7b7e334dbc6b3cfecb71c002345db1c"),
     custodySha256: z.literal("c6a2eb78ecaadbb4afacbf3ad3460cf79b7c976b32070e1cb73bdd36dd4ec69a") }).strict(),
 }).strict()
 
