@@ -43,6 +43,7 @@ export function useGoogleMailController() {
   const alive = useRef(false)
   const draftId = useRef<string | null>(null)
   const draftScope = useRef<{ orgId: string; email: string | null } | null>(null)
+  const mailboxScope = useRef<{ orgId: string; email: string | null } | null>(null)
   const unsafeSend = useRef(false)
   const [sendUncertain, setSendUncertain] = useState(false)
   const activeRequest = useRef<AbortController | null>(null)
@@ -51,6 +52,11 @@ export function useGoogleMailController() {
   const summaryRef = useRef(summary)
   summaryRef.current = summary
 
+  const clearMailDisclosure = useCallback(() => {
+    setRead(null); setMessages([]); setQuery(""); setNextPageToken(undefined)
+    setRecord(current => current?.state === "approved" ? { ...current, state: "draft", digest: null } : current)
+    if (draftRef.current) setDirty(true)
+  }, [])
   const request = useCallback(async <T,>(operation: string, body?: Record<string, unknown>, queryParams?: Record<string, string>): Promise<T> => {
     const abort = new AbortController()
     activeRequest.current = abort
@@ -64,15 +70,13 @@ export function useGoogleMailController() {
     if (!response.ok || !result) {
       const code = result?.code ?? "provider_unavailable"
       if (["unauthorized", "forbidden", "workspace_changed", "connection_changed", "reconnect_required", "permission_required"].includes(code)) {
-        setRead(null); setMessages([])
-        setRecord(current => current?.state === "approved" ? { ...current, state: "draft", digest: null } : current)
-        if (draftRef.current) setDirty(true)
-        setSummary(current => current ? { ...current, connected: false, records: [] } : current)
+        clearMailDisclosure()
+        setSummary(current => current ? { ...current, connected: false, email: null, records: [], nextCursor: null } : current)
       }
       throw new Error(code)
     }
     return result as T
-  }, [])
+  }, [clearMailDisclosure])
   const perform = useCallback(async (operation: string, action: () => Promise<void>) => {
     if (busy.current) return
     busy.current = true; setPending(operation); setError(null)
@@ -83,11 +87,16 @@ export function useGoogleMailController() {
   const refresh = useCallback(() => perform("refresh", async () => {
     const current = await request<MailSummary>("summary")
     if (!alive.current) return
+    const previous = mailboxScope.current
+    const scopeChanged = previous && (previous.orgId !== current.orgId || (current.connected && previous.email !== current.email))
+    if (!current.connected || scopeChanged) clearMailDisclosure()
     if (draftScope.current && (draftScope.current.orgId !== current.orgId || (current.connected && draftScope.current.email !== current.email))) {
       setRecord(null); setDraft(null); setDirty(false); setRead(null); setMessages([]); draftId.current = null
+      draftScope.current = null; unsafeSend.current = false; setSendUncertain(false)
     }
+    if (current.connected) mailboxScope.current = { orgId: current.orgId, email: current.email }
     setSummary(current)
-  }), [perform, request])
+  }), [perform, request, clearMailDisclosure])
   useEffect(() => {
     alive.current = true; setMounted(true)
     let current = true
@@ -172,7 +181,8 @@ export function useGoogleMailController() {
   const disconnect = () => {
     if (!window.confirm(dirty ? "Discard unsaved edits and disconnect Gmail? Saved drafts and receipts remain private." : "Disconnect Gmail? Saved drafts and receipts remain private, and require reconnection to reopen.")) return
     return perform("disconnect", async () => {
-      await request("disconnect", {}); setSummary(current => current ? { ...current, connected: false, records: [] } : current)
+      await request("disconnect", {}); clearMailDisclosure()
+      setSummary(current => current ? { ...current, connected: false, email: null, records: [], nextCursor: null } : current)
       setDraft(null); setRecord(null); setDirty(false); setMessages([]); setRead(null)
     })
   }

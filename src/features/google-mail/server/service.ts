@@ -99,10 +99,11 @@ export async function sendMail(actor: Actor, id: string, revision: number, diges
 }
 export async function recoverMail(actor: Actor, id: string, signal?: AbortSignal) {
   const { identity, connection } = await currentMailIdentity(actor)
-  const record = await getMailRecord(identity, id)
-  if (!["dispatching", "unknown", "accepted", "sent"].includes(record.state)) return record
   const token = await mailAccessToken(connection)
   await recheck(identity)
+  const record = await getMailRecord(identity, id)
+  await recheck(identity)
+  if (!["dispatching", "unknown", "accepted", "sent"].includes(record.state)) return record
   let ids: string[]
   if (record.providerMessageId) ids = [record.providerMessageId]
   else {

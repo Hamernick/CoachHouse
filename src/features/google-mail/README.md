@@ -77,6 +77,33 @@ or send through a generated proposal. Tools is the implemented manual entry.
 
 Private command outputs and recovery pointers are in `.tmp/p05/`. P10 owns test
 manifest registration, integrated type/graph evidence, canonical PRD and logs.
+
+### November13 continuation checkpoint
+
+P10 transferred the existing 41-file allocation after the prior writer stopped.
+Local merge `d15f2366` consumes `cf599d2d`, including `184a91b6` action narrowing
+and `65207a40` private AI reads. Its tree exactly matches that integrated baseline;
+the original lane history and private `.tmp/p05/` receipts remain intact.
+
+Change → recovery now checks current provider authority before reading any saved
+state and rechecks connection identity before disclosure; refresh/revocation and
+disconnect clear retrieved mail, query/pagination and account display. Returning
+to the same account preserves the draft but requires renewed review; switching
+mailbox/workspace clears the previous context even when no draft was opened.
+Affected evidence → service recovery denial/races and controller refresh/private
+display paths. Required checks → focused MIME/service/provider/routes, controlled
+browser refresh/scope/reapproval and existing stale-edit recovery, lint/types,
+then one local Graphify refresh. SQL, OAuth transport and shared AI definitions
+are unchanged; their prior qualified evidence is reused, with its limitations.
+
+Progress: 128 focused cases passed in 2.80s; changed-file ESLint passed. Four
+affected controlled browser journeys passed in 13.8s; localhost3193 and its
+browser are stopped. Types and graph are queued through P10 to avoid overlapping
+other live checks. Recover from this checkpoint,
+`.tmp/p05/continuation-focused.log` and `continuation-browser-report.json`.
+No actual Gmail evidence or messages are used. Shared AI draft preparation awaits P10's stable contract/allocation; real
+provider qualification and hosted/release gates remain separate.
+
 Source references: [send](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send),
 [draft lifecycle](https://developers.google.com/workspace/gmail/api/guides/drafts),
 [threads](https://developers.google.com/workspace/gmail/api/guides/threads),

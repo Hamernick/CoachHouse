@@ -115,6 +115,37 @@ describe("Gmail reviewed service and recovery", () => {
     mocks.provider.listMailMessages.mockImplementation(async () => { connection.revision = "changed"; return { messages: [] } })
     await expect(searchMail(actor, "in:inbox")).rejects.toThrow("connection_changed")
   })
+  it.each(["draft", "approved", "dispatching", "unknown", "accepted", "sent"] as const)("denies recovery of %s before loading private content when provider authority is revoked", async state => {
+    record.state = state
+    mocks.token.mockRejectedValue(new GoogleMailError("reconnect_required", 409))
+    await expect(recoverMail(actor, record.id)).rejects.toThrow("reconnect_required")
+    expect(mocks.store.getMailRecord).not.toHaveBeenCalled()
+    expect(mocks.store.settleMailRecord).not.toHaveBeenCalled()
+    expect(mocks.provider.listMailMessages).not.toHaveBeenCalled()
+    expect(mocks.provider.sendMailMessage).not.toHaveBeenCalled()
+  })
+  it.each(["draft", "approved"] as const)("rechecks authority before disclosing unchanged %s recovery", async state => {
+    record.state = state
+    mocks.store.getMailRecord.mockImplementation(async () => {
+      connection.revision = "changed"
+      return structuredClone(record)
+    })
+    await expect(recoverMail(actor, record.id)).rejects.toThrow("connection_changed")
+    expect(mocks.store.settleMailRecord).not.toHaveBeenCalled()
+    expect(mocks.provider.sendMailMessage).not.toHaveBeenCalled()
+  })
+  it("denies recovery when the connection changes while provider authority is checked", async () => {
+    mocks.token.mockImplementation(async () => { connection.revision = "changed"; return "token" })
+    await expect(recoverMail(actor, record.id)).rejects.toThrow("connection_changed")
+    expect(mocks.store.getMailRecord).not.toHaveBeenCalled()
+  })
+  it.each(["draft", "approved"] as const)("returns an authorized %s unchanged without dispatch or settlement", async state => {
+    record.state = state
+    expect(await recoverMail(actor, record.id)).toEqual(record)
+    expect(mocks.token).toHaveBeenCalledOnce()
+    expect(mocks.store.settleMailRecord).not.toHaveBeenCalled()
+    expect(mocks.provider.sendMailMessage).not.toHaveBeenCalled()
+  })
   it("keeps a lost send reply unknown with no second dispatch", async () => {
     const approved = await approveMail(actor, record.id, 1)
     mocks.provider.sendMailMessage.mockRejectedValue(new GoogleMailError("send_unknown", 409))

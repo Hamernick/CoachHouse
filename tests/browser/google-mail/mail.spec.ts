@@ -9,7 +9,7 @@ const sourceDraft: MailDraft = { to: ["recipient@example.org"], cc: ["copy@examp
 
 /** This backend is controlled test state, not database or real-provider acceptance. */
 async function fixture(page: Page) {
-  const state = { records: new Map<string, MailRecord>(), sends: 0, approvals: 0, creates: [] as string[], denied: false, loseSend: false, loseCreate: false, staleEdit: false, mailConnected: true, driveConnected: false, summaryCalls: 0, external: [] as string[], errors: [] as string[] }
+  const state = { records: new Map<string, MailRecord>(), sends: 0, approvals: 0, creates: [] as string[], denied: false, loseSend: false, loseCreate: false, staleEdit: false, mailConnected: true, driveConnected: false, summaryCalls: 0, mailEmail: identity.email, workspaceOrgId: orgId, external: [] as string[], errors: [] as string[] }
   page.on("pageerror", error => state.errors.push(error.message))
   page.on("dialog", dialog => dialog.accept())
   await page.route("**/*", route => {
@@ -27,11 +27,11 @@ async function fixture(page: Page) {
     if (state.denied) return route.fulfill({ status: 403, json: { code: "forbidden" } })
     if (op === "summary") {
       state.summaryCalls++
-      const summary: MailSummary = { configured: true, connected: state.mailConnected, orgId, email: state.mailConnected ? identity.email : null, records: [...state.records.values()].map(record => ({ id: record.id, revision: record.revision, state: record.state, subject: record.draft.subject, updatedAt: record.updatedAt })), nextCursor: null }
+      const summary: MailSummary = { configured: true, connected: state.mailConnected, orgId: state.workspaceOrgId, email: state.mailConnected ? state.mailEmail : null, records: [...state.records.values()].filter(record => record.identity.email === state.mailEmail && record.identity.orgId === state.workspaceOrgId).map(record => ({ id: record.id, revision: record.revision, state: record.state, subject: record.draft.subject, updatedAt: record.updatedAt })), nextCursor: null }
       return route.fulfill({ json: summary })
     }
-    expect(body.organizationId ?? target.searchParams.get("organizationId")).toBe(orgId)
-    if (op === "search") return route.fulfill({ json: { messages: [{ id: "bb22", threadId: "aa11" }] } })
+    expect(body.organizationId ?? target.searchParams.get("organizationId")).toBe(state.workspaceOrgId)
+    if (op === "search") return route.fulfill({ json: { messages: [{ id: "bb22", threadId: "aa11" }], nextPageToken: "private-page" } })
     if (op === "read") return route.fulfill({ json: { message: { id: "bb22", threadId: "aa11", labelIds: ["INBOX"], raw: Buffer.from("Subject: Original subject\r\n\r\nFull original body").toString("base64url") }, display: { subject: "Original subject", text: "Full original body", from: ["recipient@example.org"], to: [identity.email], cc: ["copy@example.org"], attachments: [attachment], threadId: "aa11", messageId: "<original@example.org>" }, replyDraft: sourceDraft } })
     if (op === "create") {
       state.creates.push(body.id)
@@ -178,5 +178,54 @@ test("Gmail installation state is independent of Drive and remains usable after 
   await create(page)
   expect([...state.records.values()][0].draft.text).toBe("Saved body")
   expect(state.summaryCalls).toBeLessThan(10)
+  expect(state.external).toEqual([]); expect(state.errors).toEqual([])
+})
+
+for (const changed of ["mailbox", "workspace"] as const) {
+  test(`refresh clears retrieved mail and search state after ${changed} changes without a draft`, async ({ page }) => {
+    const state = await fixture(page)
+    await open(page)
+    await page.getByLabel("Search Gmail", { exact: true }).fill("private original query")
+    await page.getByRole("button", { name: "Search", exact: true }).click()
+    await page.getByRole("button", { name: "Open email bb22", exact: true }).click()
+    await expect(page.getByText("Full original body", { exact: true })).toBeVisible()
+    await expect(page.getByRole("button", { name: "Next email results", exact: true })).toBeVisible()
+    if (changed === "mailbox") state.mailEmail = "other@example.org"
+    else state.workspaceOrgId = "33333333-3333-4333-8333-333333333333"
+    await page.getByRole("button", { name: "Refresh Gmail", exact: true }).click()
+    await expect(page.getByLabel("Search Gmail", { exact: true })).toHaveValue("")
+    await expect(page.getByRole("region", { name: "Retrieved email", exact: true })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: "Open email bb22", exact: true })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: "Next email results", exact: true })).toHaveCount(0)
+    expect(state.sends).toBe(0); expect(state.external).toEqual([]); expect(state.errors).toEqual([])
+  })
+}
+
+test("refresh revocation clears retrieved content and review while preserving same-account edits", async ({ page }) => {
+  const state = await fixture(page)
+  await open(page); await create(page)
+  await page.getByRole("button", { name: "Approve reviewed email", exact: true }).click()
+  await page.getByLabel("Search Gmail", { exact: true }).fill("private query")
+  await page.getByRole("button", { name: "Search", exact: true }).click()
+  await page.getByRole("button", { name: "Open email bb22", exact: true }).click()
+  await expect(page.getByText("Full original body", { exact: true })).toBeVisible()
+  state.mailConnected = false
+  await page.getByRole("button", { name: "Refresh Gmail", exact: true }).click()
+  await expect(page.getByRole("button", { name: "Connect Gmail", exact: true })).toBeVisible()
+  await expect(page.getByText(identity.email, { exact: true })).toHaveCount(0)
+  await expect(page.getByLabel("Message", { exact: true })).toHaveCount(0)
+  state.mailConnected = true
+  await page.getByRole("button", { name: "Refresh Gmail", exact: true }).click()
+  await expect(page.getByLabel("Message", { exact: true })).toHaveValue("Saved body")
+  await expect(page.getByLabel("Search Gmail", { exact: true })).toHaveValue("")
+  await expect(page.getByRole("region", { name: "Retrieved email", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Next email results", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Send reviewed email", exact: true })).toHaveCount(0)
+  await page.getByLabel("Message", { exact: true }).fill("Preserved after reconnect")
+  await page.getByRole("button", { name: "Save draft", exact: true }).filter({ visible: true }).click()
+  await page.getByRole("button", { name: "Approve reviewed email", exact: true }).click()
+  await expect(page.getByRole("button", { name: "Send reviewed email", exact: true })).toBeVisible()
+  expect(state.sends).toBe(0); expect(state.approvals).toBe(2)
+  expect([...state.records.values()][0].draft.text).toBe("Preserved after reconnect")
   expect(state.external).toEqual([]); expect(state.errors).toEqual([])
 })
