@@ -732,6 +732,7 @@
       "tests/acceptance/workspace-fiscal-sponsorship-card.test.ts",
       "tests/acceptance/workspace-foundation-rollout.test.ts",
       "tests/acceptance/workspace-loading-performance.test.ts",
+      "tests/acceptance/workspace-managed-qualification.test.ts",
       "tests/acceptance/workspace-managed-session.test.ts",
       "tests/acceptance/workspace-management.test.ts",
       "tests/acceptance/workspace-objectives.test.ts",
