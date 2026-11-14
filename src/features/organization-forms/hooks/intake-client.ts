@@ -1,10 +1,11 @@
 "use client"
 import type { FormIntakeCommand } from "../lib"
+import type { FormSourceLifecycleCommand } from "../lib/form-source"
 
 export class IntakeRequestError extends Error {
   constructor(message: string, public readonly uncertain: boolean, public readonly status = 503) { super(message) }
 }
-export async function sendFormCommand(command: FormIntakeCommand): Promise<unknown> {
+export async function sendFormCommand(command: FormIntakeCommand | FormSourceLifecycleCommand): Promise<unknown> {
   try {
     const response = await fetch("/api/public/forms/intake", { method: "POST", credentials: "same-origin",
       cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command),
@@ -19,6 +20,10 @@ export async function sendFormCommand(command: FormIntakeCommand): Promise<unkno
     return result.value
   } catch (error) {
     if (error instanceof IntakeRequestError) throw error
-    throw new IntakeRequestError("Unable to confirm. Retry the same request.", (command.action === "submit" || command.action === "delete_response" || command.action === "correct" || command.action === "recover_form" || command.action === "grant_reviewer" || command.action === "revoke_reviewer"))
+    // A lost reply cannot establish that a mutation failed. All domain mutations
+    // carry an operation ID (submissions carry their own durable response ID).
+    // Preserve that exact request; authenticated HTTP conflicts/denials above
+    // remain certain and take their existing review/access recovery paths.
+    throw new IntakeRequestError("Unable to confirm. Retry the same request.", command.action === "submit" || "operationId" in command)
   }
 }

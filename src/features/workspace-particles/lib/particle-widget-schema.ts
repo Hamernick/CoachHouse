@@ -1,5 +1,5 @@
 import { calculateParticleExpression } from "./particle-calculation"
-import { formDefinitionSchema } from "@/features/organization-forms"
+import { formDefinitionSchema, formSourceReferenceSchema, formSourceRevisionSchema } from "@/features/organization-forms"
 import { z } from "zod"
 
 const identifier = z
@@ -40,7 +40,12 @@ export const particleDocumentSourceSchema = z.discriminatedUnion("kind", [
 export const particleWidgetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("data_view"), viewId: z.uuid() }),
   z.strictObject({ kind: z.literal("opportunity"), organizationId: z.uuid(), opportunityId: z.uuid() }),
-  z.strictObject({ kind: z.literal("form"), definition: formDefinitionSchema }),
+  z.strictObject({
+    kind: z.literal("form"), definition: formDefinitionSchema,
+    // Authorized read projection only. Placement identity/revision remain on
+    // the Particle; the source writer exclusively owns this definition/token.
+    source: formSourceReferenceSchema.optional(), sourceRevision: formSourceRevisionSchema.optional(),
+  }).refine((value) => (value.source === undefined) === (value.sourceRevision === undefined), "Form source and revision must be provided together"),
   z.strictObject({
     kind: z.literal("notes"),
     source: z.discriminatedUnion("kind", [
