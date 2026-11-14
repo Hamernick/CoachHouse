@@ -51,9 +51,13 @@ describe("credit purchase server action boundary", () => {
   const input = { organizationId: order.org_id, id: order.id, pack: order.pack_key }
   it("stays off by default and never calls Stripe", async () => {
     vi.stubEnv("WORKSPACE_AI_PURCHASES_ENABLED", "false")
+    store.readPurchases.mockResolvedValue({ canPurchase: true, packs: [], orders: [{ id: order.id, packKey: order.pack_key, status: "pending" }] })
     await expect(startCreditPurchase(input)).rejects.toThrow("not enabled")
+    expect(store.readPurchases).not.toHaveBeenCalled()
     expect(store.preparePurchase).not.toHaveBeenCalled()
     expect(stripeMock.checkout.sessions.create).not.toHaveBeenCalled()
+    expect(stripeMock.checkout.sessions.retrieve).not.toHaveBeenCalled()
+    expect(stripeMock.checkout.sessions.list).not.toHaveBeenCalled()
   })
   it("rejects signed-out, changed-organization, and non-owner purchases before creating an order", async () => {
     vi.stubEnv("WORKSPACE_AI_PURCHASES_ENABLED", "true")
@@ -119,6 +123,21 @@ describe("credit purchase server action boundary", () => {
     await expect(startCreditPurchase(input)).rejects.toThrow("Stripe unavailable")
     expect(store.preparePurchase).not.toHaveBeenCalled()
     expect(stripeMock.checkout.sessions.create).not.toHaveBeenCalled()
+  })
+  it.each(["bound", "unbound"])("recovers a %s retired-pack order without repricing or replacing it", async binding => {
+    vi.stubEnv("WORKSPACE_AI_PURCHASES_ENABLED", "true")
+    const retired = { ...staleOrder, checkout_session_id: binding === "bound" ? session.id : null }
+    store.readPurchases.mockResolvedValue({ canPurchase: true, packs: [{ key: "replacement" }], orders: [{ id: order.id, packKey: order.pack_key, status: "pending" }] })
+    store.readPurchase.mockResolvedValue(retired)
+    store.preparePurchase.mockResolvedValue(retired)
+    stripeMock.checkout.sessions.list.mockResolvedValue({ has_more: false, data: [{ ...session, payment_status: "unpaid" }] })
+    stripeMock.checkout.sessions.retrieve.mockResolvedValue({ ...session, payment_status: "unpaid" })
+    await expect(startCreditPurchase(input)).resolves.toEqual({ orderId: order.id, url: session.url })
+    expect(store.preparePurchase).toHaveBeenCalledWith(expect.objectContaining({ id: order.id, pack: order.pack_key, orgId: order.org_id, actorId: order.actor_id }))
+    expect(stripeMock.prices.retrieve).not.toHaveBeenCalled()
+    expect(stripeMock.checkout.sessions.create).not.toHaveBeenCalled()
+    expect(store.expirePurchase).not.toHaveBeenCalled()
+    expect(store.fulfillPurchase).not.toHaveBeenCalled()
   })
 })
 describe("bound AI credit checkout", () => {
@@ -209,6 +228,7 @@ describe("unbound checkout recovery", () => {
     await expect(startCreditPurchase({ organizationId: order.org_id, id: order.id, pack: order.pack_key })).rejects.toThrow("Checkout expired")
     expect(store.expirePurchase).toHaveBeenCalledWith(staleOrder, session.id)
     expect(store.expirePurchase.mock.invocationCallOrder[0]).toBeLessThan(store.preparePurchase.mock.invocationCallOrder[0])
+    expect(store.preparePurchase).toHaveBeenCalledWith(expect.objectContaining({ id: order.id, pack: order.pack_key }))
     expect(stripeMock.checkout.sessions.create).not.toHaveBeenCalled()
   })
   it("binds a discovered payment but grants only through the unchanged verified webhook", async () => {

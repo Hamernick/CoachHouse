@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test"
+const retiredOrderId = "71000000-0000-4000-8000-000000000001"
 test.beforeEach(async ({ page }) => {
   await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort())
 })
@@ -94,5 +95,72 @@ test("balance read failure preserves the last confirmed balance and offers same-
   await page.evaluate(() => localStorage.removeItem("credit-read-failure"))
   await page.getByRole("button", { name: "Refresh balance", exact: true }).click()
   await expect(page.getByText(/Showing the last confirmed balance/)).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem("credit-calls"))).toBeNull()
+})
+
+for (const width of [390, 1100, 2560]) test(`retired pack resumes its immutable checkout at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 950 })
+  await page.addInitScript(id => localStorage.setItem("credit-order", id), retiredOrderId)
+  await page.goto(`/?credits&retired=open${width === 390 ? "&no-packs" : ""}`)
+  await expect(page.getByRole("combobox", { name: "Credit pack" })).toContainText("1,000 credits")
+  await expect(page.getByRole("combobox", { name: "Credit pack" })).toBeDisabled()
+  await expect(page.getByRole("button", { name: "Pay", exact: true })).toHaveCount(0)
+  if (width === 390) await page.screenshot({ path: "/tmp/mvp-p09-retired-pack-mobile.png" })
+  const popup = page.waitForEvent("popup")
+  await page.getByRole("button", { name: "Continue checkout", exact: true }).focus()
+  await page.keyboard.press("Enter")
+  await (await popup).close()
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("credit-calls")!))).toEqual([
+    { organizationId: "71000000-0000-4000-8000-000000000002", id: retiredOrderId, pack: "retired-fixture" },
+  ])
+  await expect(page.getByText("100 credits available")).toBeVisible()
+  expect(await page.locator("main").evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+})
+
+test("retired pack verified expiry refreshes status before a new explicit purchase", async ({ page }) => {
+  await page.addInitScript(id => localStorage.setItem("credit-order", id), retiredOrderId)
+  await page.clock.install({ time: new Date("2026-11-13T12:00:00Z") })
+  await page.goto("/?credits&retired=expired")
+  // Isolate the action-triggered refresh from the normal five-second poll.
+  await page.clock.pauseAt(new Date("2026-11-13T13:00:00Z"))
+  await page.getByRole("button", { name: "Continue checkout", exact: true }).click()
+  await expect(page.getByRole("list", { name: "Credit purchases" })).toContainText("Checkout expired")
+  await expect(page.getByRole("button", { name: "Continue checkout", exact: true })).toHaveCount(0)
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("credit-calls")!))).toHaveLength(1)
+  await page.getByRole("button", { name: "Buy credits", exact: true }).click()
+  const popup = page.waitForEvent("popup")
+  await page.getByRole("button", { name: "Pay", exact: true }).click()
+  await (await popup).close()
+  const calls = await page.evaluate(() => JSON.parse(localStorage.getItem("credit-calls")!))
+  expect(calls[0]).toMatchObject({ id: retiredOrderId, pack: "retired-fixture" })
+  expect(calls[1]).toMatchObject({ pack: "fixture" })
+  expect(calls[1].id).not.toBe(retiredOrderId)
+  await expect(page.getByText("100 credits available")).toBeVisible()
+})
+
+test("unknown retired-pack recovery survives refresh and retries the same order", async ({ page }) => {
+  await page.addInitScript(id => localStorage.setItem("credit-order", id), retiredOrderId)
+  await page.goto("/?credits&retired=unknown")
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await page.getByRole("button", { name: "Continue checkout", exact: true }).click()
+    await expect(page.getByRole("alert")).toContainText("Do not pay again")
+    await expect(page.getByText("Awaiting payment confirmation", { exact: true })).toBeVisible()
+    await expect(page.getByRole("button", { name: "Buy credits", exact: true })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: "Pay", exact: true })).toHaveCount(0)
+    if (attempt === 0) await page.reload()
+  }
+  const calls = await page.evaluate(() => JSON.parse(localStorage.getItem("credit-calls")!))
+  expect(calls).toHaveLength(2)
+  expect(calls[0]).toMatchObject({ id: retiredOrderId, pack: "retired-fixture" })
+  expect(calls[1]).toEqual(calls[0])
+})
+
+test("disabled sales retain retired order history without reopening checkout", async ({ page }) => {
+  await page.addInitScript(id => localStorage.setItem("credit-order", id), retiredOrderId)
+  await page.goto("/?credits&retired=open&sales-off")
+  await expect(page.getByText("Awaiting payment confirmation", { exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Continue checkout", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Buy credits", exact: true })).toHaveCount(0)
+  await page.getByRole("button", { name: "Check payment status", exact: true }).click()
   expect(await page.evaluate(() => localStorage.getItem("credit-calls"))).toBeNull()
 })

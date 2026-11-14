@@ -27,8 +27,11 @@ function PurchaseControl({ organizationId, purchases, onStarted }: { organizatio
     if (purchases.orders.some(order => order.id === request.current?.id && order.status !== "pending")) request.current = null
   }, [purchases.orders])
   const pending = purchases.orders.find(order => order.status === "pending")
+  // An existing order keeps its quote even after its pack leaves the catalog.
+  // Legacy receipts without a key may only recover through an exact catalog match.
+  const pendingKey = pending?.packKey ?? (pending ? purchases.packs.find(item => item.credits === pending.credits && item.amount === pending.amount && item.currency === pending.currency)?.key : undefined)
   const pack = pending
-    ? purchases.packs.find(item => pending.packKey ? item.key === pending.packKey : item.credits === pending.credits && item.amount === pending.amount && item.currency === pending.currency)
+    ? pendingKey ? { key: pendingKey, credits: pending.credits, amount: pending.amount, currency: pending.currency } : undefined
     : purchases.packs.find(item => item.key === selected) ?? purchases.packs[0]
   async function buy() {
     if (!pack || inFlight.current || !purchases.canPurchase) return
@@ -47,7 +50,12 @@ function PurchaseControl({ organizationId, purchases, onStarted }: { organizatio
       onStarted?.()
     } catch (cause) {
       popup.close()
-      if (mounted.current) setError(cause instanceof Error ? cause.message : "Checkout is unavailable. Retry this purchase.")
+      if (mounted.current) {
+        setError(cause instanceof Error ? cause.message : "Checkout is unavailable. Retry this purchase.")
+        // Recovery may have verified expiry before rejecting the old checkout.
+        // Reload authoritative status; an error alone never clears the order.
+        if (pending) onStarted?.()
+      }
     } finally { inFlight.current = false; if (mounted.current) setBusy(false) }
   }
   return <div className="flex flex-col gap-2 border-t border-border/60 pt-3">
@@ -57,7 +65,7 @@ function PurchaseControl({ organizationId, purchases, onStarted }: { organizatio
     <div className="flex items-center gap-2">
       <Select value={pack.key} onValueChange={setSelected} disabled={busy || Boolean(pending)}>
         <SelectTrigger aria-label="Credit pack" className="min-h-11 min-w-0 flex-1 rounded-full shadow-none"><SelectValue /></SelectTrigger>
-        <SelectContent>{purchases.packs.map(item => <SelectItem key={item.key} value={item.key}>{item.credits.toLocaleString()} credits · {price(item.amount, item.currency)}</SelectItem>)}</SelectContent>
+        <SelectContent>{(pending ? [pack] : purchases.packs).map(item => <SelectItem key={item.key} value={item.key}>{item.credits.toLocaleString()} credits · {price(item.amount, item.currency)}</SelectItem>)}</SelectContent>
       </Select>
       <Button variant="secondary" className="min-h-11 shrink-0 rounded-full shadow-none" disabled={busy} aria-busy={busy} onClick={() => void buy()}>{pending ? "Continue checkout" : "Pay"}{busy ? "…" : ""}</Button>
     </div></div> : null}

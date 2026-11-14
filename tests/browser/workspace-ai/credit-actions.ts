@@ -4,23 +4,37 @@ import type { AiCreditLimits } from "../../../src/features/ai-credits/limit-type
 export const creditOrg = "71000000-0000-4000-8000-000000000002"
 export const creditAccount: AiCreditAccount = { enabled: true, lots: [{ kind: "purchased", credits: 100, spent: 0, reserved: 0, expiresAt: null }], history: [] }
 const pack = { key: "fixture", credits: 1000, amount: 1000, currency: "usd" }
+const retiredPack = { ...pack, key: "retired-fixture" }
 export async function loadCreditPurchases(organizationId: string) {
   if (localStorage.getItem("credit-read-failure")) throw new Error("Simulated balance outage")
   if (organizationId !== creditOrg) throw new Error("Organization changed")
   const credited = localStorage.getItem("credit-paid") === "true"
   const issue = new URLSearchParams(location.search).has("restricted") ? "refund_pending" as const : null
   const id = localStorage.getItem("credit-order")
-  const purchases: AiCreditPurchases = { canPurchase: !new URLSearchParams(location.search).has("staff"), packs: [pack],
-    orders: id ? [{ ...pack, id, created_at: new Date().toISOString(), status: credited ? "paid" : "pending", paymentIssue: issue }] : [] }
+  const params = new URLSearchParams(location.search)
+  const pendingPack = params.has("retired") && localStorage.getItem("credit-order-pack") !== pack.key ? retiredPack : pack
+  const purchases: AiCreditPurchases = { canPurchase: !params.has("staff") && !params.has("sales-off"), packs: params.has("sales-off") || params.has("no-packs") ? [] : [pack],
+    orders: id ? [{ ...pendingPack, ...(params.has("retired") ? { packKey: pendingPack.key } : {}), id, created_at: new Date().toISOString(), status: credited ? "paid" : localStorage.getItem("credit-expired") === id ? "expired" : "pending", paymentIssue: issue }] : [] }
   return { account: { ...creditAccount, paymentReview: Boolean(issue), lots: [creditAccount.lots[0],
     ...(credited ? [{ ...creditAccount.lots[0], credits: 1000, restricted: Boolean(issue) }] : []),
     ...(localStorage.getItem("allowance-confirmed") ? [{ kind: "included" as const, credits: 500, spent: 0, reserved: 0, expiresAt: "2026-11-23T12:00:00Z" }] : [])] }, purchases }
 }
 export async function startCreditPurchase(input: { organizationId: string; id: string; pack: string }) {
+  const params = new URLSearchParams(location.search)
+  if (params.has("sales-off")) throw new Error("Credit purchases are not enabled.")
   const calls = JSON.parse(localStorage.getItem("credit-calls") || "[]")
   localStorage.setItem("credit-calls", JSON.stringify([...calls, input]))
+  if (params.has("retired") && localStorage.getItem("credit-order-pack") !== pack.key && localStorage.getItem("credit-expired") !== localStorage.getItem("credit-order")) {
+    if (input.id !== localStorage.getItem("credit-order") || input.pack !== retiredPack.key) throw new Error("Purchase identity conflict")
+    if (params.get("retired") === "unknown") throw new Error("Checkout recovery is pending. Do not pay again.")
+    if (params.get("retired") === "expired") {
+      localStorage.setItem("credit-expired", input.id)
+      throw new Error("Checkout expired. Refresh usage before starting another purchase.")
+    }
+  }
   if (new URLSearchParams(location.search).has("failure") && calls.length === 0) throw new Error("Checkout connection interrupted. Retry this purchase.")
   localStorage.setItem("credit-order", input.id)
+  localStorage.setItem("credit-order-pack", input.pack)
   return { orderId: input.id, url: `${location.origin}/?fixture-checkout` }
 }
 export async function loadAiCreditLimits(): Promise<AiCreditLimits> {
