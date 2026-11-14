@@ -30,7 +30,9 @@ This is the historical evidence archive for the [single current PRD](/Users/cale
 - [Future capability catalog](/Users/calebhamernick/Development/coach-house-platform-particle-system-20261009/docs/plans/2026-11-13-prd-history-05.md#evidence-11-future-feature-catalog).
 - [Historical model qualification and handoffs](/Users/calebhamernick/Development/coach-house-platform-particle-system-20261009/docs/plans/2026-11-13-prd-history-05.md#evidence-cross-output-rules-and-handoff).
 
-## Current requirement disposition
+## Historical disposition at archive creation
+
+Superseded November14 by the managed-agent PRD. The following AR references describe the earlier archive snapshot only; section11 and AppendixB of the current PRD own execution.
 
 - AR1–AR8 and the first independent-form milestone remain in the active PRD.
 - Current P01–P10 responsibility, known reservation lists, release boundaries and unresolved qualification are retained there; obsolete launch/pause/resume/port instructions are archived.
