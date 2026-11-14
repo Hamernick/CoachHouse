@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { ID, NOW, WORKSPACE, graph, particle } from "./fixtures/particle-fixtures"
 vi.mock("@/lib/organization/particle-ai-origins", () => ({ retainedParticleFiles: async () => new Map(), retainedParticleDocuments: async () => new Map() }))
-const mocks = vi.hoisted(() => ({ actor: vi.fn(), canvases: vi.fn(), board: vi.fn(), editable: vi.fn(), hydrate: vi.fn() }))
+const mocks = vi.hoisted(() => ({ actor: vi.fn(), canvases: vi.fn(), board: vi.fn(), editable: vi.fn(), hydrate: vi.fn(), admin: vi.fn(), rpc: vi.fn(), abortSignal: vi.fn(), from: vi.fn() }))
+vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: mocks.admin }))
 vi.mock("@/lib/auth/request-context", () => ({ resolveAuthenticatedAppContext: mocks.actor }))
 vi.mock("@/lib/organization/active-org", () => ({ canEditOrganization: mocks.editable }))
 vi.mock("@/features/workspace-management", () => ({ allWorkspaceStates: mocks.canvases }))
@@ -23,8 +24,13 @@ function selectedGraph() {
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.hydrate.mockImplementation(async context=>context)
-  const query = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), abortSignal: vi.fn().mockReturnThis(), maybeSingle: mocks.board }
-  mocks.actor.mockResolvedValue({ user: { id: ID(90) }, activeOrg: { orgId: WORKSPACE, role: "owner" }, supabase: { from: () => query } })
+  // Exercise the real actor-bound projection reader and its abortable RPC chain.
+  // A raw board read would bypass canonical form hydration and must fail here.
+  mocks.from.mockImplementation(() => { throw new Error("Unexpected raw board read") })
+  mocks.abortSignal.mockReturnThis()
+  mocks.rpc.mockImplementation(() => Object.assign(mocks.board(), { abortSignal: mocks.abortSignal }))
+  mocks.admin.mockReturnValue({ rpc: mocks.rpc })
+  mocks.actor.mockResolvedValue({ user: { id: ID(90) }, activeOrg: { orgId: WORKSPACE, role: "owner" }, supabase: { from: mocks.from } })
   mocks.editable.mockReturnValue(true)
   mocks.board.mockResolvedValue({ data: { state: {} }, error: null })
   mocks.canvases.mockReturnValue([{ id: null, state: { particleGraph: selectedGraph() } }])
@@ -34,6 +40,10 @@ describe("revision research context", () => {
     await loadResearchContext(target,false,{includeDataViewSources:false})
     expect(mocks.hydrate).not.toHaveBeenCalled()
     expect(mocks.board).toHaveBeenCalledOnce()
+    expect(mocks.admin).toHaveBeenCalledWith({ actorId: ID(90), requestTimeoutMs: 10000 })
+    expect(mocks.rpc).toHaveBeenCalledWith("read_workspace_canvas_projection", { p_org_id: WORKSPACE, p_actor_id: ID(90) })
+    expect(mocks.abortSignal).toHaveBeenCalledWith(expect.any(AbortSignal))
+    expect(mocks.from).not.toHaveBeenCalled()
     await loadResearchContext(target)
     expect(mocks.hydrate).toHaveBeenCalledOnce()
     mocks.editable.mockReturnValue(false)
@@ -44,9 +54,26 @@ describe("revision research context", () => {
     mocks.editable.mockReturnValue(false)
     await expect(loadResearchContext(target)).rejects.toThrow(/editable workspace/)
     expect(mocks.board).not.toHaveBeenCalled()
+    expect(mocks.admin).not.toHaveBeenCalled()
     mocks.editable.mockReturnValue(true)
     await expect(loadResearchContext({ ...target, organizationId: ID(700) })).rejects.toThrow(/editable workspace/)
     expect(mocks.board).not.toHaveBeenCalled()
+  })
+  it.each([
+    { data: null, error: { code: "42501", message: "Workspace audience access required." } },
+    { data: { state: [] }, error: null },
+  ])("fails closed on denied or malformed projections without raw fallback", async result => {
+    mocks.board.mockResolvedValue(result)
+    await expect(loadResearchContext(target, false)).rejects.toThrow(/Workspace could not be loaded/)
+    expect(mocks.from).not.toHaveBeenCalled()
+    expect(mocks.canvases).not.toHaveBeenCalled()
+    expect(mocks.hydrate).not.toHaveBeenCalled()
+  })
+  it("preserves the closed reader boundary on RPC transport failure", async () => {
+    mocks.board.mockRejectedValue(new Error("Projection transport unavailable"))
+    await expect(loadResearchContext(target, false)).rejects.toThrow(/Workspace could not be loaded/)
+    expect(mocks.from).not.toHaveBeenCalled()
+    expect(mocks.canvases).not.toHaveBeenCalled()
   })
   it("requires the exact objective and plan revisions for generation", async () => {
     await expect(loadResearchContext({ ...target, revision: 1 })).rejects.toThrow(/objective changed/)
