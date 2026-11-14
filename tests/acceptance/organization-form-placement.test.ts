@@ -2,17 +2,60 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type { Database } from "../../src/lib/supabase"
 const projection = vi.hoisted(() => ({ admin: vi.fn(), rpc: vi.fn() }))
+const creation = vi.hoisted(() => ({ actor: vi.fn(), source: vi.fn() }))
 vi.mock("server-only", () => ({}))
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: projection.admin }))
+vi.mock("@/app/(dashboard)/my-organization/_lib/workspace-actions-support", () => ({ resolveActor: creation.actor }))
+vi.mock("@/app/(dashboard)/my-organization/_lib/workspace-particle-write", () => ({ writeWorkspaceParticleBatch: vi.fn() }))
+vi.mock("@/features/workspace-particles/server", () => ({ projectParticleGraphAudience: vi.fn() }))
+vi.mock("@/features/organization-forms/server", async () => ({
+  runFormSource: creation.source,
+  FormIntakeError: (await import("../../src/features/organization-forms/server/intake-error")).FormIntakeError,
+}))
 import { readWorkspaceBoardForProjection } from "../../src/lib/organization/particle-board-read"
+import { createWorkspaceFormSourceAction } from "../../src/app/(dashboard)/my-organization/_lib/workspace-particle-actions"
+import { FormIntakeError } from "../../src/features/organization-forms/server/intake-error"
 import { sendFormCommand, IntakeRequestError } from "../../src/features/organization-forms/hooks/intake-client"
 import { particleWidgetSchema } from "../../src/features/workspace-particles/lib/particle-widget-schema"
 import { organizationFormLifecycleFixture } from "../fixtures/organization-form-lifecycle"
 
 afterEach(() => vi.unstubAllGlobals())
-beforeEach(() => { projection.rpc.mockReset(); projection.admin.mockReset().mockReturnValue({ rpc: projection.rpc }) })
+beforeEach(() => {
+  projection.rpc.mockReset(); projection.admin.mockReset().mockReturnValue({ rpc: projection.rpc })
+  creation.actor.mockReset(); creation.source.mockReset()
+})
 
 describe("form source transport and placement projections", () => {
+  it("binds one server form ID to actor/organization/operation across lost-reply retries", async () => {
+    const f = organizationFormLifecycleFixture()
+    const input = { organizationId: f.actors.organizationId, operationId: "a5000000-0000-4000-8000-000000000090", content: f.partialEdit.before }
+    const actor = { user: { id: f.actors.creatorId }, activeOrg: { orgId: f.actors.organizationId, role: "owner" }, supabase: {} }
+    creation.actor.mockResolvedValue(actor)
+    creation.source.mockRejectedValueOnce(new FormIntakeError(503, "Unknown", true)).mockImplementation(async (_actor, command) => ({ formId: command.formId, operationId: command.operationId, revision: "a".repeat(64) }))
+    expect(await createWorkspaceFormSourceAction(input)).toMatchObject({ ok: false, code: "unavailable" })
+    expect(await createWorkspaceFormSourceAction(input)).toMatchObject({ ok: true })
+    expect(creation.source.mock.calls[0]).toEqual(creation.source.mock.calls[1])
+    expect(creation.source.mock.calls[1][0]).toBe(f.actors.creatorId)
+    const command = creation.source.mock.calls[1][1]
+    expect(command.formId).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-8[a-f0-9]{3}-[a-f0-9]{12}$/)
+    expect(command).not.toHaveProperty("originCanvasId")
+    await createWorkspaceFormSourceAction({ ...input, content: { ...input.content, title: "Changed payload" } })
+    expect(creation.source.mock.calls[2][1].formId).toBe(command.formId)
+    // The canonical writer now sees the same operation/identity and must reject
+    // altered payload reuse; ingress never allocates another form to escape it.
+    creation.actor.mockResolvedValue({ ...actor, user: { id: f.actors.editorId } })
+    await createWorkspaceFormSourceAction(input)
+    expect(creation.source.mock.calls[3][1].formId).not.toBe(command.formId)
+  })
+
+  it("rejects browser source identity injection and workspace switching before dispatch", async () => {
+    const f = organizationFormLifecycleFixture(), input = { organizationId: f.actors.organizationId, operationId: "a5000000-0000-4000-8000-000000000090", content: f.partialEdit.before }
+    expect(await createWorkspaceFormSourceAction({ ...input, formId: f.standalone.source.formId })).toMatchObject({ ok: false, code: "invalid" })
+    creation.actor.mockResolvedValue({ user: { id: f.actors.creatorId }, activeOrg: { orgId: f.actors.foreignOrganizationId, role: "owner" }, supabase: {} })
+    expect(await createWorkspaceFormSourceAction(input)).toMatchObject({ ok: false, code: "scope" })
+    expect(creation.source).not.toHaveBeenCalled()
+  })
+
   it("preserves the exact source-save operation after a lost reply", async () => {
     const f = organizationFormLifecycleFixture(), fetch = vi.fn()
       .mockRejectedValueOnce(new TypeError("Connection closed after commit"))
