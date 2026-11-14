@@ -566,6 +566,7 @@
       "tests/acceptance/organization-document-collaboration-server.test.ts",
       "tests/acceptance/organization-document-files-route.test.ts",
       "tests/acceptance/organization-document-transport.test.ts",
+      "tests/acceptance/organization-form-ai-actions.test.ts",
       "tests/acceptance/organization-form-ai-lifecycle.test.ts",
       "tests/acceptance/organization-form-grid.test.ts",
       "tests/acceptance/organization-form-intake.test.ts",
