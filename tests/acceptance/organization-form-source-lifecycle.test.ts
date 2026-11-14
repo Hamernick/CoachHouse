@@ -5,7 +5,7 @@ import { runFormSource } from "@/features/organization-forms/server/source-servi
 import { runFormRecovery } from "@/features/organization-forms/server/recovery-service"
 import { handleFormIntake } from "@/features/organization-forms/server/intake-route"
 
-const mocks = vi.hoisted(() => ({ rpc: vi.fn(), auth: vi.fn(), from: vi.fn(), select: vi.fn(), eq: vi.fn(), binding: vi.fn() }))
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), auth: vi.fn(), from: vi.fn() }))
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: mocks.rpc, from: mocks.from }) }))
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: async () => ({ auth: { getUser: mocks.auth } }) }))
 vi.mock("@/lib/feature-flags", () => ({ publicSharingEnabled: true }))
@@ -39,10 +39,6 @@ const request = (input: unknown) => new Request("https://example.org/api/public/
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.auth.mockResolvedValue({ data: { user: { id: actorId } }, error: null })
-  mocks.from.mockReturnValue({ select: mocks.select })
-  mocks.select.mockReturnValue({ eq: mocks.eq })
-  mocks.eq.mockReturnValue({ maybeSingle: mocks.binding })
-  mocks.binding.mockResolvedValue({ data: { form_id: f.legacy.source.formId }, error: null })
 })
 
 // Controlled adapter proof only. SQL owns actual ACL/CAS/persistence/replay.
@@ -132,25 +128,25 @@ describe("immutable version source resolution", () => {
   const save = { action: "save_form_source" as const, versionId: read.versionId, operationId: id(80), expectedRevision: source.revision, content: { title: source.title, description: source.description, definition: source.definition } }
   it.each([false, true])("binds legacy version targets after authorization (write=%s)", async write => {
     const value = write ? { formId: f.legacy.source.formId, operationId: save.operationId, revision: source.revision } : f.legacy.source
-    mocks.rpc.mockResolvedValue({ data: value })
+    mocks.rpc.mockResolvedValueOnce({ data: value }).mockResolvedValueOnce({ data: { formId: f.legacy.source.formId, title: source.title, canManageInvitations: true } })
     expect(await runFormSource(actorId, write ? save : read)).toEqual(value)
-    expect(mocks.from).toHaveBeenCalledWith("organization_form_versions")
-    expect(mocks.select).toHaveBeenCalledWith("form_id")
-    expect(mocks.eq).toHaveBeenCalledWith("id", read.versionId)
-    expect(mocks.rpc.mock.invocationCallOrder[0]).toBeLessThan(mocks.from.mock.invocationCallOrder[0])
+    expect(mocks.rpc).toHaveBeenNthCalledWith(2, "organization_form_source_command", { p_actor_id: actorId, p_command: { action: "form_source_entry", versionId: read.versionId } })
+    expect(mocks.from).not.toHaveBeenCalled()
   })
   it("does not confirm a version-target save from another form's receipt", async () => {
-    mocks.rpc.mockResolvedValue({ data: { formId: source.formId, operationId: save.operationId, revision: source.revision } })
+    mocks.rpc.mockResolvedValueOnce({ data: { formId: source.formId, operationId: save.operationId, revision: source.revision } })
+      .mockResolvedValueOnce({ data: { formId: f.legacy.source.formId, title: source.title, canManageInvitations: true } })
     await expect(runFormSource(actorId, save)).rejects.toMatchObject({ status: 503, uncertain: true })
   })
-  it.each([{ data: null }, { error: { message: "private binding error" } }])("retains uncertainty when post-write binding cannot be confirmed", async binding => {
-    mocks.rpc.mockResolvedValue({ data: { formId: f.legacy.source.formId, operationId: save.operationId, revision: source.revision } })
-    mocks.binding.mockResolvedValue(binding)
+  it.each([{ data: null }, { error: { code: "42501", message: "Access revoked after commit" } }, { error: { message: "private binding error" } }])("retains uncertainty when post-write binding cannot be confirmed", async binding => {
+    mocks.rpc.mockResolvedValueOnce({ data: { formId: f.legacy.source.formId, operationId: save.operationId, revision: source.revision } })
+      .mockResolvedValueOnce(binding)
     await expect(runFormSource(actorId, save)).rejects.toMatchObject({ status: 503, uncertain: true })
   })
   it("never queries an immutable binding after source access is denied", async () => {
     mocks.rpc.mockResolvedValue({ error: { code: "42501" } })
     await expect(runFormSource(actorId, read)).rejects.toMatchObject({ status: 403, uncertain: false })
+    expect(mocks.rpc).toHaveBeenCalledTimes(1)
     expect(mocks.from).not.toHaveBeenCalled()
   })
 })

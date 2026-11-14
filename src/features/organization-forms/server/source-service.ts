@@ -24,9 +24,11 @@ export async function runFormSource<C extends FormSourceLifecycleCommand>(actorI
     if ("versionId" in parsed.data && parsed.data.versionId) {
       // Only after the RPC authorizes this source, resolve its immutable version
       // binding independently. A valid receipt for another form is not success.
-      const binding = await admin.from("organization_form_versions").select("form_id")
-        .eq("id", parsed.data.versionId).maybeSingle()
-      if (binding.error || !binding.data || !("formId" in result) || result.formId !== binding.data.form_id)
+      const bindingCommand = { action: "form_source_entry" as const, versionId: parsed.data.versionId }
+      const binding = await admin.rpc("organization_form_source_command", { p_actor_id: actorId, p_command: bindingCommand })
+      if (binding.error) throw new Error("Unconfirmed version source")
+      const entry = parseFormSourceResult(bindingCommand, binding.data)
+      if (!("formId" in result) || result.formId !== entry.formId)
         throw new Error("Unconfirmed version source")
     }
     return result

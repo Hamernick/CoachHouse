@@ -2,10 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createFormVersion } from "@/features/organization-forms"
 import { runFormIntake } from "@/features/organization-forms/server/intake-service"
 import { handleFormIntake } from "@/features/organization-forms/server/intake-route"
-const mocks = vi.hoisted(() => ({ rpc: vi.fn(), auth: vi.fn(), binding: vi.fn() }))
-vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: mocks.rpc,
-  from: () => ({ select: () => ({ eq: () => ({ maybeSingle: mocks.binding }) }) }),
-}) }))
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), auth: vi.fn() }))
+vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: mocks.rpc }) }))
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: async () => ({ auth: { getUser: mocks.auth } }) }))
 vi.mock("@/lib/feature-flags", () => ({ publicSharingEnabled: true }))
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`
@@ -18,7 +16,6 @@ const response = { ...receipt, updatedAt: receipt.submittedAt, revision: 2, answ
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.auth.mockResolvedValue({ data: { user: { id: id(1) } }, error: null })
-  mocks.binding.mockResolvedValue({ data: { form_id: id(20) }, error: null })
 })
 describe("native form intake boundaries", () => {
   it("validates the canonical version and binds the write and immutable retry hash", async () => {
@@ -360,7 +357,7 @@ describe("isolated form source authoring", () => {
     expect((await handleFormIntake(request({ action, versionId: id(80) }))).status).toBe(200)
   })
   it("reads only a typed form projection using the session identity", async () => {
-    mocks.rpc.mockResolvedValue({ data: source })
+    mocks.rpc.mockResolvedValueOnce({ data: source }).mockResolvedValueOnce({ data: { formId: id(20), title: source.title, canManageInvitations: true } })
     const result = await handleFormIntake(request({ action: "read_form_source", versionId: id(80) }))
     expect(result.status).toBe(200); expect(result.headers.get("cache-control")).toContain("no-store")
     expect(await result.json()).toEqual({ value: source })
@@ -368,7 +365,7 @@ describe("isolated form source authoring", () => {
   })
   it("writes only validated content with exact revision and operation identity", async () => {
     const receipt = { formId: id(20), operationId: id(710), revision: "b".repeat(64) }
-    mocks.rpc.mockResolvedValue({ data: receipt })
+    mocks.rpc.mockResolvedValueOnce({ data: receipt }).mockResolvedValueOnce({ data: { formId: id(20), title: source.title, canManageInvitations: true } })
     expect((await handleFormIntake(request(save))).status).toBe(200)
     expect(mocks.rpc).toHaveBeenCalledWith("organization_form_source_command", { p_actor_id: id(1), p_command: save })
   })
