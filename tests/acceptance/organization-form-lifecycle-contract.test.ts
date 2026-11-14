@@ -7,6 +7,7 @@ import {
 import { formIntakeCommandSchema } from "../../src/features/organization-forms/lib/form-intake"
 import { formContentPatchSchema } from "../../src/features/organization-forms/lib/form-schema"
 import { workspaceFormCapability } from "../../src/features/workspace-particles/lib/particle-capability-contract"
+import { bindParticleFormSource, bindParticleSource, createParticle, getParticleCapabilityCatalog } from "../../src/features/workspace-particles/lib/particle-registry"
 import { organizationFormLifecycleFixture, formFixtureId } from "../fixtures/organization-form-lifecycle"
 
 describe("independent form contract v1 (schema evidence, not persistence)", () => {
@@ -154,5 +155,46 @@ describe("independent form contract v1 (schema evidence, not persistence)", () =
     expect(formContentPatchSchema.safeParse({ ...f.partialEdit.patch, expectedRevision: f.standalone.source.revision }).success).toBe(false)
     expect(formContentPatchSchema.safeParse({ ...f.partialEdit.patch, additions: [{ id: formFixtureId(99), type: "single_choice", label: "Choice", required: false, options: ["A", "B"] }] }).success).toBe(false)
     expect(formContentPatchSchema.safeParse({ ...f.partialEdit.patch, additions: [{ id: formFixtureId(99), type: "single_choice", label: "Choice", required: false, options: ["A", "B"], allowOther: false }] }).success).toBe(true)
+  })
+})
+
+
+describe("registered canonical form binding and model descriptions", () => {
+  it("binds the shared source independently of placement identity and numeric revision", () => {
+    const f = organizationFormLifecycleFixture()
+    const placement = createParticle("activity", { id: f.shared.placements[0].placementId, workspaceId: f.actors.organizationId, now: "2026-11-13T00:00:00Z" })
+    if (placement.type !== "activity") throw new Error("Fixture")
+    placement.data.widget = { kind: "form", definition: f.standalone.source.definition, source: f.standalone.reference, sourceRevision: f.standalone.source.revision }
+    placement.revision = 73
+    expect(bindParticleFormSource(placement)).toEqual({ source: f.standalone.reference, sourceRevision: f.standalone.source.revision })
+    expect(bindParticleSource(placement)).toBeNull()
+    expect(bindParticleFormSource({ ...placement, workspaceId: f.actors.foreignOrganizationId })).toBeNull()
+    placement.data.widget = { kind: "form", definition: f.standalone.source.definition }
+    expect(bindParticleFormSource(placement)).toBeNull()
+    expect(bindParticleSource(placement)).toEqual({ kind: "workspace_form", organizationId: f.actors.organizationId, id: placement.id, revision: 73 })
+  })
+
+  it("derives optional model descriptions from the same registration without changing compact consumers", () => {
+    const compact = getParticleCapabilityCatalog()
+    expect(compact.version).toBe(1)
+    expect(compact.sourceContracts).toBeUndefined()
+    expect(JSON.stringify(compact).length).toBeLessThan(2000)
+    const catalog = getParticleCapabilityCatalog({ includeSourceContracts: true })
+    expect(catalog.entries).toEqual(compact.entries)
+    expect(catalog.schemas).toBeUndefined()
+    expect(catalog.sourceContracts).toHaveLength(1)
+    const contract = catalog.sourceContracts![0]
+    expect(contract).toMatchObject({ capabilityId: "workspace_form", schemaVersion: 1, activation: "requires_domain_adapter" })
+    for (const [index, command] of contract.commands.entries()) {
+      const registered = workspaceFormCapability.sourceContract.commands[index]
+      expect(command).toMatchObject({ action: registered.action, description: registered.description, authority: registered.authority, requiresServerBinding: true })
+      expect(command.modelInputSchema === null).toBe(registered.modelInputSchema === null)
+      expect(command).not.toHaveProperty("inputSchema")
+      expect(command).not.toHaveProperty("resultSchema")
+    }
+    expect(contract.commands.filter(command => command.modelInputSchema).map(command => command.action).sort()).toEqual(["create_form_source", "read_form_source", "save_form_source"])
+    expect(JSON.parse(JSON.stringify(catalog))).toEqual(catalog)
+    expect(JSON.stringify(catalog)).not.toContain("Volunteer availability")
+    expect(JSON.stringify(catalog)).not.toContain("matches")
   })
 })

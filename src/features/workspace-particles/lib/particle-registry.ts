@@ -113,7 +113,19 @@ export function getParticleCapabilities(particle: Particle): readonly ParticleCa
   return Object.values(definition.capabilities ?? {}).filter(capability => capability.matches(particle))
 }
 
+/** Canonical forms bind source and opaque content revision, never placement CAS. */
+export function bindParticleFormSource(particle: Particle) {
+  if (particle.type !== "activity" || particle.data.widget?.kind !== "form") return null
+  const widget = particle.data.widget, contract = workspaceFormCapability.sourceContract
+  const source = contract.sourceSchema.safeParse(widget.source)
+  const revision = contract.revisionSchema.safeParse(widget.sourceRevision)
+  if (!source.success || !revision.success || source.data.organizationId !== particle.workspaceId) return null
+  return { source: source.data, sourceRevision: revision.data }
+}
+
 export function bindParticleSource(particle: Particle): ParticleSourceBinding | null {
+  // Preserve the legacy binder only for graph-owned form bodies.
+  if (particle.type === "activity" && particle.data.widget?.kind === "form" && particle.data.widget.source) return null
   const capability = getParticleCapabilities(particle)[0]
   if (!capability) return null
   return capability.sourceSchema.parse({ kind: capability.sourceKind,
@@ -124,7 +136,9 @@ export function bindParticleSource(particle: Particle): ParticleSourceBinding | 
  * Called on demand; catalog generation does not run during ordinary rendering.
  * JSON schema covers shape. Canonical writers still enforce refinements and authority.
  */
-export function getParticleCapabilityCatalog({ includeSchemas = false }: { includeSchemas?: boolean } = {}) {
+export function getParticleCapabilityCatalog({ includeSchemas = false, includeSourceContracts = false }: {
+  includeSchemas?: boolean; includeSourceContracts?: boolean
+} = {}) {
   const registered = Object.entries(particleRegistry).flatMap(([particleType, definition]) => {
     const capabilities = "capabilities" in definition ? Object.values(definition.capabilities) : []
     return capabilities.map(capability => ({ particleType, capability, resultKey: "particle_commit" }))
@@ -132,6 +146,18 @@ export function getParticleCapabilityCatalog({ includeSchemas = false }: { inclu
   const outputs = Object.entries(particleRegistry).flatMap(([particleType, definition]) =>
     "outputCapabilities" in definition ? Object.values(definition.outputCapabilities).map(capability => ({ particleType, capability, resultKey: "data_view_create_receipt" })) : [])
   const catalog = [...registered, ...outputs]
+  const sourceContracts = includeSourceContracts ? registered.flatMap(({ capability }) => {
+    if (!("sourceContract" in capability)) return []
+    const contract = capability.sourceContract
+    return [{ capabilityId: capability.id, sourceKind: capability.sourceKind,
+      schemaVersion: contract.schemaVersion, activation: contract.activation,
+      commands: contract.commands.map(command => ({
+        action: command.action, description: command.description, authority: command.authority,
+        requiresServerBinding: command.requiresServerBinding,
+        modelInputSchema: command.modelInputSchema ? z.toJSONSchema(command.modelInputSchema, { io: "input" }) : null,
+      })),
+    }]
+  }) : undefined
   const schemas: Record<string, z.core.JSONSchema.JSONSchema> | undefined = includeSchemas ? {
     ...Object.fromEntries(catalog.flatMap(({ capability, resultKey }) => [
       [`${capability.id}.source`, z.toJSONSchema(capability.sourceSchema)],
@@ -150,6 +176,7 @@ export function getParticleCapabilityCatalog({ includeSchemas = false }: { inclu
       resultSchema: resultKey,
     })),
     ...(schemas ? { schemas } : {}),
+    ...(sourceContracts ? { sourceContracts } : {}),
   }
 }
 

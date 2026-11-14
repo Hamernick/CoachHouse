@@ -12,6 +12,7 @@ export {
   particleRegistry,
   getParticleCapabilities,
   bindParticleSource,
+  bindParticleFormSource,
   getParticleCapabilityCatalog,
   createParticle,
   getParticleHandles,
