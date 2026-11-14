@@ -137,7 +137,8 @@ export function researchFormCommand(input: unknown) {
     throw new Error("Form content must match the reviewed explicit patch")
   return formSourceCommandSchema.parse(proposal.target.mode === "create_form"
     ? { schemaVersion: 1, action: "create_form_source", organizationId: proposal.target.organizationId,
-      formId: proposal.formId, operationId: proposal.operationId, content: proposal.content, originCanvasId: proposal.target.canvasId }
+      formId: proposal.formId, operationId: proposal.operationId, content: proposal.content,
+      ...(proposal.target.canvasId === null ? {} : { originCanvasId: proposal.target.canvasId }) }
     : { action: "save_form_source", organizationId: proposal.target.organizationId, formId: proposal.formId,
       operationId: proposal.operationId, expectedRevision: proposal.target.sourceRevision, content: proposal.content })
 }

@@ -29,6 +29,7 @@ const editTarget = { ...createTarget, mode: "edit_form" as const, source: fixtur
 const content = fixture.partialEdit.before
 let saved: ResearchFormProposal, run: ReturnType<typeof researchFormRunSchema.parse>
 let checkpoint: ReturnType<typeof researchFormDraftCheckpointSchema.parse>, source: FormSource | null
+let boardMissing: boolean
 let deleted: boolean, denied: boolean, failWrite: "before" | "after" | null, oldSql: boolean
 let operation: { command: unknown; receipt: typeof fixture.standalone.created } | null
 const writes = () => ports.rpc.mock.calls.filter(([name, args]) => name === "organization_form_source_command" && args.p_command.action !== "read_form_source")
@@ -51,14 +52,14 @@ async function seed(target: ResearchFormTarget = createTarget) {
 }
 beforeEach(async () => {
   vi.resetAllMocks(); vi.unstubAllEnvs()
-  deleted = false; denied = false; failWrite = null; oldSql = false; operation = null
+  boardMissing = false; deleted = false; denied = false; failWrite = null; oldSql = false; operation = null
   checkpoint = { revision: 0, draft: null, attempted: false, application: null }
   ports.load.mockResolvedValue([])
   const raw = vi.fn(() => { throw new Error("No raw board/source fallback") })
   ports.actor.mockResolvedValue({ user: { id: actor }, activeOrg: { orgId: org, role: "owner" }, supabase: { from: raw, rpc: ports.rpc } })
   ports.rpc.mockImplementation((name: string, args: Record<string, unknown>) => {
     const task = (async () => {
-      if (name === "read_workspace_canvas_projection") return { data: { state: { particleGraph: emptyParticleGraph(org) } }, error: null }
+      if (name === "read_workspace_canvas_projection") return { data: boardMissing ? null : { state: { particleGraph: emptyParticleGraph(org) } }, error: null }
       if (name === "read_workspace_particle_ai_files" || name === "read_workspace_particle_ai_documents") return { data: [], error: null }
       if (name === "manage_workspace_research_conversation") return { data: { deleted }, error: null }
       if (name === "cancel_workspace_ai_run") return { data: true, error: null }
@@ -98,6 +99,17 @@ beforeEach(async () => {
 })
 
 describe("standalone form AI production paths with controlled RPCs", () => {
+  it("creates independently when the default chat has no persisted board, and reloads without another write", async () => {
+    boardMissing = true
+    const context = await loadResearchContext(createTarget)
+    expect(context.graph.particles).toEqual([])
+    expect((await applyResearchForm(request())).applicability).toBe("already_applied")
+    expect(operation?.command).not.toHaveProperty("originCanvasId")
+    expect((await readResearchFormRun(run.id, createTarget)).applicability).toBe("already_applied")
+    await applyResearchForm(request())
+    expect(writes()).toHaveLength(1)
+    await expect(loadResearchContext({ ...createTarget, canvasId: id(200) })).rejects.toThrow()
+  })
   it("loads empty-canvas create and unplaced edit context without an objective or plan", async () => {
     const create = await loadResearchContext(createTarget)
     expect(create.graph.particles).toEqual([]); expect(create.objective).toBeUndefined()

@@ -53,10 +53,19 @@ describe("form AI v2 binding (contract mechanics, not persistence or authorizati
   })
   it("creates the canonical command with stable IDs across serialization/retry", () => {
     const saved = proposal(), command = researchFormCommand(saved)
-    expect(command).toEqual({ ...fixture.standalone.create, operationId: id(100), originCanvasId: null })
+    expect(command).toEqual({ ...fixture.standalone.create, operationId: id(100) })
     expect(researchFormCommand(JSON.parse(JSON.stringify(saved)))).toEqual(command)
     expect(() => researchFormCommand({ ...saved, operationId: id(99) })).toThrow()
     expect(() => bindResearchFormResponse(response, { target: createTarget, runId: id(100), sources: [], dependencies })).toThrow()
+  })
+  it("keeps default chat scope independent of source origin and binds named canvas explicitly", () => {
+    const standalone = researchFormCommand(proposal())
+    expect(standalone).not.toHaveProperty("originCanvasId")
+    const named = { ...createTarget, canvasId: id(200) }
+    const bound = bindResearchFormResponse(response, { target: named, runId: id(100), createFormId: fixture.standalone.source.formId, sources: [], dependencies })
+    expect(researchFormCommand(bound)).toEqual({ ...fixture.standalone.create, operationId: id(100), originCanvasId: named.canvasId })
+    expect(researchFormCommand(JSON.parse(JSON.stringify(bound)))).toEqual(researchFormCommand(bound))
+    expect(researchFormCommand(JSON.parse(JSON.stringify(proposal())))).toEqual(standalone)
   })
   it("binds edits to current source identity/revision and retains canonical question IDs", () => {
     const saved = proposal(editTarget), command = researchFormCommand(saved)
