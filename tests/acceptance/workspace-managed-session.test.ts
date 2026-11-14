@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import OpenAI from "openai"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
-import { createManagedSessionAdapter } from "../../src/features/workspace-ai/server/managed-session"
+import { createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
 import { managedEvaluation, managedEvaluationInput, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationSequence } from "../../src/features/workspace-ai/server/managed-evaluation"
 import { executeManagedSyntheticProbe, type ManagedDataBinding } from "../../src/features/workspace-ai/server/managed-data-boundary"
 import { isManagedTurnEvent, type ManagedApplicationBoundary, type ManagedFunctionResult, type ManagedSessionBinding, type ManagedSessionScope } from "../../src/features/workspace-ai/managed-types"
@@ -101,6 +101,59 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
     await expect(f.adapter.start(scope, "start-1")).rejects.toThrow("do not create another")
     expect(f.calls).toHaveLength(1)
     expect(f.boundary.observe).toHaveBeenLastCalledWith(scope, expect.objectContaining({ state: "unknown" }))
+  })
+  it("retains only safe SDK error metadata even when observation persistence also fails", async () => {
+    const f = fixture()
+    f.respond(() => json({ error: { code: "model_not_found", message: "private prompt and sk-proj-secret", param: "private-param", payload: "private-body" } }, 404))
+    vi.mocked(f.boundary.observe).mockRejectedValue(new Error("private database failure"))
+    const error = await f.adapter.start(scope, "start-1").catch(error => error)
+    expect(error).toBeInstanceOf(ManagedSessionFailure)
+    expect(error.failure).toEqual({ httpStatus: 404, providerRequestId: "req_fixture", providerErrorCode: "model_not_found" })
+    expect(Object.isFrozen(error)).toBe(true); expect(Object.isFrozen(error.failure)).toBe(true)
+    expect(JSON.stringify(error)).not.toMatch(/private|sk-proj|headers|payload|param/)
+    expect(error.cause).toBeUndefined()
+    expect(f.boundary.observe).toHaveBeenLastCalledWith(scope, expect.objectContaining({ state: "unknown", requestId: "req_fixture" }))
+    expect(f.calls).toHaveLength(1)
+  })
+  it.each([
+    [99, "sk-proj-private", "sk_private"],
+    [600, "req_" + "x".repeat(201), "x".repeat(81)],
+    [NaN, "not a request id", "private secret"],
+    [200.5, "req_private\nheader", "private\nsecret"],
+  ])("rejects adversarial error metadata %# without copying error content", (status, requestId, code) => {
+    // Construct the SDK error directly to test invalid runtime scalar types/ranges,
+    // independently of fetch/Headers rejecting malformed wire headers first.
+    const provider = new OpenAI.APIError(status as number, { code }, "private-body", new Headers())
+    Object.defineProperty(provider, "requestID", { value: requestId })
+    const error = new ManagedSessionFailure("Managed submission requires reconciliation", provider)
+    expect(error.failure).toEqual({ httpStatus: null, providerRequestId: null, providerErrorCode: null })
+    expect(JSON.stringify(error)).not.toContain("private")
+  })
+  it("uses APIError.requestID and keeps arbitrary non-SDK errors entirely unknown", () => {
+    const requestId = "f5867027-8697-445e-8c7d-0a052dbc8d37"
+    const provider = new OpenAI.APIError(403, { code: "forbidden" }, "private", new Headers({ "x-request-id": requestId }))
+    expect(new ManagedSessionFailure("Managed submission requires reconciliation", provider).failure)
+      .toEqual({ httpStatus: 403, providerRequestId: requestId, providerErrorCode: "forbidden" })
+    expect(new ManagedSessionFailure("Managed submission requires reconciliation", { status: 403, requestID: requestId, code: "forbidden", message: "private" }).failure)
+      .toEqual({ httpStatus: null, providerRequestId: null, providerErrorCode: null })
+  })
+  it("preserves accepted create correlation when local binding and observation both fail", async () => {
+    const f = fixture()
+    vi.mocked(f.boundary.bind).mockRejectedValue(new Error("private binding failure"))
+    vi.mocked(f.boundary.observe).mockRejectedValue(new Error("private observation failure"))
+    const error = await f.adapter.start(scope, "start-1").catch(error => error)
+    expect(error.failure).toEqual({ httpStatus: null, providerRequestId: "req_fixture", providerErrorCode: null })
+    expect(f.boundary.observe).toHaveBeenLastCalledWith(scope, expect.objectContaining({ sessionId: "sess_1", requestId: "req_fixture", state: "unknown" }))
+    expect(f.calls).toHaveLength(1)
+  })
+  it("retains failed continuation diagnostics without retrying or weakening unknown transport", async () => {
+    const f = fixture(); f.bind()
+    f.respond(() => json({ error: { code: "rate_limit_exceeded", message: "private" } }, 429))
+    vi.mocked(f.boundary.observe).mockRejectedValue(new Error("private persistence"))
+    const error = await f.adapter.continue(scope, "message-2", "same-session-follow-up").catch(error => error)
+    expect(error.failure).toEqual({ httpStatus: 429, providerRequestId: "req_fixture", providerErrorCode: "rate_limit_exceeded" })
+    expect(f.boundary.observe).toHaveBeenLastCalledWith(scope, expect.objectContaining({ sessionId: "sess_1", requestId: "req_fixture", state: "unknown" }))
+    expect(f.calls).toHaveLength(1)
   })
   it("retains a known session ID when local binding persistence fails", async () => {
     const f = fixture(); vi.mocked(f.boundary.bind).mockRejectedValue(new Error("Persistence unavailable"))

@@ -12,6 +12,24 @@ const id = (value: string) => {
   return value
 }
 
+/** Fixed caller message plus three bounded scalars. Deliberately no raw cause. */
+export class ManagedSessionFailure extends Error {
+  readonly failure: Readonly<{ httpStatus: number | null; providerRequestId: string | null; providerErrorCode: string | null }>
+  constructor(message: string, error: unknown, knownRequestId: string | null = null) {
+    super(message)
+    const provider = error instanceof OpenAI.APIError ? error : null
+    const requestId = (value: unknown) => typeof value === "string" && value.length <= 200
+      && /^(?:req_[A-Za-z0-9_-]+|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(value) ? value : null
+    const code = provider?.code
+    this.failure = Object.freeze({
+      httpStatus: typeof provider?.status === "number" && Number.isInteger(provider.status) && provider.status >= 100 && provider.status <= 599 ? provider.status : null,
+      providerRequestId: requestId(knownRequestId) ?? requestId(provider?.requestID),
+      providerErrorCode: typeof code === "string" && /^[a-z][a-z0-9_]{0,79}$/i.test(code) && !/^sk_/i.test(code) ? code : null,
+    })
+    Object.freeze(this)
+  }
+}
+
 /** Uses the official managed harness. No model loop, automatic dispatch retry,
  * tool scheduler, compactor, application writer, or settlement policy lives here.
  */
@@ -46,14 +64,18 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
   }
   async function dispatch(scope: ManagedSessionScope, operationId: string, sessionId: string | null,
     send: () => Promise<{ request_id: string | null }>) {
+    let requestId: string | null = null
     try {
       const response = await send()
+      requestId = response.request_id
       await boundary.observe(scope, { operationId, sessionId, requestId: response.request_id, state: "accepted" })
-    } catch {
+    } catch (error) {
       // Keep the reservation and operation identity: transmission/persistence may
       // have succeeded. Retrieve/reconcile; never infer no cost or retry here.
-      await boundary.observe(scope, { operationId, sessionId, requestId: null, state: "unknown" })
-      throw new Error("Managed submission requires reconciliation")
+      const failure = new ManagedSessionFailure("Managed submission requires reconciliation", error, requestId)
+      try { await boundary.observe(scope, { operationId, sessionId, requestId: failure.failure.providerRequestId, state: "unknown" }) }
+      catch { /* Preserve the original sanitized failure if diagnostic persistence also fails. */ }
+      throw failure
     }
   }
   return {
@@ -74,9 +96,11 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
         await boundary.authorize(scope, "read")
         await dataAccess(scope, data.id)
         return data
-      } catch {
-        await boundary.observe(scope, { ...observation, state: "unknown" })
-        throw new Error("Managed start requires reconciliation; do not create another session")
+      } catch (error) {
+        const failure = new ManagedSessionFailure("Managed start requires reconciliation; do not create another session", error, observation.requestId)
+        try { await boundary.observe(scope, { ...observation, requestId: failure.failure.providerRequestId, state: "unknown" }) }
+        catch { /* Do not replace provider diagnostics with a subsequent persistence error. */ }
+        throw failure
       }
     },
     async subscribe(scope: ManagedSessionScope) {

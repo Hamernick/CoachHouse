@@ -15,6 +15,7 @@ import { createManagedEvaluationHarness, createManagedEvaluationLedger, type Man
 import { managedEvaluation, managedEvaluationPolicy, managedEvaluationTariff } from "./managed-evaluation"
 import { executeManagedSyntheticProbe } from "./managed-data-boundary"
 import { observeManagedQualificationTurn } from "./managed-qualification"
+import { ManagedSessionFailure } from "./managed-session"
 
 type Harness = ReturnType<typeof createManagedEvaluationHarness>
 type Stream = Awaited<ReturnType<Harness["subscribe"]>>
@@ -220,7 +221,7 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
     await receipt.save({ phase: "sequence_observed", sessionId, proofs, reconciliationRequired: true, cleanup: "separate_approval_required" })
     return { state: "sequence_observed" as const, sessionId, recoveryScope: "completed_turn_history_only" as const,
       activeStreamReplayQualified: false, reconciliationRequired: true, cleanup: "separate_approval_required" as const }
-  } catch {
+  } catch (error) {
     stop.abort()
     stream?.controller.abort()
     if (pendingObserver) { try { await pendingObserver } catch { /* No inference replay after a lost observation receipt. */ } }
@@ -232,7 +233,8 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
     if (harness && sessionId) {
       try { await harness.cancel(scope, fixedIds(scope.runId, currentIndex).cancelId) } catch { /* Unknown stays unknown. */ }
     }
-    await receipt.save({ phase: "reconciliation_required", sessionId: sessionId ?? null, maximumExposureMicrodollars: null })
+    await receipt.save({ phase: "reconciliation_required", sessionId: sessionId ?? null, maximumExposureMicrodollars: null,
+      ...(error instanceof ManagedSessionFailure ? { failure: error.failure } : {}) })
     return { state: "reconciliation_required" as const, sessionId: sessionId ?? null, reconciliationRequired: true }
   } finally { clearTimeout(timer); stream?.controller.abort(); await receipt.close() }
 }

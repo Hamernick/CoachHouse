@@ -38,6 +38,7 @@ async function fixture() {
   const claims = new Set<string>()
   let boundSession: string | null = null, active = 1, sequence = 0, access = true, admission = true
   let lostCreate = false, timestampMissing = false, unknownUsage = false, neverFinish = false, revokeAtFunction = false, revokeAtCreate = false
+  let rejectedCreate = false, failedObservation = false
   let streamController: ReadableStreamDefaultController<Uint8Array> | undefined
   const statuses = new Map<number, string>([[1, "waiting"]])
   const pending = { type: "function_call", turn_id: "turn_1", call_id: "call_1", name: "coach_house_synthetic_probe", arguments: { fixture: "m1a-fixed-probe-v1" } }
@@ -49,6 +50,7 @@ async function fixture() {
     session_id: "sess_1", turn_id: `turn_${index}`, turn: turn(index), event_id: `event_${sequence++}` })}\n\n`))
   const accounting = vi.fn(async (command: ManagedAccountingCommand) => {
     commands.push(command)
+    if (failedObservation && command.action === "transport") throw new Error("private accounting failure")
     if (command.action === "reserve") return { created: true }
     if (command.action === "read" || command.action === "read_stop") {
       if (!access && command.action === "read") throw new Error("Revoked")
@@ -79,6 +81,8 @@ async function fixture() {
       http.push({ method, url: String(url), body })
       if (path.endsWith("/sessions") && method === "POST") {
         if (lostCreate) throw new Error("Lost create")
+        if (rejectedCreate) return new Response(JSON.stringify({ error: { code: "forbidden", message: "private prompt sk-proj-secret",
+          param: "private-param", details: "private-body" } }), { status: 403, headers: { "content-type": "application/json", "x-request-id": "req_denied_fixture" } })
         if (revokeAtCreate) { access = false; admission = false }
         return json(session())
       }
@@ -115,6 +119,7 @@ async function fixture() {
     missingTimestamp: () => { timestampMissing = true }, unknownUsage: () => { unknownUsage = true }, neverFinish: () => { neverFinish = true },
     revokeAtFunction: () => { revokeAtFunction = true },
     revokeAtCreate: () => { revokeAtCreate = true },
+    rejectCreateAndFailObservation: () => { rejectedCreate = true; failedObservation = true },
     receipt: async () => (await readFile(input.receiptPath, "utf8")).trim().split("\n").map(line => JSON.parse(line)) }
 }
 
@@ -181,6 +186,18 @@ describe("default-off fixed managed evaluation operator", () => {
     await expect(runManagedEvaluationOperator(f.input)).rejects.toThrow()
     expect(f.http).toHaveLength(1); expect(f.commands.filter(c => c.action === "transport")).toMatchObject([{ state: "unknown" }])
     expect((await f.receipt()).at(-1)).toMatchObject({ sessionId: null, maximumExposureMicrodollars: null })
+  })
+  it("persists only the original sanitized provider failure when ledger observation also fails", async () => {
+    const f = await fixture(); f.rejectCreateAndFailObservation()
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "reconciliation_required", sessionId: null })
+    const rows = await f.receipt()
+    expect(rows.at(-1)).toMatchObject({ phase: "reconciliation_required", maximumExposureMicrodollars: null,
+      failure: { httpStatus: 403, providerRequestId: "req_denied_fixture", providerErrorCode: "forbidden" } })
+    expect(JSON.stringify(rows)).not.toMatch(/private prompt|private-param|private-body|sk-proj-secret|private accounting failure/)
+    expect(f.http).toHaveLength(1)
+    expect(f.commands.filter(c => c.action === "transport")).toMatchObject([{ state: "unknown", requestId: "req_denied_fixture" }])
+    await expect(runManagedEvaluationOperator(f.input)).rejects.toThrow()
+    expect(f.http).toHaveLength(1)
   })
   it("stops on missing original timestamps and preserves stop-only cancellation", async () => {
     const f = await fixture(); f.missingTimestamp()
