@@ -45,7 +45,7 @@ function nativeDatabase() {
   async function sql(body: string, commit = true): Promise<string> {
     return new Promise((resolve, reject) => {
       const child = spawn(join(c.bin, "psql"), ["-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-h", c.socket,
-        "-p", c.port, "-U", c.user, "-d", c.database], { env: { PATH: process.env.PATH, LANG: "C", PGCONNECT_TIMEOUT: "3" } })
+        "-p", c.port, "-U", c.user, "-d", c.database], { env: { PATH: process.env.PATH, NODE_ENV: "test", LANG: "C", PGCONNECT_TIMEOUT: "3" } })
       let out = "", error = ""
       child.stdout.on("data", chunk => { out += chunk }); child.stderr.on("data", chunk => { error += chunk })
       child.on("error", reject)

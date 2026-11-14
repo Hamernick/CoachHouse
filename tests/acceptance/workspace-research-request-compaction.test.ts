@@ -101,6 +101,23 @@ describe("lossless bounded research request assembly", () => {
     expect(compactResearchToolMessages(messages)).toEqual({ messages, compacted: false })
   })
 
+  it.each([undefined, null, ""])("preserves output with call ID %s without seeding or receiving references", callId => {
+    const item = record(), invalid = pair(callId ?? "unmatched", [item])
+    const original = invalid[1]
+    if (original.type !== "function_call_output") throw new Error("Expected output fixture")
+    const unidentified: ResponseInputItem = { ...original, call_id: callId }
+    for (const messages of [
+      [invalid[0], unidentified, ...pair("valid", [item])],
+      [...pair("valid", [item]), invalid[0], unidentified],
+    ]) {
+      const before = JSON.stringify(messages)
+      const projected = compactResearchToolMessages(messages)
+      expect(projected).toEqual({ messages, compacted: false })
+      expect(projected.messages).toBe(messages)
+      expect(JSON.stringify(messages)).toBe(before)
+    }
+  })
+
   it("retains current complete read evidence without mixing selected contact fields", () => {
     const first = knowledgeDisclosure({ id: `person:${ID(1)}`, kind: "person", title: "Authorized person", href: "/workspace", revision: "1", content: "Name: Person", contentAvailable: true, contactFields: ["title"] }, "read", 6000)
     const later = { ...first, evidence: { ...first.evidence, checkedAt: NOW, readAt: NOW } }

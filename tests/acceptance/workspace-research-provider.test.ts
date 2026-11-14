@@ -28,6 +28,29 @@ function toolResult(content = "", count = 1) {
 }
 beforeEach(()=>{vi.clearAllMocks();mocks.revalidate.mockResolvedValue(true);mocks.dependencies.mockReturnValue({version:1,contextFingerprint:"a".repeat(64),records:[]});mocks.sources.clear();mocks.execute.mockResolvedValue({results:[]})})
 describe("bounded research provider",()=>{
+  it.each(["repair", "tool"].flatMap(path => ["failed_computer", "developer_tools", "assistant_tools"].map(kind => ({ path, kind }))))("rejects $kind before $path while retaining measured usage", async ({ path, kind }) => {
+    const failed = kind === "failed_computer"
+      ? { type: "computer_call_output", id: "computer-output", call_id: "computer-call", status: "failed", output: "Private failure detail" }
+      : { type: "additional_tools", id: "additional-1", role: kind === "developer_tools" ? "developer" : "assistant", tools: [{ type: "web_search" }] }
+    const companion = path === "tool"
+      ? { type: "function_call", id: "f1", call_id: "c1", name: "search_workspace", arguments: '{"query":"partners","kinds":["person"]}' }
+      : { ...message, content: [{ type: "output_text", text: "Invalid draft requiring repair", annotations: [] }] }
+    mocks.create.mockResolvedValueOnce(stream("unsupported-output", [failed, companion]))
+    const value = await runResearchProvider({ request, config, context, onResponse: vi.fn(), isCanceled: async () => false })
+    expect(value).toEqual({ canceled: false, result: null, responseId: "unsupported-output", usage: { input: 100, cachedInput: 10, output: 20, webSearchCalls: 0 } })
+    expect(mocks.create).toHaveBeenCalledTimes(1)
+    expect(mocks.execute).not.toHaveBeenCalled()
+  })
+  it.each(["in_progress", "completed", "incomplete"])("preserves compatible %s output and reasoning in the next transcript", async status => {
+    const computer = { type: "computer_call_output", id: "computer-output", call_id: "computer-call", status, output: [] }
+    const reasoning = { type: "reasoning", id: "reasoning-1", summary: [] }
+    const call = { type: "function_call", id: "f1", call_id: "c1", name: "search_workspace", arguments: '{"query":"partners","kinds":["person"]}' }
+    mocks.execute.mockResolvedValue(toolResult())
+    mocks.create.mockResolvedValueOnce(stream("r1", [computer, reasoning, call])).mockResolvedValueOnce(stream("r2", [], "incomplete"))
+    const value = await runResearchProvider({ request, config, context, onResponse: vi.fn(), isCanceled: async () => false })
+    expect(mocks.create.mock.calls[1][0].input).toEqual(expect.arrayContaining([computer, reasoning, call]))
+    expect(value).toMatchObject({ result: null, responseId: "r2", usage: { input: 200, output: 40 } })
+  })
   it("preserves requested two-word note titles instead of enforcing a generated-title word count", async () => {
     const items = [
       { key: "welcome", title: "Welcome volunteers", kind: "note", description: "Welcome!", referenceId: null, evidenceIds: [], dependsOn: [] },

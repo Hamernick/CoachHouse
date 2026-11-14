@@ -10,16 +10,19 @@ export function compactResearchToolMessages(messages: ResponseInputItem[]) {
   const calls = new Map<string, { name: string; arguments: string }>()
   const callCounts = new Map<string, number>(), outputCounts = new Map<string, number>()
   for (const item of messages) {
+    if ((item.type !== "function_call" && item.type !== "function_call_output")
+      || typeof item.call_id !== "string" || item.call_id.length === 0) continue
     if (item.type === "function_call") callCounts.set(item.call_id, (callCounts.get(item.call_id) ?? 0) + 1)
     if (item.type === "function_call_output") outputCounts.set(item.call_id, (outputCounts.get(item.call_id) ?? 0) + 1)
   }
   const fullRecords = new Map<string, { callId: string; resultIndex: number }>()
   let compacted = false
   const projected = messages.map(item => {
-    if (item.type === "function_call") calls.set(item.call_id, item)
-    if (item.type !== "function_call_output" || typeof item.output !== "string"
+    if (item.type === "function_call" && typeof item.call_id === "string" && item.call_id.length > 0) calls.set(item.call_id, item)
+    if (item.type !== "function_call_output" || typeof item.call_id !== "string" || item.call_id.length === 0 || typeof item.output !== "string"
       || callCounts.get(item.call_id) !== 1 || outputCounts.get(item.call_id) !== 1) return item
-    const call = calls.get(item.call_id)
+    const callId = item.call_id
+    const call = calls.get(callId)
     if (!call || !["search_workspace", "read_workspace"].includes(call.name)) return item
     try {
       const raw = JSON.parse(item.output)
@@ -38,7 +41,7 @@ export function compactResearchToolMessages(messages: ResponseInputItem[]) {
           changed = true
           return reference
         }
-        remember.push([key, { callId: item.call_id, resultIndex }])
+        remember.push([key, { callId, resultIndex }])
         return record
       })
       // Do not make references to records in the current output or to references.
