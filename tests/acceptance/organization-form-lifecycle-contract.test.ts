@@ -35,6 +35,27 @@ describe("independent form contract v1 (schema evidence, not persistence)", () =
     expect(formIntakeCommandSchema.safeParse(standalone.create).success).toBe(false)
   })
 
+  it("resolves source entry by one authorized address while rejecting ambiguous targets", () => {
+    const f = organizationFormLifecycleFixture()
+    const direct = { organizationId: f.actors.organizationId, formId: f.legacy.source.formId }
+    const version = { versionId: f.legacy.version.id }
+    const entry = { formId: direct.formId, title: f.legacy.source.title, canManageInvitations: false }
+    for (const target of [direct, version]) {
+      const command = { action: "form_source_entry" as const, ...target }
+      expect(formSourceCommandSchema.parse(command)).toEqual(command)
+      expect(formIntakeCommandSchema.parse(command)).toEqual(command)
+      expect(parseFormSourceResult(command, entry).formId).toBe(direct.formId)
+      expect(() => parseFormSourceResult(command, { ...entry, canManageInvitations: "yes" })).toThrow()
+    }
+    expect(() => parseFormSourceResult({ action: "form_source_entry", ...direct }, { ...entry, formId: formFixtureId(99) })).toThrow("Unconfirmed form identity")
+    for (const target of [{}, { organizationId: direct.organizationId }, { formId: direct.formId }, { ...direct, ...version },
+      { ...version, organizationId: direct.organizationId }, { ...version, formId: direct.formId }, { versionId: "invalid" }, { ...version, actorId: f.actors.creatorId }]) {
+      const command = { action: "form_source_entry", ...target }
+      expect(formSourceCommandSchema.safeParse(command).success).toBe(false)
+      expect(formIntakeCommandSchema.safeParse(command).success).toBe(false)
+    }
+  })
+
   it("discovers an authorized directory without a seed form and retains legacy anchors", () => {
     const { directory } = organizationFormLifecycleFixture()
     for (const command of [directory.command, directory.legacyCommand]) {
