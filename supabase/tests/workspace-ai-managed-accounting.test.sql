@@ -2,8 +2,8 @@
 -- Everything in this file rolls back; concurrent-session tests use the same RPC.
 begin;
 do $$ begin
- if current_database()<>'workspace_sharing_fixture_p09_managed_20261114'
-   or current_setting('coach_house.fixture',true) is distinct from 'p09-managed-20261114' then
+ if current_database()<>'workspace_sharing_fixture_p09_m1a_exception_20261114'
+   or current_setting('coach_house.fixture',true) is distinct from 'p09-m1a-exception-20261114' then
    raise exception 'Wrong P09 disposable database'; end if;
 end $$;
 create temporary table managed_assertions(label text);
@@ -38,6 +38,7 @@ insert into public.ai_credit_wallets(org_id,enabled) values('00000000-0000-0000-
 update public.ai_credit_policy set enabled=true,org_daily_provider_microdollars=1000000;
 select set_config('request.jwt.claim.role','service_role',true);
 select set_config('request.headers','{"x-coach-house-actor-id":"00000000-0000-0000-0000-000000000002"}',true);
+savepoint bounded_path;
 set local role authenticated;
 do $$ begin
  begin perform public.managed_workspace_ai_accounting('reserve',gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'{}');
@@ -177,5 +178,120 @@ end $$;
 select pg_temp.check_managed(public.recover_workspace_ai_runs(null)=0,'legacy recovery leaves managed uncertainty untouched');
 reset role;
 select pg_temp.check_managed(public.workspace_ai_provider_exposure(null)=300,'independent provider exposure readback');
+do $$ begin
+ begin update public.workspace_ai_runs set max_provider_microdollars=null;
+   raise exception 'Bound converted to null'; exception when insufficient_privilege then null; end;
+end $$;
 select count(*) as managed_assertions_passed from managed_assertions;
+rollback to bounded_path;
+reset role;
+
+-- All exception permission below is disposable synthetic fixture data, rolled
+-- back with this transaction. Never copy it to an operational policy.
+update public.ai_credit_policy set managed_evaluation_authorization=jsonb_build_object(
+ 'mode','synthetic_one_test_exception','id','synthetic-exception','approvalReference','fixture-only-not-paid-approval',
+ 'unknownExpenseAccepted',true,'evaluationId','99000000-0000-4000-8000-000000000001',
+ 'organizationId','00000000-0000-0000-0000-000000000001','actorId','00000000-0000-0000-0000-000000000002',
+ 'providerProjectId','proj_synthetic_fixture','configurationHash',repeat('a',64),'model','gpt-6-astra',
+ 'scope',(select value->'scope' from managed_payload),'maximumExposureMicrodollars',null,'boundEvidence',null,
+ 'sessionSpendThresholdCents',100,'deadlineAt',clock_timestamp()+interval '300 seconds','accountQualified',true,'processingQualified',true);
+do $$ declare original jsonb; patch jsonb; begin
+ select managed_evaluation_authorization into original from public.ai_credit_policy;
+ for patch in select value from jsonb_array_elements('[
+   {"mode":"other"},{"unknownExpenseAccepted":false},{"approvalReference":""},{"providerProjectId":""},
+   {"evaluationId":"other"},{"actorId":"other"},{"organizationId":"other"},
+   {"maximumExposureMicrodollars":1000000},{"boundEvidence":"100-cent threshold"},{"sessionSpendThresholdCents":101},
+   {"accountQualified":false},{"processingQualified":false},{"configurationHash":"changed"},
+   {"deadlineAt":"2020-01-01T00:00:00Z"},{"deadlineAt":"2100-01-01T00:00:00Z"}
+ ]'::jsonb) loop
+   update public.ai_credit_policy set managed_evaluation_authorization=original||patch;
+   perform pg_temp.managed_denied('reserve',(select value from managed_payload),'Managed');
+ end loop;
+ update public.ai_credit_policy set managed_evaluation_authorization=original-'boundEvidence';
+ perform pg_temp.managed_denied('reserve',(select value from managed_payload),'exception');
+ update public.ai_credit_policy set managed_evaluation_authorization=original,enabled=false;
+ perform pg_temp.managed_denied('reserve',(select value from managed_payload),'exposure exhausted');
+ update public.ai_credit_policy set enabled=true;
+end $$;
+set local role service_role;
+select pg_temp.check_managed((pg_temp.managed_call('reserve',(select value from managed_payload))->>'created')::boolean,'exception admitted once in existing ledger');
+select pg_temp.check_managed(not (pg_temp.managed_call('reserve',(select value from managed_payload))->>'dispatch')::boolean,'lost reserve replay grants no dispatch');
+select pg_temp.check_managed((select max_provider_microdollars is null and provider_microdollars=0
+ and usage->'managed'->'retainedExposureMicrodollars'='null'::jsonb and charged_credits is null from public.workspace_ai_runs),'unknown exposure distinct from observed zero and member charge');
+select pg_temp.check_managed((pg_temp.managed_call('read')->>'admissionOpen')::boolean,'only exception own admission open');
+select pg_temp.check_managed(pg_temp.managed_call('read')->'authorization'->>'providerProjectId'='proj_synthetic_fixture'
+ and pg_temp.managed_call('read')->'authorization'->>'approvalReference'='fixture-only-not-paid-approval'
+ and not (pg_temp.managed_call('read') ? 'run'),'allowlisted private project and approval metadata');
+reset role;
+select pg_temp.check_managed(public.workspace_ai_provider_exposure(null) is null
+ and public.workspace_ai_provider_exposure('00000000-0000-0000-0000-000000000001') is null,'global and organization unknown exposure');
+do $$ begin
+ begin perform public.reserve_workspace_ai_run('99000000-0000-4000-8000-000000000002',
+   '00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',repeat('b',64),'{}','fixture','{}',1,1);
+   raise exception 'Competing admission succeeded'; exception when others then
+     if position('provider exposure is unknown' in sqlerrm)=0 then raise; end if; end;
+ begin perform public.reserve_workspace_ai_run_service_limits('99000000-0000-4000-8000-000000000002',
+   '00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',repeat('b',64),'{}','fixture','{}',1,1);
+   raise exception 'Private base bypassed unknown'; exception when others then
+     if position('provider exposure is unknown' in sqlerrm)=0 then raise; end if; end;
+ begin update public.workspace_ai_runs set max_provider_microdollars=1000000;
+   raise exception 'Unknown maximum converted to threshold'; exception when insufficient_privilege then null; end;
+end $$;
+savepoint drift;
+update public.ai_credit_policy set managed_evaluation_authorization=managed_evaluation_authorization||'{"providerProjectId":"proj_other"}'::jsonb;
+set local role service_role;
+select pg_temp.check_managed(not (pg_temp.managed_call('read')->>'admissionOpen')::boolean,'project drift closes dispatch');
+rollback to drift;
+set local role service_role;
+select pg_temp.managed_call('claim','{"attemptId":"attempt1","kind":"start","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}');
+select pg_temp.check_managed(not (pg_temp.managed_call('claim','{"attemptId":"attempt1","kind":"start","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}')->>'dispatch')::boolean,'exception duplicate claim never redispatches');
+select pg_temp.managed_call('bind','{"attemptId":"attempt1","sessionId":"session1","turnId":"turn1"}');
+select pg_temp.check_managed(pg_temp.managed_call('read')->'attempts'->0->>'startedAt' is not null
+ and pg_temp.managed_call('read')->'attempts'->0->>'turnId'='turn1','original claim time and correlated turn are durable metadata');
+select pg_temp.managed_ticket('obs1');
+select pg_temp.managed_call('observe',pg_temp.managed_observation('obs1','null'));
+select pg_temp.managed_ticket('obs2');
+select pg_temp.managed_call('observe',pg_temp.managed_observation('obs2','{"inputTokens":200,"cachedInputTokens":null,"outputTokens":50}'));
+select pg_temp.managed_ticket('obs3');
+select pg_temp.managed_ticket('obs4');
+select pg_temp.managed_call('observe',pg_temp.managed_observation('obs4','{"inputTokens":10,"cachedInputTokens":0,"outputTokens":5}','succeeded'));
+select pg_temp.managed_call('observe',pg_temp.managed_observation('obs3','{"inputTokens":400,"cachedInputTokens":null,"outputTokens":50}'));
+select pg_temp.check_managed((select provider_microdollars=500 and usage->'managed'->>'estimatedMicrodollars'='20'
+ and usage->'managed'->>'observedHighWaterMicrodollars'='500' and usage->'managed'->'retainedExposureMicrodollars'='null'::jsonb
+ from public.workspace_ai_runs),'stale high-water retained separately from revised estimate and unknown total');
+select pg_temp.check_managed(not (pg_temp.managed_call('observe',jsonb_build_object('attemptId','attempt1','sessionId','session1','turnId','turn1','observationId','obs4',
+ 'observation',(select usage->'managed'->'tickets'->'obs4'->'observation' from public.workspace_ai_runs)))->>'changed')::boolean,'duplicate exception usage no delta');
+savepoint threshold;
+select pg_temp.managed_ticket('obs5');
+select pg_temp.managed_call('observe',pg_temp.managed_observation('obs5','{"inputTokens":1000000,"cachedInputTokens":0,"outputTokens":0}','succeeded'));
+select pg_temp.check_managed(not (pg_temp.managed_call('read')->>'admissionOpen')::boolean,'observed threshold stops more admission without a hard-cost claim');
+rollback to threshold;
+select pg_temp.managed_call('claim','{"attemptId":"attempt2","kind":"continue","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}');
+select pg_temp.managed_call('bind','{"attemptId":"attempt2","sessionId":"session1","turnId":"turn2"}');
+select pg_temp.managed_call('cancel','{"attemptId":"cancel1"}');
+savepoint revoked_exception;
+reset role;
+delete from public.organization_memberships where org_id='00000000-0000-0000-0000-000000000001' and member_id='00000000-0000-0000-0000-000000000002';
+set local role service_role;
+select pg_temp.managed_denied('claim','{"attemptId":"attempt3","kind":"continue","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}','access denied');
+select pg_temp.check_managed(not (pg_temp.managed_call('read_stop') ? 'run'),'revoked expense metadata contains no source');
+select pg_temp.check_managed((pg_temp.managed_call('retrieve','{"attemptId":"attempt2","sessionId":"session1","turnId":"turn2","observationId":"revoked2"}')->>'retrieve')::boolean,'revoked existing-turn usage-only retrieval remains available');
+select pg_temp.managed_call('observe',jsonb_build_object('attemptId','attempt2','sessionId','session1','turnId','turn2','observationId','revoked2',
+ 'observation',jsonb_build_object('provider','openai','scope','root_turn','model','gpt-6-astra','tariffVersion','synthetic-v1',
+ 'retrievedAt',clock_timestamp(),'outcome','canceled','usage',null)));
+select pg_temp.check_managed((select max_provider_microdollars is null and provider_microdollars=500 and charged_credits is null
+ and settled_at is null and max_credits=0 and usage->'managed'->>'estimatedMicrodollars' is null from public.workspace_ai_runs),'cancel and missing completion cost retain unknown liability and zero member charge');
+rollback to revoked_exception;
+reset role;
+update public.workspace_ai_runs set created_at=now()-interval '40 days';
+select pg_temp.check_managed(public.workspace_ai_provider_exposure(null) is null,'unknown liability survives month boundary');
+set local role service_role;
+select pg_temp.check_managed(public.recover_workspace_ai_runs(null)=0,'legacy recovery cannot release unknown exception');
+do $$ begin
+ begin perform public.settle_workspace_ai_run('99000000-0000-4000-8000-000000000001','canceled',0,0,null,'{}','session1');
+   raise exception 'Exception falsely settled'; exception when insufficient_privilege then null; end;
+end $$;
+select pg_temp.check_managed((select count(*)=0 from public.ai_credit_lots)
+ and (select count(*)=0 from public.ai_credit_entries) and (select count(*)=0 from public.ai_credit_reservations),'exception never funds, reserves or debits wallet');
+select count(*) as exception_assertions_passed from managed_assertions;
 rollback;
