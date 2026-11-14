@@ -45,16 +45,20 @@ const { readParticleGraph, emptyParticleGraph, applyParticleBatch } = require(pa
 const hashes = Object.fromEntries(Object.keys(bundle.metafile.inputs).filter(name => name !== '<stdin>' && !name.includes('node_modules')).map(name => [name, createHash('sha256').update(fs.readFileSync(path.resolve(root, name))).digest('hex')]))
 const checks = []
 const check = (name, condition) => { assert(condition, name); checks.push(name) }
+check('service role cannot select private versions', query("select has_table_privilege('service_role','public.organization_form_versions','SELECT');") === 'f')
+check('service role may execute canonical source RPC', query("select has_function_privilege('service_role','public.organization_form_source_command(uuid,jsonb)','EXECUTE');") === 't')
 for (const row of JSON.parse(query("select jsonb_agg(jsonb_build_object('name',name,'graph',graph)) from public.fixture_form_projection_proof;"))) {
   check(`SQL projection parses: ${row.name}`, readParticleGraph(row.graph,row.graph.workspaceId).ok)
 }
 const actorSql = (actor, sql) => query(`begin; set local request.jwt.claim.role='service_role'; set local request.headers=${literal(JSON.stringify({ 'x-coach-house-actor-id': actor }))}; ${sql} commit;`)
-const actorJson = (actor, expression) => JSON.parse(actorSql(actor, `select to_jsonb(${expression});`))
+const actorJson = (actor, expression, ownerEvidence = false) => JSON.parse(actorSql(actor, `${ownerEvidence ? '' : 'set local role service_role;'} select to_jsonb(${expression});`))
 const org = randomUUID(), creator = randomUUID(), hiddenActor = randomUUID(), sourceEditor = randomUUID(), canvas = randomUUID(), form = randomUUID(), placement = randomUUID(), privatePlacement = randomUUID(), neighborId = randomUUID(), edgeId = randomUUID()
 const id = (value) => `${literal(value)}::uuid`
 const command = (actor, value) => actorJson(actor, `public.organization_form_source_command(${id(actor)},${json({ organizationId: org, formId: form, ...value })})`)
 const readSource = (actor = creator) => command(actor, { action: 'read_form_source' })
-const read = (actor = creator) => actorJson(actor, `jsonb_build_object('stored',(select state from public.organization_workspace_boards where org_id=${id(org)}),'updatedAt',(select updated_at from public.organization_workspace_boards where org_id=${id(org)}),'visible',public.read_workspace_canvas_projection(${id(org)},${id(actor)})->'state')`)
+// Owner reads are independent evidence/CAS setup only. Commands and commits run
+// with actual service_role SQL privileges as well as actor-bound request headers.
+const read = (actor = creator) => actorJson(actor, `jsonb_build_object('stored',(select state from public.organization_workspace_boards where org_id=${id(org)}),'updatedAt',(select updated_at from public.organization_workspace_boards where org_id=${id(org)}),'visible',public.read_workspace_canvas_projection(${id(org)},${id(actor)})->'state')`, true)
 const graph = (state) => { const result = readParticleGraph(state.particleGraph, org); assert(result.ok, JSON.stringify(result)); return result.value }
 const commit = (before, nextGraph, actor = creator) => actorJson(actor, `public.commit_workspace_board(${id(org)},${id(actor)},${literal(before.updatedAt)}::timestamptz,${json(before.stored)},${json({ ...before.stored, particleGraph: nextGraph })},${json(before.visible)})`)
 const expectFailure = (name, message, callback) => { let failure; try { callback() } catch (error) { failure = error } check(name, failure && String(failure.stderr).includes(message)) }
