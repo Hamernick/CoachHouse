@@ -27,6 +27,18 @@ export async function managedAiAccounting(command: ManagedAccountingCommand) {
     estimateDeltaMicrodollars: z.number().nullable().optional(), reviewRequired: z.boolean().optional(),
     retainExposure: z.boolean().optional(), run: z.record(z.string(), z.unknown()).optional(),
     admissionOpen: z.boolean().optional(),
+    authorization: z.object({
+      mode: z.enum(["proven_bound", "synthetic_one_test_exception"]), id: z.string().min(1),
+      approvalReference: z.string().min(1).max(200).nullable(), providerProjectId: z.string().min(1).max(200).nullable(),
+      deadlineAt: z.string().refine(value => Number.isFinite(Date.parse(value))),
+    }).refine(value => value.mode === "proven_bound" || (value.approvalReference !== null && value.providerProjectId !== null)).optional(),
+    attempts: z.array(z.object({
+      attemptId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/), kind: z.enum(["start", "continue"]),
+      payloadHash: z.string().regex(/^[a-f0-9]{64}$/),
+      // Old receipts have no clock. Preserve null; never fabricate resumed time.
+      startedAt: z.string().refine(value => Number.isFinite(Date.parse(value))).nullable(),
+      turnId: z.string().min(1).max(200).nullable(), outcome: z.enum(["running", "succeeded", "failed", "canceled"]),
+    })).max(3).optional(),
     output: z.string().optional(), binding: z.object({
       runId: z.string(), actorId: z.string(), organizationId: z.string(), conversationId: z.string(),
       configurationVersion: z.string(), accessRevision: z.string(), configurationHash: z.string(), sessionId: z.string().nullable(),

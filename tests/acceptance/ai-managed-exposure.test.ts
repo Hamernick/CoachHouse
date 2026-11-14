@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { evaluateManagedAdmission, evaluateManagedExceptionAdmission, MANAGED_EVALUATION_CONTAINMENT, managedUsageRetrievalDue } from "@/features/ai-credits/server/managed-accounting"
 import type { ManagedEvaluationPolicy, ManagedEvaluationException, ManagedExposureSnapshot } from "@/features/ai-credits/managed-types"
+import { managedAiAccounting } from "@/features/ai-credits/server/accounting"
+
+const rpc = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc }) }))
 
 // Qualified bounds below are synthetic fixtures, never provider qualification.
 const policy: ManagedEvaluationPolicy = {
@@ -101,5 +105,41 @@ describe("explicit synthetic exception preflight (never dispatch permission)", (
   ])("cannot override existing uncertain liability or stop state %j", patch => {
     const request = input()
     expect(evaluateManagedExceptionAdmission({ ...request, exposure: { ...request.exposure, ...patch } }).allowed).toBe(false)
+  })
+})
+
+describe("managed metadata through the shared accounting port", () => {
+  const metadata = () => ({ admissionOpen: false,
+    authorization: { mode: "synthetic_one_test_exception", id: "fixture", approvalReference: "fixture-approval",
+      providerProjectId: "proj_fixture", deadlineAt: "2026-11-14T12:06:00+00:00" },
+    attempts: [{ attemptId: "attempt1", kind: "start", payloadHash: "a".repeat(64),
+      startedAt: "2026-11-14T12:00:00.123456+00:00", turnId: "turn1", outcome: "running" }],
+  })
+  const read = (action: "read" | "read_stop" = "read") => managedAiAccounting({ action, operationId: "operation", organizationId: "org", actorId: "actor" })
+  it.each(["read", "read_stop"] as const)("preserves original clock and approval metadata on %s, dropping unlisted fields", async action => {
+    const data = metadata()
+    rpc.mockResolvedValueOnce({ data: { ...data, privateText: "secret", authorization: { ...data.authorization, key: "secret" },
+      attempts: [{ ...data.attempts[0], prompt: "secret" }] }, error: null })
+    expect(await read(action)).toEqual(data)
+    expect(rpc).toHaveBeenLastCalledWith("managed_workspace_ai_accounting", { p_action: action, p_id: "operation", p_org_id: "org", p_actor_id: "actor", p_payload: {} })
+  })
+  it("retains a missing legacy timestamp without inventing a new admission", async () => {
+    const data = metadata()
+    rpc.mockResolvedValueOnce({ data: { ...data, attempts: [{ ...data.attempts[0], startedAt: null }] }, error: null })
+    expect((await read()).attempts?.[0].startedAt).toBeNull()
+  })
+  it.each([
+    { field: "authorization", patch: { mode: "unrecognized" } },
+    { field: "authorization", patch: { deadlineAt: "not-a-date" } },
+    { field: "authorization", patch: { approvalReference: null } },
+    { field: "authorization", patch: { providerProjectId: null } },
+    { field: "attempt", patch: { startedAt: "not-a-date" } },
+    { field: "attempt", patch: { kind: "function" } },
+    { field: "attempt", patch: { payloadHash: "unknown" } },
+  ])("fails closed on malformed metadata $patch", async ({ field, patch }) => {
+    const data = metadata()
+    rpc.mockResolvedValueOnce({ data: field === "authorization" ? { ...data, authorization: { ...data.authorization, ...patch } }
+      : { ...data, attempts: [{ ...data.attempts[0], ...patch }] }, error: null })
+    await expect(read()).rejects.toThrow()
   })
 })
