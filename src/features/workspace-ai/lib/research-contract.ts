@@ -4,6 +4,8 @@ import { validateResearchDataViews } from "./research-data-view"
 import { validateResearchResponse } from "./research-response"
 import { materializeFormPatch, type ResearchFormSource } from "./research-form-edits"
 import { generatedResearchSchema, researchResultSchema, type KnowledgeRecord, type ResearchResult, type ResearchSource, type ResearchTarget } from "../research-types"
+import { formSourceSchema, formSourceContentSchema, formSourceCommandSchema } from "@/features/organization-forms"
+import { generatedResearchFormResponseSchema, researchFormResultSchema, researchFormProposalSchema, researchFormTargetSchema, researchDependenciesSchema, researchSourceSchema, type ResearchFormTarget, type ResearchDependencies, type ResearchFormResult } from "../research-types"
 
 export function searchKnowledge(records: KnowledgeRecord[], query: string, limit = 8) {
   const terms = [...new Set(query.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean))].slice(0, 12)
@@ -86,4 +88,55 @@ export function bindResearch(text: string, sources: ResearchSource[], target: Re
   validateResearchRelationships(result)
   const used = new Set([...(result.answerEvidenceIds ?? []), ...result.removeReferences, ...result.items.flatMap(item => [...item.evidenceIds, ...(item.referenceId ? [item.referenceId] : [])])])
   return researchResultSchema.parse({ ...result, ...(result.formEdits != null ? { formEdits } : {}), target, runId, sources: sources.filter(source => used.has(source.id)) })
+}
+
+/** Pure binding, not authorization or dispatch. The caller supplies freshly
+ * authorized context/evidence and persists the result before review/Apply.
+ * Reads and Apply must recheck current rights, including all retained evidence. */
+export function bindResearchFormResponse(input: unknown, binding: {
+  target: ResearchFormTarget; runId: string; sources: ResearchSource[]; dependencies: ResearchDependencies;
+  source?: unknown; createFormId?: string;
+}): ResearchFormResult {
+  const response = generatedResearchFormResponseSchema.parse(input)
+  const target = researchFormTargetSchema.parse(binding.target)
+  const dependencies = researchDependenciesSchema.parse(binding.dependencies)
+  const sources = binding.sources.map(source => researchSourceSchema.parse(source))
+  if (new Set(sources.map(source => source.id)).size !== sources.length ||
+      response.evidenceIds.some(id => !sources.some(source => source.id === id))) throw new Error("Form response cites unavailable evidence")
+  const source = target.mode === "edit_form" ? formSourceSchema.parse(binding.source) : null
+  if (source && target.mode === "edit_form" && (source.formId !== target.source.id || source.revision !== target.sourceRevision))
+    throw new Error("Form source changed")
+  const base = { ...response, schemaVersion: 2, runId: binding.runId, target, dependencies,
+    sources: sources.filter(source => response.evidenceIds.includes(source.id)) }
+  if (response.responseKind !== "proposal") return researchFormResultSchema.parse(base)
+  // An observation remains private even if the model omits its citation.
+  if (dependencies.googleMail || sources.some(source => source.kind === "gmail"))
+    throw new Error("Personal mail permits private replies only")
+  const proposal = researchFormProposalSchema.parse({ ...base, operationId: binding.runId,
+    formId: source?.formId ?? binding.createFormId,
+    before: source ? formSourceContentSchema.parse({ title: source.title, description: source.description, definition: source.definition }) : null,
+  })
+  researchFormCommand(proposal)
+  return proposal
+}
+
+/** Construct the SAME canonical command from a persisted, reviewed proposal.
+ * This never dispatches or substitutes for current source/evidence authorization.
+ * Reply-only turns have no command; retries retain IDs and the exact payload. */
+export function researchFormCommand(input: unknown) {
+  const proposal = researchFormProposalSchema.parse(input)
+  if (proposal.dependencies.googleMail || proposal.sources.some(source => source.kind === "gmail"))
+    throw new Error("Personal mail permits private replies only")
+  if (proposal.evidenceIds.some(id => !proposal.sources.some(source => source.id === id)))
+    throw new Error("Form response cites unavailable evidence")
+  validateResearchForms([{ kind: "form", form: proposal.content.definition }])
+  if (proposal.before && proposal.content.definition.questions.some(question => {
+    const previous = proposal.before?.definition.questions.find(value => value.id === question.id)
+    return previous && previous.type !== question.type
+  })) throw new Error("Keep existing question types")
+  return formSourceCommandSchema.parse(proposal.target.mode === "create_form"
+    ? { schemaVersion: 1, action: "create_form_source", organizationId: proposal.target.organizationId,
+      formId: proposal.formId, operationId: proposal.operationId, content: proposal.content, originCanvasId: proposal.target.canvasId }
+    : { action: "save_form_source", organizationId: proposal.target.organizationId, formId: proposal.formId,
+      operationId: proposal.operationId, expectedRevision: proposal.target.sourceRevision, content: proposal.content })
 }
