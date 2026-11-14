@@ -9,7 +9,7 @@ import { formResponseSchema } from "../../src/features/organization-forms/lib/fo
 /** Shared synthetic input/expectations, not a mock persistence implementation.
  * SQL, service, proposal and UI consumers seed these same identities/definitions.
  * No fixture result is evidence that authority or persistence was enforced. */
-export const FORM_LIFECYCLE_FIXTURE_REVISION = 1 as const
+export const FORM_LIFECYCLE_FIXTURE_REVISION = 2 as const
 export const formFixtureId = (value: number) => `a5000000-0000-4000-8000-${String(value).padStart(12, "0")}`
 export function organizationFormLifecycleFixture() {
   const organizationId = formFixtureId(1), creatorId = formFixtureId(2), editorId = formFixtureId(3)
@@ -42,6 +42,12 @@ export function organizationFormLifecycleFixture() {
     fixtureRevision: FORM_LIFECYCLE_FIXTURE_REVISION, schemaVersion: 1 as const,
     actors: { organizationId, creatorId, editorId, revokedId, foreignActorId, foreignOrganizationId },
     standalone: { source, reference, create, created, placements: [] },
+    directory: {
+      command: formSourceCommandSchema.parse({ action: "form_source_directory", organizationId }),
+      legacyCommand: formSourceCommandSchema.parse({ action: "form_source_directory", organizationId, formId: legacyFormId }),
+      empty: { forms: [], next: null },
+      accessible: { forms: [{ formId, title: content.title }], next: null },
+    },
     legacy: {
       source: legacySource, placement: formPlacementSchema.parse({ ...first, formId: legacyFormId, placementId: legacyFormId }),
       version, response, grants: [{ memberId: editorId, role: "edit" as const, generation: 1 }],

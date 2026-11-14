@@ -14,7 +14,7 @@ export const formSourceEntrySchema = z.strictObject({ formId: z.uuid(), title: z
 export const formSourceDirectorySchema = z.strictObject({ forms: z.array(z.strictObject({ formId: z.uuid(), title: z.string().max(240) })).max(50), next: z.uuid().nullable() })
 export const formSourceCommands = [
   z.strictObject({ action: z.literal("form_source_entry"), organizationId: z.uuid(), formId: z.uuid() }),
-  z.strictObject({ action: z.literal("form_source_directory"), organizationId: z.uuid(), formId: z.uuid(), after: z.uuid().optional() }),
+  z.strictObject({ action: z.literal("form_source_directory"), organizationId: z.uuid(), formId: z.uuid().optional(), after: z.uuid().optional() }),
   z.strictObject({ action: z.literal("read_form_source"), ...formTargetFields }).refine(validFormTarget, "Choose one form target"),
   z.strictObject({ action: z.literal("save_form_source"), ...formTargetFields, operationId: z.uuid(), expectedRevision: revision, content: formSourceContentSchema }).refine(validFormTarget, "Choose one form target"),
 ] as const
@@ -25,6 +25,9 @@ export type FormSourceCommand = z.infer<typeof formSourceCommands[number]>
 /** Version of these command signatures, including the retained legacy commands.
  * New writes remain unadvertised until their canonical server adapter is wired. */
 export const FORM_SOURCE_CONTRACT_VERSION = 1 as const
+/** Compatible signature amendment: directory no longer needs an existing anchor.
+ * An optional legacy anchor never substitutes for per-row current source ACLs. */
+export const FORM_SOURCE_CONTRACT_REVISION = 2 as const
 const schemaVersion = z.literal(FORM_SOURCE_CONTRACT_VERSION)
 export const formSourceReferenceSchema = z.strictObject({
   schemaVersion, kind: z.literal("workspace_form"), organizationId: z.uuid(), id: z.uuid(),

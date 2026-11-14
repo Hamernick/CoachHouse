@@ -33,6 +33,17 @@ describe("independent form contract v1 (schema evidence, not persistence)", () =
     expect(formIntakeCommandSchema.safeParse(standalone.create).success).toBe(false)
   })
 
+  it("discovers an authorized directory without a seed form and retains legacy anchors", () => {
+    const { directory } = organizationFormLifecycleFixture()
+    for (const command of [directory.command, directory.legacyCommand]) {
+      expect(formSourceCommandSchema.parse(command)).toEqual(command)
+      expect(parseFormSourceResult(command, directory.empty)).toEqual(directory.empty)
+      expect(parseFormSourceResult(command, directory.accessible)).toEqual(directory.accessible)
+      expect(formSourceCommandSchema.safeParse({ ...command, canEdit: true }).success).toBe(false)
+      expect(formSourceCommandSchema.safeParse({ ...command, organizationId: undefined }).success).toBe(false)
+    }
+  })
+
   it.each([undefined, null, formFixtureId(20)])("keeps origin %s separate from form grants", (originCanvasId) => {
     const command = organizationFormLifecycleFixture().standalone.create
     expect(formSourceCommandSchema.safeParse({ ...command, ...(originCanvasId !== undefined ? { originCanvasId } : {}) }).success).toBe(true)
