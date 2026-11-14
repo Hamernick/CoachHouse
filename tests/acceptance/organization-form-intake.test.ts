@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { createHash } from "node:crypto"
 import { createFormVersion } from "@/features/organization-forms"
 import { runFormIntake } from "@/features/organization-forms/server/intake-service"
 import { handleFormIntake } from "@/features/organization-forms/server/intake-route"
@@ -13,9 +14,75 @@ const submission = { id: id(91), formId: id(20), versionId: id(80), answers: [{ 
 const command = { action: "submit" as const, audience: "public" as const, submission }
 const receipt = { id: id(91), versionId: id(80), submittedAt: "2026-11-01T12:00:00Z" }
 const response = { ...receipt, updatedAt: receipt.submittedAt, revision: 2, answers: [{ questionId: id(90), value: "Joanne" }] }
+const correction = { action: "correct" as const, id: id(91), versionId: id(80), expectedRevision: 2, operationId: id(92), questionId: id(90), value: "Joanne" }
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.auth.mockResolvedValue({ data: { user: { id: id(1) } }, error: null })
+})
+describe("direct intake service boundary", () => {
+  it.each([null, { ...command, actorId: id(2) }, { ...correction, expectedRevision: 0 }, { action: "unknown" }])("rejects invalid input before dispatch", async input => {
+    await expect(runFormIntake(id(1), input as Parameters<typeof runFormIntake>[1])).rejects.toMatchObject({ status: 400, uncertain: false })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+  it.each([{ action: "responses", versionId: id(80) }, correction, { ...command, audience: "guest" }] as const)("requires an actor for private operations", async input => {
+    await expect(runFormIntake(null, input)).rejects.toMatchObject({ status: 401, uncertain: false })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+  it.each(["response", "correct"] as const)("rejects a foreign immutable version before %s", async action => {
+    mocks.rpc.mockResolvedValueOnce({ data: { ...version, id: id(81) } }).mockResolvedValue({ data: response })
+    await expect(runFormIntake(id(1), action === "correct" ? correction : { action, id: response.id, versionId: version.id })).rejects.toMatchObject({ status: 503, uncertain: false })
+    expect(mocks.rpc).toHaveBeenCalledTimes(1)
+  })
+  it.each([{ ...response, id: id(93) }, { ...response, versionId: id(81) }])("rejects foreign response baselines before correction", async data => {
+    mocks.rpc.mockResolvedValueOnce({ data: version }).mockResolvedValueOnce({ data }).mockResolvedValue({ data: response })
+    await expect(runFormIntake(id(1), correction)).rejects.toMatchObject({ status: 503, uncertain: false })
+    expect(mocks.rpc).toHaveBeenCalledTimes(2)
+  })
+  it("rejects a foreign response read without disclosing its answers", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: version }).mockResolvedValueOnce({ data: { ...response, id: id(93) } })
+    await expect(runFormIntake(id(1), { action: "response", id: response.id, versionId: version.id })).rejects.toMatchObject({ status: 503, uncertain: false })
+  })
+  const page = { version, responses: [response], next: null, permissions: { canCorrect: true, canManageAccess: true } }
+  it.each([
+    { ...page, version: { ...version, id: id(81) } },
+    { ...page, responses: [{ ...response, versionId: id(81) }] },
+    { ...page, responses: [response, response] },
+  ])("rejects mismatched or duplicated response-page identities", async data => {
+    mocks.rpc.mockResolvedValue({ data })
+    await expect(runFormIntake(id(1), { action: "responses", versionId: version.id })).rejects.toMatchObject({ status: 503, uncertain: false })
+  })
+  it.each([null, { ...response, id: id(93) }, { ...response, versionId: id(81) }])("keeps malformed or foreign correction replies uncertain", async data => {
+    mocks.rpc.mockResolvedValueOnce({ data: version }).mockResolvedValueOnce({ data: response }).mockResolvedValueOnce({ data })
+    await expect(runFormIntake(id(1), correction)).rejects.toMatchObject({ status: 503, uncertain: true })
+    expect(mocks.rpc).toHaveBeenCalledTimes(3)
+  })
+  it("keeps a thrown correction transport failure uncertain and retries the same operation", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: version }).mockResolvedValueOnce({ data: response }).mockRejectedValueOnce(new Error("private transport details"))
+    await expect(runFormIntake(id(1), correction)).rejects.toMatchObject({ status: 503, uncertain: true })
+    const originalWrite = mocks.rpc.mock.calls[2][1]
+    expect(originalWrite.p_command.hash).toBe(createHash("sha256").update(JSON.stringify(correction)).digest("hex"))
+    const later = { ...response, revision: 5, answers: [{ questionId: id(90), value: "Later staff correction" }] }
+    mocks.rpc.mockResolvedValueOnce({ data: version }).mockResolvedValueOnce({ data: later }).mockResolvedValueOnce({ data: later })
+    // SQL reconciles the original operation before CAS and returns current data.
+    // A later correction must not be rejected or overwritten by the old retry.
+    expect(await runFormIntake(id(1), correction)).toEqual(later)
+    expect(mocks.rpc.mock.calls[5][1]).toEqual(originalWrite)
+    expect(mocks.rpc).toHaveBeenCalledTimes(6)
+  })
+  it("classifies a thrown pre-write read failure as confirmed no-dispatch", async () => {
+    mocks.rpc.mockRejectedValue(new Error("private transport details"))
+    await expect(runFormIntake(id(1), correction)).rejects.toMatchObject({ status: 503, uncertain: false })
+    expect(mocks.rpc).toHaveBeenCalledTimes(1)
+  })
+  it("keeps thrown submission failures uncertain without allocating or replaying internally", async () => {
+    mocks.rpc.mockResolvedValueOnce({ data: version }).mockRejectedValueOnce(new Error("private transport details"))
+    await expect(runFormIntake(null, command)).rejects.toMatchObject({ status: 503, uncertain: true })
+    expect(mocks.rpc).toHaveBeenCalledTimes(2)
+  })
+  it("keeps malformed deletion replies uncertain for non-HTTP callers", async () => {
+    mocks.rpc.mockResolvedValue({ data: null })
+    await expect(runFormIntake(id(1), { action: "delete_response", id: response.id, versionId: version.id, operationId: id(500), expectedRevision: 2 })).rejects.toMatchObject({ status: 503, uncertain: true })
+  })
 })
 describe("native form intake boundaries", () => {
   it("validates the canonical version and binds the write and immutable retry hash", async () => {
