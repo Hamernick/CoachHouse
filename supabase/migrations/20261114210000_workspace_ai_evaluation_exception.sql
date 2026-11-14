@@ -118,7 +118,7 @@ begin
    authz:=policy.managed_evaluation_authorization;
    is_exception:=coalesce(authz->>'mode'='synthetic_one_test_exception',false);
    if authz is null or authz->>'configurationHash' is distinct from p_payload->>'configurationHash'
-     or authz->>'model' is distinct from 'gpt-6-astra'
+     or authz->>'model' is distinct from 'gpt-6.1-sol'
      or authz->'accountQualified' is distinct from 'true'::jsonb or authz->'processingQualified' is distinct from 'true'::jsonb
      or nullif(trim(authz->>'id'),'') is null or authz->>'deadlineAt' is null
      or (authz ? 'mode' and authz->>'mode' is distinct from 'proven_bound' and not is_exception) then
@@ -188,6 +188,7 @@ begin
  authz:=policy.managed_evaluation_authorization;
  is_exception:=coalesce(run.target->>'mode'='synthetic_one_test_exception',false);
  admission_open:=coalesce(policy.enabled and public.can_use_workspace_ai(p_org_id,p_actor_id)
+   and authz->>'model'='gpt-6.1-sol' and run.tariff->>'model'='gpt-6.1-sol'
    and run.cancel_requested_at is null and clock_timestamp()<(run.target->>'deadlineAt')::timestamptz
    and clock_timestamp()<(authz->>'deadlineAt')::timestamptz
    and authz->>'id'=run.target->>'authorizationId' and authz->>'configurationHash'=run.request_hash

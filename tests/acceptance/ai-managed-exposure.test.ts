@@ -8,7 +8,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc
 
 // Qualified bounds below are synthetic fixtures, never provider qualification.
 const policy: ManagedEvaluationPolicy = {
-  configurationHash: "fixture-config", model: "gpt-6-astra", authorizedMicrodollars: 100,
+  configurationHash: "fixture-config", model: "gpt-6.1-sol", authorizedMicrodollars: 100,
   maximumExposureMicrodollars: 60, boundEvidence: "synthetic-fixture-only",
   accountQualified: true, processingQualified: true, deadlineAt: 1000,
 }
@@ -47,6 +47,7 @@ describe("managed evaluation preflight (not a durable reservation)", () => {
     { patch: { maximumExposureMicrodollars: 0 }, reason: "provider_exposure_unbounded" },
     { patch: { boundEvidence: null }, reason: "provider_exposure_unbounded" },
     { patch: { model: "changed-model" }, reason: "configuration_changed" },
+    { patch: { model: "gpt-6-astra" }, reason: "configuration_changed" },
   ])("denies changed/unqualified policy $reason", ({ patch, reason }) => {
     expect(evaluateManagedAdmission({ ...policy, ...patch }, exposure, 0)).toEqual({ allowed: false, reason })
   })
@@ -68,9 +69,9 @@ describe("explicit synthetic exception preflight (never dispatch permission)", (
   const authorization: ManagedEvaluationException = {
     mode: "synthetic_one_test_exception", id: "one-test", approvalReference: "synthetic-approval",
     unknownExpenseAccepted: true, evaluationId: "evaluation", organizationId: "org", actorId: "actor",
-    providerProjectId: "proj_fixture", configurationHash: "fixed", model: "gpt-6-astra",
-    tariff: { model: "gpt-6-astra", version: "reviewed-test-rate", inputMicrodollarsPerMillion: 10000000,
-      cachedMicrodollarsPerMillion: 1000000, outputMicrodollarsPerMillion: 50000000, microdollarsPerCredit: 1 },
+    providerProjectId: "proj_fixture", configurationHash: "fixed", model: "gpt-6.1-sol",
+    tariff: { model: "gpt-6.1-sol", version: "openai-gpt-6.1-sol-standard-2026-11-14", inputMicrodollarsPerMillion: 2000000,
+      cachedMicrodollarsPerMillion: 100000, outputMicrodollarsPerMillion: 10000000, microdollarsPerCredit: 2000 },
     scope: { conversationId: "conversation", configurationVersion: "v1", accessRevision: "a1" },
     maximumExposureMicrodollars: null, boundEvidence: null, sessionSpendThresholdCents: 100,
     deadlineAt: 360000, accountQualified: true, processingQualified: true,
@@ -100,6 +101,13 @@ describe("explicit synthetic exception preflight (never dispatch permission)", (
   })
   it("requires an unused authorization even after a lost reserve response", () => {
     expect(evaluateManagedExceptionAdmission({ ...input(), authorizationConsumed: true })).toEqual({ allowed: false, reason: "exception_consumed" })
+  })
+  it("rejects the previous Astra approval even when its binding and tariff agree", () => {
+    const previous = { ...authorization, model: "gpt-6-astra", tariff: { ...authorization.tariff, model: "gpt-6-astra",
+      version: "openai-gpt-6-astra-standard-2026-11-14", inputMicrodollarsPerMillion: 10000000,
+      cachedMicrodollarsPerMillion: 1000000, outputMicrodollarsPerMillion: 50000000 } } as unknown as ManagedEvaluationException
+    expect(evaluateManagedExceptionAdmission({ ...input(), authorization: previous, binding: previous }))
+      .toEqual({ allowed: false, reason: "exception_configuration_conflict" })
   })
   it.each([
     { version: "synthetic-v1" }, { inputMicrodollarsPerMillion: 0 }, { cachedMicrodollarsPerMillion: 0 },

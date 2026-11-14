@@ -9,7 +9,7 @@ import type {
 
 /** Proposed containment, NOT authorization or a proven maximum provider cost. */
 export const MANAGED_EVALUATION_CONTAINMENT = Object.freeze({
-  model: "gpt-6-astra",
+  model: "gpt-6.1-sol",
   sessionSpendLimitCents: 100,
   maxEvaluations: 1,
   maxConcurrentEvaluations: 1,

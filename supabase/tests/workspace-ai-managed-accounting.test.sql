@@ -28,12 +28,12 @@ create function pg_temp.managed_ticket(id text) returns jsonb language sql as $$
 $$;
 create function pg_temp.managed_observation(id text,usage jsonb,outcome text default 'running') returns jsonb language sql as $$
  select jsonb_build_object('attemptId','attempt1','sessionId','session1','turnId','turn1','observationId',id,
-   'observation',jsonb_build_object('provider','openai','scope','root_turn','model','gpt-6-astra','tariffVersion','synthetic-v1',
+   'observation',jsonb_build_object('provider','openai','scope','root_turn','model','gpt-6.1-sol','tariffVersion','synthetic-v1',
      'retrievedAt',clock_timestamp(),'outcome',outcome,'usage',usage))
 $$;
 create temporary table managed_payload(value jsonb);
 insert into managed_payload values(jsonb_build_object('configurationHash',repeat('a',64),'scope',jsonb_build_object('conversationId','conversation1','configurationVersion','config1','accessRevision','access1'),'tariff',jsonb_build_object(
- 'model','gpt-6-astra','version','synthetic-v1','inputMicrodollarsPerMillion',1000000,
+ 'model','gpt-6.1-sol','version','synthetic-v1','inputMicrodollarsPerMillion',1000000,
  'cachedMicrodollarsPerMillion',0,'outputMicrodollarsPerMillion',2000000,'microdollarsPerCredit',10)));
 grant select on managed_payload to service_role;
 insert into public.ai_credit_wallets(org_id,enabled) values('00000000-0000-0000-0000-000000000001',true);
@@ -59,7 +59,7 @@ set local role service_role;
 select pg_temp.managed_denied('reserve',(select value from managed_payload),'not authorized or bounded');
 reset role;
 update public.ai_credit_policy set managed_evaluation_authorization=jsonb_build_object('id','synthetic-authorization',
- 'configurationHash',repeat('a',64),'scope',jsonb_build_object('conversationId','conversation1','configurationVersion','config1','accessRevision','access1'),'model','gpt-6-astra','authorizedMicrodollars',100,'maximumExposureMicrodollars',null,
+ 'configurationHash',repeat('a',64),'scope',jsonb_build_object('conversationId','conversation1','configurationVersion','config1','accessRevision','access1'),'model','gpt-6.1-sol','authorizedMicrodollars',100,'maximumExposureMicrodollars',null,
  'boundEvidence','fixture-only-not-provider-proof','deadlineAt',clock_timestamp()+interval '300 seconds','accountQualified',true,'processingQualified',true);
 set local role service_role;
 select pg_temp.managed_denied('reserve',(select value from managed_payload),'not authorized or bounded');
@@ -152,13 +152,13 @@ select pg_temp.check_managed((pg_temp.managed_call('claim','{"attemptId":"attemp
 select pg_temp.managed_call('bind','{"attemptId":"attempt2","sessionId":"session1","turnId":"turn2"}');
 select pg_temp.managed_call('retrieve','{"attemptId":"attempt2","sessionId":"session1","turnId":"turn2","observationId":"turn2-obs"}');
 select pg_temp.managed_call('observe',jsonb_build_object('attemptId','attempt2','sessionId','session1','turnId','turn2','observationId','turn2-obs',
- 'observation',jsonb_build_object('provider','openai','scope','root_turn','model','gpt-6-astra','tariffVersion','synthetic-v1','retrievedAt',clock_timestamp(),'outcome','succeeded',
+ 'observation',jsonb_build_object('provider','openai','scope','root_turn','model','gpt-6.1-sol','tariffVersion','synthetic-v1','retrievedAt',clock_timestamp(),'outcome','succeeded',
  'usage',jsonb_build_object('inputTokens',1,'cachedInputTokens',0,'outputTokens',1))));
 select pg_temp.check_managed((pg_temp.managed_call('claim','{"attemptId":"attempt3","kind":"continue","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}')->>'dispatch')::boolean,'third admitted turn');
 select pg_temp.managed_call('bind','{"attemptId":"attempt3","sessionId":"session1","turnId":"turn3"}');
 select pg_temp.managed_call('retrieve','{"attemptId":"attempt3","sessionId":"session1","turnId":"turn3","observationId":"turn3-obs"}');
 select pg_temp.managed_call('observe',jsonb_build_object('attemptId','attempt3','sessionId','session1','turnId','turn3','observationId','turn3-obs',
- 'observation',jsonb_build_object('provider','openai','scope','root_turn','model','gpt-6-astra','tariffVersion','synthetic-v1','retrievedAt',clock_timestamp(),'outcome','failed','usage',null)));
+ 'observation',jsonb_build_object('provider','openai','scope','root_turn','model','gpt-6.1-sol','tariffVersion','synthetic-v1','retrievedAt',clock_timestamp(),'outcome','failed','usage',null)));
 select pg_temp.managed_denied('claim','{"attemptId":"attempt4","kind":"continue","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}','attempt limit');
 select pg_temp.check_managed((select max_credits=0 and provider_microdollars=100 and provider_cost_state='unconfirmed'
  and usage->'managed'->>'estimatedMicrodollars' is null from public.workspace_ai_runs),'failure retains expense, zero customer charge');
@@ -194,14 +194,14 @@ update public.ai_credit_policy set managed_evaluation_authorization=jsonb_build_
  'mode','synthetic_one_test_exception','id','synthetic-exception','approvalReference','fixture-only-not-paid-approval',
  'unknownExpenseAccepted',true,'evaluationId','99000000-0000-4000-8000-000000000001',
  'organizationId','00000000-0000-0000-0000-000000000001','actorId','00000000-0000-0000-0000-000000000002',
- 'providerProjectId','proj_synthetic_fixture','configurationHash',repeat('a',64),'model','gpt-6-astra',
+ 'providerProjectId','proj_synthetic_fixture','configurationHash',repeat('a',64),'model','gpt-6.1-sol',
  'tariff',(select value->'tariff' from managed_payload),
  'scope',(select value->'scope' from managed_payload),'maximumExposureMicrodollars',null,'boundEvidence',null,
  'sessionSpendThresholdCents',100,'deadlineAt',clock_timestamp()+interval '300 seconds','accountQualified',true,'processingQualified',true);
 do $$ declare original jsonb; patch jsonb; begin
  select managed_evaluation_authorization into original from public.ai_credit_policy;
  for patch in select value from jsonb_array_elements('[
-   {"mode":"other"},{"unknownExpenseAccepted":false},{"approvalReference":""},{"providerProjectId":""},
+   {"mode":"other"},{"model":"gpt-6-astra"},{"unknownExpenseAccepted":false},{"approvalReference":""},{"providerProjectId":""},
    {"evaluationId":"other"},{"actorId":"other"},{"organizationId":"other"},
    {"maximumExposureMicrodollars":1000000},{"boundEvidence":"100-cent threshold"},{"sessionSpendThresholdCents":101},
    {"accountQualified":false},{"processingQualified":false},{"configurationHash":"changed"},
@@ -260,6 +260,12 @@ update public.ai_credit_policy set managed_evaluation_authorization=jsonb_set(ma
 set local role service_role;
 select pg_temp.check_managed(not (pg_temp.managed_call('read')->>'admissionOpen')::boolean,'reviewed tariff drift closes dispatch');
 rollback to tariff_drift;
+savepoint previous_model;
+update public.ai_credit_policy set managed_evaluation_authorization=managed_evaluation_authorization||'{"model":"gpt-6-astra"}'::jsonb;
+set local role service_role;
+select pg_temp.check_managed(not (pg_temp.managed_call('read')->>'admissionOpen')::boolean,'previous Astra approval cannot continue Sol evaluation');
+select pg_temp.managed_denied('claim','{"attemptId":"attempt1","kind":"start","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}','admission closed');
+rollback to previous_model;
 set local role service_role;
 select pg_temp.managed_call('claim','{"attemptId":"attempt1","kind":"start","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}');
 select pg_temp.check_managed(not (pg_temp.managed_call('claim','{"attemptId":"attempt1","kind":"start","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}')->>'dispatch')::boolean,'exception duplicate claim never redispatches');
@@ -295,7 +301,7 @@ select pg_temp.managed_denied('claim','{"attemptId":"attempt3","kind":"continue"
 select pg_temp.check_managed(not (pg_temp.managed_call('read_stop') ? 'run'),'revoked expense metadata contains no source');
 select pg_temp.check_managed((pg_temp.managed_call('retrieve','{"attemptId":"attempt2","sessionId":"session1","turnId":"turn2","observationId":"revoked2"}')->>'retrieve')::boolean,'revoked existing-turn usage-only retrieval remains available');
 select pg_temp.managed_call('observe',jsonb_build_object('attemptId','attempt2','sessionId','session1','turnId','turn2','observationId','revoked2',
- 'observation',jsonb_build_object('provider','openai','scope','root_turn','model','gpt-6-astra','tariffVersion','synthetic-v1',
+ 'observation',jsonb_build_object('provider','openai','scope','root_turn','model','gpt-6.1-sol','tariffVersion','synthetic-v1',
  'retrievedAt',clock_timestamp(),'outcome','canceled','usage',null)));
 select pg_temp.check_managed((select max_provider_microdollars is null and provider_microdollars=500 and charged_credits is null
  and settled_at is null and max_credits=0 and usage->'managed'->>'estimatedMicrodollars' is null from public.workspace_ai_runs),'cancel and missing completion cost retain unknown liability and zero member charge');

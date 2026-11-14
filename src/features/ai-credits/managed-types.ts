@@ -37,7 +37,7 @@ export type ManagedEvaluationException = {
   actorId: string
   providerProjectId: string
   configurationHash: string
-  model: "gpt-6-astra"
+  model: "gpt-6.1-sol"
   /** Reviewed estimate rates, not an assertion of complete provider billing. */
   tariff: AiRateCard
   scope: { conversationId: string; configurationVersion: string; accessRevision: string }
