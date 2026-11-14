@@ -1,8 +1,8 @@
 import { z } from "zod"
 import { formTargetFields, validFormTarget } from "./form-review-access"
-import { formDefinitionSchema } from "./form-schema"
+import { formDefinitionSchema, formTitleSchema, formDescriptionSchema } from "./form-schema"
 export const formSourceContentSchema = z.strictObject({
-  title: z.string().trim().min(1).max(240), description: z.string().max(10_000), definition: formDefinitionSchema,
+  title: formTitleSchema, description: formDescriptionSchema, definition: formDefinitionSchema,
 })
 /** Opaque writer token. Never compute it from client content or compare its order.
  * The migrated writer includes its monotonic draft revision to prevent ABA. */
@@ -27,7 +27,7 @@ export type FormSourceCommand = z.infer<typeof formSourceCommands[number]>
 export const FORM_SOURCE_CONTRACT_VERSION = 1 as const
 /** Compatible signature amendment: directory no longer needs an existing anchor.
  * An optional legacy anchor never substitutes for per-row current source ACLs. */
-export const FORM_SOURCE_CONTRACT_REVISION = 2 as const
+export const FORM_SOURCE_CONTRACT_REVISION = 3 as const // Shared model-safe explicit edit patch schema.
 const schemaVersion = z.literal(FORM_SOURCE_CONTRACT_VERSION)
 export const formSourceReferenceSchema = z.strictObject({
   schemaVersion, kind: z.literal("workspace_form"), organizationId: z.uuid(), id: z.uuid(),

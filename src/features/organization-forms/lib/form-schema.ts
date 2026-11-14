@@ -68,6 +68,32 @@ export const formDefinitionSchema = z
       new Set(value.questions.map((q) => q.id)).size === value.questions.length,
     "Question IDs must be unique."
   )
+export const formTitleSchema = z.string().trim().min(1).max(240)
+export const formDescriptionSchema = z.string().max(10_000)
+const patchAxis = z.strictObject({ id: z.uuid(), label: z.string().max(240) })
+/** Existing bounded question patch semantics. Omitted/null fields retain their
+ * current values; removing a question requires an explicit removal ID. */
+export const formQuestionPatchSchema = z.strictObject({
+  updates: z.array(z.strictObject({
+    id: z.uuid(), label: z.string().max(240).nullable().optional(), required: z.boolean().nullable().optional(),
+    options: z.array(z.string().max(240)).max(50).nullable().optional(), allowOther: z.boolean().nullable().optional(),
+    rows: z.array(patchAxis).max(20).nullable().optional(), columns: z.array(patchAxis).max(10).nullable().optional(),
+    min: z.number().int().min(0).max(1).nullable().optional(), max: z.number().int().min(2).max(10).nullable().optional(),
+    lowerLabel: z.string().max(120).nullable().optional(), upperLabel: z.string().max(120).nullable().optional(),
+  })).max(50),
+  // Preserve the existing provider addition shape, including explicit allowOther.
+  additions: z.array(z.discriminatedUnion("type", [
+    formQuestionSchema.options[0], formQuestionSchema.options[1], formQuestionSchema.options[2],
+    formQuestionSchema.options[3], formQuestionSchema.options[4].extend({ allowOther: z.boolean() }),
+    formQuestionSchema.options[5],
+  ])).max(50),
+  removals: z.array(z.uuid()).max(50), order: z.array(z.uuid()).max(50).nullable(),
+})
+/** Model-safe partial edits; the canonical command still saves full content
+ * materialized against an authorized before snapshot and expected revision. */
+export const formContentPatchSchema = formQuestionPatchSchema.extend({
+  title: formTitleSchema.nullable().optional(), description: formDescriptionSchema.nullable().optional(),
+})
 export const publishedFormDefinitionSchema = formDefinitionSchema.superRefine(
   (value, context) => {
     if (!value.questions.length)

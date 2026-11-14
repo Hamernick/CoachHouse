@@ -2,7 +2,7 @@ import { z } from "zod"
 import {
   formDefinitionSchema, FORM_SOURCE_CONTRACT_VERSION, FORM_SOURCE_COMMAND_AUTHORITY,
   formSourceLifecycleCommands, formSourceCommandResults, formSourceReferenceSchema,
-  formSourceRevisionSchema, formPlacementSchema, formSourceContentSchema,
+  formSourceRevisionSchema, formPlacementSchema, formSourceContentSchema, formContentPatchSchema,
 } from "@/features/organization-forms"
 import type { FormSourceLifecycleCommand } from "@/features/organization-forms"
 import { particleSchema, particleGraphSchema, particleRevisionSchema } from "./particle-schema"
@@ -35,7 +35,7 @@ export const workspaceFormEditSchema = z.strictObject({ source: workspaceFormBin
 const formCommandDescriptions = {
   create_form_source: "Save a new independent form draft with a server-assigned identity.",
   read_form_source: "Read an authorized form draft, preserving question IDs and its opaque revision.",
-  save_form_source: "Save reviewed form content against its expected source revision; published versions stay unchanged.",
+  save_form_source: "Propose explicit question or metadata edits; the server preserves omitted fields and saves reviewed content against its source revision.",
   form_source_entry: "Read the authorized form title and invitation-management availability.",
   form_source_directory: "List editable forms using current form-specific permissions.",
   read_form_placement: "Read one authorized placement without changing its source.",
@@ -61,8 +61,9 @@ export const workspaceFormSourceContract = {
       // receive only this proposal schema; the server binds all omitted fields
       // from authorized context and durable operation state after human review.
       requiresServerBinding: true,
-      modelInputSchema: action === "create_form_source" || action === "save_form_source"
+      modelInputSchema: action === "create_form_source"
         ? z.strictObject({ content: formSourceContentSchema })
+        : action === "save_form_source" ? z.strictObject({ patch: formContentPatchSchema })
         : action === "read_form_source" ? z.strictObject({}) : null,
     }
   }),

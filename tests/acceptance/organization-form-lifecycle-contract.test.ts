@@ -5,6 +5,7 @@ import {
   formSourceRevisionSchema, formPlacementSchema, parseFormSourceResult,
 } from "../../src/features/organization-forms/lib/form-source"
 import { formIntakeCommandSchema } from "../../src/features/organization-forms/lib/form-intake"
+import { formContentPatchSchema } from "../../src/features/organization-forms/lib/form-schema"
 import { workspaceFormCapability } from "../../src/features/workspace-particles/lib/particle-capability-contract"
 import { organizationFormLifecycleFixture, formFixtureId } from "../fixtures/organization-form-lifecycle"
 
@@ -147,5 +148,11 @@ describe("independent form contract v1 (schema evidence, not persistence)", () =
       expect(command.modelInputSchema!.safeParse({ actorId: f.actors.creatorId }).success).toBe(false)
       expect(command.modelInputSchema!.safeParse(f.standalone.create).success).toBe(false)
     }
+    const edit = modelCommands.find(command => command.action === "save_form_source")!
+    expect(edit.modelInputSchema!.parse({ patch: f.partialEdit.patch })).toEqual({ patch: f.partialEdit.patch })
+    expect(edit.modelInputSchema!.safeParse({ content: f.partialEdit.before }).success).toBe(false)
+    expect(formContentPatchSchema.safeParse({ ...f.partialEdit.patch, expectedRevision: f.standalone.source.revision }).success).toBe(false)
+    expect(formContentPatchSchema.safeParse({ ...f.partialEdit.patch, additions: [{ id: formFixtureId(99), type: "single_choice", label: "Choice", required: false, options: ["A", "B"] }] }).success).toBe(false)
+    expect(formContentPatchSchema.safeParse({ ...f.partialEdit.patch, additions: [{ id: formFixtureId(99), type: "single_choice", label: "Choice", required: false, options: ["A", "B"], allowOther: false }] }).success).toBe(true)
   })
 })
