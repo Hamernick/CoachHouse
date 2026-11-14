@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest"
 import { CalendarError } from "@/features/google-calendar/types"
 import { readCalendarAvailability, readLiveCalendarEvents } from "@/features/google-calendar/server/live-reader"
 
@@ -21,7 +21,7 @@ const event = () => ({
 })
 const page = () => ({ accessRole: "writer", timeZone: "America/New_York", items: [event()] })
 let row: { enabled: boolean; status: string; refresh_secret: object | null; google_subject: string; revision: string; granted_scopes: string[]; state: { selected: { id: string }[] } }
-let authorize: ReturnType<typeof vi.fn>
+let authorize: Mock<() => Promise<void>>
 const context = () => ({ userId: "actor", orgId: "organization", authorize })
 beforeEach(() => {
   vi.resetAllMocks()

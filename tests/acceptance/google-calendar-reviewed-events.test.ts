@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest"
 import { CalendarError } from "@/features/google-calendar/types"
 import type { CalendarReviewedAction, CalendarReviewedPayload, CalendarActionResult } from "@/features/google-calendar/reviewed-types"
 import { cancelCalendarAction, executeCalendarAction, prepareCalendarAction, readCalendarActions, reconcileCalendarAction } from "@/features/google-calendar/server/reviewed-events"
@@ -33,7 +33,7 @@ const providerEvent = () => ({
 let actions: Map<string, CalendarReviewedAction>
 let remote: ReturnType<typeof providerEvent> | null
 let row: { enabled: boolean; status: string; refresh_secret: object | null; google_subject: string; revision: string; granted_scopes: string[]; state: { selected: { id: string }[] } }
-let authorize: ReturnType<typeof vi.fn>
+let authorize: Mock<() => Promise<void>>
 const context = () => ({ userId, orgId, authorize })
 const updateInput = () => ({ kind: "update", calendarId, eventId: "existing", expectedEtag: '"etag1"', scope: "series", patch: { summary: "Reviewed change" } })
 const mutations = () => mock.request.mock.calls.filter((call) => ["POST", "PATCH"].includes(call[2]?.method))
@@ -334,6 +334,26 @@ describe("exact review contract", () => {
     expect(parseCalendarReview({ ...createInput(), patch: { summary: "Dates", start: { date: "2026-11-01" }, end: { date: "2026-11-03" } } }).patch.end).toEqual({ date: "2026-11-03" })
     expect(() => parseCalendarReview({ ...createInput(), patch: { summary: "Fold", start: { dateTime: "2026-11-01T01:30:00-04:00", timeZone: "America/New_York" }, end: { dateTime: "2026-11-01T01:30:00-05:00", timeZone: "America/New_York" } } })).not.toThrow()
     expect(() => parseCalendarReview({ ...createInput(), patch: { summary: "Offset", start: { dateTime: "2026-11-01T09:00:00+05:45", timeZone: "Asia/Kathmandu" }, end: { dateTime: "2026-11-01T10:00:00+05:45", timeZone: "Asia/Kathmandu" } } })).not.toThrow()
+  })
+  it.each([
+    { start: { date: "2026-11-15" }, end: createInput().patch.end },
+    { start: createInput().patch.start, end: { date: "2026-11-16" } },
+    { start: { date: "2026-11-15" }, end: { date: "2026-11-15" } },
+    { start: createInput().patch.end, end: createInput().patch.start },
+  ])("rejects mixed or nonpositive event intervals: %j", (interval) => {
+    expect(() => parseCalendarReview({ ...createInput(), patch: { summary: "Invalid interval", ...interval } })).toThrow()
+  })
+  it.each([
+    { start: { date: "2026-11-15" }, end: { date: "2026-11-16" }, until: "20261122", valid: true },
+    { start: { date: "2026-11-15" }, end: { date: "2026-11-16" }, until: "20261122T150000Z", valid: false },
+    { start: { date: "2026-11-15" }, end: { date: "2026-11-16" }, until: "20261114", valid: false },
+    { ...createInput().patch, until: "20261122T150000Z", valid: true },
+    { ...createInput().patch, until: "20261122", valid: false },
+    { ...createInput().patch, until: "20261115T135959Z", valid: false },
+  ])("binds recurrence UNTIL to the event time kind and start: %j", ({ start, end, until, valid }) => {
+    const parse = () => parseCalendarReview({ ...createInput(), scope: "series", patch: { summary: "Series", start, end, recurrence: [`RRULE:FREQ=WEEKLY;UNTIL=${until}`] } })
+    if (valid) expect(parse).not.toThrow()
+    else expect(parse).toThrow()
   })
   it.each(["RRULE:FREQ=WEEKLY;COUNT=2;COUNT=3", "RRULE:FREQ=WEEKLY;COUNT=2;UNTIL=20269999", "RRULE:FREQ=WEEKLY;UNTIL=20269999T120000Z", "RRULE:FREQ=WEEKLY;UNTIL=20261120", "RRULE:FREQ=WEEKLY;BYDAY=MO,MO"])("rejects invalid recurrence before staging: %s", (rule) => {
     expect(() => parseCalendarReview({ ...createInput(), scope: "series", patch: { ...createInput().patch, recurrence: [rule] } })).toThrow()

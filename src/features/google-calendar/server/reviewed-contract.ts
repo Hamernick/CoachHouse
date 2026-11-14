@@ -33,7 +33,11 @@ export const calendarReviewSchema = z.object({
   } else if (!value.eventId || !value.expectedEtag || value.patch.attendees || value.patch.recurrence) reject()
   const { start, end } = value.patch
   if (Boolean(start) !== Boolean(end)) reject()
-  if (start && end && (Boolean(start.date) !== Boolean(end.date) || Date.parse(end.date ?? end.dateTime!) <= Date.parse(start.date ?? start.dateTime!))) reject()
+  if (start && end) {
+    const startValue = "date" in start ? start.date : start.dateTime
+    const endValue = "date" in end ? end.date : end.dateTime
+    if (("date" in start) !== ("date" in end) || Date.parse(endValue) <= Date.parse(startValue)) reject()
+  }
   if (value.patch.attendees && new Set(value.patch.attendees.map((attendee) => attendee.email.toLowerCase())).size !== value.patch.attendees.length) reject()
 })
 
@@ -60,9 +64,11 @@ export function parseCalendarReview(value: unknown): CalendarReviewInput {
     if (fields.UNTIL) {
       const until = fields.UNTIL
       const date = `${until.slice(0, 4)}-${until.slice(4, 6)}-${until.slice(6, 8)}`
-      const allDay = Boolean(parsed.data.patch.start?.date)
+      const start = parsed.data.patch.start
+      const allDay = Boolean(start && "date" in start)
+      const startValue = start ? ("date" in start ? start.date : start.dateTime) : ""
       const end = until.length === 8 ? date : `${date}T${until.slice(9, 11)}:${until.slice(11, 13)}:${until.slice(13, 15)}Z`
-      if ((allDay ? !z.string().date().safeParse(end).success : !z.string().datetime().safeParse(end).success) || Date.parse(end) < Date.parse(parsed.data.patch.start?.date ?? parsed.data.patch.start?.dateTime ?? "")) throw new CalendarError("invalid_event", 400)
+      if ((allDay ? !z.string().date().safeParse(end).success : !z.string().datetime().safeParse(end).success) || Date.parse(end) < Date.parse(startValue)) throw new CalendarError("invalid_event", 400)
     }
   }
   return parsed.data
