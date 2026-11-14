@@ -1,4 +1,5 @@
 import type { OrganizationBrandKitsTable } from "./organization_brand_kits"
+import type { OrganizationFormsTable, OrganizationFormVersionsTable } from "./organization_forms"
 import type { DocumentCollaborationRoomsTable, DocumentCollaborationUpdatesTable, DocumentFileVersionsTable, DocumentVersionOperationsTable } from "./document_collaboration"
 import type { CoachingCreditGrantsTable } from "./coaching_credit_grants"
 import type { OrganizationDocumentFilesTable } from "./organization_document_files"
@@ -262,6 +263,8 @@ export type { GoogleDriveConnectionsTable } from "./google_drive_connections"
 export type { OrganizationExternalDocumentsTable } from "./organization_external_documents"
 
 export type PublicTables = {
+  organization_forms: OrganizationFormsTable
+  organization_form_versions: OrganizationFormVersionsTable
   organizations: OrganizationsTable
   public_handle_reservations: PublicHandleReservationsTable
   public_handles: PublicHandlesTable
