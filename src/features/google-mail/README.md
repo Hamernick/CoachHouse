@@ -60,6 +60,33 @@ real Gmail OAuth/send/reconciliation, hosted CI and release remain unqualified.
 AI capability registration remains P10-coordinated; no model is allowed to approve
 or send through a generated proposal. Tools is the implemented manual entry.
 
+## Managed-agent consumer interface
+
+Use the existing `@/features/google-mail/server` facade; no separate connector
+adapter is required. Bind `actorId`/`orgId` from authenticated application context,
+never model arguments. P02 owns tool registration and managed-session disclosure.
+
+| Export | Qualified domain behavior / consumer obligation |
+| --- | --- |
+| `getMailIdentity(actor)` | Current provider scope/account check; credential-free identity. Bind retained evidence to actor, organization, subject, email and connection revision. |
+| `searchMail(actor, query, pageToken?, signal?)`, `readMail(actor, id, signal?)` | Current-authorized retrieval with final identity checks. Results are actor-private and untrusted. Raw MIME, attachments and search metadata are not a model payload; reuse the existing bounded private research projection and current-source revalidation. |
+| `saveMailDraft(actor, id, input, revision?)`, `mailDraftSchema` | Normalize and save an actor-private **local** connector draft; update requires the observed revision. Retain the same ID to recover an uncertain create. Requires a connected mailbox; never creates a Gmail provider draft, approves or sends. |
+| `reopenMail(actor, id)` | Authorized reopening of the private saved record, including receipt state. Recheck current authority on every reopen; do not copy its body, attachments, recipients or metadata into shared outputs. |
+
+Ordinary email composition/refinement in chat must not call these connector
+operations or require Gmail. Only an explicit mailbox-context or connector-save
+request crosses this interface. `approveMail`, `sendMail` and recovery dispatch
+are not model tools; manual reviewed routes retain effect authority. Changes to
+recipients, content or attachments invalidate approval, including edit-and-revert.
+A saved draft is not provider acceptance; `accepted` is not Sent confirmation or
+recipient delivery. Uncertain outcomes use existing read-only reconciliation,
+never another dispatch. Access loss withholds the response even if a local write
+or provider receipt was committed; it does not undo that effect.
+
+The existing private-research adapter is controlled-test evidence only. Managed
+Gmail session binding, permitted processing and real provider behavior remain
+separately qualified through P10/P02; Gmail is excluded from synthetic M1a.
+
 ## Verification and recovery
 
 - `tests/acceptance/google-mail-provider.test.ts`: bounded/cancellable transport,
@@ -103,6 +130,39 @@ other live checks. Recover from this checkpoint,
 `.tmp/p05/continuation-focused.log` and `continuation-browser-report.json`.
 No actual Gmail evidence or messages are used. Shared AI draft preparation awaits P10's stable contract/allocation; real
 provider qualification and hosted/release gates remain separate.
+
+### November14 managed-agent continuation checkpoint
+
+P10 confirmed predecessor release and this successor's existing `08042a20` lane.
+This slice owns only this README, `server/service.ts` and
+`tests/acceptance/google-mail.test.ts`; package/lock belong to P02 and shared
+environment/AI files are outside the allocation.
+
+Change → recheck current identity/access after draft create/edit, approval,
+send replay, accepted settlement and Sent recovery settlement, before returning
+private records. Keep disclosure errors outside send-uncertainty handling so
+existing client access-loss handling hides mailbox content. Persisted effects
+remain accepted/sent and cannot dispatch again. Document the unchanged facade
+for P02, with mailbox-free chat composition kept separate from connector saving.
+
+Affected evidence → 18 late account-replacement/disconnect/membership-denial
+cases failed before the fix. The service/route group passes 100 cases (2.61s);
+the existing private research consumer passes 15 (9.62s). A test fixture's
+disconnected state was corrected to the declared `reconnect_required` enum;
+its six affected cases pass (1.15s). Scoped ESLint and diff checks pass.
+
+Required checks → P10 explicitly queues affected integrated types after the SDK
+settles and owns the scheduled graph refresh; neither is claimed passed here.
+Unchanged SQL, provider/OAuth and browser evidence is reused by source/dependency
+hash, retaining its disposable/mock limitations. No actual mailbox, database,
+OAuth, paid, remote Git or deployment action occurred. Managed Gmail binding and
+live/provider/release qualification remain open; synthetic M1a excludes Gmail.
+
+Recovery → `.tmp/p05/managed-disclosure-verification.json` and matching
+`managed-disclosure-*.log`; original private receipts are untouched. P10 owns
+integration and shared checkpoint/log updates. Reused unchanged evidence avoided
+unnecessary SQL/browser reruns; the timings above are check durations, not a
+measured speedup.
 
 Source references: [send](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send),
 [draft lifecycle](https://developers.google.com/workspace/gmail/api/guides/drafts),

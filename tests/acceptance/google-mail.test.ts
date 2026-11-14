@@ -82,6 +82,57 @@ describe("Gmail exact reviewed MIME", () => {
   })
 })
 describe("Gmail reviewed service and recovery", () => {
+  describe.each(["connection_changed", "reconnect_required", "forbidden"])("late %s disclosure denial", code => {
+    function loseAccess() {
+      if (code === "connection_changed") connection.revision = "replacement"
+      else if (code === "reconnect_required") connection.status = "reconnect_required"
+      else mocks.store.getMailConnection.mockRejectedValue(new GoogleMailError("forbidden", 403))
+    }
+    it.each(["create", "edit", "approve"] as const)("withholds a committed %s response", async operation => {
+      const write = operation === "create" ? mocks.store.createMailRecord : operation === "edit" ? mocks.store.editMailRecord : mocks.store.approveMailRecord
+      write.mockImplementation(async () => {
+        record.state = operation === "approve" ? "approved" : "draft"
+        loseAccess()
+        return structuredClone(record)
+      })
+      const result = operation === "approve" ? approveMail(actor, record.id, 1) : saveMailDraft(actor, record.id, draft(), operation === "edit" ? 1 : undefined)
+      await expect(result).rejects.toThrow(code)
+      expect(write).toHaveBeenCalledOnce()
+      expect(record.state).toBe(operation === "approve" ? "approved" : "draft")
+      expect(mocks.provider.sendMailMessage).not.toHaveBeenCalled()
+    })
+    it.each(["send", "recover", "replay"] as const)("withholds %s receipts without undoing the effect or enabling another send", async operation => {
+      const approved = await approveMail(actor, record.id, 1)
+      if (operation === "replay") {
+        record.state = "accepted"
+        mocks.store.claimMailRecord.mockImplementationOnce(async () => {
+          loseAccess()
+          return { claimed: false, record: structuredClone(record) }
+        })
+      } else {
+        if (operation === "recover") {
+          record.state = "unknown"
+          mocks.provider.listMailMessages.mockResolvedValue({ messages: [{ id: "provider1" }] })
+          mocks.provider.readMailMessage.mockResolvedValue({ id: "provider1", threadId: "thread1", labelIds: ["SENT"], raw: approved.raw })
+        }
+        mocks.store.settleMailRecord.mockImplementation(async (_identity, _id, _digest, receipt) => {
+          Object.assign(record, receipt)
+          loseAccess()
+          return structuredClone(record)
+        })
+      }
+      const result = operation === "recover" ? recoverMail(actor, record.id) : sendMail(actor, record.id, 1, approved.digest!)
+      await expect(result).rejects.toThrow(code)
+      const expectedState = operation === "recover" ? "sent" : "accepted"
+      expect(record.state).toBe(expectedState)
+      expect(mocks.store.settleMailRecord).toHaveBeenCalledTimes(operation === "replay" ? 0 : 1)
+      // Restore the same authority and replay the original command: no new dispatch.
+      connection.revision = identity.connectionRevision; connection.status = "connected"
+      mocks.store.getMailConnection.mockImplementation(async () => structuredClone(connection))
+      expect((await sendMail(actor, record.id, 1, approved.digest!)).state).toBe(expectedState)
+      expect(mocks.provider.sendMailMessage).toHaveBeenCalledTimes(operation === "send" ? 1 : 0)
+    })
+  })
   it("approves exact saved bytes then sends once across simultaneous requests and replays", async () => {
     const approved = await approveMail(actor, record.id, 1)
     await Promise.all([sendMail(actor, record.id, 1, approved.digest!), sendMail(actor, record.id, 1, approved.digest!)])

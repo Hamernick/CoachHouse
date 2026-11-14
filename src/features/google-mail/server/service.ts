@@ -56,7 +56,9 @@ export async function saveMailDraft(actor: Actor, id: string, input: unknown, re
   await mailAccessToken(connection)
   await recheck(identity)
   const draft = normalizeGoogleMailInput(input)
-  return revision === undefined ? createMailRecord(identity, id, draft) : editMailRecord(identity, id, revision, draft)
+  const record = revision === undefined ? await createMailRecord(identity, id, draft) : await editMailRecord(identity, id, revision, draft)
+  await recheck(identity)
+  return record
 }
 async function verifyReply(identity: MailIdentity, token: string, draft: MailDraft) {
   if (!draft.threadId) return
@@ -74,7 +76,9 @@ export async function approveMail(actor: Actor, id: string, revision: number) {
   const token = await mailAccessToken(connection)
   await verifyReply(identity, token, record.draft)
   await recheck(identity)
-  return approveMailRecord(identity, id, revision, composeMail(record.draft, identity.email, record.messageId))
+  const approved = await approveMailRecord(identity, id, revision, composeMail(record.draft, identity.email, record.messageId))
+  await recheck(identity)
+  return approved
 }
 export async function sendMail(actor: Actor, id: string, revision: number, digest: string, signal?: AbortSignal) {
   const { identity, connection } = await currentMailIdentity(actor)
@@ -82,7 +86,10 @@ export async function sendMail(actor: Actor, id: string, revision: number, diges
   await recheck(identity)
   signal?.throwIfAborted()
   const claim = await claimMailRecord(identity, id, revision, digest)
-  if (!claim.claimed) return claim.record
+  if (!claim.claimed) {
+    await recheck(identity)
+    return claim.record
+  }
   // Once claimed, even interruption before HTTP is retained: no lease expiry can resend.
   let sent: { id: string; threadId: string }
   try {
@@ -94,8 +101,13 @@ export async function sendMail(actor: Actor, id: string, revision: number, diges
     throw new GoogleMailError("send_unknown", 409)
   }
   // Lost persistence response leaves dispatching, not a retryable draft.
-  try { return await settleMailRecord(identity, id, digest, { state: "accepted", providerMessageId: sent.id, providerThreadId: sent.threadId }) }
+  let record: MailRecord
+  try { record = await settleMailRecord(identity, id, digest, { state: "accepted", providerMessageId: sent.id, providerThreadId: sent.threadId }) }
   catch { throw new GoogleMailError("send_unknown", 409) }
+  // Disclosure denial must not rewrite a persisted receipt or hide access loss
+  // behind send_unknown: the client must clear its private mailbox view.
+  await recheck(identity)
+  return record
 }
 export async function recoverMail(actor: Actor, id: string, signal?: AbortSignal) {
   const { identity, connection } = await currentMailIdentity(actor)
@@ -117,7 +129,9 @@ export async function recoverMail(actor: Actor, id: string, signal?: AbortSignal
   const matches = await matchesMailReceipt(record, message)
   await recheck(identity)
   if (!matches) return record
-  return settleMailRecord(identity, id, record.digest!, { state: "sent", providerMessageId: message.id, providerThreadId: message.threadId })
+  const settled = await settleMailRecord(identity, id, record.digest!, { state: "sent", providerMessageId: message.id, providerThreadId: message.threadId })
+  await recheck(identity)
+  return settled
 }
 export async function reopenMail(actor: Actor, id: string) {
   const { identity, connection } = await currentMailIdentity(actor)
