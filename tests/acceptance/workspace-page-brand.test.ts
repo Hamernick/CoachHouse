@@ -11,19 +11,33 @@ import { contrastRatio } from "@/features/nonprofit-documentation"
 import { identifyPageImages } from "@/features/workspace-sharing/server/page-image-publication"
 import { projectWorkspacePage } from "@/features/workspace-sharing/server/page-projection"
 import { graph, ID, NOW, WORKSPACE } from "./fixtures/particle-fixtures"
-const mocks = vi.hoisted(() => ({ actor: vi.fn(), page: vi.fn(), sources: vi.fn(), rpc: vi.fn(), images: vi.fn(), upload: vi.fn() }))
+const mocks = vi.hoisted(() => ({ actor: vi.fn(), page: vi.fn(), sources: vi.fn(), rpc: vi.fn(), canvas: vi.fn(), images: vi.fn(), upload: vi.fn() }))
 vi.mock("@/features/workspace-sharing/server/page-context", async () => ({ ...await vi.importActual<typeof import("@/features/workspace-sharing/server/page-context")>("@/features/workspace-sharing/server/page-context"), loadPageActor: mocks.actor, loadSavedPage: mocks.page, loadSavedPageSources: mocks.sources }))
 vi.mock("@/features/workspace-sharing/server/page-asset-sources", () => ({ resolvePageImageSources: mocks.images }))
 vi.mock("@/features/workspace-sharing/server/page-document-sources", () => ({ resolvePageDocumentSources: async () => new Map() }))
-vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: mocks.rpc, storage: { from: () => ({ upload: mocks.upload }) } }) }))
+vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({
+  rpc: (name: string, args: unknown) => name === "filter_workspace_page_management_canvases" ? mocks.canvas(args) : mocks.rpc(name, args),
+  storage: { from: () => ({ upload: mocks.upload }) },
+}) }))
 vi.mock("@/lib/feature-flags", () => ({ publicSharingEnabled: true }))
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 const draft = { title: "Reviewed page", description: "", particleIds: [ID(1)] }
 const request = { pageId: ID(10), expectedRevision: 0, draft }
 const sources = (brandPrimary: unknown = "#3b82f6") => ({ graph: graph(), canonicalGraph: graph(), profile: { name: "Community table", brandPrimary, logoUrl: "https://private.example/logo.svg", brandIdentity: { secret: "private kit" } }, public_slug: "community-table", updated_at: NOW })
-beforeEach(() => { vi.resetAllMocks(); mocks.actor.mockResolvedValue({ actorId: WORKSPACE, orgId: WORKSPACE, supabase: {} }); mocks.page.mockResolvedValue(null); mocks.sources.mockResolvedValue(sources()); mocks.images.mockResolvedValue(new Map()); mocks.upload.mockResolvedValue({ error: null }) })
+beforeEach(() => {
+  vi.resetAllMocks()
+  mocks.canvas.mockImplementation(async (args: { p_canvas_ids: string[] }) => ({ data: args.p_canvas_ids, error: null }))
+  mocks.actor.mockResolvedValue({ actorId: WORKSPACE, orgId: WORKSPACE, supabase: {} }); mocks.page.mockResolvedValue(null); mocks.sources.mockResolvedValue(sources()); mocks.images.mockResolvedValue(new Map()); mocks.upload.mockResolvedValue({ error: null })
+})
 async function review() { const result = await reviewWorkspacePageAction(request); if (!result.ok) throw new Error(result.error); return result.value }
 describe("reviewed organization profile branding", () => {
+  it("withholds branded review when current canvas management is denied", async () => {
+    mocks.canvas.mockResolvedValue({ data: [], error: null })
+    expect(await reviewWorkspacePageAction(request)).toMatchObject({ ok: false, code: "scope", uncertain: false })
+    expect(mocks.canvas).toHaveBeenCalledWith({ p_org_id: WORKSPACE, p_actor_id: WORKSPACE, p_canvas_ids: ["default"] })
+    expect(mocks.upload).not.toHaveBeenCalled()
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
   it("requires matching logo review before uploading and committing its approved private copy", async () => {
     const source = { id: ID(40), org_id: WORKSPACE, document_kind: null, deleted_at: null, mime_type: "image/png", size_bytes: 4, storage_path: `${WORKSPACE}/library/logo.png`, updated_at: NOW }
     const representation = { bytes: Buffer.from("webp"), sha256: "a".repeat(64), width: 100, height: 50, version: 1 as const, mimeType: "image/webp" as const }

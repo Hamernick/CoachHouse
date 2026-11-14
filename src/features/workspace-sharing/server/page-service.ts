@@ -17,14 +17,20 @@ import { identifyPageImages, uploadPageImages } from "./page-image-publication"
 import { resolvePageDocumentSources } from "./page-document-sources"
 import { identifyPageDocuments, uploadPageDocuments } from "./page-document-publication"
 
-import { bindPageForms } from "./page-form-publication"
+import { bindPageForms, resolvePageFormSources } from "./page-form-publication"
 
 function assertRevision(current: number, expected: number) {
   if (current !== expected) throw new WorkspaceSharingError("conflict", "This page changed. Reload before saving.")
 }
 
 async function buildReview(actor: PageActor, input: z.infer<typeof workspacePageReviewInputSchema>) {
-  const sources = await loadSavedPageSources(actor, input.canvasId ?? null)
+  const loadReviewSources = async () => {
+    const saved = await loadSavedPageSources(actor, input.canvasId ?? null)
+    const forms = await resolvePageFormSources({ graph: saved.graph, organizationId: actor.orgId,
+      actorId: actor.actorId, particleIds: input.draft.particleIds })
+    return { ...saved, graph: forms.graph, formBindings: forms.bindings }
+  }
+  const sources = await loadReviewSources()
   const drive = await resolvePageDriveSources(actor, { ...sources, draft: input.draft })
   const images = await resolvePageImageSources(actor, { ...sources, draft: input.draft })
   const imageReview = identifyPageImages(images, input.pageId, input.expectedRevision, input.canvasId ?? null)
@@ -36,14 +42,16 @@ async function buildReview(actor: PageActor, input: z.infer<typeof workspacePage
   })
   // Asset preparation may take time. Recheck the audience before disclosing a
   // preview or uploading copies; commit independently checks locked authority.
-  const current = await loadSavedPageSources(actor, input.canvasId ?? null)
+  const current = await loadReviewSources()
   assertSavedPageSelection(current.graph, actor.orgId, input.draft)
   if (publicationHash(current) !== publicationHash(sources))
     throw new WorkspaceSharingError("conflict", "Saved content changed. Review it again before sharing.")
   await assertPageCanvasManagement(actor, input.canvasId ?? null)
-  const formVersions = bindPageForms(snapshot, input.pageId, input.expectedRevision)
+  const formVersions = bindPageForms(snapshot, input.pageId, input.expectedRevision,
+    new Map(sources.formBindings.map(binding => [binding.placementId, binding])))
   const reviewToken = publicationHash({ orgId: actor.orgId, pageId: input.pageId,
-    expectedRevision: input.expectedRevision, canvasId: input.canvasId ?? null, draft: input.draft, snapshot })
+    expectedRevision: input.expectedRevision, canvasId: input.canvasId ?? null, draft: input.draft, snapshot,
+    ...(sources.formBindings.length ? { formBindings: sources.formBindings } : {}) })
   return { sources, snapshot, reviewToken, drive, images, imageReview, documents, documentReview, formVersions }
 }
 
