@@ -1,11 +1,17 @@
 import { spawn } from "node:child_process"
 import path from "node:path"
 import type { AddressInfo } from "node:net"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { readFile, mkdir } from "node:fs/promises"
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { chromium, type Browser } from "@playwright/test"
 import { createServer, type ViteDevServer } from "vite"
 import { dataViewCommandSchema } from "@/features/workspace-data-views/lib/schema"
 import { createClosureDatabaseHarness, databaseUrl } from "./organization-closure-database-helpers"
+import { exportNativeTableCsv } from "@/features/workspace-data-views/server/table-export"
+import type { TableAnalysisSnapshot } from "@/features/workspace-data-views/lib/table-analysis"
+
+const exportSession = vi.hoisted(() => ({ user: vi.fn(), rpc: vi.fn() }))
+vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: async () => ({ auth: { getUser: exportSession.user }, rpc: exportSession.rpc }) }))
 
 const db = createClosureDatabaseHarness(spawn)
 const id = (value: number) => `10000000-0000-4000-8000-${String(value).padStart(12, "0")}`
@@ -18,6 +24,8 @@ describe.skipIf(!databaseUrl)("saved views real browser and disposable SQL", () 
     server = await createServer({ configFile: false, root: process.cwd(), cacheDir: "/tmp/ch-b1-data-view-vite-cache", optimizeDeps: { entries: ["tests/acceptance/fixtures/workspace-data-views-browser.tsx"] }, resolve: { alias: { "@": path.resolve("src") } }, esbuild: { jsx: "automatic" },
       server: { host: "127.0.0.1", port: 0, watch: null }, plugins: [{ name: "isolated-data-view-action", enforce: "pre", transform(_code, module) {
         if (module.endsWith("/workspace-data-views/server/actions.ts")) return `export async function runDataViewCommand(command) { const response = await fetch('/fixture-command', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(command) }); return response.json(); }`
+        // This legacy fixture qualifies editing, not the separately gated export.
+        if (module.endsWith("/workspace-data-views/server/table-export.ts")) return `export async function exportNativeTableCsv() { return {ok:false,code:'unavailable',error:'Export is not part of this editing fixture.'}; }`
       }, configureServer(instance) {
         instance.middlewares.use(async (request, response, next) => {
           if (request.url === "/") { response.setHeader("Content-Type", "text/html"); response.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/tests/acceptance/fixtures/workspace-data-views-browser.tsx"></script></body></html>'); return }
@@ -101,4 +109,147 @@ describe.skipIf(!databaseUrl)("saved views real browser and disposable SQL", () 
     expect(errors).toEqual([])
     await page.close()
   }, 30000)
+})
+
+// Actual panel + named export service + serializer; controlled session/RPC only.
+// No database reset, provider, authenticated-browser or native-role claim.
+describe("native CSV controlled browser", () => {
+  let server: ViteDevServer, browser: Browser, origin: string
+  let failure: string | null, hold: Promise<void> | null, release: (() => void) | null, calls: number
+  let source: "table" | "sheets" | "responses", canEdit: boolean
+  function snapshot(viewId = id(2001)): TableAnalysisSnapshot {
+    return {
+      view: { id: viewId, name: viewId === id(2001) ? "People" : "Other table", revision: 3, source: "table", tableId: id(3001),
+        config: { columns: ["name", "amount"], filter: null, sort: { column: "amount", direction: "desc" } } },
+      columns: [{ key: "name", label: "Name", type: "text", options: [], writable: true }, { key: "amount", label: "Amount", type: "number", options: [], writable: true }],
+      rows: Array.from({ length: 30 }, (_, index) => ({ id: id(4000 + index), revision: "1", values: { name: index === 0 ? "=2+2" : `Person ${index}`, amount: index } })),
+      total: 30, complete: true,
+    }
+  }
+  beforeEach(() => {
+    failure = null; hold = null; release = null; calls = 0; source = "table"; canEdit = true
+    exportSession.user.mockResolvedValue({ data: { user: { id: id(1) } }, error: null })
+    exportSession.rpc.mockImplementation((name, args) => {
+      expect(name).toBe("export_workspace_table_snapshot")
+      calls++
+      const data = snapshot(args.p_view), code = failure, waiting = hold
+      return { abortSignal: async () => { if (waiting) await waiting; return { data: code ? null : data, error: code ? { code, message: "private backend details" } : null } } }
+    })
+  })
+  beforeAll(async () => {
+    await mkdir(".tmp/p04/csv-browser", { recursive: true })
+    server = await createServer({ configFile: false, root: process.cwd(), cacheDir: path.resolve(".tmp/p04/csv-vite-cache"), define: { "process.env": "{}" },
+      optimizeDeps: { entries: ["tests/acceptance/fixtures/workspace-data-views-browser.tsx"] },
+      resolve: { alias: { "@": path.resolve("src") } }, esbuild: { jsx: "automatic" },
+      server: { host: "127.0.0.1", port: 3187, strictPort: true, watch: null },
+      plugins: [{ name: "controlled-native-csv", enforce: "pre", transform(_code, module) {
+        if (module.endsWith("/workspace-data-views/source-actions.ts")) return `
+          const call = async (route, input) => (await fetch(route, {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(input)})).json();
+          export const runDataViewCommand = input => call('/csv-read', input);
+          export const exportNativeTableCsv = input => call('/csv-export', input);`
+        if (module.endsWith("/fixtures/workspace-data-views-browser.tsx")) return `
+          import React from 'react'; import {createRoot} from 'react-dom/client';
+          import {WorkspaceDataViewsPanel} from '@/features/workspace-data-views';
+          import {WorkspaceEditorStatusProvider} from '@/components/workspace/workspace-editor-status';
+          import '@/app/globals.css';
+          function Fixture(){const [view,setView]=React.useState('${id(2001)}'),[open,setOpen]=React.useState(true);
+            return <WorkspaceEditorStatusProvider><main style={{maxWidth:900,padding:16}}>
+              <button onClick={()=>setView('${id(2002)}')}>Switch table</button><button onClick={()=>setOpen(false)}>Close table</button>
+              {open&&<WorkspaceDataViewsPanel organizationId='${id(1)}' viewId={view}/>}</main></WorkspaceEditorStatusProvider>}
+          createRoot(document.getElementById('root')).render(<Fixture/>);`
+      }, configureServer(instance) {
+        instance.middlewares.use(async (request, response, next) => {
+          if (request.url === "/") { response.setHeader("Content-Type", "text/html"); response.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/tests/acceptance/fixtures/workspace-data-views-browser.tsx"></script></body></html>'); return }
+          if (!["/csv-read", "/csv-export"].includes(request.url ?? "") || request.method !== "POST") return next()
+          let body = ""; for await (const chunk of request) body += chunk
+          const command = JSON.parse(body)
+          response.setHeader("Content-Type", "application/json")
+          if (request.url === "/csv-export") { response.end(JSON.stringify(await exportNativeTableCsv(command))); return }
+          const data = snapshot(command.viewId)
+          response.end(JSON.stringify({ ok: true, data: { view: { ...data.view, source }, columns: data.columns,
+            rows: data.rows.slice(0, 25), total: data.total, page: 0, canEdit, provenance: null } }))
+        })
+      } }],
+    })
+    await server.listen(); origin = "http://127.0.0.1:3187"
+    console.info(`P04 CSV browser server PID ${process.pid}, port 3187, cwd ${process.cwd()}`)
+    browser = await chromium.launch({ headless: true })
+  }, 30000)
+  afterAll(async () => { release?.(); await browser?.close(); await server?.close() })
+  async function open() {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 850 }, acceptDownloads: true })
+    const errors: string[] = []
+    page.on("pageerror", error => errors.push(error.message))
+    page.on("console", message => { if (message.type() === "error") errors.push(message.text()) })
+    await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
+    await page.goto(origin, { waitUntil: "domcontentloaded" })
+    try { await page.getByText("People", { exact: true }).waitFor({ timeout: 5000 }) }
+    catch { throw new Error(JSON.stringify({ errors, body: await page.locator("body").innerText() })) }
+    return page
+  }
+  it("downloads all 30 saved rows with formula safety through keyboard activation; fits narrow light/dark layouts", async () => {
+    const page = await open(), errors: string[] = []
+    page.on("pageerror", error => errors.push(error.message))
+    const button = page.getByRole("button", { name: "Export view (CSV)", exact: true })
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.setViewportSize({ width: 320, height: 900 }); await page.emulateMedia({ colorScheme })
+      await page.evaluate(dark => { document.documentElement.classList.toggle("dark", dark); document.documentElement.style.fontSize = "200%" }, colorScheme === "dark")
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      await page.screenshot({ path: `.tmp/p04/csv-browser/${colorScheme}-mobile.png`, fullPage: true })
+    }
+    await page.evaluate(() => { document.documentElement.style.fontSize = "" }); await page.setViewportSize({ width: 1100, height: 850 })
+    await button.focus(); expect(await button.evaluate(element => element === document.activeElement)).toBe(true)
+    const downloadEvent = page.waitForEvent("download"); await page.keyboard.press("Enter")
+    const download = await downloadEvent; await download.saveAs(".tmp/p04/csv-browser/people.csv")
+    const csv = await readFile(".tmp/p04/csv-browser/people.csv", "utf8")
+    expect(csv.split("\r\n")).toHaveLength(32)
+    expect(csv).toContain('"\'=2+2","0"'); expect(csv).toContain('"Person 29","29"')
+    expect(csv.indexOf("Person 29")).toBeLessThan(csv.indexOf("Person 28"))
+    await page.getByRole("status").filter({ hasText: "30 saved rows" }).waitFor()
+    expect(calls).toBe(1); expect(errors).toEqual([]); await page.close()
+  }, 30000)
+  it("blocks export while a cell draft is unsaved and restores it on cancel", async () => {
+    const page = await open(), button = page.getByRole("button", { name: "Export view (CSV)", exact: true })
+    await page.getByRole("button", { name: "Edit Name: =2+2", exact: true }).click()
+    await page.getByRole("textbox", { name: "Name", exact: true }).fill("Unsaved")
+    expect(await button.isDisabled()).toBe(true); expect(calls).toBe(0)
+    await page.getByRole("button", { name: "Cancel", exact: true }).click()
+    expect(await button.isEnabled()).toBe(true); await page.close()
+  })
+  it.each([["42501", "Only current organization owners"], ["40001", "Refresh before exporting"], ["22023", "500 rows and 1 MB"]])("shows explicit %s refusal and never downloads", async (code, message) => {
+    failure = code
+    const page = await open(), downloads: string[] = []
+    page.on("download", download => downloads.push(download.suggestedFilename()))
+    await page.getByRole("button", { name: "Export view (CSV)", exact: true }).click()
+    await page.getByRole("alert").filter({ hasText: message }).waitFor()
+    expect(downloads).toEqual([]); expect(calls).toBe(1); await page.close()
+  })
+  it("does not infer export denial from edit-disabled state when the named gate permits owner export", async () => {
+    canEdit = false
+    const page = await open(), download = page.waitForEvent("download")
+    await page.getByRole("button", { name: "Export view (CSV)", exact: true }).click(); await download
+    expect(calls).toBe(1); await page.close()
+  })
+  it.each(["sheets", "responses"] as const)("does not expose native CSV for %s", async kind => {
+    source = kind; canEdit = false
+    const page = await open()
+    expect(await page.getByRole("button", { name: "Export view (CSV)", exact: true }).count()).toBe(0)
+    expect(calls).toBe(0); await page.close()
+  })
+  it.each(["Switch table", "Close table"])("discards a late export after %s", async action => {
+    hold = new Promise<void>(resolve => { release = resolve })
+    const page = await open(), downloads: string[] = []
+    page.on("download", download => downloads.push(download.suggestedFilename()))
+    const reply = page.waitForResponse(response => response.url().endsWith("/csv-export"))
+    await page.getByRole("button", { name: "Export view (CSV)", exact: true }).click()
+    await vi.waitFor(() => expect(calls).toBe(1))
+    expect(await page.getByRole("button", { name: "Export view (CSV)", exact: true }).isDisabled()).toBe(true)
+    await page.getByRole("button", { name: action, exact: true }).click()
+    if (action === "Switch table") await page.getByText("Other table", { exact: true }).waitFor()
+    release!(); await (await reply).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    expect(downloads).toEqual([]); expect(await page.getByText(/Download started:/).count()).toBe(0)
+    await page.close()
+  })
 })

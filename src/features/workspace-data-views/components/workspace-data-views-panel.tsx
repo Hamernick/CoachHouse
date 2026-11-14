@@ -1,5 +1,6 @@
 "use client"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useId, useRef, useState } from "react"
+import LoaderIcon from "lucide-react/dist/esm/icons/loader-circle"
 import { useWorkspaceEditorStatus } from "@/components/workspace/workspace-editor-status"
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -9,12 +10,26 @@ import { DataViewSettings } from "./data-view-settings"
 import { DataViewResponseCell } from "./data-view-response-cell"
 import { responseQuestionKey } from "../lib/response-source"
 import { DataViewCell } from "./data-view-cell"
+import { exportNativeTableCsv } from "../source-actions"
+import { TABLE_CSV_MAX_BYTES } from "../lib/table-csv"
 
 export function WorkspaceDataViewsPanel({ organizationId, viewId, expanded = true, editable = true, onOpen, onDirtyChange }: {
   organizationId: string; viewId: string; expanded?: boolean; editable?: boolean; onOpen?: () => void; onDirtyChange?: (dirty: boolean) => void
 }) {
   const controller = useWorkspaceDataViewsController(organizationId, viewId)
-  const { data, pending, error, uncertain, mutate, load, page, setPage, setError } = controller
+  const { data, pending: sourcePending, error, uncertain, mutate, load, page, setPage, setError } = controller
+  const [exporting, setExporting] = useState(false)
+  const [exportMessage, setExportMessage] = useState<{ text: string; failed: boolean } | null>(null)
+  const exportRequest = useRef<object | null>(null)
+  const exportHelpId = useId()
+  const exportScope = JSON.stringify([organizationId, viewId, data?.view?.id, data?.view?.tableId, data?.view?.revision])
+  const currentExportScope = useRef(exportScope)
+  currentExportScope.current = exportScope
+  const pending = sourcePending || exporting
+  useEffect(() => {
+    setExporting(false); setExportMessage(null)
+    return () => { exportRequest.current = null }
+  }, [exportScope])
   const [settings, setSettings] = useState(false)
   const [dirty, setDirty] = useState<Record<string, boolean>>({})
   const hasDrafts = Object.values(dirty).some(Boolean)
@@ -29,12 +44,48 @@ export function WorkspaceDataViewsPanel({ organizationId, viewId, expanded = tru
   }, [hasDrafts, uncertain])
   const target = { organizationId, viewId }
   const writable = editable && data?.canEdit && !uncertain
+  async function downloadCsv() {
+    const view = data?.view
+    if (exportRequest.current || pending || hasDrafts || uncertain || view?.source !== "table" || !view.tableId || view.id !== viewId) return
+    const request = {}, scope = exportScope
+    exportRequest.current = request; setExporting(true); setExportMessage(null)
+    const current = () => exportRequest.current === request && currentExportScope.current === scope
+    try {
+      const result = await exportNativeTableCsv({ ...target, tableId: view.tableId, viewRevision: view.revision })
+      if (!current()) return
+      if (!result.ok) {
+        setExportMessage({ text: result.error, failed: true })
+        if (result.code === "denied") await load()
+        return
+      }
+      if (result.viewId !== viewId || result.tableId !== view.tableId || result.viewRevision !== view.revision) throw new Error("Unconfirmed export")
+      const blob = new Blob([result.csv], { type: "text/csv;charset=utf-8" })
+      if (blob.size > TABLE_CSV_MAX_BYTES) throw new Error("Export too large")
+      const url = URL.createObjectURL(blob), link = document.createElement("a")
+      try {
+        link.href = url; link.download = `table-${view.tableId}-view-${viewId}.csv`
+        document.body.appendChild(link); link.click()
+      } finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000) }
+      setExportMessage({ text: `Download started: ${result.rowCount.toLocaleString()} saved rows.`, failed: false })
+    } catch {
+      if (current()) setExportMessage({ text: "Unable to export the complete saved view. Refresh and try again.", failed: true })
+    } finally {
+      if (current()) { exportRequest.current = null; setExporting(false) }
+    }
+  }
   if (!expanded) return <div className="flex flex-col gap-2"><p className="text-muted-foreground text-sm">{error ? "Source unavailable" : data?.view ? `${data.total} records · ${data.view.name}` : "Choose a source for this saved view."}</p><Button size="lg" color="primary" variant="outline" onClick={onOpen}>Open data view</Button></div>
   return <section aria-label="Saved data view" className="nodrag nopan nowheel flex min-w-0 flex-col gap-3">
     {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
     {uncertain && <Button size="lg" color="primary" disabled={pending} onClick={() => void mutate(uncertain)}>Retry the same request</Button>}
     {!data ? <><p className="text-muted-foreground text-sm" role="status">{error ? "Data unavailable. Saved drafts remain in this view." : "Loading saved view…"}</p><Button size="lg" color="primary" variant="outline" disabled={pending} onClick={() => void load()}>Reload source</Button></> : !data.view ? writable ? <DataViewSourcePicker {...target} pending={pending} onCreate={mutate} onError={setError} /> : <p className="text-muted-foreground text-sm">An editor can configure this saved view.</p> : <>
-      <div className="flex flex-wrap items-center gap-2"><strong className="min-w-0 flex-1 truncate">{data.view.name}</strong><Button size="lg" color="primary" variant="outline" disabled={pending} onClick={() => void load()}>Refresh</Button>{writable && <Button size="lg" color="primary" variant="outline" disabled={hasDrafts} onClick={() => setSettings(value => !value)}>{settings ? "Hide settings" : "View settings"}</Button>}</div>
+      <div className="flex flex-wrap items-center gap-2"><strong className="min-w-0 flex-1 truncate">{data.view.name}</strong><Button size="lg" color="primary" variant="outline" disabled={pending} onClick={() => void load()}>Refresh</Button>{writable && <Button size="lg" color="primary" variant="outline" disabled={pending || hasDrafts} onClick={() => setSettings(value => !value)}>{settings ? "Hide settings" : "View settings"}</Button>}</div>
+      {data.view.source === "table" && <div className="flex min-w-0 flex-col items-start gap-1">
+        <Button type="button" size="lg" color="primary" variant="outline" className="min-h-11" aria-describedby={exportHelpId} aria-busy={exporting} disabled={pending || hasDrafts || Boolean(uncertain)} onClick={() => void downloadCsv()}>
+          {exporting && <LoaderIcon aria-hidden className="animate-spin motion-reduce:animate-none" />}Export view (CSV)
+        </Button>
+        <p id={exportHelpId} className="text-muted-foreground text-xs">Owners and admins only. All saved matching rows and visible columns, up to 500 rows and 1 MB.</p>
+        {exportMessage && <p role={exportMessage.failed ? "alert" : "status"} className="text-sm">{exportMessage.text}</p>}
+      </div>}
       {settings && writable && <DataViewSettings key={data.view.id} initial={data.view.config} revision={data.view.revision} columns={data.columns} pending={pending} onDirty={markSettingsDirty} onSave={async (config, revision) => { const success = await mutate({ ...target, action: "save_view", requestId: crypto.randomUUID(), revision, config }); if (success) { setSettings(false); setPage(0) } return success }} />}
       {data.sheetSource && <p className="text-muted-foreground text-xs">Linked Sheet: {data.sheetSource.title} / {data.sheetSource.sheetTitle} · Reading as {data.sheetSource.email}. Fixed range: row {data.sheetSource.range.startRow}, {data.sheetSource.range.rowCount - 1} data rows, {data.sheetSource.range.columnCount} columns. Cells are read-only. <a className="underline underline-offset-2" href={data.sheetSource.url} target="_blank" rel="noopener noreferrer">Open in Sheets</a></p>}
       {data.provenance?.kind === "csv_copy" && <p className="text-muted-foreground text-xs">Imported copy of {String(data.provenance.filename)} · {String(data.provenance.rowCount)} original rows. The original file is unchanged.</p>}

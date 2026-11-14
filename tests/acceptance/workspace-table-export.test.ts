@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { serializeTableViewCsv, TableCsvLimitError } from "@/features/workspace-data-views/lib/table-csv"
 import type { TableAnalysisSnapshot } from "@/features/workspace-data-views/lib/table-analysis"
+import { exportNativeTableCsv } from "@/features/workspace-data-views/server/table-export"
+
+const mocks = vi.hoisted(() => ({ user: vi.fn(), rpc: vi.fn(), snapshot: vi.fn() }))
+vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: async () => ({ auth: { getUser: mocks.user }, rpc: mocks.rpc }) }))
 
 const id = (value: number) => `10000000-0000-4000-8000-${String(value).padStart(12, "0")}`
 function fixture(): TableAnalysisSnapshot {
@@ -19,6 +23,12 @@ function fixture(): TableAnalysisSnapshot {
     ], total: 3, complete: true,
   }
 }
+beforeEach(() => {
+  vi.resetAllMocks()
+  mocks.user.mockResolvedValue({ data: { user: { id: id(10) } }, error: null })
+  mocks.rpc.mockReturnValue({ abortSignal: mocks.snapshot })
+  mocks.snapshot.mockResolvedValue({ data: fixture(), error: null })
+})
 
 describe("complete native saved-view CSV", () => {
   it("preserves saved column order, numeric types, nulls and complete sorted rows without mutating the snapshot", () => {
@@ -94,5 +104,57 @@ describe("complete native saved-view CSV", () => {
     const source = fixture()
     source.columns.push(...Array.from({ length: 9 }, (_, index) => ({ ...source.columns[0], key: `extra_${index}` })))
     expect(() => serializeTableViewCsv(source)).toThrow()
+  })
+})
+
+describe("named native export service", () => {
+  const selection = { organizationId: id(10), viewId: id(1), tableId: id(2), viewRevision: 3 }
+  it.each([id(10), id(11)])("uses the verified session and named gate, never caller role or general read: %s", async actor => {
+    mocks.user.mockResolvedValue({ data: { user: { id: actor } }, error: null })
+    const source = fixture(); source.rows = Array.from({ length: 30 }, (_, index) => ({ id: id(100 + index), revision: "1", values: { name: `Row ${index}`, amount: index } })); source.total = 30
+    mocks.snapshot.mockResolvedValue({ data: source, error: null })
+    const result = await exportNativeTableCsv(selection)
+    expect(result).toMatchObject({ ok: true, rowCount: 30, viewId: id(1), tableId: id(2), viewRevision: 3, filename: `table-${id(2)}-view-${id(1)}.csv` })
+    if (result.ok) expect(result.csv).toContain('"Row 29","29",""')
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("export_workspace_table_snapshot", { p_org: id(10), p_view: id(1), p_table: id(2), p_view_revision: 3 })
+    expect(mocks.snapshot.mock.calls[0][0]).toBeInstanceOf(AbortSignal)
+  })
+  it.each([null, { ...selection, actorId: id(10) }, { ...selection, role: "admin" }, { ...selection, rows: [] }, { ...selection, viewRevision: 0 }, { ...selection, viewRevision: 2_147_483_648 }])("rejects untrusted authority or invalid selection before auth/RPC", async input => {
+    expect(await exportNativeTableCsv(input)).toMatchObject({ ok: false, code: "invalid" })
+    expect(mocks.user).not.toHaveBeenCalled(); expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+  it.each([{ data: { user: null }, error: null }, { data: { user: { id: id(10) } }, error: { message: "secret" } }])("requires an authenticated session before dispatch", async auth => {
+    mocks.user.mockResolvedValue(auth)
+    expect(await exportNativeTableCsv(selection)).toMatchObject({ ok: false, code: "denied" })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+  })
+  it.each([["42501", "denied"], ["40001", "conflict"], ["55P03", "conflict"], ["22023", "too_large"], ["54000", "too_large"], ["other", "unavailable"]])("propagates gate refusal %s without source bytes, provider fallback or retries", async (code, expected) => {
+    mocks.snapshot.mockResolvedValue({ data: fixture(), error: { code, message: "private values and roles" } })
+    const result = await exportNativeTableCsv(selection)
+    expect(result).toMatchObject({ ok: false, code: expected })
+    expect(result).not.toHaveProperty("csv"); expect(JSON.stringify(result)).not.toContain("private values")
+    expect(mocks.rpc).toHaveBeenCalledTimes(1)
+    expect(mocks.rpc.mock.calls[0][0]).toBe("export_workspace_table_snapshot")
+  })
+  it.each(["view", "table", "revision", "partial", "duplicate", "sheets"])("rejects an unconfirmed %s snapshot", async kind => {
+    const source = fixture()
+    if (kind === "view") source.view.id = id(99)
+    if (kind === "table") source.view.tableId = id(99)
+    if (kind === "revision") source.view.revision++
+    if (kind === "partial") source.total++
+    if (kind === "duplicate") source.rows[0].id = source.rows[1].id
+    if (kind === "sheets") source.view.source = "sheets"
+    mocks.snapshot.mockResolvedValue({ data: source, error: null })
+    expect(await exportNativeTableCsv(selection)).toMatchObject({ ok: false, code: "unavailable" })
+  })
+  it("rejects oversized native replies before returning any file", async () => {
+    const source = fixture(); source.rows = Array.from({ length: 100 }, (_, index) => ({ id: id(100 + index), revision: "1", values: { name: "界".repeat(4000) } })); source.total = 100
+    mocks.snapshot.mockResolvedValue({ data: source, error: null })
+    expect(await exportNativeTableCsv(selection)).toMatchObject({ ok: false, code: "too_large" })
+  })
+  it("returns a private retryable failure after transport loss without internal replay", async () => {
+    mocks.snapshot.mockRejectedValue(new Error("private connection details"))
+    expect(await exportNativeTableCsv(selection)).toMatchObject({ ok: false, code: "unavailable" })
+    expect(mocks.rpc).toHaveBeenCalledTimes(1)
   })
 })
