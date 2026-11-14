@@ -1,0 +1,331 @@
+import "server-only"
+import OpenAI from "openai"
+import { createHash } from "node:crypto"
+import { execFile } from "node:child_process"
+import { constants } from "node:fs"
+import { open, readFile, stat } from "node:fs/promises"
+import { dirname, isAbsolute } from "node:path"
+import { fileURLToPath } from "node:url"
+import { z } from "zod"
+import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
+import { evaluateManagedExceptionAdmission, type ManagedEvaluationException, type ManagedExposureSnapshot } from "@/features/ai-credits/accounting"
+import type { AiRateCard } from "@/features/ai-credits"
+import type { ManagedCleanupApproval, ManagedSessionScope } from "../managed-types"
+import { createManagedEvaluationHarness, createManagedEvaluationLedger, type ManagedAccountingPort } from "./managed-boundary"
+import { managedEvaluation, managedEvaluationPolicy, managedEvaluationTariff } from "./managed-evaluation"
+import { executeManagedSyntheticProbe } from "./managed-data-boundary"
+import { observeManagedQualificationTurn } from "./managed-qualification"
+
+type Harness = ReturnType<typeof createManagedEvaluationHarness>
+type Stream = Awaited<ReturnType<Harness["subscribe"]>>
+type Approval = {
+  purpose: "execute_one_paid_synthetic_evaluation"
+  authorization: ManagedEvaluationException
+  authorizationConsumed: boolean
+  exposure: ManagedExposureSnapshot
+  tariffSources: readonly string[]
+}
+type OperatorInput = {
+  mode?: "prepare" | "execute"
+  scope: ManagedSessionScope
+  tariff: AiRateCard
+  /** Existing private directory. Exclusive, fsynced receipt prevents restart replay. */
+  receiptPath: string
+  readPaidApproval: () => Promise<Approval | null>
+  /** Must check the handed-off local target, marker and pinned function BEFORE each RPC. */
+  localLedger: { assertTarget: () => Promise<void>; accounting: ManagedAccountingPort }
+  /** Trusted operator supplies only the separately designated application credential. */
+  loadClient: () => Promise<OpenAI>
+  signal?: AbortSignal
+}
+
+async function openReceipt(path: string) {
+  if (!isAbsolute(path)) throw new Error("Absolute private receipt path required")
+  const directory = await stat(dirname(path))
+  if (!directory.isDirectory() || (directory.mode & 0o077) !== 0 || directory.uid !== process.getuid?.())
+    throw new Error("Operator receipt directory must be private and owned")
+  const file = await open(path, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY | constants.O_NOFOLLOW, 0o600)
+  // Persist the directory entry as well as each receipt before any effect.
+  const parent = await open(dirname(path), constants.O_RDONLY)
+  try { await parent.sync() } catch (error) { await file.close(); throw error } finally { await parent.close() }
+  return {
+    async save(value: Record<string, unknown>) { await file.writeFile(`${JSON.stringify(value)}\n`); await file.sync() },
+    close: () => file.close(),
+  }
+}
+
+function fixedIds(runId: string, index: number) {
+  return { attemptId: `${runId}-turn-${index}`, cancelId: `${runId}-cancel-${index}`,
+    observationIds: Array.from({ length: 6 }, (_, n) => `${runId}-usage-${index}-${n}`) }
+}
+
+/** No package CLI, route, environment switch, credential read or DB action by default.
+ * This finite evaluator has exactly three prescribed turns. It is not a runtime. */
+export async function runManagedEvaluationOperator(input?: OperatorInput) {
+  if (!input || input.mode !== "execute") return { state: "prepared" as const, dispatchAllowed: false, maximumExposureMicrodollars: null }
+  if (input.signal?.aborted) throw new Error("Managed operator stopped")
+  const approval = await input.readPaidApproval()
+  if (!approval || approval.purpose !== "execute_one_paid_synthetic_evaluation") throw new Error("Separate paid execution approval required")
+  const scope = input.scope
+  const binding = { actorId: scope.actorId, organizationId: scope.organizationId, conversationId: scope.conversationId,
+    configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision, providerSessionId: null }
+  const configurationHash = managedEvaluationPolicy(binding, { binding, accessAllowed: true }, Date.now()).configurationHash
+  const authz = approval.authorization
+  const decision = evaluateManagedExceptionAdmission({ authorization: authz, authorizationConsumed: approval.authorizationConsumed,
+    exposure: approval.exposure, now: Date.now(), binding: { evaluationId: scope.runId, actorId: scope.actorId,
+      organizationId: scope.organizationId, providerProjectId: authz.providerProjectId, configurationHash, tariff: input.tariff,
+      scope: { conversationId: scope.conversationId, configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision } } })
+  if (!decision.allowed || (["model", "version", "inputMicrodollarsPerMillion", "cachedMicrodollarsPerMillion", "outputMicrodollarsPerMillion", "microdollarsPerCredit"] as const)
+    .some(key => input.tariff[key] !== managedEvaluationTariff[key])
+    || JSON.stringify(approval.tariffSources) !== JSON.stringify(managedEvaluationTariff.sources)) throw new Error("Managed execution preflight denied")
+  const receipt = await openReceipt(input.receiptPath)
+  const accounting: ManagedAccountingPort = async command => { await input.localLedger.assertTarget(); return input.localLedger.accounting(command) }
+  const ledgerInput = { scope, configurationHash, tariff: input.tariff }
+  const ledger = createManagedEvaluationLedger(ledgerInput, accounting)
+  let harness: Harness | undefined, sessionId: string | undefined, currentIndex = 0
+  let stream: Stream | undefined
+  let pendingObserver: ReturnType<typeof observeManagedQualificationTurn> | undefined
+  const stop = new AbortController()
+  const timer = setTimeout(() => stop.abort(), Math.max(0, authz.deadlineAt - Date.now()))
+  const signal = input.signal ? AbortSignal.any([input.signal, stop.signal]) : stop.signal
+  try {
+    await receipt.save({ phase: "reservation_planned", runId: scope.runId, configurationHash, approvalReference: authz.approvalReference,
+      authorizationId: authz.id, deadlineAt: authz.deadlineAt, maximumExposureMicrodollars: null,
+      tariff: input.tariff, tariffSources: approval.tariffSources, estimateCompleteness: "excludes_unobservable_cache_write_charges",
+      ids: [0, 1, 2].map(index => fixedIds(scope.runId, index)), functionId: `${scope.runId}-function` })
+    await ledger.reserve()
+    const authority = await ledger.read()
+    const actual = authority.authorization
+    if (!authority.admissionOpen || authority.binding.sessionId !== null || !authority.attempts || authority.attempts.length !== 0
+      || !actual || actual.mode !== authz.mode || actual.id !== authz.id || actual.approvalReference !== authz.approvalReference
+      || actual.providerProjectId !== authz.providerProjectId || Date.parse(actual.deadlineAt) !== authz.deadlineAt)
+      throw new Error("Authoritative one-shot binding unavailable")
+    if (signal.aborted || Date.now() >= authz.deadlineAt) throw new Error("Managed operator stopped")
+    // No credentials are touched before the separate approval AND atomic DB reservation.
+    const client = await input.loadClient()
+    if (client.project !== actual.providerProjectId || client.baseURL !== "https://api.openai.com/v1")
+      throw new Error("Actual provider project mismatch")
+    harness = createManagedEvaluationHarness({ ...ledgerInput, accounting, client, exception: authz })
+    const admittedHarness = harness
+    function checkDeadline() {
+      if (signal.aborted || Date.now() >= authz.deadlineAt) throw new Error("Managed operator stopped")
+    }
+    checkDeadline()
+    await receipt.save({ phase: "create_planned", attemptId: fixedIds(scope.runId, 0).attemptId })
+    sessionId = (await harness.start(scope, fixedIds(scope.runId, 0).attemptId)).id
+    await receipt.save({ phase: "session_bound", sessionId })
+    const seenTurns = new Set<string>()
+    const proofs: Array<{ turnId: string; status: string; valueMatched: boolean }> = []
+
+    // The sequence is fixed. No provider-selected next task, function loop or inference retry.
+    for (const index of [0, 1, 2]) {
+      currentIndex = index
+      checkDeadline()
+      const ids = fixedIds(scope.runId, index)
+      stream = await harness.subscribe(scope)
+      if (index !== 0) {
+        await receipt.save({ phase: "continuation_planned", ...ids })
+        await harness.continue(scope, ids.attemptId, index === 1 ? "same-session-follow-up" : "cancellation")
+      }
+      const metadata = await harness.readMetadata()
+      const attempt = metadata.attempts?.find(entry => entry.attemptId === ids.attemptId)
+      const startedAt = attempt?.startedAt
+      const started = startedAt ? Date.parse(startedAt) : NaN
+      if (!Number.isFinite(started) || started > Date.now()) throw new Error("Original attempt timestamp unavailable")
+      const deadline = Math.min(started + managedEvaluation.turnDeadlineMs, authz.deadlineAt)
+      const iterator = stream[Symbol.asyncIterator]()
+      let terminal: AgentSessionEvent | undefined
+      const next = async () => {
+        const remaining = deadline - Date.now()
+        if (remaining <= 0 || signal.aborted) throw new Error("Managed original deadline reached")
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let abort: () => void = () => {}
+        const stop = new Promise<never>((_, reject) => {
+          abort = () => reject(new Error("Managed operator stopped"))
+          signal.addEventListener("abort", abort, { once: true })
+          timer = setTimeout(() => reject(new Error("Managed original deadline reached")), remaining)
+        })
+        try {
+          const event = await Promise.race([iterator.next(), stop])
+          if (event.done) throw new Error("Managed transport ended")
+          if (event.value.type === "agent.session.turn.completed" || event.value.type === "agent.session.turn.failed" || event.value.type === "agent.session.turn.cancelled") terminal = event.value
+          return event.value
+        } finally { clearTimeout(timer); signal.removeEventListener("abort", abort) }
+      }
+      const turns = await harness.listRootTurns(scope)
+      const candidates = turns.filter(turn => !seenTurns.has(turn.turnId))
+      if (candidates.length > 1) throw new Error("Unexpected additional root turn")
+      let turnId = candidates[0]?.turnId
+      while (!turnId) {
+        const event = await next()
+        if ("turn" in event && event.turn.session_id === sessionId && event.turn.subagent_id === null && !seenTurns.has(event.turn.id)) turnId = event.turn.id
+      }
+      seenTurns.add(turnId)
+      await harness.bindTurn(ids.attemptId, turnId)
+      await receipt.save({ phase: "turn_bound", ...ids, sessionId, turnId, startedAt })
+      if (index === 0) {
+        let pending = (await harness.retrieve(scope)).session.required_actions
+        while (pending.length === 0) {
+          const event = await next()
+          if (terminal) throw new Error("Expected synthetic function missing")
+          if (event.type === "agent.session.requires_action") pending = (await harness.retrieve(scope)).session.required_actions
+        }
+        if (pending.length !== 1 || pending[0].type !== "function_call" || pending[0].turn_id !== turnId
+          || pending[0].name !== "coach_house_synthetic_probe") throw new Error("Unexpected managed required action")
+        checkDeadline()
+        if (Date.now() >= deadline) throw new Error("Managed original deadline reached")
+        await receipt.save({ phase: "function_planned", turnId, callId: pending[0].call_id })
+        await harness.answerFunction(scope, `${scope.runId}-function`, pending[0])
+      }
+      if (index === 2 && terminal) throw new Error("Turn ended before cancellation; inconclusive")
+      if (index === 2 && candidates[0] && !["queued", "in_progress", "waiting"].includes(candidates[0].status))
+        throw new Error("Turn ended before cancellation; inconclusive")
+      const observingStream = stream
+      pendingObserver = observeManagedQualificationTurn({ harness: { ...harness, subscribe: async () => ({ controller: observingStream.controller,
+        async *[Symbol.asyncIterator]() { if (terminal) yield terminal; for (;;) { const item = await iterator.next(); if (item.done) return; yield item.value } },
+      }) }, scope, sessionId, turnId, ...ids, turnStartedAt: startedAt!, signal })
+      if (index === 2) {
+        await receipt.save({ phase: "cancel_planned", cancelId: ids.cancelId, turnId })
+        // Start observing before cancel so a fast terminal event is not missed.
+        try { await admittedHarness.cancel(scope, ids.cancelId) } catch { /* Observer retains unknown outcome and metadata evidence. */ }
+      }
+      const observed = await pendingObserver
+      pendingObserver = undefined
+      await receipt.save({ phase: "observed", turnId, ...observed })
+      const latestUsage = observed.observations.at(-1)?.snapshot.usage
+      if (observed.interrupted || observed.trigger !== "terminal_event" || observed.observationEnd !== "limit"
+        || observed.terminalStatus !== (index === 2 ? "cancelled" : "completed") || latestUsage == null
+        || latestUsage.input_tokens === null || latestUsage.output_tokens === null || latestUsage.input_tokens_details.cached_tokens === null)
+        throw new Error("Managed qualification inconclusive")
+      if (index === 1) {
+        stream.controller.abort()
+        stream = await harness.subscribe(scope)
+      }
+      const recovered = await harness.retrieve(scope)
+      if (index === 1) await receipt.save({ phase: "reconnected", recoveryScope: "completed_turn_history_only",
+        activeStreamReplayQualified: false, sessionId: recovered.session.id, turnId, hasMore: recovered.hasMore, cursor: recovered.lastId })
+      if (recovered.hasMore || recovered.session.required_actions.length !== 0) throw new Error("Managed recovered history incomplete")
+      const valueMatched = recovered.items.some(item => item.type === "message" && item.role === "assistant" && item.turn_id === turnId
+        && item.status === "completed" && item.content.some(part => part.type === "output_text" && part.text.includes("synthetic-ok")))
+      if (index !== 2 && !valueMatched) throw new Error("Synthetic continuation evidence missing")
+      proofs.push({ turnId, status: observed.terminalStatus, valueMatched })
+      if (index === 1) {
+        let denied = false
+        try { executeManagedSyntheticProbe({ binding: { ...binding, providerSessionId: sessionId }, name: "application_write", arguments: {} },
+          { binding: { ...binding, providerSessionId: sessionId }, accessAllowed: true }) } catch { denied = true }
+        if (!denied) throw new Error("Synthetic application access boundary failed")
+        await receipt.save({ phase: "application_access_denied", handlerInvoked: false })
+      }
+    }
+    await receipt.save({ phase: "sequence_observed", sessionId, proofs, reconciliationRequired: true, cleanup: "separate_approval_required" })
+    return { state: "sequence_observed" as const, sessionId, recoveryScope: "completed_turn_history_only" as const,
+      activeStreamReplayQualified: false, reconciliationRequired: true, cleanup: "separate_approval_required" as const }
+  } catch {
+    stop.abort()
+    stream?.controller.abort()
+    if (pendingObserver) { try { await pendingObserver } catch { /* No inference replay after a lost observation receipt. */ } }
+    // A create may have been durably bound before read access/transport failed.
+    // Recover only that exact saved binding; never list or guess provider sessions.
+    if (harness && !sessionId) {
+      try { sessionId = (await harness.readMetadata()).binding.sessionId ?? undefined } catch { /* Unbound stays unknown. */ }
+    }
+    if (harness && sessionId) {
+      try { await harness.cancel(scope, fixedIds(scope.runId, currentIndex).cancelId) } catch { /* Unknown stays unknown. */ }
+    }
+    await receipt.save({ phase: "reconciliation_required", sessionId: sessionId ?? null, maximumExposureMicrodollars: null })
+    return { state: "reconciliation_required" as const, sessionId: sessionId ?? null, reconciliationRequired: true }
+  } finally { clearTimeout(timer); stream?.controller.abort(); await receipt.close() }
+}
+
+/** Separate entry: caller supplies trusted cleanup approval and the SAME guarded
+ * harness/saved session. Exclusive cleanup receipt prevents a second DELETE. */
+export async function cleanupManagedEvaluation(input: {
+  approval: ManagedCleanupApproval | null
+  scope: ManagedSessionScope
+  savedSessionId: string
+  receiptPath: string
+  harness: Pick<Harness, "cleanup">
+}) {
+  if (!input.approval || input.approval.runId !== input.scope.runId || input.approval.sessionId !== input.savedSessionId)
+    throw new Error("Separate exact saved-session cleanup approval required")
+  const receipt = await openReceipt(input.receiptPath)
+  try {
+    await receipt.save({ phase: "cleanup_claimed", approvalReference: input.approval.approvalReference, sessionId: input.savedSessionId })
+    const result = await input.harness.cleanup(input.scope, input.approval)
+    await receipt.save({ phase: "cleanup_verified", ...result })
+    return result
+  } catch { await receipt.save({ phase: "cleanup_unknown", reconciliationRequired: true }); throw new Error("Cleanup requires reconciliation; do not repeat deletion") }
+  finally { await receipt.close() }
+}
+
+const absolutePath = z.string().refine(isAbsolute)
+const operatorConfig = z.object({
+  mode: z.enum(["prepare", "execute"]), paidApprovalPath: absolutePath.nullable(),
+  scope: z.object({ organizationId: z.uuid(), actorId: z.uuid(), conversationId: z.uuid(), runId: z.uuid(),
+    configurationVersion: z.literal("m1a-synthetic-v1"), accessRevision: z.string().min(1) }),
+  tariff: z.object({ model: z.string(), version: z.string(), inputMicrodollarsPerMillion: z.number(),
+    cachedMicrodollarsPerMillion: z.number(), outputMicrodollarsPerMillion: z.number(), microdollarsPerCredit: z.number() }).strict(),
+  receiptPath: absolutePath, credentialPath: absolutePath,
+  bridge: z.object({ python: z.literal("/usr/local/bin/python3"), path: absolutePath, custodyPath: absolutePath,
+    sha256: z.literal("73592e48b2b8e90ec273eefd398d3e0523f0d18d4cc63999cc93755e77cb7eaf"),
+    custodySha256: z.literal("9a7b3a1067890d3cd5894121b3a193dfbf0e6e8ff2cbde3ea45b4d15922993af") }).strict(),
+}).strict()
+
+async function privateText(path: string) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+  try {
+    const info = await file.stat()
+    if (!info.isFile() || info.size > 1_048_576 || (info.mode & 0o077) !== 0 || info.uid !== process.getuid?.())
+      throw new Error("Owned private operator file required")
+    return await file.readFile("utf8")
+  } finally { await file.close() }
+}
+
+/** Concrete opt-in entry used only by the evaluation test. Never auto-load .env.
+ * Preparation reads configuration only. Missing paid approval stops before bridge
+ * files, credential files, subprocesses, database requests or provider requests. */
+export async function runManagedEvaluationOperatorFromConfig(configPath?: string) {
+  if (!configPath) return runManagedEvaluationOperator()
+  const config = operatorConfig.parse(JSON.parse(await privateText(configPath)))
+  if (config.mode === "prepare") return runManagedEvaluationOperator()
+  let initialTargetChecked = false
+  const bridge = async (command: Parameters<ManagedAccountingPort>[0] | { action: "assert_target" }) => {
+    const source = await readFile(config.bridge.path), custody = await readFile(config.bridge.custodyPath)
+    const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex")
+    if (digest(source) !== config.bridge.sha256 || digest(custody) !== config.bridge.custodySha256) throw new Error("Local bridge custody changed")
+    return new Promise<unknown>((resolve, reject) => {
+      const child = execFile(config.bridge.python, [config.bridge.path, "--receipt", config.bridge.custodyPath, "--execute"],
+        { timeout: 20_000, maxBuffer: 1_048_576, encoding: "utf8", env: { PATH: "/usr/bin:/bin", LANG: "C", NODE_ENV: "test" } }, (error, stdout) => {
+          if (error) { reject(new Error("Pinned local accounting bridge rejected request")); return }
+          try { resolve(JSON.parse(stdout)) } catch { reject(new Error("Invalid local accounting result")) }
+        })
+      child.stdin?.on("error", () => reject(new Error("Local accounting transmission unknown")))
+      child.stdin?.end(JSON.stringify(command))
+    })
+  }
+  return runManagedEvaluationOperator({ ...config,
+    readPaidApproval: async () => config.paidApprovalPath ? JSON.parse(await privateText(config.paidApprovalPath)) as Approval : null,
+    localLedger: { accounting: bridge, assertTarget: async () => {
+      const target = z.object({ targetVerified: z.literal(true), actualRole: z.literal("service_role"), canUseWorkspaceAi: z.boolean(),
+        database: z.literal("workspace_sharing_fixture_p02_m1a_evaluation_20261114") }).parse(await bridge({ action: "assert_target" }))
+      if (!initialTargetChecked && !target.canUseWorkspaceAi) throw new Error("Initial synthetic actor authorization unavailable")
+      initialTargetChecked = true // Later revocation must still permit SQL stop/usage authority.
+    } },
+    loadClient: async () => {
+      const designated = fileURLToPath(new URL("../../../../../coach-house-platform-particle-system-20261009/.tmp/ch-c5-qualification/provider.env", import.meta.url))
+      if (config.credentialPath !== designated) throw new Error("Only the designated application credential may be read")
+      const values = new Map<string, string>()
+      for (const line of (await privateText(config.credentialPath)).split(/\r?\n/)) {
+        const match = line.trim().match(/^(?:export\s+)?(OPENAI_API_KEY|OPENAI_PROJECT_ID)\s*=\s*(.*)$/)
+        if (!match) continue
+        let value = match[2].trim()
+        if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1)
+        if (values.has(match[1])) throw new Error("Duplicate designated credential field")
+        values.set(match[1], value)
+      }
+      if (!values.get("OPENAI_API_KEY") || !values.get("OPENAI_PROJECT_ID")) throw new Error("Designated application credential unavailable")
+      return new OpenAI({ apiKey: values.get("OPENAI_API_KEY"), project: values.get("OPENAI_PROJECT_ID"),
+        baseURL: "https://api.openai.com/v1", organization: null, maxRetries: 0, timeout: 15_000, logLevel: "off" })
+    },
+  })
+}

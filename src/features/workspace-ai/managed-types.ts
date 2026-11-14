@@ -27,6 +27,14 @@ export type ManagedProviderObservation = {
   state: "accepted" | "unknown"
 }
 
+/** Independent operator approval; inference/cancel authority never implies deletion. */
+export type ManagedCleanupApproval = Readonly<{
+  purpose: "delete_saved_synthetic_session"
+  approvalReference: string
+  runId: string
+  sessionId: string
+}>
+
 /** Existing application admission/persistence/accounting owners supply these ports.
  * No permissive implementation or production route is registered by this adapter.
  */
@@ -37,6 +45,7 @@ export interface ManagedApplicationBoundary {
   admit(scope: ManagedSessionScope, operation: ManagedAdmissionOperation): Promise<{ dispatch: boolean }>
   bind(scope: ManagedSessionScope, observation: ManagedProviderObservation & { sessionId: string }): Promise<void>
   observe(scope: ManagedSessionScope, observation: ManagedProviderObservation): Promise<void>
+  authorizeCleanup?(scope: ManagedSessionScope, approval: ManagedCleanupApproval): Promise<void>
   /** Canonical handler must reauthorize and durably deduplicate by session/turn/call;
    * unknown effects require reconciliation, never automatic re-execution.
    */

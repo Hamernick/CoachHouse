@@ -228,4 +228,59 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
     expect(isManagedTurnEvent(event, "sess_1", "turn_2")).toBe(false)
     expect(isManagedTurnEvent({ ...event, turn: { ...turn(), subagent_id: "child" } } as AgentSessionEvent, "sess_1", "turn_1")).toBe(false)
   })
+  it("projects only root metadata and refuses overflow or foreign turns", async () => {
+    const f = fixture(); f.bind()
+    f.respond(() => json({ data: [{ ...turn(), private_content: "secret" }], has_more: false }))
+    expect(await f.adapter.listRootTurns(scope)).toEqual([{ turnId: "turn_1", status: "completed" }])
+    expect(f.calls[0].url).toContain("limit=4")
+    f.respond(() => json({ data: [turn()], has_more: true }))
+    await expect(f.adapter.listRootTurns(scope)).rejects.toThrow("inventory")
+    f.respond(() => json({ data: [{ ...turn(), session_id: "foreign" }], has_more: false }))
+    await expect(f.adapter.listRootTurns(scope)).rejects.toThrow("inventory")
+  })
+  it("rejects unvalidated provider status content from the metadata-only boundary", async () => {
+    const f = fixture(); f.bind(); f.deny(); f.respond(() => json(turn(null, "private-content-sentinel")))
+    await expect(f.adapter.retrieveTurn(scope, "turn_1")).rejects.toThrow("status unavailable")
+  })
+  it("does not infer cleanup permission from stop-only binding", async () => {
+    const f = fixture(); f.bind(); f.deny()
+    await expect(f.adapter.cleanup(scope, { purpose: "delete_saved_synthetic_session", approvalReference: "cleanup",
+      runId: scope.runId, sessionId: "sess_1" })).rejects.toThrow("Separate")
+    expect(f.calls).toHaveLength(0)
+  })
+  it("deletes only a separately approved terminated session and verifies exact retrieval 404", async () => {
+    const f = fixture(); f.bind(); f.deny()
+    f.boundary.authorizeCleanup = vi.fn(async () => {})
+    let deleted = false
+    f.respond(r => {
+      if (r.url.includes("/turns")) return json({ data: [turn()], has_more: false })
+      if (r.method === "DELETE") { deleted = true; return json({ id: "sess_1", deleted: true, object: "agent.session.deleted" }) }
+      if (deleted) return json({ error: { message: "Not found" } }, 404)
+      return json({ ...session(), status: "idle", required_actions: [] })
+    })
+    expect(await f.adapter.cleanup(scope, { purpose: "delete_saved_synthetic_session", approvalReference: "cleanup",
+      runId: scope.runId, sessionId: "sess_1" })).toEqual({ publicRemovalVerified: true, reconciliationRequired: true })
+    expect(f.calls.map(r => r.method)).toEqual(["GET", "GET", "DELETE", "GET"])
+    expect(f.boundary.authorizeCleanup).toHaveBeenCalledTimes(2)
+    expect(f.boundary.readDataAuthority).not.toHaveBeenCalled()
+  })
+  it.each(["in_progress", "requires_action"])("rejects cleanup of %s sessions before DELETE", async status => {
+    const f = fixture(); f.bind(); f.boundary.authorizeCleanup = vi.fn(async () => {})
+    f.respond(r => r.url.includes("/turns") ? json({ data: [turn()], has_more: false }) : json({ ...session(), status }))
+    await expect(f.adapter.cleanup(scope, { purpose: "delete_saved_synthetic_session", approvalReference: "cleanup",
+      runId: scope.runId, sessionId: "sess_1" })).rejects.toThrow("termination unverified")
+    expect(f.calls.some(r => r.method === "DELETE")).toBe(false)
+  })
+  it("does not mistake 403 for verified removal", async () => {
+    const f = fixture(); f.bind(); f.boundary.authorizeCleanup = vi.fn(async () => {})
+    let deleted = false
+    f.respond(r => {
+      if (r.url.includes("/turns")) return json({ data: [turn()], has_more: false })
+      if (r.method === "DELETE") { deleted = true; return json({ id: "sess_1", deleted: true, object: "agent.session.deleted" }) }
+      return deleted ? json({ error: { message: "Forbidden" } }, 403) : json({ ...session(), status: "idle", required_actions: [] })
+    })
+    await expect(f.adapter.cleanup(scope, { purpose: "delete_saved_synthetic_session", approvalReference: "cleanup",
+      runId: scope.runId, sessionId: "sess_1" })).rejects.toThrow("verification unavailable")
+    expect(f.calls.filter(r => r.method === "DELETE")).toHaveLength(1)
+  })
 })

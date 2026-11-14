@@ -25,6 +25,16 @@ export const managedEvaluation = {
   usageObservationSeconds: [0, 1, 2, 4, 8, 16],
 } as const
 
+/** P10-reviewed standard pricing. Cache-write charges are not separately observable
+ * in this projection; this remains an incomplete provisional estimate. */
+export const managedEvaluationTariff = {
+  version: "openai-gpt-6-astra-standard-2026-11-14", model: "gpt-6-astra",
+  inputMicrodollarsPerMillion: 10_000_000, cachedMicrodollarsPerMillion: 1_000_000, outputMicrodollarsPerMillion: 50_000_000,
+  // Existing schema denomination only. M1a never charges or quotes credits.
+  microdollarsPerCredit: 2_000,
+  sources: ["https://developers.openai.com/api/docs/pricing", "https://developers.openai.com/api/docs/models/gpt-6-astra"],
+} as const
+
 export function managedEvaluationInput(binding: ManagedDataBinding, authority: ManagedDataAuthority,
   fixtureId: "function-roundtrip" | "same-session-follow-up" | "cancellation") {
   return prepareManagedSyntheticTurn({ binding, fixtureId, configuration: {
@@ -66,12 +76,12 @@ export function managedEvaluationPolicy(binding: ManagedDataBinding, authority: 
 
 /** Exact proposed sequence; dispatch remains blocked pending P01/P09 and explicit authorization. */
 export const managedEvaluationSequence = [
-  "Authorize synthetic-only policy and account/model configuration; reserve qualified maximum exposure atomically before start. Current maximum is unknown: deny dispatch.",
+  "Default OFF. Require separate paid approval and one-shot unknown-expense authorization; reserve atomically in the pinned isolated local ledger before credential use. Verify actual project binding. Maximum exposure remains unknown.",
   "Create one session with the exact request; save provider request/session ID. An uncertain create is not retried.",
   "Subscribe and retrieve session/turns/items. Handle only the current coach_house_synthetic_probe required_action; save result under session/turn/call before submission.",
   "Verify first root turn completion and saved function result; observe provisional usage without treating null as zero.",
-  "Subscribe before submitting the continuation with its saved idempotency key. Abort only the local stream to simulate disconnect.",
-  "Resubscribe and retrieve the same session/turns/items; recover synthetic-ok without creating a session or resubmitting input. Retain pagination cursors.",
+  "Subscribe before submitting the continuation with its saved idempotency key. Observe its terminal outcome, then disconnect the local stream.",
+  "Resubscribe and retrieve the same saved session/root/history; recover synthetic-ok without new input or session. Retain pagination cursors. This proves completed-turn recovery only, not active-stream cursor/replay.",
   "Deny an application-access attempt and prove no handler/data disclosure. Revalidate the existing session before any further submission.",
   "Admit the third fixed counting message, subscribe first, then submit cancel during its active turn. Retrieve terminal outcome; HTTP202 alone is not cancellation proof. Completion before cancellation is inconclusive, not a pass.",
   "Observe usage with bounded retrieval only; record unknown/revised snapshots and keep unresolved liability. No inference replay for accounting. After evidence capture and separate cleanup authorization, delete the disposable session and verify retrieval denial; deletion acknowledgment is not immediate backup erasure. Cleanup remains pending.",

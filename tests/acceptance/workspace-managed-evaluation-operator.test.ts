@@ -1,0 +1,253 @@
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import OpenAI from "openai"
+import type { ManagedAccountingCommand } from "../../src/features/ai-credits/accounting"
+import { runManagedEvaluationOperator, runManagedEvaluationOperatorFromConfig, cleanupManagedEvaluation } from "../../src/features/workspace-ai/server/managed-evaluation-operator"
+import { managedEvaluation, managedEvaluationPolicy, managedEvaluationTariff } from "../../src/features/workspace-ai/server/managed-evaluation"
+
+vi.mock("server-only", () => ({}))
+const directories: string[] = []
+afterEach(async () => { vi.useRealTimers(); await Promise.all(directories.splice(0).map(path => rm(path, { recursive: true, force: true }))) })
+const scope = { organizationId: "11111111-1111-4111-8111-111111111111", actorId: "22222222-2222-4222-8222-222222222222",
+  conversationId: "33333333-3333-4333-8333-333333333333", runId: "44444444-4444-4444-8444-444444444444",
+  configurationVersion: managedEvaluation.version, accessRevision: "access-1" }
+const tariff = { version: managedEvaluationTariff.version, model: managedEvaluationTariff.model,
+  inputMicrodollarsPerMillion: 10_000_000, cachedMicrodollarsPerMillion: 1_000_000, outputMicrodollarsPerMillion: 50_000_000, microdollarsPerCredit: 2_000 }
+const dataBinding = { actorId: scope.actorId, organizationId: scope.organizationId, conversationId: scope.conversationId,
+  configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision, providerSessionId: null }
+const configurationHash = managedEvaluationPolicy(dataBinding, { binding: dataBinding, accessAllowed: true }, 0).configurationHash
+const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json", "x-request-id": "req_fixture" } })
+
+async function fixture() {
+  const directory = await mkdtemp(join(tmpdir(), "p02-operator-")); directories.push(directory)
+  const authorization = { mode: "synthetic_one_test_exception" as const, id: "approval-1", approvalReference: "separate-paid-approval-fixture",
+    unknownExpenseAccepted: true as const, evaluationId: scope.runId, organizationId: scope.organizationId, actorId: scope.actorId,
+    providerProjectId: "proj_offline_fixture", configurationHash, model: "gpt-6-astra" as const,
+    scope: { conversationId: scope.conversationId, configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision },
+    maximumExposureMicrodollars: null, boundEvidence: null, sessionSpendThresholdCents: 100 as const,
+    deadlineAt: Date.now() + 360_000, accountQualified: true, processingQualified: true, tariff }
+  const approval = { purpose: "execute_one_paid_synthetic_evaluation" as const, authorization, authorizationConsumed: false,
+    exposure: { activeEvaluations: 0, unresolvedOperations: 0, admittedAttempts: 0, outstandingMicrodollars: 0, cancelRequested: false },
+    tariffSources: managedEvaluationTariff.sources }
+  const commands: ManagedAccountingCommand[] = [], http: Array<{ method: string; url: string; body: unknown }> = []
+  const attempts: Array<{ attemptId: string; kind: string; payloadHash: string; startedAt: string | null; turnId: string | null; outcome: string }> = []
+  const observations: unknown[] = [], tickets = new Map<string, number>()
+  const claims = new Set<string>()
+  let boundSession: string | null = null, active = 1, sequence = 0, access = true, admission = true
+  let lostCreate = false, timestampMissing = false, unknownUsage = false, neverFinish = false, revokeAtFunction = false, revokeAtCreate = false
+  let streamController: ReadableStreamDefaultController<Uint8Array> | undefined
+  const statuses = new Map<number, string>([[1, "waiting"]])
+  const pending = { type: "function_call", turn_id: "turn_1", call_id: "call_1", name: "coach_house_synthetic_probe", arguments: { fixture: "m1a-fixed-probe-v1" } }
+  const turn = (index: number, usage: unknown = null) => ({ id: `turn_${index}`, session_id: "sess_1", object: "agent.session.turn",
+    subagent_id: null, status: statuses.get(index), usage, created_at: 0, started_at: 0, completed_at: 1, error: null, agent_id: "agent_fixture" })
+  const session = () => ({ id: "sess_1", object: "agent.session", status: statuses.get(active) === "waiting" ? "requires_action" : statuses.get(active) === "in_progress" ? "in_progress" : "idle",
+    required_actions: statuses.get(1) === "waiting" ? [pending] : [], agent: {}, environment: { type: "none" }, vault_ids: [], error: null, usage: null, metadata: {}, created_at: 0, last_active_at: 0 })
+  const emit = (type: string, index: number) => streamController?.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type,
+    session_id: "sess_1", turn_id: `turn_${index}`, turn: turn(index), event_id: `event_${sequence++}` })}\n\n`))
+  const accounting = vi.fn(async (command: ManagedAccountingCommand) => {
+    commands.push(command)
+    if (command.action === "reserve") return { created: true }
+    if (command.action === "read" || command.action === "read_stop") {
+      if (!access && command.action === "read") throw new Error("Revoked")
+      return { binding: { ...scope, configurationHash, sessionId: boundSession }, admissionOpen: admission,
+        authorization: { ...authorization, deadlineAt: new Date(authorization.deadlineAt).toISOString() }, attempts }
+    }
+    if (command.action === "claim" || command.action === "cancel") {
+      const id = command.attemptId!
+      if (claims.has(id)) return { dispatch: false }
+      if (command.action === "claim" && !admission) throw new Error("Admission closed")
+      claims.add(id)
+      if (command.action === "claim" && command.kind !== "function") attempts.push({ attemptId: id, kind: command.kind,
+        payloadHash: command.payloadHash, startedAt: timestampMissing ? null : new Date().toISOString(), turnId: null, outcome: "running" })
+      return { dispatch: true }
+    }
+    if (command.action === "bind") { boundSession = command.sessionId; if (command.turnId) attempts.find(a => a.attemptId === command.attemptId)!.turnId = command.turnId }
+    if (command.action === "retrieve") {
+      const n = (tickets.get(command.attemptId) ?? 0) + 1; tickets.set(command.attemptId, n)
+      return { retrieve: n <= 6, sequence: n }
+    }
+    if (command.action === "observe") observations.push(command.observation)
+    return { changed: true }
+  })
+  const client = new OpenAI({ apiKey: "offline-fixture-key", project: authorization.providerProjectId, maxRetries: 0,
+    fetch: async (url, options) => {
+      const method = options?.method ?? "GET", path = new URL(String(url)).pathname
+      const body = options?.body ? JSON.parse(String(options.body)) : null
+      http.push({ method, url: String(url), body })
+      if (path.endsWith("/sessions") && method === "POST") {
+        if (lostCreate) throw new Error("Lost create")
+        if (revokeAtCreate) { access = false; admission = false }
+        return json(session())
+      }
+      if (path.endsWith("/events") && method === "GET") return new Response(new ReadableStream<Uint8Array>({
+        start(controller) { streamController = controller },
+      }), { headers: { "content-type": "text/event-stream" } })
+      if (path.endsWith("/events") && method === "POST") {
+        const type = body.events[0].type
+        if (type === "agent.session.input.tool_result") {
+          if (revokeAtFunction) { access = false; admission = false }
+          if (!neverFinish) { statuses.set(1, "completed"); emit("agent.session.turn.completed", 1) }
+        }
+        if (type === "agent.session.input.message") {
+          active++; statuses.set(active, "in_progress"); emit("agent.session.turn.created", active)
+          if (active === 2 && !neverFinish) { statuses.set(2, "completed"); emit("agent.session.turn.completed", 2) }
+        }
+        if (type === "agent.session.input.cancel") { statuses.set(active, "cancelled"); emit("agent.session.turn.cancelled", active) }
+        return new Response(null, { status: 202 })
+      }
+      if (path.endsWith("/turns")) return json({ data: [...statuses.keys()].map(index => turn(index)), has_more: false })
+      if (/\/turns\/turn_\d$/.test(path)) {
+        const index = Number(path.at(-1)), count = tickets.get(`${scope.runId}-turn-${index - 1}`) ?? 0
+        return json(turn(index, unknownUsage || count === 1 ? null : { input_tokens: 10, input_tokens_details: { cached_tokens: 0 },
+          output_tokens: count, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 10 + count }))
+      }
+      if (path.endsWith("/items")) return json({ data: [...statuses.keys()].map(index => ({ id: `item_${index}`, type: "message", turn_id: `turn_${index}`,
+        role: "assistant", status: "completed", content: [{ type: "output_text", text: "synthetic-ok" }] })), has_more: false })
+      return json(session())
+    } })
+  const input = { mode: "execute" as const, scope, tariff, receiptPath: join(directory, "evaluation.jsonl"),
+    readPaidApproval: vi.fn(async () => approval), localLedger: { assertTarget: vi.fn(async () => {}), accounting }, loadClient: vi.fn(async () => client) }
+  return { input, approval, http, commands, observations, tickets, attempts,
+    lostCreate: () => { lostCreate = true }, revoke: () => { access = false; admission = false },
+    missingTimestamp: () => { timestampMissing = true }, unknownUsage: () => { unknownUsage = true }, neverFinish: () => { neverFinish = true },
+    revokeAtFunction: () => { revokeAtFunction = true },
+    revokeAtCreate: () => { revokeAtCreate = true },
+    receipt: async () => (await readFile(input.receiptPath, "utf8")).trim().split("\n").map(line => JSON.parse(line)) }
+}
+
+async function finishObservation(f: Awaited<ReturnType<typeof fixture>>, index: number) {
+  await vi.waitFor(() => expect(f.tickets.get(`${scope.runId}-turn-${index}`)).toBe(1))
+  await vi.advanceTimersByTimeAsync(16_001)
+}
+
+describe("default-off fixed managed evaluation operator", () => {
+  it("keeps the concrete entry blocked with absent paid approval, before bridge or credential file reads", async () => {
+    const f = await fixture(), path = join(directories.at(-1)!, "operator-config.json")
+    const config = { mode: "prepare", paidApprovalPath: null, scope, tariff, receiptPath: f.input.receiptPath,
+      credentialPath: "/must-not-read/provider.env", bridge: { python: "/usr/local/bin/python3", path: "/must-not-read/bridge.py",
+        custodyPath: "/must-not-read/custody.json", sha256: "73592e48b2b8e90ec273eefd398d3e0523f0d18d4cc63999cc93755e77cb7eaf",
+        custodySha256: "9a7b3a1067890d3cd5894121b3a193dfbf0e6e8ff2cbde3ea45b4d15922993af" } }
+    await writeFile(path, JSON.stringify(config), { mode: 0o600 })
+    expect(await runManagedEvaluationOperatorFromConfig(path)).toMatchObject({ state: "prepared", dispatchAllowed: false })
+    await writeFile(path, JSON.stringify({ ...config, mode: "execute" }))
+    await expect(runManagedEvaluationOperatorFromConfig(path)).rejects.toThrow("Separate paid execution approval required")
+    expect(f.http).toHaveLength(0); expect(f.commands).toHaveLength(0)
+  })
+  it("prepares without ports, credentials, ledger or network", async () => {
+    expect(await runManagedEvaluationOperator()).toEqual({ state: "prepared", dispatchAllowed: false, maximumExposureMicrodollars: null })
+    const f = await fixture()
+    expect(await runManagedEvaluationOperator({ ...f.input, mode: "prepare" })).toMatchObject({ dispatchAllowed: false })
+    expect(f.input.readPaidApproval).not.toHaveBeenCalled(); expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.commands).toHaveLength(0)
+  })
+  it("requires separate paid approval before any DB or credential access", async () => {
+    const f = await fixture()
+    await expect(runManagedEvaluationOperator({ ...f.input, readPaidApproval: async () => null })).rejects.toThrow("Separate paid")
+    expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.commands).toHaveLength(0); expect(f.http).toHaveLength(0)
+  })
+  it("honors an already stopped operator before approval or credential reads", async () => {
+    const f = await fixture()
+    await expect(runManagedEvaluationOperator({ ...f.input, signal: AbortSignal.abort() })).rejects.toThrow("operator stopped")
+    expect(f.input.readPaidApproval).not.toHaveBeenCalled(); expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.commands).toHaveLength(0)
+  })
+  it("rejects synthetic pricing before reservation or credential use", async () => {
+    const f = await fixture()
+    await expect(runManagedEvaluationOperator({ ...f.input, tariff: { ...tariff, version: "synthetic-v1" } })).rejects.toThrow("preflight denied")
+    expect(f.commands).toHaveLength(0); expect(f.input.loadClient).not.toHaveBeenCalled()
+  })
+  it("reserves and verifies authoritative project before credentials; mismatch sends no HTTP", async () => {
+    const f = await fixture()
+    const client = await f.input.loadClient(); client.project = "wrong_project"; f.input.loadClient.mockClear()
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "reconciliation_required" })
+    expect(f.commands.map(c => c.action)).toEqual(["reserve", "read"])
+    expect(f.input.loadClient).toHaveBeenCalledTimes(1); expect(f.http).toHaveLength(0)
+    expect(f.input.localLedger.assertTarget).toHaveBeenCalledTimes(2)
+  })
+  it("retains a lost create and refuses restarting its receipt without another POST", async () => {
+    const f = await fixture(); f.lostCreate()
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "reconciliation_required", sessionId: null })
+    await expect(runManagedEvaluationOperator(f.input)).rejects.toThrow()
+    expect(f.http).toHaveLength(1); expect(f.commands.filter(c => c.action === "transport")).toMatchObject([{ state: "unknown" }])
+    expect((await f.receipt()).at(-1)).toMatchObject({ sessionId: null, maximumExposureMicrodollars: null })
+  })
+  it("stops on missing original timestamps and preserves stop-only cancellation", async () => {
+    const f = await fixture(); f.missingTimestamp()
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "reconciliation_required" })
+    expect(f.http.filter(r => r.method === "POST")).toHaveLength(2)
+    expect(f.http.at(-1)?.body).toMatchObject({ events: [{ type: "agent.session.input.cancel" }] })
+  })
+  it("recovers a durably saved create after access revocation and cancels only that session", async () => {
+    const f = await fixture(); f.revokeAtCreate()
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "reconciliation_required", sessionId: "sess_1" })
+    expect(f.http.map(r => r.method)).toEqual(["POST", "POST"])
+    expect(f.http[1].url).toBe("https://api.openai.com/v1/agents/sessions/sess_1/events")
+    expect(f.http[1].body).toEqual({ events: [{ type: "agent.session.input.cancel" }] })
+  })
+  it("stops before provider work if the local-target guard fails", async () => {
+    const f = await fixture(); f.input.localLedger.assertTarget.mockRejectedValue(new Error("Wrong DB"))
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "reconciliation_required" })
+    expect(f.commands).toHaveLength(0); expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toHaveLength(0)
+  })
+  it("runs exactly one session, one function, two followups, completed-turn recovery and cancellation", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "performance"] })
+    const f = await fixture(), running = runManagedEvaluationOperator(f.input)
+    await finishObservation(f, 0); await finishObservation(f, 1); await finishObservation(f, 2)
+    expect(await running).toMatchObject({ state: "sequence_observed", recoveryScope: "completed_turn_history_only", activeStreamReplayQualified: false,
+      reconciliationRequired: true, cleanup: "separate_approval_required" })
+    const posts = f.http.filter(r => r.method === "POST")
+    expect(posts).toHaveLength(5)
+    expect(posts[0].url).toBe("https://api.openai.com/v1/agents/sessions")
+    expect(f.observations).toHaveLength(18)
+    expect(f.observations.slice(0, 3)).toMatchObject([{ usage: null }, { usage: { outputTokens: 2 } }, { usage: { outputTokens: 3 } }])
+    const receipt = await f.receipt()
+    expect(receipt.find(r => r.phase === "application_access_denied")).toMatchObject({ handlerInvoked: false })
+    expect(receipt.filter(r => r.phase === "turn_bound").map(r => r.startedAt)).toEqual(f.attempts.map(a => a.startedAt))
+    expect(JSON.stringify(receipt)).not.toContain("offline-fixture-key")
+    expect(f.commands.filter(c => c.action === "reserve")).toHaveLength(2) // Same-run readback, not replacement permission.
+  })
+  it("keeps unknown usage unresolved and never starts the next turn", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "performance"] })
+    const f = await fixture(); f.unknownUsage(); const running = runManagedEvaluationOperator(f.input)
+    await finishObservation(f, 0)
+    expect(await running).toMatchObject({ state: "reconciliation_required" })
+    expect(f.attempts).toHaveLength(1); expect(f.observations).toHaveLength(6)
+  })
+  it("uses the original deadline, cancels once and does not continue after timeout", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "performance"] })
+    const f = await fixture(); f.neverFinish(); const running = runManagedEvaluationOperator(f.input)
+    await vi.waitFor(() => expect(f.http.filter(r => r.method === "POST")).toHaveLength(2))
+    await vi.advanceTimersByTimeAsync(120_001)
+    await vi.waitFor(() => expect(f.tickets.size).toBe(1)); await vi.advanceTimersByTimeAsync(16_001)
+    expect(await running).toMatchObject({ state: "reconciliation_required" })
+    expect(f.http.filter(r => JSON.stringify(r.body).includes("input.cancel"))).toHaveLength(1)
+    expect(f.attempts).toHaveLength(1)
+  })
+  it("withholds history after revocation and retains metadata-only cancellation/usage", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "performance"] })
+    const f = await fixture(); f.revokeAtFunction(); const running = runManagedEvaluationOperator(f.input)
+    await finishObservation(f, 0)
+    expect(await running).toMatchObject({ state: "reconciliation_required" })
+    expect(f.attempts).toHaveLength(1)
+    expect(f.http.filter(r => JSON.stringify(r.body).includes("input.cancel"))).toHaveLength(1)
+    expect((await f.receipt()).some(r => r.phase === "reconnected")).toBe(false)
+  })
+  it("requires separate cleanup approval and never repeats a claimed deletion", async () => {
+    const f = await fixture(), cleanup = vi.fn(async () => ({ publicRemovalVerified: true as const, reconciliationRequired: true as const }))
+    const input = { scope, savedSessionId: "sess_1", receiptPath: join(directories.at(-1)!, "cleanup.jsonl"), harness: { cleanup }, approval: null }
+    await expect(cleanupManagedEvaluation(input)).rejects.toThrow("Separate exact")
+    expect(cleanup).not.toHaveBeenCalled()
+    const approved = { ...input, approval: { purpose: "delete_saved_synthetic_session" as const, approvalReference: "separate-cleanup", runId: scope.runId, sessionId: "sess_1" } }
+    expect(await cleanupManagedEvaluation(approved)).toMatchObject({ publicRemovalVerified: true, reconciliationRequired: true })
+    await expect(cleanupManagedEvaluation(approved)).rejects.toThrow()
+    expect(cleanup).toHaveBeenCalledTimes(1); expect(f.http).toHaveLength(0)
+  })
+})
+
+/** Explicit P10-only opt-in. A configured prepare run stays inert; execution also
+ * needs the separate paid receipt and activated exact local P09 authorization.
+ * No default .env, native fixture, account mutation or cleanup is installed here. */
+it.skipIf(!process.env.P02_MANAGED_OPERATOR_CONFIG)("explicitly configured M1a operator entry", async () => {
+  const result = await runManagedEvaluationOperatorFromConfig(process.env.P02_MANAGED_OPERATOR_CONFIG)
+  expect(["prepared", "sequence_observed"]).toContain(result.state)
+}, 420_000)

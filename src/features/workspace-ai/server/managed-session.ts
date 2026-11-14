@@ -1,13 +1,14 @@
 import "server-only"
 import OpenAI from "openai"
 import { createHash } from "node:crypto"
-import type { ManagedApplicationBoundary, ManagedFunctionCall, ManagedProviderObservation, ManagedSessionBinding, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
+import type { ManagedApplicationBoundary, ManagedCleanupApproval, ManagedFunctionCall, ManagedProviderObservation, ManagedSessionBinding, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
 import { assertManagedSyntheticAccess, executeManagedSyntheticProbe, type ManagedDataBinding } from "./managed-data-boundary"
 import { managedEvaluation, managedEvaluationInput, managedEvaluationRequest } from "./managed-evaluation"
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
+const turnStatuses = new Set(["queued", "in_progress", "waiting", "completed", "failed", "cancelled"])
 const id = (value: string) => {
-  if (!value || value.length > 256) throw new Error("Invalid managed operation identity")
+  if (typeof value !== "string" || !value.trim() || value.length > 256) throw new Error("Invalid managed operation identity")
   return value
 }
 
@@ -131,6 +132,7 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
       const saved = await binding(scope, "usage")
       const turn = await api.turns.retrieve(id(turnId), { session_id: saved.sessionId }, options)
       if (turn.session_id !== saved.sessionId || turn.id !== turnId || turn.subagent_id !== null) throw new Error("Managed turn response mismatch")
+      if (!turnStatuses.has(turn.status)) throw new Error("Managed turn status unavailable")
       await boundary.authorize(scope, "usage")
       // SDK declarations do not validate or strip wire JSON. Only numeric token
       // fields may cross the usage-only boundary after source access is revoked.
@@ -143,12 +145,46 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
       return { sessionId: saved.sessionId, turnId, status: turn.status, retrievedAt: new Date().toISOString(),
         usage, certainty: usage === null ? "unknown" : "provisional" }
     },
+    /** One bounded metadata page. Overflow/children fail closed; no auto-pagination. */
+    async listRootTurns(scope: ManagedSessionScope) {
+      const saved = await binding(scope, "usage")
+      const page = await api.turns.list(saved.sessionId, { limit: 4, order: "asc" }, options)
+      if (page.has_more || page.data.length > 3 || page.data.some(turn => turn.session_id !== saved.sessionId || turn.subagent_id !== null || !turnStatuses.has(turn.status)))
+        throw new Error("Unexpected managed turn inventory")
+      await boundary.authorize(scope, "usage")
+      return page.data.map(turn => ({ turnId: id(turn.id), status: turn.status }))
+    },
+    /** Separate exact-session approval; neither cancellation nor expiry grants it.
+     * Public removal is not physical erasure, settlement or proof of zero cost. */
+    async cleanup(scope: ManagedSessionScope, approval: ManagedCleanupApproval) {
+      const saved = await binding(scope, "usage")
+      if (!boundary.authorizeCleanup || approval.purpose !== "delete_saved_synthetic_session" || !approval.approvalReference.trim()
+        || approval.runId !== scope.runId || approval.sessionId !== saved.sessionId) throw new Error("Separate saved-session cleanup approval required")
+      await boundary.authorizeCleanup(scope, approval)
+      const session = await api.retrieve(saved.sessionId, options)
+      const turns = await api.turns.list(saved.sessionId, { limit: 4, order: "asc" }, options)
+      if (session.id !== saved.sessionId || !["idle", "failed"].includes(session.status) || session.required_actions.length !== 0
+        || turns.has_more || turns.data.length === 0 || turns.data.length > 3
+        || turns.data.some(turn => turn.session_id !== saved.sessionId || turn.subagent_id !== null || !["completed", "failed", "cancelled"].includes(turn.status)))
+        throw new Error("Managed session termination unverified")
+      await boundary.authorizeCleanup(scope, approval)
+      const deleted = await api.delete(saved.sessionId, options)
+      if (deleted.id !== saved.sessionId || deleted.deleted !== true || deleted.object !== "agent.session.deleted")
+        throw new Error("Managed deletion acknowledgment unavailable")
+      try { await api.retrieve(saved.sessionId, options) }
+      catch (error) {
+        if (error instanceof OpenAI.APIError && error.status === 404) return { publicRemovalVerified: true as const, reconciliationRequired: true as const }
+        throw new Error("Managed deletion verification unavailable")
+      }
+      throw new Error("Managed session remains retrievable")
+    },
     /** Recover pending calls from current required_actions, never historical items. */
     async answerFunction(scope: ManagedSessionScope, operationId: string, reference: Pick<ManagedFunctionCall, "turn_id" | "call_id">) {
       id(operationId)
       const saved: ManagedSessionBinding = await binding(scope, "function")
       const session = await api.retrieve(saved.sessionId, options)
       if (session.id !== saved.sessionId) throw new Error("Managed session response mismatch")
+      if (session.required_actions.length !== 1) throw new Error("Unexpected managed required actions")
       const action = session.required_actions.find((entry): entry is ManagedFunctionCall => entry.type === "function_call" && entry.turn_id === reference.turn_id && entry.call_id === reference.call_id)
       if (!action) throw new Error("Managed function is no longer pending")
       await admit(scope, { operationId, kind: "function", sessionId: saved.sessionId, turnId: action.turn_id, callId: action.call_id, payloadHash: hash({ sessionId: saved.sessionId, action }) })

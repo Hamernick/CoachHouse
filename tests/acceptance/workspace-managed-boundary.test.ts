@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import OpenAI from "openai"
-import { createManagedEvaluationHarness, managedUsageObservation } from "../../src/features/workspace-ai/server/managed-boundary"
+import { createManagedEvaluationHarness, createManagedEvaluationLedger, managedUsageObservation } from "../../src/features/workspace-ai/server/managed-boundary"
 import { managedEvaluation, managedEvaluationPolicy } from "../../src/features/workspace-ai/server/managed-evaluation"
 import type { ManagedSessionScope } from "../../src/features/workspace-ai/managed-types"
 
@@ -62,6 +62,26 @@ function nativeDatabase() {
 }
 
 describe("managed durable application boundary", () => {
+  it("reads injected local metadata without losing original timestamps or falling back to ambient RPC", async () => {
+    const original = "2026-11-14T00:00:00.123456+00:00"
+    const accounting = vi.fn(async () => ({ binding: { ...scope, configurationHash: "hash", sessionId: "sess_1" }, admissionOpen: false,
+      authorization: { mode: "synthetic_one_test_exception", id: "approval", approvalReference: "paid", providerProjectId: "proj_fixture", deadlineAt: original },
+      attempts: [{ attemptId: "attempt", kind: "start", payloadHash: "hash", startedAt: original, turnId: "turn_1", outcome: "running", privateContent: "excluded" }] }))
+    const ledger = createManagedEvaluationLedger({ scope, configurationHash: "hash", tariff }, accounting)
+    expect(await ledger.read(true)).toMatchObject({ authorization: { providerProjectId: "proj_fixture" }, attempts: [{ startedAt: original }] })
+    expect(JSON.stringify(await ledger.read(true))).not.toContain("excluded")
+    expect(accounting).toHaveBeenCalledWith(expect.objectContaining({ action: "read_stop" }))
+  })
+  it("checks actual SDK project against durable approval before any provider operation", async () => {
+    const fetch = vi.fn(), deadlineAt = Date.now() + 60_000
+    const accounting = vi.fn(async () => ({ binding: { ...scope, configurationHash: "hash", sessionId: "sess_1" }, admissionOpen: true,
+      authorization: { mode: "synthetic_one_test_exception", id: "approval", approvalReference: "paid", providerProjectId: "proj_expected", deadlineAt: new Date(deadlineAt).toISOString() }, attempts: [] }))
+    const harness = createManagedEvaluationHarness({ scope, configurationHash: "hash", tariff, accounting,
+      client: new OpenAI({ apiKey: "offline", project: "proj_wrong", fetch }),
+      exception: { id: "approval", approvalReference: "paid", providerProjectId: "proj_expected", deadlineAt } })
+    await expect(harness.retrieve(scope)).rejects.toThrow("project or exception")
+    expect(fetch).not.toHaveBeenCalled()
+  })
   it("normalizes only root-turn accounting metadata and preserves unknown usage", () => {
     const result = managedUsageObservation({ operationId: scope.runId, sequence: 2, model: tariff.model, tariffVersion: tariff.version },
       { sessionId: "sess_1", turnId: "turn_1", retrievedAt: "2026-11-14T00:00:00Z", status: "cancelled", usage: null, certainty: "unknown" })

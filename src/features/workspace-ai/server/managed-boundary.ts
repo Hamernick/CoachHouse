@@ -1,9 +1,9 @@
 import "server-only"
 import { z } from "zod"
 import type OpenAI from "openai"
-import { managedAiAccounting, type ManagedUsageObservation } from "@/features/ai-credits/accounting"
+import { managedAiAccounting, type ManagedAccountingCommand, type ManagedUsageObservation } from "@/features/ai-credits/accounting"
 import type { AiRateCard } from "@/features/ai-credits"
-import type { ManagedApplicationBoundary, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
+import type { ManagedApplicationBoundary, ManagedCleanupApproval, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
 import { executeManagedSyntheticProbe, type ManagedDataBinding } from "./managed-data-boundary"
 import { createManagedSessionAdapter } from "./managed-session"
 
@@ -11,7 +11,36 @@ const storedBinding = z.object({
   runId: z.uuid(), actorId: z.uuid(), organizationId: z.uuid(), conversationId: z.uuid(),
   configurationVersion: z.string(), accessRevision: z.string(), configurationHash: z.string(), sessionId: z.string().nullable(),
 })
-const readback = z.object({ binding: storedBinding, admissionOpen: z.boolean().optional() })
+const authorization = z.object({ mode: z.string(), id: z.string(), approvalReference: z.string().nullable(),
+  providerProjectId: z.string().nullable(), deadlineAt: z.string() })
+const readback = z.object({ binding: storedBinding, admissionOpen: z.boolean().optional(), authorization: authorization.optional(),
+  attempts: z.array(z.object({ attemptId: z.string(), kind: z.string(), payloadHash: z.string(), startedAt: z.string().nullable(),
+    turnId: z.string().nullable(), outcome: z.string() })).optional() })
+
+export type ManagedAccountingPort = (command: ManagedAccountingCommand) => Promise<unknown>
+type LedgerInput = { scope: ManagedSessionScope; configurationHash: string; tariff: AiRateCard }
+
+/** Operator must supply a guarded isolated-local RPC port. No ambient DB fallback. */
+export function createManagedEvaluationLedger(input: LedgerInput, accounting: ManagedAccountingPort) {
+  const common = { operationId: input.scope.runId, actorId: input.scope.actorId, organizationId: input.scope.organizationId }
+  return {
+    async reserve() {
+      const scope = input.scope
+      return accounting({ ...common, action: "reserve", configurationHash: input.configurationHash, tariff: input.tariff,
+        scope: { conversationId: scope.conversationId, configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision } })
+    },
+    async read(metadataOnly = false) {
+      const result = readback.parse(await accounting({ ...common, action: metadataOnly ? "read_stop" : "read" }))
+      for (const key of ["runId", "actorId", "organizationId", "conversationId"] as const) {
+        if (result.binding[key] !== input.scope[key]) throw new Error("Managed durable identity mismatch")
+      }
+      if (!metadataOnly && (result.binding.configurationHash !== input.configurationHash ||
+        result.binding.configurationVersion !== input.scope.configurationVersion || result.binding.accessRevision !== input.scope.accessRevision))
+        throw new Error("Managed durable configuration mismatch")
+      return result
+    },
+  }
+}
 
 type ManagedHarnessInput = {
   /** Identity must come from the existing authenticated server context. No route
@@ -20,21 +49,28 @@ type ManagedHarnessInput = {
   configurationHash: string
   tariff: AiRateCard
   client: OpenAI
+  accounting?: ManagedAccountingPort
+  /** Used only by the separately approved local operator. */
+  exception?: { id: string; approvalReference: string; providerProjectId: string; deadlineAt: number }
+  authorizeCleanup?: (scope: ManagedSessionScope, approval: ManagedCleanupApproval) => Promise<void>
 }
 
 /** Concrete M1a-only bridge into the existing operation ledger. SQL owns claims,
  * receipts, authority and liability. No in-memory lock, retry or alternate ledger.
  */
 export function createManagedEvaluationHarness(input: ManagedHarnessInput) {
+  const accounting = input.accounting ?? managedAiAccounting
+  const ledger = createManagedEvaluationLedger(input, accounting)
   const common = { operationId: input.scope.runId, actorId: input.scope.actorId, organizationId: input.scope.organizationId }
   async function read(metadataOnly = false) {
-    const result = readback.parse(await managedAiAccounting({ ...common, action: metadataOnly ? "read_stop" : "read" }))
-    for (const key of ["runId", "actorId", "organizationId", "conversationId"] as const) {
-      if (result.binding[key] !== input.scope[key]) throw new Error("Managed durable identity mismatch")
+    const result = await ledger.read(metadataOnly)
+    if (input.exception) {
+      const expected = input.exception, actual = result.authorization
+      if (!actual || actual.mode !== "synthetic_one_test_exception" || actual.id !== expected.id || actual.approvalReference !== expected.approvalReference
+        || actual.providerProjectId !== expected.providerProjectId || Date.parse(actual.deadlineAt) !== expected.deadlineAt
+        || input.client.project !== actual.providerProjectId || input.client.baseURL !== "https://api.openai.com/v1")
+        throw new Error("Managed provider project or exception binding mismatch")
     }
-    if (!metadataOnly && (result.binding.configurationHash !== input.configurationHash ||
-      result.binding.configurationVersion !== input.scope.configurationVersion || result.binding.accessRevision !== input.scope.accessRevision))
-      throw new Error("Managed durable configuration mismatch")
     return result
   }
   const dataBinding = (binding: z.infer<typeof storedBinding>): ManagedDataBinding => ({
@@ -42,6 +78,7 @@ export function createManagedEvaluationHarness(input: ManagedHarnessInput) {
     configurationVersion: binding.configurationVersion, accessRevision: binding.accessRevision, providerSessionId: binding.sessionId,
   })
   const boundary: ManagedApplicationBoundary = {
+    authorizeCleanup: input.authorizeCleanup,
     async authorize(_scope, purpose) {
       const current = await read(purpose === "cancel" || purpose === "usage")
       if (["start", "continue", "function"].includes(purpose) && current.admissionOpen !== true)
@@ -58,7 +95,7 @@ export function createManagedEvaluationHarness(input: ManagedHarnessInput) {
     },
     async admit(_scope, operation) {
       if (operation.kind === "start" && operation.payloadHash !== input.configurationHash) throw new Error("Managed request configuration mismatch")
-      const result = await managedAiAccounting(operation.kind === "cancel"
+      const result = await accounting(operation.kind === "cancel"
         ? { ...common, action: "cancel", attemptId: operation.operationId }
         : operation.kind === "function" ? { ...common, action: "claim", attemptId: operation.operationId, kind: "function", payloadHash: operation.payloadHash,
           sessionId: operation.sessionId, turnId: operation.turnId, callId: operation.callId }
@@ -67,10 +104,10 @@ export function createManagedEvaluationHarness(input: ManagedHarnessInput) {
       return z.object({ dispatch: z.boolean() }).parse(result)
     },
     async bind(_scope, observation) {
-      await managedAiAccounting({ ...common, action: "bind", attemptId: observation.operationId, sessionId: observation.sessionId })
+      await accounting({ ...common, action: "bind", attemptId: observation.operationId, sessionId: observation.sessionId })
     },
     async observe(_scope, observation) {
-      await managedAiAccounting({ ...common, action: "transport", attemptId: observation.operationId,
+      await accounting({ ...common, action: "transport", attemptId: observation.operationId,
         state: observation.state, requestId: observation.requestId, sessionId: observation.sessionId })
     },
     async executeFunction(binding, call, attemptId) {
@@ -78,7 +115,7 @@ export function createManagedEvaluationHarness(input: ManagedHarnessInput) {
       const probe = executeManagedSyntheticProbe({ binding: dataBinding(current.binding), name: call.name, arguments: call.arguments },
         { binding: dataBinding(current.binding), accessAllowed: true })
       const output = JSON.stringify(probe)
-      await managedAiAccounting({ ...common, action: "function_result", attemptId, sessionId: binding.sessionId,
+      await accounting({ ...common, action: "function_result", attemptId, sessionId: binding.sessionId,
         turnId: call.turn_id, callId: call.call_id, output })
       return { success: true, output }
     },
@@ -90,16 +127,18 @@ export function createManagedEvaluationHarness(input: ManagedHarnessInput) {
     retrieve: adapter.retrieve,
     answerFunction: adapter.answerFunction,
     cancel: adapter.cancel,
+    listRootTurns: adapter.listRootTurns,
+    cleanup: adapter.cleanup,
+    readMetadata: () => read(true),
     async start(scope: ManagedSessionScope, attemptId: string) {
       if (JSON.stringify(scope) !== JSON.stringify(input.scope)) throw new Error("Managed harness scope mismatch")
-      await managedAiAccounting({ ...common, action: "reserve", configurationHash: input.configurationHash, tariff: input.tariff,
-        scope: { conversationId: scope.conversationId, configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision } })
+      await ledger.reserve()
       return adapter.start(scope, attemptId)
     },
     async bindTurn(attemptId: string, turnId: string) {
       const { binding } = await read(true)
       if (!binding.sessionId) throw new Error("Managed provider session not bound")
-      await managedAiAccounting({ ...common, action: "bind", attemptId, sessionId: binding.sessionId, turnId })
+      await accounting({ ...common, action: "bind", attemptId, sessionId: binding.sessionId, turnId })
     },
     /** Allocate the observation ticket durably BEFORE the provider GET. Lost or
      * repeated requests consume the existing bounded retrieval allowance. */
@@ -108,12 +147,12 @@ export function createManagedEvaluationHarness(input: ManagedHarnessInput) {
       if (!binding.sessionId) throw new Error("Managed provider session not bound")
       const identity = { ...common, attemptId, sessionId: binding.sessionId, turnId, observationId }
       const ticket = z.object({ retrieve: z.boolean(), sequence: z.number().int().positive().optional() }).parse(
-        await managedAiAccounting({ ...identity, action: "retrieve" }))
+        await accounting({ ...identity, action: "retrieve" }))
       if (!ticket.retrieve || ticket.sequence === undefined) return { retrieved: false }
       const snapshot = await adapter.retrieveTurn(input.scope, turnId)
       const observation = managedUsageObservation({ operationId: input.scope.runId, sequence: ticket.sequence,
         model: input.tariff.model, tariffVersion: input.tariff.version }, snapshot)
-      await managedAiAccounting({ ...identity, action: "observe", observation })
+      await accounting({ ...identity, action: "observe", observation })
       return { retrieved: true, snapshot }
     },
   }
