@@ -520,6 +520,67 @@ test("chat navigation stays enabled during background reads and New chat does no
 })
 
 
+for (const { mobile, status } of [{ mobile: false, status: "failed" }, { mobile: true, status: "failed" }, { mobile: false, status: "succeeded" }] as const) test(`switching private chats preserves unsent drafts and drops revoked context (${status}, ${mobile ? "mobile dark" : "desktop light"})`, async ({ page }) => {
+  if (mobile) { await page.setViewportSize({ width: 390, height: 844 }); await page.emulateMedia({ colorScheme: "dark" }) }
+  const entries = ["Garden chat", "Campaign chat"].map((title, index) => ({
+    id: `00000000-0000-4000-8000-${String(index + 401).padStart(12, "0")}`,
+    rootId: `00000000-0000-4000-8000-${String(index + 401).padStart(12, "0")}`,
+    turn: 1, createdAt: `2026-11-05T12:0${index}:00Z`, status, title,
+  }))
+  let providerCalls = 0
+  const privateContext = { id: "document:mission", revision: "1", title: "Private mission", group: "Documents", available: true }
+  await page.route("**/__fixture/composer-context", route => route.fulfill({ json: { items: [privateContext], unavailable: [] } }))
+  await page.route("**/api/workspace-ai/research", route => { providerCalls++; return route.abort() })
+  await page.route("**/__fixture/conversation", route => {
+    const { rootId } = route.request().postDataJSON()
+    const current = rootId ? entries.filter(entry => entry.rootId === rootId) : entries
+    return route.fulfill({ json: { entries: current, ...(rootId ? { turns: current.map(entry => ({ ...entry, prompt: `${entry.title} request`, summary: null, applied: false, unavailable: false })) } : {}) } })
+  })
+  await page.route("**/__fixture/revision-read", route => {
+    const { id, target } = route.request().postDataJSON()
+    const result = status === "succeeded" ? { runId: id, target, title: "Saved plan", summary: "A saved planning reply.",
+      questions: [], decisions: [], removeReferences: [], sources: [], items: [{ key: "first", title: "Existing note", kind: "note", description: "Saved work", referenceId: null, evidenceIds: [], dependsOn: [] }] } : null
+    return route.fulfill({ json: { run: { version: 1, id, status, credits: 0, result, resultRevision: result ? 1 : null, applicability: result ? "review_required" : "unavailable" } } })
+  })
+  await page.goto("/?revisions&new-objective")
+  const sidebar = page.getByRole("complementary", { name: "App sidebar" })
+  const input = page.getByRole("textbox", { name: "Plan an objective or search Particles" })
+  const select = async (title: string) => {
+    const button = sidebar.getByRole("button", { name: title, exact: true })
+    await button.focus(); await button.press("Enter")
+    await expect(page.getByRole("region", { name: "Chat conversation" }).getByText(`${title} request`, { exact: true })).toBeVisible()
+    await expect(input).toBeEnabled()
+  }
+  await select("Garden chat")
+  await input.fill("Keep the garden draft")
+  await select("Campaign chat")
+  await expect(input).toHaveText("")
+  await input.fill("Keep the campaign draft")
+  await select("Garden chat")
+  await expect(input).toHaveText("Keep the garden draft")
+  await expect(page.getByRole("region", { name: "Chat conversation" })).not.toContainText("Keep the garden draft")
+  await select("Campaign chat")
+  await expect(input).toHaveText("Keep the campaign draft")
+  await sidebar.getByRole("button", { name: "New chat", exact: true }).click()
+  await expect(input).toHaveText("")
+  await select("Garden chat")
+  await expect(input).toHaveText("Keep the garden draft")
+  await page.getByRole("button", { name: "Add files and more", exact: true }).click()
+  await page.getByRole("option", { name: "Private mission", exact: true }).click()
+  await expect(input.getByRole("button", { name: "Remove Private mission from context" })).toBeVisible()
+  await select("Campaign chat")
+  await select("Garden chat")
+  await expect(input.getByRole("button", { name: "Remove Private mission from context" })).toBeVisible()
+  await select("Campaign chat")
+  await page.evaluate(orgId => window.dispatchEvent(new CustomEvent("coach-house:workspace-access-changed", { detail: { orgId } })), scope.organizationId)
+  await select("Garden chat")
+  await expect(input).toHaveText("Keep the garden draft")
+  await expect(input.getByRole("button")).toHaveCount(0)
+  await expect(input).toBeFocused()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  expect(providerCalls).toBe(0)
+})
+
 test("Shift-click selects canvas cards without extending page text selection", async ({ page }) => {
   await page.goto("/?canvas-selection")
   const first = page.locator('.react-flow__node[data-id="alpha"]')
