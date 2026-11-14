@@ -2,8 +2,10 @@
 -- Everything in this file rolls back; concurrent-session tests use the same RPC.
 begin;
 do $$ begin
- if current_database()<>'workspace_sharing_fixture_p09_m1a_exception_20261114'
-   or current_setting('coach_house.fixture',true) is distinct from 'p09-m1a-exception-20261114' then
+ if not ((current_database()='workspace_sharing_fixture_p09_m1a_exception_20261114'
+   and current_setting('coach_house.fixture',true)='p09-m1a-exception-20261114')
+   or (current_database()='workspace_sharing_fixture_p02_m1a_evaluation_20261114'
+   and current_setting('coach_house.fixture',true)='p02-m1a-evaluation-20261114')) is true then
    raise exception 'Wrong P09 disposable database'; end if;
 end $$;
 create temporary table managed_assertions(label text);
