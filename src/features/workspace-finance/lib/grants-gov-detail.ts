@@ -84,7 +84,7 @@ export function normalizeGrantsGovDetail(value: unknown, externalId: string, obs
     costSharing: remember("costSharing", `${path}.costSharing`, source.costSharing ?? null), costShareRateBps: null, costShareBasis: null,
     postedDate: readDate("postedDate", "postingDateStr", "postingDate"), updatedDate: readDate("updatedDate", "lastUpdatedDate"),
     deadlineDate: readDate("deadlineDate", forecast ? "estApplicationResponseDateStr" : "responseDateStr", forecast ? "estApplicationResponseDate" : "responseDate"),
-    deadlineTimezone: null, deadlineDescription: (forecast ? source.estApplicationResponseDateDesc : source.responseDateDesc) || null,
+    deadlineTimezone: null, deadlineDescription: remember("deadlineDescription", `${path}.${forecast ? "estApplicationResponseDateDesc" : "responseDateDesc"}`, (forecast ? source.estApplicationResponseDateDesc : source.responseDateDesc) || null),
     discoveredAt: verifiedAt, verifiedAt, evidence, sourceRevision: `${data.revision ?? "unknown"}:${source.version ?? "unknown"}:${source.lastUpdatedDate ?? "unknown"}`,
     applicationSourceUrl: remember("applicationSourceUrl", `${path}.fundingDescLinkUrl`, z.url({ protocol: /^https?$/ }).max(2000).safeParse(source.fundingDescLinkUrl).data ?? null),
   })

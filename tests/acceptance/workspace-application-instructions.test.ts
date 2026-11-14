@@ -11,6 +11,23 @@ const html = (text = "Describe your project. Limit: 15 pages.") => `<h1>NSF 23-5
 const response = (body = html()) => new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } })
 
 describe("bounded official application instructions", () => {
+  it("carries listing deadline qualifications into a cited preparation draft even when full instructions are unsupported", () => {
+    const raw = { errorcode: 0, data: { id: 359966, opportunityTitle: "Translation to Practice", docType: "synopsis", synopsis: { opportunityId: 359966, responseDateStr: "2026-11-17-00-00-00", responseDateDesc: "NSF TTP-T and TTP-P Tracks" } } }
+    const normalized = normalizeGrantsGovDetail(raw, "359966", now)
+    const seed = opportunityApplicationSeed(normalized)
+    expect(seed.content).toContain("Deadline: 2026-11-17")
+    expect(seed.content).toContain("Published deadline details: NSF TTP-T and TTP-P Tracks")
+    expect(seed.content).toContain(`href="${normalized.originalUrl}">Source for deadline details`)
+    expect(seed.content).toContain("a listing date does not establish that every track is accepting applications")
+    expect(seed.content).toContain("official questions and attachments have not been retrieved")
+  })
+  it("preserves literal deadline qualifications and line breaks without executing source markup or inventing a missing date", () => {
+    const seed = opportunityApplicationSeed({ ...notice(), deadlineDate: null, deadlineDescription: 'Invited proposals only.\n<script>alert("source")</script>' })
+    expect(seed.content).toContain("Deadline: [needs information]")
+    expect(seed.content).toContain("Invited proposals only.<br />&lt;script&gt;alert(&quot;source&quot;)&lt;/script&gt;")
+    expect(seed.content).not.toContain("<script>")
+    expect(opportunityApplicationSeed({ ...notice(), deadlineDescription: null }).content).not.toContain("Published deadline details:")
+  })
   it("follows only same-publication NSF redirects and sends no private context", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 301, headers: { location: "/ods/nsf23589" } })).mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: canonical } })).mockResolvedValueOnce(response())
     const result = await fetchApplicationInstructions(legacy, fetchImpl, now)

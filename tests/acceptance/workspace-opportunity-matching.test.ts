@@ -99,10 +99,22 @@ describe("evidence-based resource opportunity matching", () => {
 })
 const raw = () => ({ errorcode: 0, data: { id: 123, revision: 2, opportunityTitle: "Fixture", docType: "synopsis", ost: "POSTED", listed: "L", synopsis: { opportunityId: 123, awardFloor: "100.01", awardCeiling: "25000", estimatedFunding: "5000000", costSharing: false, postingDateStr: "2026-10-01-00-00-00", applicantTypes: [{ id: "12", description: "Nonprofits" }] } } })
 describe("official notice normalization and discovery", () => {
+  it.each(["synopsis", "forecast"])("retains %s deadline scope with its exact source field", docType => {
+    const value = raw()
+    const descriptionField = docType === "forecast" ? "estApplicationResponseDateDesc" : "responseDateDesc"
+    const detail = { ...value, data: { ...value.data, docType, [docType]: { ...value.data.synopsis, [descriptionField]: "NSF TTP-T and TTP-P Tracks" } } }
+    const normalized = normalizeGrantsGovDetail(detail, "123", now)
+    expect(normalized.deadlineDescription).toBe("NSF TTP-T and TTP-P Tracks")
+    expect(normalized.evidence).toContainEqual({ field: "deadlineDescription", path: `data.${docType}.${descriptionField}`, url: normalized.originalUrl, verifiedAt: now })
+    expect(normalized.deadlineDate).toBeNull()
+    expect(normalized.deadlineTimezone).toBeNull()
+  })
   it("keeps exact cents, a separate pool, unknown cutoff/period and field evidence", () => {
     const value = normalizeGrantsGovDetail(raw(), "123", now)
     expect(value).toMatchObject({ awardFloorCents: 10001, awardCeilingCents: 2500000, fundingPoolCents: 500000000, awardPeriod: null, deadlineDate: null, deadlineTimezone: null })
     expect(value.evidence.find(e => e.field === "awardCeilingCents")?.path).toBe("data.synopsis.awardCeiling")
+    expect(value.deadlineDescription).toBeNull()
+    expect(value.evidence.some(e => e.field === "deadlineDescription")).toBe(false)
   })
   it("rejects identity confusion and malformed monetary data", () => {
     expect(() => normalizeGrantsGovDetail(raw(), "124", now)).toThrow(/identity/)

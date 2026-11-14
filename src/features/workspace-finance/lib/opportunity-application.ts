@@ -19,6 +19,7 @@ export function opportunityApplicationSeed(input: OfficialOpportunityNotice, ins
     `<p>${escape(notice.agency)} · Checked ${escape(notice.verifiedAt)}${notice.updatedDate ? ` · Updated ${escape(notice.updatedDate)}` : ""}${notice.sourceRevision ? ` · Listing revision ${escape(notice.sourceRevision)}` : ""}</p>`,
     `<p>${escape(opportunityValueLabel(notice))}. This is a published award range, not a requested amount or secured funding.</p>`,
     `<p>Deadline: ${escape(notice.deadlineDate ?? "[needs information]")}. Confirm the exact cutoff and time zone in the official notice.</p>`,
+    ...(notice.deadlineDescription ? [`<p>Published deadline details: ${escape(notice.deadlineDescription).replace(/\n/g, "<br />")}</p><p><a href="${escape(notice.originalUrl)}">Source for deadline details</a>. Confirm which track and submission window apply; a listing date does not establish that every track is accepting applications.</p>`] : []),
     `<h2>Published program summary</h2><p>${excerpt(notice.summary || "[needs information]", 4000)}</p>`,
     `<h2>Published eligibility</h2><p>${excerpt(notice.eligibilityText || "[needs information: read the official notice and attachments]", 4000)}</p>`,
     "<h2>1. Eligibility and go/no-go decision</h2><p>Planning step, not a funder decision. Compare the published eligibility and official requirements below with evidence you are permitted to use.</p><p>[needs information: eligible applicant and project, evidence/source, unresolved or conflicting requirements, decision to proceed or pause, reviewer and date]</p>",
