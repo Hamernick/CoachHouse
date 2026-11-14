@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { formDefinitionSchema, formQuestionSchema, type FormDefinition } from "@/features/organization-forms"
+import { formDefinitionSchema, formQuestionSchema, formSourceContentSchema, type FormDefinition } from "@/features/organization-forms"
 import { providerResearchFormSchema } from "./research-form"
 
 const referenceId = z.string().regex(/^particle:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
@@ -19,6 +19,12 @@ export const researchFormPatchSchema = z.strictObject({
   removals: z.array(z.uuid()).max(50), order: z.array(z.uuid()).max(50).nullable(),
 })
 export const researchFormPatchesSchema = z.array(researchFormPatchSchema).max(1)
+/** Standalone edits reuse the same explicit patch operations. Model output has
+ * no source identity/revision. Omitted/null metadata and fields are preserved. */
+export const researchFormContentPatchSchema = researchFormPatchSchema.omit({ referenceId: true, expectedRevision: true }).extend({
+  title: formSourceContentSchema.shape.title.nullable().optional(),
+  description: formSourceContentSchema.shape.description.nullable().optional(),
+})
 export const researchFormEditSchema = z.strictObject({
   referenceId, expectedRevision, before: formDefinitionSchema, definition: formDefinitionSchema,
 })
@@ -33,6 +39,13 @@ export function materializeFormPatch(input: z.infer<typeof researchFormPatchSche
   const current = formDefinitionSchema.parse(source.definition)
   const before = formDefinitionSchema.parse(source.before ?? source.definition)
   if (patch.expectedRevision !== source.expectedRevision) throw new Error("This form changed. Reopen its current draft.")
+  const definition = applyQuestionPatch(patch, current)
+  const edit = researchFormEditSchema.parse({ referenceId: patch.referenceId, expectedRevision: patch.expectedRevision, before, definition })
+  validateReviewedForm(edit)
+  return edit
+}
+
+function applyQuestionPatch(patch: Pick<z.infer<typeof researchFormPatchSchema>, "updates" | "additions" | "removals" | "order">, current: FormDefinition): FormDefinition {
   const ids = new Set(current.questions.map(question => question.id))
   const updates = new Map(patch.updates.map(value => [value.id, value]))
   const removals = new Set(patch.removals)
@@ -51,9 +64,14 @@ export function materializeFormPatch(input: z.infer<typeof researchFormPatchSche
     const byId = new Map(questions.map(question => [question.id, question]))
     questions = patch.order.map(id => byId.get(id)!)
   }
-  const edit = researchFormEditSchema.parse({ referenceId: patch.referenceId, expectedRevision: patch.expectedRevision, before, definition: { questions } })
-  validateReviewedForm(edit)
-  return edit
+  return formDefinitionSchema.parse({ questions })
+}
+
+/** Full canonical save content is server-materialized, never model-replaced. */
+export function materializeFormContentPatch(input: unknown, before: unknown) {
+  const patch = researchFormContentPatchSchema.parse(input), source = formSourceContentSchema.parse(before)
+  return formSourceContentSchema.parse({ title: patch.title ?? source.title, description: patch.description ?? source.description,
+    definition: applyQuestionPatch(patch, source.definition) })
 }
 
 /** Rebase a saved, authorized human draft onto the current full source, never transcript guesses. */

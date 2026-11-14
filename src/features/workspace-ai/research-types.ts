@@ -9,7 +9,7 @@ import { knowledgePersonFieldSchema, knowledgePersonFieldsSchema, type Knowledge
 import type { KnowledgeAvailability } from "./lib/knowledge-availability"
 import { formDefinitionSchema, formSourceContentSchema, formSourceReferenceSchema, formSourceRevisionSchema } from "@/features/organization-forms"
 import { providerResearchFormSchema } from "./lib/research-form"
-import { researchFormPatchesSchema, researchFormEditsSchema } from "./lib/research-form-edits"
+import { researchFormPatchesSchema, researchFormEditsSchema, researchFormContentPatchSchema } from "./lib/research-form-edits"
 import { researchDataViewSchema, researchOutputBindingsSchema } from "./lib/research-data-view"
 
 export const knowledgeKindSchema = z.enum(["organization", "person", "document", "calendar", "particle", "opportunity"])
@@ -115,6 +115,7 @@ export type ResearchDependencies = z.infer<typeof researchDependenciesSchema>
 /** Form-only v2 contract. Admission stays on researchTargetSchema until the
  * canonical source writer, SQL admission and application consumers are wired.
  * canvasId scopes the private chat; it is neither placement nor source authority. */
+export const RESEARCH_FORM_CONTRACT_REVISION = 2 as const // Explicit edit patches; candidate 1 was never admitted.
 const formResearchScope = { schemaVersion: z.literal(2), organizationId: z.uuid(), canvasId: z.uuid().nullable() }
 export const researchFormCreateTargetSchema = z.strictObject({ ...formResearchScope, mode: z.literal("create_form") })
 export const researchFormEditTargetSchema = z.strictObject({
@@ -128,8 +129,9 @@ const formResponseCopy = {
   evidenceIds: z.array(z.string().min(1).max(200)).max(8), unfulfilled: unfulfilledOutputsSchema,
 }
 /** Model output cannot supply scope, source/operation IDs, CAS or before data. */
-export const generatedResearchFormResponseSchema = z.discriminatedUnion("responseKind", [
+export const generatedResearchFormResponseSchema = z.union([
   z.strictObject({ ...formResponseCopy, responseKind: z.literal("proposal"), content: formSourceContentSchema }),
+  z.strictObject({ ...formResponseCopy, responseKind: z.literal("proposal"), patch: researchFormContentPatchSchema }),
   z.strictObject({ ...formResponseCopy, responseKind: z.literal("answer") }),
   z.strictObject({ ...formResponseCopy, responseKind: z.literal("clarify") }),
 ])
@@ -142,14 +144,14 @@ const formResultBinding = {
  * server and retained here. Reload/retry must never regenerate that identity. */
 export const researchFormProposalSchema = generatedResearchFormResponseSchema.options[0].extend({
   ...formResultBinding,
-  operationId: z.uuid(), formId: z.uuid(), before: formSourceContentSchema.nullable(),
+  operationId: z.uuid(), formId: z.uuid(), before: formSourceContentSchema.nullable(), patch: researchFormContentPatchSchema.nullable(),
 }).refine(value => value.operationId === value.runId && (value.target.mode === "create_form"
-  ? value.before === null
-  : value.formId === value.target.source.id && value.before !== null), "Invalid form proposal binding")
+  ? value.before === null && value.patch === null
+  : value.formId === value.target.source.id && value.before !== null && value.patch !== null), "Invalid form proposal binding")
 export const researchFormResultSchema = z.union([
   researchFormProposalSchema,
-  generatedResearchFormResponseSchema.options[1].extend(formResultBinding),
   generatedResearchFormResponseSchema.options[2].extend(formResultBinding),
+  generatedResearchFormResponseSchema.options[3].extend(formResultBinding),
 ])
 export type ResearchFormProposal = z.infer<typeof researchFormProposalSchema>
 export type ResearchFormResult = z.infer<typeof researchFormResultSchema>

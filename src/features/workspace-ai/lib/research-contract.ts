@@ -2,7 +2,7 @@ import { validateResearchRelationships } from "./research-relationships"
 import { validateResearchForms } from "./research-form"
 import { validateResearchDataViews } from "./research-data-view"
 import { validateResearchResponse } from "./research-response"
-import { materializeFormPatch, type ResearchFormSource } from "./research-form-edits"
+import { materializeFormPatch, materializeFormContentPatch, type ResearchFormSource } from "./research-form-edits"
 import { generatedResearchSchema, researchResultSchema, type KnowledgeRecord, type ResearchResult, type ResearchSource, type ResearchTarget } from "../research-types"
 import { formSourceSchema, formSourceContentSchema, formSourceCommandSchema } from "@/features/organization-forms"
 import { generatedResearchFormResponseSchema, researchFormResultSchema, researchFormProposalSchema, researchFormTargetSchema, researchDependenciesSchema, researchSourceSchema, type ResearchFormTarget, type ResearchDependencies, type ResearchFormResult } from "../research-types"
@@ -112,9 +112,12 @@ export function bindResearchFormResponse(input: unknown, binding: {
   // An observation remains private even if the model omits its citation.
   if (dependencies.googleMail || sources.some(source => source.kind === "gmail"))
     throw new Error("Personal mail permits private replies only")
+  if ((target.mode === "edit_form") !== ("patch" in response)) throw new Error("Form edits require explicit patches; creation requires content")
+  const before = source ? formSourceContentSchema.parse({ title: source.title, description: source.description, definition: source.definition }) : null
   const proposal = researchFormProposalSchema.parse({ ...base, operationId: binding.runId,
     formId: source?.formId ?? binding.createFormId,
-    before: source ? formSourceContentSchema.parse({ title: source.title, description: source.description, definition: source.definition }) : null,
+    before, patch: "patch" in response ? response.patch : null,
+    content: "patch" in response ? materializeFormContentPatch(response.patch, before) : response.content,
   })
   researchFormCommand(proposal)
   return proposal
@@ -130,10 +133,8 @@ export function researchFormCommand(input: unknown) {
   if (proposal.evidenceIds.some(id => !proposal.sources.some(source => source.id === id)))
     throw new Error("Form response cites unavailable evidence")
   validateResearchForms([{ kind: "form", form: proposal.content.definition }])
-  if (proposal.before && proposal.content.definition.questions.some(question => {
-    const previous = proposal.before?.definition.questions.find(value => value.id === question.id)
-    return previous && previous.type !== question.type
-  })) throw new Error("Keep existing question types")
+  if (proposal.before && JSON.stringify(materializeFormContentPatch(proposal.patch, proposal.before)) !== JSON.stringify(proposal.content))
+    throw new Error("Form content must match the reviewed explicit patch")
   return formSourceCommandSchema.parse(proposal.target.mode === "create_form"
     ? { schemaVersion: 1, action: "create_form_source", organizationId: proposal.target.organizationId,
       formId: proposal.formId, operationId: proposal.operationId, content: proposal.content, originCanvasId: proposal.target.canvasId }

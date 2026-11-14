@@ -11,8 +11,11 @@ const editTarget = { ...createTarget, mode: "edit_form" as const, source: fixtur
 const dependencies = { version: 1 as const, contextFingerprint: "c".repeat(64), records: [] }
 const content = { title: fixture.standalone.source.title, description: fixture.standalone.source.description, definition: fixture.standalone.source.definition }
 const response = { responseKind: "proposal" as const, title: "Review form", summary: "A private form draft.", evidenceIds: [], unfulfilled: [], content }
+const { content: _createContent, ...responseCopy } = response
+const emptyPatch = { updates: [], additions: [], removals: [], order: null }
+const editResponse = { ...responseCopy, patch: emptyPatch }
 function proposal(target = createTarget as typeof createTarget | typeof editTarget) {
-  return bindResearchFormResponse(response, { target, runId: id(100), createFormId: fixture.standalone.source.formId,
+  return bindResearchFormResponse(target.mode === "edit_form" ? editResponse : response, { target, runId: id(100), createFormId: fixture.standalone.source.formId,
     source: fixture.standalone.source, sources: [], dependencies }) as ResearchFormProposal
 }
 function root(target = createTarget as typeof createTarget | typeof editTarget) {
@@ -52,13 +55,37 @@ describe("form AI v2 binding (contract mechanics, not persistence or authorizati
       operationId: id(100), expectedRevision: editTarget.sourceRevision, content })
     expect(saved.before).toEqual(content)
     for (const source of [{ ...fixture.standalone.source, revision: "b".repeat(64) }, { ...fixture.standalone.source, formId: id(99) }]) {
-      expect(() => bindResearchFormResponse(response, { target: editTarget, runId: id(100), source, sources: [], dependencies })).toThrow(/changed/)
+      expect(() => bindResearchFormResponse(editResponse, { target: editTarget, runId: id(100), source, sources: [], dependencies })).toThrow(/changed/)
     }
     expect(() => researchFormCommand({ ...saved, formId: id(99) })).toThrow()
     const changedType = { ...response, content: { ...content, definition: { questions: [{ ...content.definition.questions[1], id: content.definition.questions[0].id }] } } }
     expect(() => bindResearchFormResponse(changedType, { target: editTarget, runId: id(100), source: fixture.standalone.source, sources: [], dependencies })).toThrow()
-    expect(() => researchFormCommand({ ...saved, content: changedType.content })).toThrow(/question types/)
+    expect(() => researchFormCommand({ ...saved, content: changedType.content })).toThrow(/explicit patch/)
     expect(() => researchFormCommand({ ...saved, content: { ...content, definition: { questions: [] } } })).toThrow()
+  })
+  it("renames one question without dropping other questions, fields, order or description", () => {
+    const patch = { ...emptyPatch, updates: [{ id: content.definition.questions[0].id, label: "Full name", required: null }] }
+    const saved = bindResearchFormResponse({ ...responseCopy, patch }, { target: editTarget, runId: id(100), source: fixture.standalone.source, sources: [], dependencies }) as ResearchFormProposal
+    expect(saved.content).toEqual({ ...content, definition: { questions: [{ ...content.definition.questions[0], label: "Full name" }, content.definition.questions[1]] } })
+    expect(saved.patch).toEqual(patch)
+    expect(researchFormCommand(saved)).toMatchObject({ content: saved.content, expectedRevision: editTarget.sourceRevision })
+    for (const replacement of [
+      { ...saved.content, description: "" },
+      { ...saved.content, definition: { questions: [saved.content.definition.questions[0]] } },
+    ]) expect(() => researchFormCommand({ ...saved, content: replacement })).toThrow(/explicit patch/)
+    expect(() => bindResearchFormResponse({ ...response, content: saved.content }, { target: editTarget, runId: id(100), source: fixture.standalone.source, sources: [], dependencies })).toThrow(/explicit patches/)
+    expect(() => bindResearchFormResponse(editResponse, { target: createTarget, runId: id(100), createFormId: id(10), sources: [], dependencies })).toThrow(/creation requires content/)
+  })
+  it("removes questions and changes metadata only through explicit operations", () => {
+    const patch = { ...emptyPatch, title: "Renamed form", description: "", removals: [content.definition.questions[1].id] }
+    const saved = bindResearchFormResponse({ ...responseCopy, patch }, { target: editTarget, runId: id(100), source: fixture.standalone.source, sources: [], dependencies }) as ResearchFormProposal
+    expect(saved.content).toEqual({ title: "Renamed form", description: "", definition: { questions: [content.definition.questions[0]] } })
+    expect(researchFormCommand(JSON.parse(JSON.stringify(saved)))).toEqual(researchFormCommand(saved))
+    for (const invalid of [
+      { ...patch, referenceId: `particle:${id(10)}` }, { ...patch, expectedRevision: 0 },
+      { ...patch, removals: [id(99)] }, { ...patch, removals: [content.definition.questions[1].id, content.definition.questions[1].id] },
+      { ...emptyPatch, updates: [{ id: content.definition.questions[0].id, type: "single_choice" }] },
+    ]) expect(() => bindResearchFormResponse({ ...responseCopy, patch: invalid }, { target: editTarget, runId: id(100), source: fixture.standalone.source, sources: [], dependencies })).toThrow()
   })
   it.each(["answer", "clarify"] as const)("%s cannot acquire a mutation or binding", responseKind => {
     const { content: _content, ...copy } = response
