@@ -38,6 +38,8 @@ export type ManagedEvaluationException = {
   providerProjectId: string
   configurationHash: string
   model: "gpt-6-astra"
+  /** Reviewed estimate rates, not an assertion of complete provider billing. */
+  tariff: AiRateCard
   scope: { conversationId: string; configurationVersion: string; accessRevision: string }
   maximumExposureMicrodollars: null
   boundEvidence: null
@@ -48,7 +50,7 @@ export type ManagedEvaluationException = {
 }
 
 export type ManagedExceptionBinding = Pick<ManagedEvaluationException,
-  "evaluationId" | "organizationId" | "actorId" | "providerProjectId" | "configurationHash" | "scope">
+  "evaluationId" | "organizationId" | "actorId" | "providerProjectId" | "configurationHash" | "scope" | "tariff">
 
 export type ManagedExceptionDecision =
   | { allowed: true; authorizationId: string; maximumExposureMicrodollars: null }

@@ -193,6 +193,7 @@ update public.ai_credit_policy set managed_evaluation_authorization=jsonb_build_
  'unknownExpenseAccepted',true,'evaluationId','99000000-0000-4000-8000-000000000001',
  'organizationId','00000000-0000-0000-0000-000000000001','actorId','00000000-0000-0000-0000-000000000002',
  'providerProjectId','proj_synthetic_fixture','configurationHash',repeat('a',64),'model','gpt-6-astra',
+ 'tariff',(select value->'tariff' from managed_payload),
  'scope',(select value->'scope' from managed_payload),'maximumExposureMicrodollars',null,'boundEvidence',null,
  'sessionSpendThresholdCents',100,'deadlineAt',clock_timestamp()+interval '300 seconds','accountQualified',true,'processingQualified',true);
 do $$ declare original jsonb; patch jsonb; begin
@@ -209,6 +210,12 @@ do $$ declare original jsonb; patch jsonb; begin
  end loop;
  update public.ai_credit_policy set managed_evaluation_authorization=original-'boundEvidence';
  perform pg_temp.managed_denied('reserve',(select value from managed_payload),'exception');
+ update public.ai_credit_policy set managed_evaluation_authorization=original-'tariff';
+ perform pg_temp.managed_denied('reserve',(select value from managed_payload),'tariff conflict');
+ update public.ai_credit_policy set managed_evaluation_authorization=original;
+ perform pg_temp.managed_denied('reserve',jsonb_set((select value from managed_payload),'{tariff,version}','"unreviewed"'),'tariff conflict');
+ perform pg_temp.managed_denied('reserve',jsonb_set((select value from managed_payload),'{tariff,inputMicrodollarsPerMillion}','0'),'tariff conflict');
+ perform pg_temp.managed_denied('reserve',jsonb_set((select value from managed_payload),'{tariff,outputMicrodollarsPerMillion}','0'),'tariff conflict');
  update public.ai_credit_policy set managed_evaluation_authorization=original,enabled=false;
  perform pg_temp.managed_denied('reserve',(select value from managed_payload),'exposure exhausted');
  update public.ai_credit_policy set enabled=true;
@@ -246,6 +253,11 @@ update public.ai_credit_policy set managed_evaluation_authorization=managed_eval
 set local role service_role;
 select pg_temp.check_managed(not (pg_temp.managed_call('read')->>'admissionOpen')::boolean,'project drift closes dispatch');
 rollback to drift;
+savepoint tariff_drift;
+update public.ai_credit_policy set managed_evaluation_authorization=jsonb_set(managed_evaluation_authorization,'{tariff,version}','"changed"');
+set local role service_role;
+select pg_temp.check_managed(not (pg_temp.managed_call('read')->>'admissionOpen')::boolean,'reviewed tariff drift closes dispatch');
+rollback to tariff_drift;
 set local role service_role;
 select pg_temp.managed_call('claim','{"attemptId":"attempt1","kind":"start","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}');
 select pg_temp.check_managed(not (pg_temp.managed_call('claim','{"attemptId":"attempt1","kind":"start","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}')->>'dispatch')::boolean,'exception duplicate claim never redispatches');

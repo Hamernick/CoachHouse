@@ -133,6 +133,8 @@ begin
        or authz->'boundEvidence' is distinct from 'null'::jsonb
        or authz->'sessionSpendThresholdCents' is distinct from '100'::jsonb then
        raise exception 'Managed exception identity or risk acceptance invalid'; end if;
+     if jsonb_typeof(authz->'tariff') is distinct from 'object' or authz->'tariff' is distinct from p_payload->'tariff' then
+       raise exception 'Managed exception tariff conflict'; end if;
    elsif nullif(trim(authz->>'boundEvidence'),'') is null
      or authz->>'maximumExposureMicrodollars' is null or authz->>'authorizedMicrodollars' is null then
      raise exception 'Managed evaluation not authorized or bounded';
@@ -197,6 +199,7 @@ begin
      and authz->>'approvalReference'=run.target->>'approvalReference' and authz->>'providerProjectId'=run.target->>'providerProjectId'
      and authz->'maximumExposureMicrodollars'='null'::jsonb and authz->'boundEvidence'='null'::jsonb
      and authz->'sessionSpendThresholdCents'='100'::jsonb and run.max_provider_microdollars is null
+     and authz->'tariff'=run.tariff
      -- Observed cost closes admission at the threshold, never guarantees final cost.
      and run.provider_microdollars<1000000
      and not exists(select 1 from public.workspace_ai_runs r where r.id<>run.id and (r.settled_at is null or r.provider_cost_state='unconfirmed'))

@@ -98,6 +98,14 @@ export function evaluateManagedExceptionAdmission(input: {
     if (authz.model !== MANAGED_EVALUATION_CONTAINMENT.model || authz.maximumExposureMicrodollars !== null
       || authz.boundEvidence !== null || authz.sessionSpendThresholdCents !== 100)
       return deny("exception_configuration_conflict")
+    const tariffFields = ["version", "model", "inputMicrodollarsPerMillion", "cachedMicrodollarsPerMillion",
+      "outputMicrodollarsPerMillion", "microdollarsPerCredit"] as const
+    for (const tariff of [authz.tariff, binding.tariff]) {
+      identity(tariff.version)
+      if (tariff.model !== authz.model || Object.keys(tariff).length !== tariffFields.length
+        || tariffFields.some(key => tariff[key] !== authz.tariff[key])) return deny("exception_tariff_conflict")
+      priceAiUsage({ input: 0, cachedInput: 0, output: 0 }, tariff)
+    }
     if (authz.accountQualified !== true || authz.processingQualified !== true) return deny("preflight_unqualified")
     natural(now); natural(authz.deadlineAt)
     if (now >= authz.deadlineAt || authz.deadlineAt - now > MANAGED_EVALUATION_CONTAINMENT.evaluationDeadlineMs
