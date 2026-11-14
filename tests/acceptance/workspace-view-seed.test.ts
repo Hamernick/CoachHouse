@@ -54,6 +54,9 @@ function buildSupabaseStub({
   calendarEventsData?: unknown[]
   moduleProgressData?: unknown[]
 }) {
+  audience.rpc.mockImplementation((name: string) => Promise.resolve(name === "read_workspace_canvas_projection"
+    ? { data: boardState == null ? null : { state: boardState }, error: boardError ?? null }
+    : { data: [], error: null }))
   const boardsQuery = createQueryChain({
     maybeSingleResult: Promise.resolve({
       data: { state: boardState ?? null },

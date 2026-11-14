@@ -236,13 +236,14 @@ it.each([
   database(fixture())
   mocks.actor.mockResolvedValue({ supabase: restrictedClient(), user: { id: actorId }, activeOrg: { orgId: WORKSPACE, role: "staff" } })
   mocks.rpc.mockResolvedValueOnce(response)
-  expect(await loadWorkspaceParticleGraphAction()).toMatchObject({ ok: false, code: "unavailable" })
+  expect(await loadWorkspaceParticleGraphAction()).toMatchObject({ ok: false, code: response.error?.code === "42501" ? "scope" : "unavailable" })
 })
-it("never elevates ordinary database failures or caches source permissions", async () => {
+it("never elevates projection failures or caches source permissions", async () => {
   database(fixture())
   mocks.actor.mockResolvedValue({ supabase: restrictedClient({ code: "42501", message: "Other policy denial" }), user: { id: actorId }, activeOrg: { orgId: WORKSPACE, role: "staff" } })
+  mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: "57014", message: "Read interrupted" } })
   expect(await loadWorkspaceParticleGraphAction()).toMatchObject({ ok: false, code: "unavailable" })
-  expect(mocks.rpc).not.toHaveBeenCalled()
+  expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("read_workspace_canvas_projection", { p_org_id: WORKSPACE, p_actor_id: actorId })
 })
 
 it("uses the canvas projection for both workspace and source denials, withholding hidden names and bodies", async () => {
@@ -261,7 +262,7 @@ it("uses the canvas projection for both workspace and source denials, withholdin
   expect(mocks.rpc).not.toHaveBeenCalledWith("read_workspace_particle_board_for_projection", expect.anything())
   // A subsequent revoked read cannot reuse the former projected state.
   mocks.rpc.mockResolvedValue({ data: null, error: { code: "42501", message: "Board projection access required." } })
-  expect(await loadWorkspaceParticleGraphAction(visibleId)).toMatchObject({ ok: false, code: "unavailable" })
+  expect(await loadWorkspaceParticleGraphAction(visibleId)).toMatchObject({ ok: false, code: "scope" })
 })
 
 function downstreamFixture(profile: Record<string, unknown> = {}) {
@@ -281,10 +282,10 @@ function downstreamFixture(profile: Record<string, unknown> = {}) {
       state: { particleGraph: graph([namedPrivate, namedPublic]) } }],
   } }
   let boardError: { code: string; message: string } | null = { code: "42501", message: "Board source access required." }
-  let projectionError = false
+  let projectionError: { code: string; message: string } | null = null
   const authority = mocks.rpc.getMockImplementation()!
   mocks.rpc.mockImplementation(async (name: string, args: unknown) => name === "read_workspace_canvas_projection"
-    ? { data: projectionError ? null : { state: structuredClone(state) }, error: projectionError ? { code: "42501", message: "Board projection access required." } : null }
+    ? { data: projectionError ? null : { state: structuredClone(state) }, error: projectionError }
     : authority(name, args))
   const client = { from: (table: string) => {
     const result = () => table === "organization_workspace_boards" ? { data: boardError ? null : { state: structuredClone(state) }, error: boardError }
@@ -293,9 +294,9 @@ function downstreamFixture(profile: Record<string, unknown> = {}) {
       maybeSingle: async () => result(), then: (resolve: (value: ReturnType<typeof result>) => unknown) => Promise.resolve(result()).then(resolve) }
     return chain
   } }
-  return { client, state, direct: () => { boardError = null },
-    failBoard: () => { boardError = { code: "42501", message: "Other policy denial" } },
-    revokeParent: () => { projectionError = true },
+  return { client, state, direct: () => { boardError = null; projectionError = null },
+    failBoard: () => { projectionError = { code: "57014", message: "Read interrupted" } },
+    revokeParent: () => { projectionError = { code: "42501", message: "Board projection access required." } },
   }
 }
 const downstreamReaders = [
@@ -324,7 +325,7 @@ it.each(downstreamReaders)("fails $name closed for authority outages, parent los
   await expect(reader.read(f.client)).rejects.toThrow()
   f.failBoard(); mocks.rpc.mockClear()
   await expect(reader.read(f.client)).rejects.toThrow()
-  expect(mocks.rpc).not.toHaveBeenCalled()
+  expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("read_workspace_canvas_projection", { p_org_id: WORKSPACE, p_actor_id: actorId })
   f.direct(); f.state.workspaceCatalog.entries[0].state.particleGraph.schemaVersion = 99 as never
   await expect(reader.read(f.client)).rejects.toThrow()
 })
@@ -368,25 +369,28 @@ it("does not reset Accelerator progress when parent access or the board read fai
   await expect(readWorkspaceAcceleratorBoardState(f.client as never, WORKSPACE, actorId)).rejects.toThrow()
   f.failBoard(); mocks.rpc.mockClear()
   await expect(readWorkspaceAcceleratorBoardState(f.client as never, WORKSPACE, actorId)).rejects.toThrow()
-  expect(mocks.rpc).not.toHaveBeenCalled()
+  expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("read_workspace_canvas_projection", { p_org_id: WORKSPACE, p_actor_id: actorId })
 })
 
 it("retains first-use Accelerator defaults only for an absent board or missing legacy table", async () => {
   for (const error of [null, { code: "42P01", message: 'relation "organization_workspace_boards" does not exist' }]) {
     const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: null, error }) }
     const client = { from: () => query }
+    mocks.rpc.mockResolvedValueOnce({ data: null, error })
     const result = await readWorkspaceAcceleratorBoardState(client as never, WORKSPACE, actorId)
     expect(result.accelerator).toEqual({ activeStepId: null, completedStepIds: [] })
     expect(result).not.toHaveProperty("particleGraph")
   }
-  expect(mocks.admin).not.toHaveBeenCalled()
+  expect(mocks.rpc).toHaveBeenCalledTimes(2)
+  expect(mocks.rpc).toHaveBeenCalledWith("read_workspace_canvas_projection", { p_org_id: WORKSPACE, p_actor_id: actorId })
 })
 
 it.each(["42501", "57014"])("does not mistake %s errors naming the board table for a missing table", async code => {
   const error = { code, message: "Unable to read organization_workspace_boards" }
   const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: null, error }) }
+  mocks.rpc.mockResolvedValueOnce({ data: null, error })
   await expect(readWorkspaceAcceleratorBoardState({ from: () => query } as never, WORKSPACE, actorId)).rejects.toThrow()
-  expect(mocks.admin).not.toHaveBeenCalled()
+  expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("read_workspace_canvas_projection", { p_org_id: WORKSPACE, p_actor_id: actorId })
 })
 
 

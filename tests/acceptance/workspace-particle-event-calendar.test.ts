@@ -114,6 +114,7 @@ describe("authorized calendar reads", () => {
   beforeEach(() => { vi.clearAllMocks(); mocks.rpc.mockResolvedValue({ data: [], error: null }); mocks.access.mockResolvedValue({ orgId: WORKSPACE, canManageCalendar: true }) })
   function client() {
     const boardRead = vi.fn().mockResolvedValue({ data: { state: { particleGraph: graph([event()]) } }, error: null })
+    mocks.rpc.mockImplementation((name: string) => name === "read_workspace_canvas_projection" ? boardRead() : Promise.resolve({ data: [], error: null }))
     const board = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), maybeSingle: boardRead }
     const table = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(),
       neq: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), lte: vi.fn().mockReturnThis(), or: vi.fn().mockReturnThis(), then: (resolve: (v: unknown) => unknown) => Promise.resolve({ data: [], error: null }).then(resolve) }
@@ -127,7 +128,8 @@ describe("authorized calendar reads", () => {
     const f = client()
     const result = await listRoadmapCalendarEvents({ calendarType: "internal" })
     expect(result).toMatchObject({ ok: true, orgId: WORKSPACE, events: [{ id: `particle:${ID(30)}` }] })
-    expect(f.board.eq).toHaveBeenCalledWith("org_id", WORKSPACE)
+    expect(mocks.rpc).toHaveBeenCalledWith("read_workspace_canvas_projection", { p_org_id: WORKSPACE, p_actor_id: ID(888) })
+    expect(f.sdk.from).not.toHaveBeenCalledWith("organization_workspace_boards")
     expect(f.sdk.from).toHaveBeenCalledWith("organization_finance_opportunities")
     expect(f.table.eq).toHaveBeenCalledWith("org_id", WORKSPACE)
     expect(f.boardRead).toHaveBeenCalledOnce()

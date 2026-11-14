@@ -99,7 +99,7 @@ beforeEach(() => {
   // folders. Supply the audience RPC transport; source existence is tested below.
   mocks.rpc.mockImplementation(async (name: string, args: { p_file_ids?: string[] }) => {
     if (name === "read_workspace_particle_ai_documents" || name === "read_workspace_particle_ai_files") return { data: [], error: null }
-    if (name === "read_workspace_canvas_projection") return { data: { state: {} }, error: null }
+    if (name === "read_workspace_canvas_projection") return mocks.read()
     if (name === "filter_document_file_audience") return { data: args.p_file_ids, error: null }
     if (name === "read_workspace_ai_document_copy_sources") return { data: { blockedSectionIds: [], complete: false }, error: null }
     throw new Error(`Unexpected RPC: ${name}`)
