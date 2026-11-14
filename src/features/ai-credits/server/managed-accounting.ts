@@ -4,6 +4,7 @@ import type { AiRateCard } from "../types"
 import type {
   ManagedAdmissionDecision, ManagedEvaluationPolicy, ManagedExposureSnapshot,
   ManagedUsageObservation, ManagedUsageProjection,
+  ManagedEvaluationException, ManagedExceptionBinding, ManagedExceptionDecision,
 } from "../managed-types"
 
 /** Proposed containment, NOT authorization or a proven maximum provider cost. */
@@ -70,17 +71,64 @@ export function evaluateManagedAdmission(
   }
 }
 
+/** Separate, default-off preflight. Only the locked SQL reservation consumes it.
+ * The runner must verify providerProjectId against its actual credential scope.
+ */
+export function evaluateManagedExceptionAdmission(input: {
+  authorization: ManagedEvaluationException | null
+  binding: ManagedExceptionBinding
+  authorizationConsumed: boolean
+  exposure: ManagedExposureSnapshot
+  now: number
+}): ManagedExceptionDecision {
+  const deny = (reason: string): ManagedExceptionDecision => ({ allowed: false, reason })
+  try {
+    const { authorization: authz, binding, exposure, now } = input
+    if (!authz || authz.mode !== "synthetic_one_test_exception" || authz.unknownExpenseAccepted !== true)
+      return deny("exception_not_authorized")
+    identity(authz.id); identity(authz.approvalReference)
+    for (const key of ["evaluationId", "organizationId", "actorId", "providerProjectId", "configurationHash"] as const) {
+      identity(authz[key]); identity(binding[key])
+      if (authz[key] !== binding[key]) return deny("exception_identity_conflict")
+    }
+    for (const key of ["conversationId", "configurationVersion", "accessRevision"] as const) {
+      identity(authz.scope[key]); identity(binding.scope[key])
+      if (authz.scope[key] !== binding.scope[key]) return deny("exception_identity_conflict")
+    }
+    if (authz.model !== MANAGED_EVALUATION_CONTAINMENT.model || authz.maximumExposureMicrodollars !== null
+      || authz.boundEvidence !== null || authz.sessionSpendThresholdCents !== 100)
+      return deny("exception_configuration_conflict")
+    if (authz.accountQualified !== true || authz.processingQualified !== true) return deny("preflight_unqualified")
+    natural(now); natural(authz.deadlineAt)
+    if (now >= authz.deadlineAt || authz.deadlineAt - now > MANAGED_EVALUATION_CONTAINMENT.evaluationDeadlineMs
+      || exposure.cancelRequested) return deny("admission_closed")
+    if (input.authorizationConsumed !== false) return deny("exception_consumed")
+    for (const n of [exposure.activeEvaluations, exposure.unresolvedOperations, exposure.admittedAttempts]) natural(n)
+    if (exposure.outstandingMicrodollars === null) return deny("outstanding_exposure_unknown")
+    natural(exposure.outstandingMicrodollars)
+    if (exposure.activeEvaluations !== 0 || exposure.unresolvedOperations !== 0 || exposure.admittedAttempts !== 0)
+      return deny("exception_requires_clear_ledger")
+    return { allowed: true, authorizationId: authz.id, maximumExposureMicrodollars: null }
+  } catch {
+    return deny("invalid_accounting_input")
+  }
+}
+
 export function createManagedUsageProjection(input: {
-  operationId: string; sessionId: string; model: string; tariff: AiRateCard; reservedMicrodollars: number
-}): ManagedUsageProjection {
+  operationId: string; sessionId: string; model: string; tariff: AiRateCard
+} & ({ reservedMicrodollars: number; exposureMode?: "proven_bound" }
+  | { reservedMicrodollars: null; exposureMode: "synthetic_one_test_exception" })
+): ManagedUsageProjection {
   identity(input.operationId); identity(input.sessionId); identity(input.model); identity(input.tariff.version)
-  if (input.model !== input.tariff.model || natural(input.reservedMicrodollars) === 0)
+  if (input.model !== input.tariff.model || (input.reservedMicrodollars === null
+    ? input.exposureMode !== "synthetic_one_test_exception" : natural(input.reservedMicrodollars) === 0))
     throw new Error("Invalid managed reservation")
   // Validate the entire tariff, without inventing an observation of zero usage.
   priceAiUsage({ input: 0, cachedInput: 0, output: 0 }, input.tariff)
   return {
     ...input, tariff: { ...input.tariff }, turns: [], estimatedMicrodollars: null,
     retainedExposureMicrodollars: input.reservedMicrodollars,
+    observedHighWaterMicrodollars: 0,
     providerCostState: "unconfirmed", memberChargeCredits: 0,
   }
 }
@@ -133,8 +181,11 @@ export function reconcileManagedUsage(previous: ManagedUsageProjection, observat
     if (observedExposure <= existing.retainedExposureMicrodollars)
       return { projection: previous, changed: false, estimateDeltaMicrodollars: 0 }
     const turns = previous.turns.map(turn => turn.turnId === existing.turnId ? { ...turn, retainedExposureMicrodollars: observedExposure } : turn)
-    return { projection: { ...previous, turns, retainedExposureMicrodollars: Math.max(previous.retainedExposureMicrodollars,
-      turns.reduce((sum, turn) => natural(sum + turn.retainedExposureMicrodollars), 0)) }, changed: true, estimateDeltaMicrodollars: 0 }
+    const observedHighWaterMicrodollars = Math.max(previous.observedHighWaterMicrodollars,
+      turns.reduce((sum, turn) => natural(sum + turn.retainedExposureMicrodollars), 0))
+    return { projection: { ...previous, turns, observedHighWaterMicrodollars,
+      retainedExposureMicrodollars: previous.retainedExposureMicrodollars === null ? null
+        : Math.max(previous.retainedExposureMicrodollars, observedHighWaterMicrodollars) }, changed: true, estimateDeltaMicrodollars: 0 }
   }
   if (!existing && previous.turns.length >= MANAGED_EVALUATION_CONTAINMENT.maxAdmittedAttempts)
     throw new Error("Managed turn limit exceeded")
@@ -145,10 +196,13 @@ export function reconcileManagedUsage(previous: ManagedUsageProjection, observat
   snapshot.retainedExposureMicrodollars = Math.max(observedExposure, existing?.retainedExposureMicrodollars ?? 0)
   const knownSubtotal = turns.reduce((sum, turn) => natural(sum + (turn.estimatedMicrodollars ?? 0)), 0)
   const allKnown = turns.every(turn => turn.estimatedMicrodollars !== null)
+  const observedHighWaterMicrodollars = Math.max(previous.observedHighWaterMicrodollars,
+    turns.reduce((sum, turn) => natural(sum + turn.retainedExposureMicrodollars), 0))
   const projection: ManagedUsageProjection = {
     ...previous, turns, estimatedMicrodollars: allKnown ? knownSubtotal : null,
-    retainedExposureMicrodollars: Math.max(previous.reservedMicrodollars, previous.retainedExposureMicrodollars,
-      turns.reduce((sum, turn) => natural(sum + turn.retainedExposureMicrodollars), 0)),
+    observedHighWaterMicrodollars,
+    retainedExposureMicrodollars: previous.reservedMicrodollars === null || previous.retainedExposureMicrodollars === null ? null
+      : Math.max(previous.reservedMicrodollars, previous.retainedExposureMicrodollars, observedHighWaterMicrodollars),
     providerCostState: "unconfirmed", memberChargeCredits: 0,
   }
   return {

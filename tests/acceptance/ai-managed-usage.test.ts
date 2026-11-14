@@ -12,6 +12,27 @@ const observation = (patch: Partial<ManagedUsageObservation> = {}): ManagedUsage
 })
 
 describe("managed usage snapshots", () => {
+  it("requires explicit exception mode for an unknown reservation", () => {
+    expect(() => createManagedUsageProjection({ operationId: "op", sessionId: "session", model: "fixture", tariff,
+      reservedMicrodollars: null } as Parameters<typeof createManagedUsageProjection>[0])).toThrow("Invalid managed reservation")
+  })
+  it.each(["failed", "canceled", "succeeded"] as const)("retains unknown maximum through %s, partial/revised/stale observations and duplicates", outcome => {
+    let state = createManagedUsageProjection({ operationId: "op", sessionId: "session", model: "fixture", tariff,
+      reservedMicrodollars: null, exposureMode: "synthetic_one_test_exception" })
+    expect(state).toMatchObject({ retainedExposureMicrodollars: null, estimatedMicrodollars: null, observedHighWaterMicrodollars: 0 })
+    state = reconcileManagedUsage(state, observation()).projection
+    state = reconcileManagedUsage(state, observation({ sequence: 2, usage: { inputTokens: 10, cachedInputTokens: null, outputTokens: 5 } })).projection
+    expect(state).toMatchObject({ retainedExposureMicrodollars: null, estimatedMicrodollars: null, observedHighWaterMicrodollars: 20 })
+    const current = observation({ sequence: 4, outcome, usage: { inputTokens: 10, cachedInputTokens: 5, outputTokens: 5 } })
+    state = reconcileManagedUsage(state, current).projection
+    state = reconcileManagedUsage(state, observation({ sequence: 3, usage: { inputTokens: 200, cachedInputTokens: null, outputTokens: 50 } })).projection
+    expect(state).toMatchObject({ retainedExposureMicrodollars: null, reservedMicrodollars: null, estimatedMicrodollars: 15,
+      observedHighWaterMicrodollars: 300, memberChargeCredits: 0, providerCostState: "unconfirmed" })
+    expect(reconcileManagedUsage(state, current).changed).toBe(false)
+    state = reconcileManagedUsage(state, { ...current, sequence: 5, usage: null }).projection
+    expect(state).toMatchObject({ retainedExposureMicrodollars: null, estimatedMicrodollars: null, observedHighWaterMicrodollars: 300 })
+    expect(state.turns).toHaveLength(1)
+  })
   it("replaces null → partial → full → revised without charging or releasing exposure", () => {
     let state = initial()
     state = reconcileManagedUsage(state, observation()).projection

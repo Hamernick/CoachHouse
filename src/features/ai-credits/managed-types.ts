@@ -26,6 +26,34 @@ export type ManagedAdmissionDecision =
   | { allowed: true; reserveMicrodollars: number }
   | { allowed: false; reason: string }
 
+/** Operator-reviewed, single synthetic evaluation. Never a finite spend grant. */
+export type ManagedEvaluationException = {
+  mode: "synthetic_one_test_exception"
+  id: string
+  approvalReference: string
+  unknownExpenseAccepted: true
+  evaluationId: string
+  organizationId: string
+  actorId: string
+  providerProjectId: string
+  configurationHash: string
+  model: "gpt-6-astra"
+  scope: { conversationId: string; configurationVersion: string; accessRevision: string }
+  maximumExposureMicrodollars: null
+  boundEvidence: null
+  sessionSpendThresholdCents: 100
+  deadlineAt: number
+  accountQualified: boolean
+  processingQualified: boolean
+}
+
+export type ManagedExceptionBinding = Pick<ManagedEvaluationException,
+  "evaluationId" | "organizationId" | "actorId" | "providerProjectId" | "configurationHash" | "scope">
+
+export type ManagedExceptionDecision =
+  | { allowed: true; authorizationId: string; maximumExposureMicrodollars: null }
+  | { allowed: false; reason: string }
+
 export type ManagedTurnUsage = {
   inputTokens: number | null
   cachedInputTokens: number | null
@@ -59,11 +87,14 @@ export type ManagedUsageProjection = {
   sessionId: string
   model: string
   tariff: AiRateCard
-  reservedMicrodollars: number
+  /** Null only for the explicitly approved synthetic exception. */
+  reservedMicrodollars: number | null
   turns: ManagedTurnSnapshot[]
   estimatedMicrodollars: number | null
   /** Never decreases on best-effort snapshots, even after cancellation. */
-  retainedExposureMicrodollars: number
+  retainedExposureMicrodollars: number | null
+  /** Monotonic provisional cost high-water; neither a final bill nor its maximum. */
+  observedHighWaterMicrodollars: number
   providerCostState: "unconfirmed"
   memberChargeCredits: 0
 }
