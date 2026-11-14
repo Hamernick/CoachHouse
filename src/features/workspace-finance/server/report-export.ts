@@ -7,6 +7,7 @@ import { normalizeWorkspaceFinanceInput } from "../lib"
 import type { WorkspaceFinanceRecordInput } from "../types"
 import { loadOrganizationFinanceEngagementEvents } from "./engagement-events"
 import { loadOrganizationFinanceRecords } from "./records"
+import { assertCompleteFinanceReportRead, FinanceReportLimitError } from "./report-completeness"
 
 export type WorkspaceFinanceReportFormat = "csv" | "pdf"
 
@@ -281,11 +282,11 @@ async function loadReportRecords({
   >["supabase"]
 }) {
   const [records, engagementEvents, programsResult] = await Promise.all([
-    loadOrganizationFinanceRecords({ orgId, supabase }),
-    loadOrganizationFinanceEngagementEvents({ orgId, supabase }),
+    loadOrganizationFinanceRecords({ orgId, supabase, requireComplete: true }),
+    loadOrganizationFinanceEngagementEvents({ orgId, supabase, requireComplete: true }),
     supabase
       .from("programs")
-      .select("id,title")
+      .select("id,title", { count: "exact" })
       .eq("user_id", orgId)
       .limit(500)
       .returns<Array<{ id: string; title: string | null }>>(),
@@ -297,11 +298,16 @@ async function loadReportRecords({
     })
   }
 
-  return normalizeWorkspaceFinanceInput({
+  assertCompleteFinanceReportRead(programsResult)
+  const normalized = normalizeWorkspaceFinanceInput({
     programs: programsResult.data ?? [],
     records: [...records, ...engagementEvents],
     recordsState: "ready",
   }).records
+  if (normalized.length !== records.length + engagementEvents.length) {
+    throw new Error("Finance report contains unsupported records.")
+  }
+  return normalized
 }
 
 export async function buildWorkspaceFinanceReportDownload({
@@ -331,7 +337,10 @@ export async function buildWorkspaceFinanceReportDownload({
       orgId: context.activeOrg.orgId,
       supabase: context.supabase,
     })
-  } catch {
+  } catch (error) {
+    if (error instanceof FinanceReportLimitError) {
+      return { error: error.message, status: 409 }
+    }
     return { error: "Unable to build the Finance report.", status: 500 }
   }
 

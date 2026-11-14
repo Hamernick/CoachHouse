@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import type { Database } from "@/lib/supabase"
 
 import type { WorkspaceFinanceRecordInput } from "../types"
+import { assertCompleteFinanceReportRead } from "./report-completeness"
 
 type OrganizationFinanceEngagementEventRow =
   Database["public"]["Tables"]["organization_finance_engagement_events"]["Row"]
@@ -34,14 +35,17 @@ export function mapOrganizationFinanceEngagementEvent(
 export async function loadOrganizationFinanceEngagementEvents({
   orgId,
   supabase,
+  requireComplete = false,
 }: {
   orgId: string
   supabase: SupabaseClient<Database>
+  requireComplete?: boolean
 }): Promise<WorkspaceFinanceRecordInput[]> {
-  const { data, error } = await supabase
+  const { data, error, count } = await supabase
     .from("organization_finance_engagement_events")
     .select(
-      "id,org_id,occurred_at,event_type,source_label,surface,finance_record_id,external_provider,external_event_id,created_at"
+      "id,org_id,occurred_at,event_type,source_label,surface,finance_record_id,external_provider,external_event_id,created_at",
+      requireComplete ? { count: "exact" } : undefined
     )
     .eq("org_id", orgId)
     .order("occurred_at", { ascending: false })
@@ -54,7 +58,12 @@ export async function loadOrganizationFinanceEngagementEvents({
     })
   }
 
-  return (data ?? [])
+  if (requireComplete) assertCompleteFinanceReportRead({ data, count })
+  const events = (data ?? [])
     .map(mapOrganizationFinanceEngagementEvent)
     .filter((event) => event !== null)
+  if (requireComplete && events.length !== data?.length) {
+    throw new Error("Finance report contains unsupported engagement records.")
+  }
+  return events
 }

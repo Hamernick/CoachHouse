@@ -41,6 +41,16 @@ describe("workspace Finance report route", () => {
     await expect(response.json()).resolves.toEqual({ error: "Forbidden" })
   })
 
+  it.each(["csv", "pdf"])("returns an explicit limit error without a %s attachment", async (format) => {
+    const error = "Finance report exceeds the supported limit of 500 rows per source. No file was generated."
+    buildWorkspaceFinanceReportDownloadMock.mockResolvedValue({ error, status: 409 })
+    const response = await GET(new Request(`http://localhost/api/account/finance-report?format=${format}`))
+    expect(response.status).toBe(409)
+    expect(response.headers.get("content-disposition")).toBeNull()
+    expect(response.headers.get("content-type")).toContain("application/json")
+    await expect(response.json()).resolves.toEqual({ error })
+  })
+
   it("returns private attachment headers for an authorized report", async () => {
     buildWorkspaceFinanceReportDownloadMock.mockResolvedValue({
       body: "record-id,date\nrecord,2026-08-13",

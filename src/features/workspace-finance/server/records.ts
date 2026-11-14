@@ -9,6 +9,7 @@ import type {
   WorkspaceFinanceSourceKind,
 } from "../types"
 import { getWorkspaceFinanceRecordTypeLabel } from "../lib/record-types"
+import { assertCompleteFinanceReportRead } from "./report-completeness"
 
 type OrganizationFinanceRecordRow =
   Database["public"]["Tables"]["organization_finance_records"]["Row"]
@@ -59,14 +60,17 @@ export function mapOrganizationFinanceRecord(
 export async function loadOrganizationFinanceRecords({
   orgId,
   supabase,
+  requireComplete = false,
 }: {
   orgId: string
   supabase: SupabaseClient<Database>
+  requireComplete?: boolean
 }): Promise<WorkspaceFinanceRecordInput[]> {
-  const { data, error } = await supabase
+  const { data, error, count } = await supabase
     .from("organization_finance_records")
     .select(
-      "id,org_id,program_id,effective_at,record_type,direction,source_kind,source_label,amount_cents,currency_code,status,external_provider,external_record_id,created_source,created_by,reconciled_at,created_at,updated_at"
+      "id,org_id,program_id,effective_at,record_type,direction,source_kind,source_label,amount_cents,currency_code,status,external_provider,external_record_id,created_source,created_by,reconciled_at,created_at,updated_at",
+      requireComplete ? { count: "exact" } : undefined
     )
     .eq("org_id", orgId)
     .order("effective_at", { ascending: false })
@@ -76,6 +80,7 @@ export async function loadOrganizationFinanceRecords({
   if (error) {
     throw new Error("Unable to load Finance history.", { cause: error })
   }
+  if (requireComplete) assertCompleteFinanceReportRead({ data, count })
 
   const rows = data ?? []
   if (!rows.length) return []
@@ -83,7 +88,7 @@ export async function loadOrganizationFinanceRecords({
   const [evidenceResult, correctionsResult] = await Promise.all([
     supabase
       .from("organization_finance_record_evidence")
-      .select("id,record_id,external_reference,file_name,created_at")
+      .select("id,record_id,external_reference,file_name,created_at", requireComplete ? { count: "exact" } : undefined)
       .eq("org_id", orgId)
       .in(
         "record_id",
@@ -93,7 +98,7 @@ export async function loadOrganizationFinanceRecords({
       .returns<OrganizationFinanceEvidenceRow[]>(),
     supabase
       .from("organization_finance_record_corrections")
-      .select("id,original_record_id,replacement_record_id,reason,created_at")
+      .select("id,original_record_id,replacement_record_id,reason,created_at", requireComplete ? { count: "exact" } : undefined)
       .eq("org_id", orgId)
       .order("created_at", { ascending: false })
       .limit(500)
@@ -109,6 +114,10 @@ export async function loadOrganizationFinanceRecords({
     throw new Error("Unable to load Finance corrections.", {
       cause: correctionsResult.error,
     })
+  }
+  if (requireComplete) {
+    assertCompleteFinanceReportRead(evidenceResult)
+    assertCompleteFinanceReportRead(correctionsResult)
   }
 
   const evidenceByRecordId = new Map(
