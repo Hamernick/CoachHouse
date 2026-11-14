@@ -1,5 +1,10 @@
 import { z } from "zod"
-import { formDefinitionSchema } from "@/features/organization-forms"
+import {
+  formDefinitionSchema, FORM_SOURCE_CONTRACT_VERSION, FORM_SOURCE_COMMAND_AUTHORITY,
+  formSourceLifecycleCommands, formSourceCommandResults, formSourceReferenceSchema,
+  formSourceRevisionSchema, formPlacementSchema, formSourceContentSchema,
+} from "@/features/organization-forms"
+import type { FormSourceLifecycleCommand } from "@/features/organization-forms"
 import { particleSchema, particleGraphSchema, particleRevisionSchema } from "./particle-schema"
 import { particleOperationSchema } from "./operation-schema"
 import { particlePlanCommandSchema } from "./particle-plan-command"
@@ -27,6 +32,42 @@ export const workspaceNoteEditSchema = z.strictObject({
 export const workspaceNoteDetailSchema = z.object({ particle: particleSchema, revision: particleRevisionSchema })
 export const workspaceFormEditSchema = z.strictObject({ source: workspaceFormBindingSchema, definition: formDefinitionSchema })
 
+const formCommandDescriptions = {
+  create_form_source: "Save a new independent form draft with a server-assigned identity.",
+  read_form_source: "Read an authorized form draft, preserving question IDs and its opaque revision.",
+  save_form_source: "Save reviewed form content against its expected source revision; published versions stay unchanged.",
+  form_source_entry: "Read the authorized form title and invitation-management availability.",
+  form_source_directory: "List editable forms using current form-specific permissions.",
+  read_form_placement: "Read one authorized placement without changing its source.",
+  place_form_source: "Add an existing authorized form to a canvas by reference, without copying its content.",
+  save_form_placement: "Save canvas-local layout against its placement revision, without changing form content.",
+  unplace_form_source: "Remove one placement while preserving the form, published versions and responses.",
+} as const satisfies Record<FormSourceLifecycleCommand["action"], string>
+
+/** One description/schema registration for manual and AI consumers. Geometry is
+ * client-owned, never model-authored. This metadata does not activate a writer. */
+export const workspaceFormSourceContract = {
+  schemaVersion: FORM_SOURCE_CONTRACT_VERSION,
+  activation: "requires_domain_adapter",
+  sourceSchema: formSourceReferenceSchema,
+  revisionSchema: formSourceRevisionSchema,
+  placementSchema: formPlacementSchema,
+  commands: formSourceLifecycleCommands.map((inputSchema) => {
+    const action = inputSchema.shape.action.value
+    return {
+      action, description: formCommandDescriptions[action], inputSchema,
+      resultSchema: formSourceCommandResults[action], authority: FORM_SOURCE_COMMAND_AUTHORITY[action],
+      // Dispatch envelopes contain trusted IDs/CAS/operation identities. Models
+      // receive only this proposal schema; the server binds all omitted fields
+      // from authorized context and durable operation state after human review.
+      requiresServerBinding: true,
+      modelInputSchema: action === "create_form_source" || action === "save_form_source"
+        ? z.strictObject({ content: formSourceContentSchema })
+        : action === "read_form_source" ? z.strictObject({}) : null,
+    }
+  }),
+} as const
+
 export type ParticleCapability = {
   id: "plan" | "workspace_note" | "workspace_form"
   label: string
@@ -39,6 +80,7 @@ export type ParticleCapability = {
   resultSchema: typeof particleCommitSchema
   sourceSchema: typeof objectiveBindingSchema | typeof workspaceNoteBindingSchema | typeof workspaceFormBindingSchema
   matches: (particle: Particle) => boolean
+  sourceContract?: typeof workspaceFormSourceContract
 }
 
 export const planCapability = {
@@ -54,6 +96,7 @@ export const workspaceFormCapability = {
   views: ["board", "inspector", "editor"], action: "edit_form", editScope: "shared_content",
   permission: "workspace_edit", inputSchema: workspaceFormEditSchema, resultSchema: particleCommitSchema,
   sourceSchema: workspaceFormBindingSchema,
+  sourceContract: workspaceFormSourceContract,
   matches: (particle: Particle) => particle.type === "activity" && particle.data.widget?.kind === "form",
 } as const satisfies ParticleCapability
 
