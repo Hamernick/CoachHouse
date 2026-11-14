@@ -42,6 +42,15 @@ describe("managed usage snapshots", () => {
     expect(revised.estimateDeltaMicrodollars).toBeNull()
     expect(revised.projection.retainedExposureMicrodollars).toBe(300)
   })
+  it("retains exposure revealed by a partial or older retrieval without replacing the current estimate", () => {
+    const current = observation({ sequence: 3, usage: { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5 } })
+    let state = reconcileManagedUsage(initial(), current).projection
+    state = reconcileManagedUsage(state, observation({ sequence: 2, usage: { inputTokens: 200, cachedInputTokens: null, outputTokens: 50 } })).projection
+    expect(state.estimatedMicrodollars).toBe(20)
+    expect(state.retainedExposureMicrodollars).toBe(300)
+    state = reconcileManagedUsage(state, { ...current, sequence: 4, usage: null }).projection
+    expect(state.retainedExposureMicrodollars).toBe(300)
+  })
   it.each(["failed", "canceled", "succeeded"] as const)("separates %s outcome, expense and member charge", outcome => {
     const event = observation({ outcome, usage: { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5 } })
     const state = reconcileManagedUsage(initial(), event).projection

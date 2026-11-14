@@ -13,3 +13,5 @@ export { listAiResearchRuns } from "./server/accounting"
 
 export { evaluateManagedAdmission, MANAGED_EVALUATION_CONTAINMENT, createManagedUsageProjection, reconcileManagedUsage, managedUsageRetrievalDue } from "./server/managed-accounting"
 export type { ManagedEvaluationPolicy, ManagedExposureSnapshot, ManagedAdmissionDecision, ManagedUsageObservation, ManagedUsageProjection } from "./managed-types"
+export { managedAiAccounting } from "./server/accounting"
+export type { ManagedAccountingCommand } from "./managed-types"

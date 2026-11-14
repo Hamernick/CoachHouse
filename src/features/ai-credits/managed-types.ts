@@ -50,6 +50,7 @@ export type ManagedUsageObservation = {
 
 export type ManagedTurnSnapshot = ManagedUsageObservation & {
   estimatedMicrodollars: number | null
+  retainedExposureMicrodollars: number
 }
 
 /** A projection in the existing operation's usage field, not another ledger. */
@@ -66,3 +67,20 @@ export type ManagedUsageProjection = {
   providerCostState: "unconfirmed"
   memberChargeCredits: 0
 }
+
+export type ManagedAccountingCommand = {
+  operationId: string
+  organizationId: string
+  actorId: string
+} & (
+  | { action: "reserve"; configurationHash: string; tariff: AiRateCard; scope: { conversationId: string; configurationVersion: string; accessRevision: string } }
+  | { action: "read" | "read_stop" }
+  | { action: "claim"; attemptId: string; kind: "start" | "continue"; payloadHash: string }
+  | { action: "claim"; attemptId: string; kind: "function"; payloadHash: string; sessionId: string; turnId: string; callId: string }
+  | { action: "bind"; attemptId: string; sessionId: string; turnId?: string }
+  | { action: "transport"; attemptId: string; sessionId: string | null; requestId: string | null; state: "accepted" | "unknown" }
+  | { action: "function_result"; attemptId: string; sessionId: string; turnId: string; callId: string; output: string }
+  | { action: "retrieve"; attemptId: string; sessionId: string; turnId: string; observationId: string }
+  | { action: "observe"; attemptId: string; sessionId: string; turnId: string; observationId: string; observation: ManagedUsageObservation }
+  | { action: "cancel"; attemptId?: string }
+)

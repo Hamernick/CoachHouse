@@ -5,6 +5,34 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import type { Json } from "@/lib/supabase"
 import { priceAiUsage } from "../lib"
 import type { AiCreditAccount, AiRateCard, AiUsage } from "../types"
+import type { ManagedAccountingCommand } from "../managed-types"
+
+/** Internal server port. The database owns authorization, locking and tickets.
+ * A lost claim response MUST NOT be retried as inference: replay dispatch=false.
+ * No production caller or evaluation authorization is installed by this helper.
+ */
+export async function managedAiAccounting(command: ManagedAccountingCommand) {
+  const { operationId, organizationId, actorId, action, ...payload } = command
+  if (action === "observe" && "observation" in payload) {
+    if (payload.observation.operationId !== operationId || payload.observation.sessionId !== payload.sessionId
+      || payload.observation.turnId !== payload.turnId) throw new Error("Managed observation identity conflict")
+  }
+  const { data, error } = await createSupabaseAdminClient({ actorId, requestTimeoutMs: 10000 }).rpc("managed_workspace_ai_accounting", {
+    p_action: action, p_id: operationId, p_org_id: organizationId, p_actor_id: actorId, p_payload: payload,
+  })
+  if (error) throw new Error(error.message)
+  return z.object({
+    created: z.boolean().optional(), dispatch: z.boolean().optional(), retrieve: z.boolean().optional(),
+    sequence: z.number().int().positive().optional(), changed: z.boolean().optional(),
+    estimateDeltaMicrodollars: z.number().nullable().optional(), reviewRequired: z.boolean().optional(),
+    retainExposure: z.boolean().optional(), run: z.record(z.string(), z.unknown()).optional(),
+    admissionOpen: z.boolean().optional(),
+    output: z.string().optional(), binding: z.object({
+      runId: z.string(), actorId: z.string(), organizationId: z.string(), conversationId: z.string(),
+      configurationVersion: z.string(), accessRevision: z.string(), configurationHash: z.string(), sessionId: z.string().nullable(),
+    }).optional(),
+  }).parse(data)
+}
 
 // actorId is always supplied by a server-verified session. SQL independently
 // checks organization membership; these helpers are not public server actions.

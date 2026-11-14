@@ -111,6 +111,11 @@ export function reconcileManagedUsage(previous: ManagedUsageProjection, observat
   if (!["running", "succeeded", "failed", "canceled"].includes(observation.outcome))
     throw new Error("Invalid managed execution outcome")
   const estimatedMicrodollars = estimateObservation(observation, previous.tariff)
+  const usage = observation.usage
+  const observedExposure = usage === null ? 0 : priceAiUsage({
+    input: usage.inputTokens ?? usage.cachedInputTokens ?? 0,
+    cachedInput: usage.cachedInputTokens ?? 0, output: usage.outputTokens ?? 0,
+  }, previous.tariff).microdollars
   // Construct only the allowed fields; raw provider content never enters usage.
   const snapshot = {
     operationId: observation.operationId, sessionId: observation.sessionId, turnId: observation.turnId,
@@ -119,13 +124,17 @@ export function reconcileManagedUsage(previous: ManagedUsageProjection, observat
     outcome: observation.outcome, usage: observation.usage === null ? null : {
       inputTokens: observation.usage.inputTokens, cachedInputTokens: observation.usage.cachedInputTokens,
       outputTokens: observation.usage.outputTokens,
-    }, estimatedMicrodollars,
+    }, estimatedMicrodollars, retainedExposureMicrodollars: observedExposure,
   }
   const existing = previous.turns.find(turn => turn.turnId === observation.turnId)
   if (existing && observation.sequence <= existing.sequence) {
-    if (observation.sequence === existing.sequence && JSON.stringify(snapshot) !== JSON.stringify(existing))
+    if (observation.sequence === existing.sequence && JSON.stringify({ ...snapshot, retainedExposureMicrodollars: 0 }) !== JSON.stringify({ ...existing, retainedExposureMicrodollars: 0 }))
       throw new Error("Managed observation identity conflict")
-    return { projection: previous, changed: false, estimateDeltaMicrodollars: 0 }
+    if (observedExposure <= existing.retainedExposureMicrodollars)
+      return { projection: previous, changed: false, estimateDeltaMicrodollars: 0 }
+    const turns = previous.turns.map(turn => turn.turnId === existing.turnId ? { ...turn, retainedExposureMicrodollars: observedExposure } : turn)
+    return { projection: { ...previous, turns, retainedExposureMicrodollars: Math.max(previous.retainedExposureMicrodollars,
+      turns.reduce((sum, turn) => natural(sum + turn.retainedExposureMicrodollars), 0)) }, changed: true, estimateDeltaMicrodollars: 0 }
   }
   if (!existing && previous.turns.length >= MANAGED_EVALUATION_CONTAINMENT.maxAdmittedAttempts)
     throw new Error("Managed turn limit exceeded")
@@ -133,11 +142,13 @@ export function reconcileManagedUsage(previous: ManagedUsageProjection, observat
     throw new Error("Managed terminal outcome conflict")
   const turns = [...previous.turns.filter(turn => turn.turnId !== observation.turnId), snapshot]
     .sort((a, b) => a.turnId.localeCompare(b.turnId))
+  snapshot.retainedExposureMicrodollars = Math.max(observedExposure, existing?.retainedExposureMicrodollars ?? 0)
   const knownSubtotal = turns.reduce((sum, turn) => natural(sum + (turn.estimatedMicrodollars ?? 0)), 0)
   const allKnown = turns.every(turn => turn.estimatedMicrodollars !== null)
   const projection: ManagedUsageProjection = {
     ...previous, turns, estimatedMicrodollars: allKnown ? knownSubtotal : null,
-    retainedExposureMicrodollars: Math.max(previous.reservedMicrodollars, previous.retainedExposureMicrodollars, knownSubtotal),
+    retainedExposureMicrodollars: Math.max(previous.reservedMicrodollars, previous.retainedExposureMicrodollars,
+      turns.reduce((sum, turn) => natural(sum + turn.retainedExposureMicrodollars), 0)),
     providerCostState: "unconfirmed", memberChargeCredits: 0,
   }
   return {
