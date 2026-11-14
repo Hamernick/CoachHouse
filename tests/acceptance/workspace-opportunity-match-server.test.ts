@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ID, WORKSPACE, graph, particle } from "./fixtures/particle-fixtures"
 import { now, notice, need } from "./fixtures/opportunity-match-fixtures"
 import { matchOpportunity } from "@/features/workspace-finance/lib/opportunity-matching"
-const mock=vi.hoisted(()=>({project:vi.fn(),admin:vi.fn(),actor:vi.fn(),view:vi.fn(),manage:vi.fn(),board:vi.fn(),canvases:vi.fn(),rpc:vi.fn(),discover:vi.fn(),detail:vi.fn(),document:vi.fn(),saveDocument:vi.fn(),storage:vi.fn(),instructions:vi.fn()}))
+const mock=vi.hoisted(()=>({project:vi.fn(),projection:vi.fn(),projectionSignal:vi.fn(),admin:vi.fn(),actor:vi.fn(),view:vi.fn(),manage:vi.fn(),board:vi.fn(),canvases:vi.fn(),rpc:vi.fn(),discover:vi.fn(),detail:vi.fn(),document:vi.fn(),saveDocument:vi.fn(),storage:vi.fn(),instructions:vi.fn()}))
 vi.mock("@/lib/auth/request-context",()=>({resolveAuthenticatedAppContext:mock.actor}))
 vi.mock("@/lib/supabase/admin",()=>({createSupabaseAdminClient:mock.admin}))
 vi.mock("@/features/workspace-particles/server",()=>({projectParticleGraphAudience:mock.project}))
@@ -27,7 +27,13 @@ beforeEach(()=>{
  vi.resetAllMocks();vi.useFakeTimers();vi.setSystemTime(new Date(now))
  const query={select:vi.fn().mockReturnThis(),eq:vi.fn().mockReturnThis(),abortSignal:vi.fn().mockReturnThis(),maybeSingle:mock.board}
  mock.actor.mockResolvedValue({user:{id:WORKSPACE},activeOrg:{orgId:WORKSPACE,role:"owner"},supabase:{from:(table:string)=>table==="organizations"?{...query,maybeSingle:mock.document}:query}})
- mock.admin.mockReturnValue({rpc:mock.rpc});mock.project.mockImplementation(async graph=>graph)
+ mock.admin.mockReturnValue({rpc:(name:string,args:unknown)=>{
+  if(name==="manage_resource_opportunity_matches")return mock.rpc(name,args)
+  if(name!=="read_workspace_canvas_projection")throw new Error(`Unexpected RPC: ${name}`)
+  const result=mock.projection(name,args)
+  return Object.assign(result,{abortSignal:(signal:AbortSignal)=>{mock.projectionSignal(signal);return result}})
+ }});mock.project.mockImplementation(async graph=>graph)
+ mock.projection.mockResolvedValue({data:{state:{}},error:null})
  mock.view.mockResolvedValue(true);mock.manage.mockResolvedValue(true)
  mock.board.mockResolvedValue({data:{state:{}},error:null})
  mock.canvases.mockReturnValue([{id:null,state:{particleGraph:graph([particle(1,"activity")])}}])
@@ -44,27 +50,36 @@ describe("resource match server boundary",()=>{
   await expect(searchResourceMatches({target,keyword:"community",need:row().need})).rejects.toThrow(/unavailable/)
   expect(mock.discover).not.toHaveBeenCalled();expect(mock.rpc).not.toHaveBeenCalled()
  })
- it("uses the narrow canonical fallback, projects the selected named canvas and binds the RPC actor",async()=>{
-  mock.board.mockResolvedValue({data:null,error:{code:"42501",message:"Board source access required."}})
-  mock.rpc.mockResolvedValueOnce({data:{state:{canonical:true}},error:null})
+ it("uses the actor-bound projection, projects the selected named canvas and binds the match RPC actor",async()=>{
+  const actor=await mock.actor();mock.actor.mockResolvedValue({...actor,user:{id:ID(88)}})
+  mock.projection.mockResolvedValueOnce({data:{state:{canonical:true}},error:null})
   mock.canvases.mockReturnValue([{id:ID(20),state:{particleGraph:graph([particle(1,"activity"),particle(2,"activity")])}}])
   mock.project.mockResolvedValue(graph([particle(1,"activity")]))
   const result=await loadResourceMatches(target)
   expect(result.matches).toHaveLength(1)
   expect(mock.canvases).toHaveBeenCalledWith({canonical:true})
-  expect(mock.project).toHaveBeenCalledWith(expect.objectContaining({particles:expect.arrayContaining([expect.objectContaining({id:ID(2)})])}),WORKSPACE)
-  expect(mock.admin).toHaveBeenCalledWith({actorId:WORKSPACE,requestTimeoutMs:10000})
-  expect(mock.rpc).toHaveBeenLastCalledWith("manage_resource_opportunity_matches",expect.objectContaining({p_actor_id:WORKSPACE,p_canvas_id:ID(20)}))
+  expect(mock.project).toHaveBeenCalledWith(expect.objectContaining({particles:expect.arrayContaining([expect.objectContaining({id:ID(2)})])}),ID(88))
+  expect(mock.admin).toHaveBeenCalledWith({actorId:ID(88),requestTimeoutMs:10000})
+  expect(mock.projection).toHaveBeenCalledExactlyOnceWith("read_workspace_canvas_projection",{p_org_id:WORKSPACE,p_actor_id:ID(88)})
+  expect(mock.projectionSignal).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal))
+  expect(mock.board).not.toHaveBeenCalled()
+  expect(mock.rpc).toHaveBeenLastCalledWith("manage_resource_opportunity_matches",expect.objectContaining({p_actor_id:ID(88),p_org_id:WORKSPACE,p_canvas_id:ID(20)}))
  })
  it("withholds malformed boards and permission transport failures",async()=>{
-  mock.board.mockResolvedValueOnce({data:null,error:{code:"500",message:"offline"}})
+  for(const result of [{data:null,error:{code:"500",message:"offline"}},{data:null,error:{code:"42501",message:"Board projection access required."}},{data:{state:[]},error:null}]){
+   mock.projection.mockResolvedValueOnce(result)
+   await expect(searchResourceMatches({target,keyword:"community",need:row().need})).rejects.toThrow(/Workspace unavailable/)
+   expect(mock.rpc).not.toHaveBeenCalled();expect(mock.discover).not.toHaveBeenCalled()
+   expect(mock.board).not.toHaveBeenCalled()
+  }
+  mock.projection.mockRejectedValueOnce(new Error("Projection transport unavailable"))
   await expect(loadResourceMatches(target)).rejects.toThrow(/Workspace unavailable/)
-  expect(mock.rpc).not.toHaveBeenCalled()
   mock.canvases.mockReturnValueOnce([{id:null,state:{particleGraph:{version:-1}}}])
   await expect(loadResourceMatches(target)).rejects.toThrow(/Workspace unavailable/)
   mock.project.mockRejectedValueOnce(new Error("Source access unavailable"))
   await expect(loadResourceMatches(target)).rejects.toThrow(/Source access unavailable/)
   expect(mock.rpc).not.toHaveBeenCalled()
+  expect(mock.board).not.toHaveBeenCalled()
  })
  it("does not save after authority is revoked during provider refresh",async()=>{
   mock.rpc.mockResolvedValueOnce({data:{matches:[row()],opportunity:null},error:null}).mockResolvedValueOnce({data:null,error:{code:"42501"}})
@@ -138,6 +153,7 @@ describe("resource match server boundary",()=>{
   await expect(searchResourceMatches({target,keyword:"community",need:row().need})).rejects.toThrow(/Finance access/)
   expect(mock.board).not.toHaveBeenCalled();expect(mock.discover).not.toHaveBeenCalled()
   await expect(loadResourceMatches({...target,organizationId:ID(99)})).rejects.toThrow(/organization changed/)
+  expect(mock.projection).not.toHaveBeenCalled();expect(mock.rpc).not.toHaveBeenCalled()
  })
  it("checks the exact resource revision and rejects ambiguous resource identities",async()=>{
   await expect(loadResourceMatches({...target,resourceRevision:1})).rejects.toThrow(/Resource changed/)
