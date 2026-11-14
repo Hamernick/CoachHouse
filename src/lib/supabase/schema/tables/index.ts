@@ -1,5 +1,5 @@
 import type { OrganizationBrandKitsTable } from "./organization_brand_kits"
-import type { OrganizationFormsTable, OrganizationFormVersionsTable } from "./organization_forms"
+import type { OrganizationFormsTable, OrganizationFormVersionsTable, OrganizationWorkspacePlacementsTable, OrganizationFormSourceOperationsTable, OrganizationFormSourceCutoversTable, OrganizationFormCanvasClocksTable } from "./organization_forms"
 import type { DocumentCollaborationRoomsTable, DocumentCollaborationUpdatesTable, DocumentFileVersionsTable, DocumentVersionOperationsTable } from "./document_collaboration"
 import type { CoachingCreditGrantsTable } from "./coaching_credit_grants"
 import type { OrganizationDocumentFilesTable } from "./organization_document_files"
@@ -265,6 +265,10 @@ export type { OrganizationExternalDocumentsTable } from "./organization_external
 export type PublicTables = {
   organization_forms: OrganizationFormsTable
   organization_form_versions: OrganizationFormVersionsTable
+  organization_workspace_placements: OrganizationWorkspacePlacementsTable
+  organization_form_source_operations: OrganizationFormSourceOperationsTable
+  organization_form_source_cutovers: OrganizationFormSourceCutoversTable
+  organization_form_canvas_clocks: OrganizationFormCanvasClocksTable
   organizations: OrganizationsTable
   public_handle_reservations: PublicHandleReservationsTable
   public_handles: PublicHandlesTable

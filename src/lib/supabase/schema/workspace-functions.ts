@@ -23,7 +23,7 @@ export type WorkspaceFunctions = {
   write_workspace_objective: { Args: { p_mode: string; p_org_id: string; p_objective_id: string | null; p_expected_updated_at: string | null; p_title: string | null; p_description: string | null; p_priority: string | null; p_due_at: string | null; p_group_id: string | null; p_status: string | null; p_user_ids: string[] | null }; Returns: OrganizationWorkspaceObjectivesTable["Row"] }
   write_workspace_objective_group: { Args: { p_org_id: string; p_group_id: string | null; p_expected_updated_at: string | null; p_title: string | null; p_archived: boolean | null }; Returns: OrganizationWorkspaceObjectiveGroupsTable["Row"] }
   replace_workspace_objective_assignees: { Args: { p_org_id: string; p_objective_id: string; p_expected_updated_at: string; p_user_ids: string[] }; Returns: string[] }
-  commit_workspace_board: { Args: { p_org_id: string; p_actor_id: string; p_expected_revision: string | null; p_expected_state: Json; p_state: Json }; Returns: boolean }
+  commit_workspace_board: { Args: { p_org_id: string; p_actor_id: string; p_expected_revision: string | null; p_expected_state: Json; p_state: Json; p_expected_projection?: Json }; Returns: boolean }
   commit_workspace_catalog: { Args: { p_org_id: string; p_actor_id: string; p_expected_state: Json; p_state: Json }; Returns: boolean }
   filter_workspace_page_management_canvases: { Args: { p_org_id: string; p_actor_id: string; p_canvas_ids: string[] }; Returns: string[] }
   read_workspace_canvas_projection: { Args: { p_org_id: string; p_actor_id: string }; Returns: Json }
