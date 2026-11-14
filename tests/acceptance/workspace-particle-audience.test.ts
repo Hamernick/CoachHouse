@@ -455,3 +455,39 @@ it("rejects revocation between raw and projected snapshots before any write", as
   expect(db.writes()).toBe(0)
   expect(db.state().particleGraph).toEqual(initial)
 })
+
+
+it("filters an unchanged private node when source access is revoked at the final response boundary", async () => {
+  const initial = fixture(), db = database(initial)
+  allowed = true
+  const transport = mocks.rpc.getMockImplementation()!, reads = { canvas: 0 }
+  mocks.rpc.mockImplementation((name: string, args: unknown) => {
+    if (name === "read_workspace_canvas_projection" && ++reads.canvas === 4) allowed = false
+    return transport(name, args)
+  })
+  const result = await writeWorkspaceParticleBatch(batch(77, [{ kind: "put_particle", particle: { ...initial.particles[3], title: "Visible change" }, expectedRevision: 0 }]))
+  expect(result).toMatchObject({ ok: true, value: { graph: { particles: [expect.objectContaining({ id: ID(4), title: "Visible change" })] } } })
+  expect(JSON.stringify(result)).not.toContain("Secret")
+  expect(db.writes()).toBe(1)
+  expect(db.state().particleGraph.particles).toHaveLength(4)
+  expect(db.state().particleGraph.particles[0]).toEqual(initial.particles[0])
+})
+
+it("rechecks canonical form authority after final mutation checks without dropping the saved non-form edit", async () => {
+  const form = particle(90)
+  if (form.type !== "activity") throw new Error("Fixture")
+  form.title = "Private form body"
+  form.data.widget = { kind: "form", definition: { questions: [] }, source: { schemaVersion: 1, kind: "workspace_form", organizationId: WORKSPACE, id: ID(91) }, sourceRevision: "a".repeat(64) }
+  const initial = graph([form, particle(4)]), db = database(initial)
+  const transport = mocks.rpc.getMockImplementation()!, reads = { canvas: 0 }
+  mocks.rpc.mockImplementation(async (name: string, args: unknown) => {
+    const response = await transport(name, args)
+    if (name === "read_workspace_canvas_projection" && ++reads.canvas >= 4) response.data.state.particleGraph.particles = response.data.state.particleGraph.particles.filter((item: { id: string }) => item.id !== form.id)
+    return response
+  })
+  const result = await writeWorkspaceParticleBatch(batch(78, [{ kind: "put_particle", particle: { ...initial.particles[1], title: "Visible change" }, expectedRevision: 0 }]))
+  expect(result).toMatchObject({ ok: true, value: { graph: { particles: [expect.objectContaining({ id: ID(4), title: "Visible change" })] } } })
+  expect(JSON.stringify(result)).not.toContain("Private form body")
+  expect(db.state().particleGraph.particles[0]).toEqual(form)
+  expect(db.writes()).toBe(1)
+})

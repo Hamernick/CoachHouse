@@ -106,10 +106,18 @@ export async function writeWorkspaceParticleBatch(
     revalidatePath("/organization/workspace")
     // Recheck disclosure after persistence, including old values in undo.
     // A lost response remains recoverable through the existing batch receipt.
-    const current = readParticleGraph(result.boardState.particleGraph, actor.activeOrg.orgId)
+    let current = readParticleGraph(result.boardState.particleGraph, actor.activeOrg.orgId)
     if (!current.ok) throw new ParticleMutationError(current.code, current.error)
     await assertParticleAudienceMutation(previousGraph, commit.graph, actor.user.id)
-    const graph = current.value
+    // Canonical form ACLs are enforced by SQL, independently of file audiences.
+    if (current.value.particles.some(item => item.type === "activity" && item.data.widget?.kind === "form" && item.data.widget.source)) {
+      const projection = await readWorkspaceBoardForProjection(actor.supabase, actor.activeOrg.orgId, actor.user.id)
+      if (projection.error || !projection.data) throw new ParticleMutationError("unavailable", "Unable to verify the saved workspace.")
+      const state = selectWorkspaceState(projection.data.state, workspaceCanvasId)
+      current = readParticleGraph(state && typeof state === "object" && !Array.isArray(state) ? state.particleGraph : undefined, actor.activeOrg.orgId)
+      if (!current.ok) throw new ParticleMutationError(current.code, current.error)
+    }
+    const graph = await projectParticleGraphAudience(current.value, actor.user.id)
     // Source/undo checks above may await other services. Recheck the canvas at
     // the final disclosure boundary too, even for an idempotent batch replay.
     await assertWorkspaceCanvasAccess({ supabase, orgId: actor.activeOrg.orgId, userId: actor.user.id, workspaceCanvasId })
