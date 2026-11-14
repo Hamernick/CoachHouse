@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createFormVersion } from "@/features/organization-forms"
 import { runFormIntake } from "@/features/organization-forms/server/intake-service"
 import { handleFormIntake } from "@/features/organization-forms/server/intake-route"
-const mocks = vi.hoisted(() => ({ rpc: vi.fn(), auth: vi.fn() }))
-vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: mocks.rpc }) }))
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), auth: vi.fn(), binding: vi.fn() }))
+vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: mocks.rpc,
+  from: () => ({ select: () => ({ eq: () => ({ maybeSingle: mocks.binding }) }) }),
+}) }))
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: async () => ({ auth: { getUser: mocks.auth } }) }))
 vi.mock("@/lib/feature-flags", () => ({ publicSharingEnabled: true }))
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`
@@ -13,7 +15,11 @@ const submission = { id: id(91), formId: id(20), versionId: id(80), answers: [{ 
 const command = { action: "submit" as const, audience: "public" as const, submission }
 const receipt = { id: id(91), versionId: id(80), submittedAt: "2026-11-01T12:00:00Z" }
 const response = { ...receipt, updatedAt: receipt.submittedAt, revision: 2, answers: [{ questionId: id(90), value: "Joanne" }] }
-beforeEach(() => { vi.resetAllMocks(); mocks.auth.mockResolvedValue({ data: { user: { id: id(1) } }, error: null }) })
+beforeEach(() => {
+  vi.resetAllMocks()
+  mocks.auth.mockResolvedValue({ data: { user: { id: id(1) } }, error: null })
+  mocks.binding.mockResolvedValue({ data: { form_id: id(20) }, error: null })
+})
 describe("native form intake boundaries", () => {
   it("validates the canonical version and binds the write and immutable retry hash", async () => {
     mocks.rpc.mockResolvedValueOnce({ data: version }).mockResolvedValueOnce({ data: receipt })
