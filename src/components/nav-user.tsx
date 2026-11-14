@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react"
 import { useAiUsage } from "@/features/ai-credits/client"
 import { useRouter } from "next/navigation"
+import { clearConversationComposerSession } from "@/features/workspace-ai"
 import dynamic from "next/dynamic"
 import MoreVerticalIcon from "lucide-react/dist/esm/icons/more-vertical"
 
@@ -93,7 +94,8 @@ export function NavUser({
   function handleSignOut() {
     setMenuOpen(false)
     startSignOutTransition(async () => {
-      await fetch("/api/auth/signout", { method: "POST" })
+      const response = await fetch("/api/auth/signout", { method: "POST" })
+      if (response.ok) clearConversationComposerSession()
       router.replace("/")
       router.refresh()
     })

@@ -5,7 +5,8 @@ import { toast } from "sonner"
 import type { ResearchPlacement } from "../lib/research-placement"
 import { useComposerContext } from "./use-composer-context"
 import type { ComposerContextControl, ComposerContextSelection } from "@/lib/workspace/composer-context"
-import { useRef, useState, type ReactNode } from "react"
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
+import { claimConversationComposerActor, clearConversationComposerActor, clearConversationComposerDraft, clearConversationComposerScope, COMPOSER_SIGNED_OUT_EVENT, composerDraftStorage, readConversationComposerDraft, writeConversationComposerDraft } from "../lib/conversation-composer-draft"
 import type { ResearchTarget, ResearchResult } from "../research-types"
 import type { ResearchDraft } from "../lib/research-draft"
 import { WorkspaceResearch, type ResearchComposer } from "./workspace-research"
@@ -42,6 +43,10 @@ function NewPlanSession({ organizationId, userId, canvasId, revision, disabled, 
   // in that private session; browser storage is not a source-access boundary.
   const drafts = useRef(new Map<string, { text: string; context: ComposerContextSelection[] }>())
   const showingFollowup = useRef(false)
+  const composerScope = { userId, organizationId, canvasId }
+  const inputRevision = useRef(0), signedOut = useRef(false)
+  const pendingRestore = useRef<{ id: string; revision: number } | null>(null)
+  const submittedDraft = useRef<{ rootId: string; editId: string } | null>(null)
   const contextVersion = useRef(0)
   const context = useComposerContext({ mode: "new_objective", organizationId, canvasId, revision }, sanitize => {
     contextVersion.current += 1
@@ -61,10 +66,12 @@ function NewPlanSession({ organizationId, userId, canvasId, revision, disabled, 
     if (activeTurn.current) drafts.current.set(activeTurn.current, { text: showingFollowup.current ? followup : input, context: context.control.selected })
   }
   const conversation = useResearchConversation({ mode: "new_objective", organizationId, canvasId, revision }, enabled, (id, automatic, restoredTarget) => {
-    if (advancing.current || (automatic && (opened.current || input))) return
+    if (signedOut.current || advancing.current || (automatic && (opened.current || input))) return
     if (!automatic && opened.current && activeTurn.current === id) { setFocusVersion(version => version + 1); return }
     rememberDraft()
     const draft = drafts.current.get(id)
+    pendingRestore.current = draft ? null : { id, revision: inputRevision.current }
+    submittedDraft.current = null
     activeTurn.current = id
     opened.current = true; saved.current = false; sessionVersion.current += 1
     // Recovery can move between initial and follow-up inputs. Keep the same
@@ -77,6 +84,54 @@ function NewPlanSession({ organizationId, userId, canvasId, revision, disabled, 
     setTarget(restoredTarget ?? { mode: "new_objective", organizationId, canvasId, revision })
     setTurn(previous => ({ key: previous.key + 1, restoreRunId: id }))
   })
+  const clearSignedOutDrafts = useEffectEvent(() => {
+    signedOut.current = true; pendingRestore.current = null; submittedDraft.current = null
+    clearConversationComposerActor(composerDraftStorage(), userId); drafts.current.clear()
+    activeTurn.current = null; opened.current = false; sessionVersion.current += 1
+    setTarget(null); conversation.clear()
+    updateInput(""); setFollowup(""); context.clear()
+  })
+  useEffect(() => {
+    claimConversationComposerActor(composerDraftStorage(), userId)
+    const clear = () => clearSignedOutDrafts()
+    window.addEventListener(COMPOSER_SIGNED_OUT_EVENT, clear)
+    return () => window.removeEventListener(COMPOSER_SIGNED_OUT_EVENT, clear)
+  }, [userId])
+  const rootForTurn = (id: string | null) => conversation.entries.find(entry => entry.id === id)?.rootId ?? conversation.turns.find(entry => entry.id === id)?.rootId
+  const persistInput = (text: string) => {
+    inputRevision.current += 1
+    if (signedOut.current) return
+    const id = activeTurn.current, rootId = rootForTurn(id)
+    if (id && rootId) writeConversationComposerDraft(composerDraftStorage(), composerScope, rootId, id, text)
+  }
+  const restoreStoredDraft = useEffectEvent(() => {
+    if (!enabled || signedOut.current || conversation.error) {
+      clearConversationComposerScope(composerDraftStorage(), composerScope); pendingRestore.current = null
+      return
+    }
+    if (conversation.loading) return
+    for (const entry of conversation.turns) if (entry.unavailable) {
+      clearConversationComposerDraft(composerDraftStorage(), composerScope, entry.rootId); drafts.current.delete(entry.id)
+    }
+    const pending = pendingRestore.current, latest = conversation.turns.at(-1)
+    if (!pending || !latest || latest.id !== pending.id || latest.id !== activeTurn.current || latest.rootId !== conversation.rootId) return
+    pendingRestore.current = null
+    if (latest.unavailable || pending.revision !== inputRevision.current) return
+    const savedDraft = readConversationComposerDraft(composerDraftStorage(), composerScope, latest.rootId)
+    if (!savedDraft) return
+    if (savedDraft.turnId !== latest.id) { clearConversationComposerDraft(composerDraftStorage(), composerScope, latest.rootId); return }
+    updateInput(savedDraft.text); setFollowup(savedDraft.text); context.clear()
+    drafts.current.set(latest.id, { text: savedDraft.text, context: [] })
+  })
+  useEffect(() => { restoreStoredDraft() }, [conversation.turns, conversation.loading, conversation.error, conversation.rootId, enabled])
+  const chatNavigation = { ...conversation, update: async (change: Parameters<typeof conversation.update>[0]) => {
+    const error = await conversation.update(change)
+    if (!error && change.action === "delete") {
+      clearConversationComposerDraft(composerDraftStorage(), composerScope, change.rootId)
+      for (const entry of conversation.entries) if (entry.rootId === change.rootId) drafts.current.delete(entry.id)
+    }
+    return error
+  } }
   const close = () => {
     setTarget(null); opened.current = false; sessionVersion.current += 1
     if (saved.current) setInput("")
@@ -94,6 +149,7 @@ function NewPlanSession({ organizationId, userId, canvasId, revision, disabled, 
   }
   const newChat = () => {
     rememberDraft()
+    pendingRestore.current = null; submittedDraft.current = null
     activeTurn.current = null
     conversation.clear(); setInput(""); setFollowup("")
     opened.current = true; saved.current = false; sessionVersion.current += 1
@@ -102,12 +158,19 @@ function NewPlanSession({ organizationId, userId, canvasId, revision, disabled, 
     setTurn(previous => ({ key: previous.key + 1, autoStart: false }))
     setFocusVersion(version => version + 1)
   }
-  const planner: Planner = { context: context.control, active: Boolean(target), input, onInputChange: setInput, focusVersion, submit: open }
-  if (!enabled || !target) return <>{enabled && <WorkspaceChatSidebar conversation={conversation} disabled={disabled} onNew={newChat} />}{children(enabled ? planner : undefined)}</>
+  const changeInput = (text: string) => { persistInput(text); setInput(text) }
+  const planner: Planner = { context: context.control, active: Boolean(target), input, onInputChange: changeInput, focusVersion, submit: open }
+  if (!enabled || !target || signedOut.current) return <>{enabled && !signedOut.current && <WorkspaceChatSidebar conversation={chatNavigation} disabled={disabled} onNew={newChat} />}{children(enabled && !signedOut.current ? planner : undefined)}</>
   return <WorkspaceResearch key={turn.key} parentRunId={turn.parentRunId} restoreRunId={turn.restoreRunId} autoStart={turn.autoStart} target={target} userId={userId} stale={disabled || revision !== boardRevision}
-    onRunChange={(id, status) => { activeTurn.current = id; void conversation.record(id, status) }}
+    onRunChange={(id, status) => {
+      if (!turn.restoreRunId && status === "succeeded" && submittedDraft.current) {
+        clearConversationComposerDraft(composerDraftStorage(), composerScope, submittedDraft.current.rootId, submittedDraft.current.editId)
+        submittedDraft.current = null
+      }
+      activeTurn.current = id; void conversation.record(id, status)
+    }}
     context={context.control.selected.map(({id,revision}) => ({id,revision}))}
-    initialPrompt={input} onPromptChange={setInput}
+    initialPrompt={input} onPromptChange={changeInput}
     onProposal={async (result, edits, placement) => {
       const version = sessionVersion.current
       const applied = await onProposal(result, edits, placement)
@@ -118,11 +181,11 @@ function NewPlanSession({ organizationId, userId, canvasId, revision, disabled, 
       showingFollowup.current = Boolean(request.hasRun)
       const ready = Boolean(request.followup)
       const blocked = request.pending || disabled || preparing || Boolean(context.control.access?.checking)
-      return <><WorkspaceChatSidebar conversation={conversation} disabled={disabled || preparing || Boolean(request.navigationBlocked)} onNew={newChat} onDeleted={() => { if (activeTurn.current) drafts.current.delete(activeTurn.current); activeTurn.current = null; setInput(""); setFollowup(""); close() }} />{children({ ...planner, request: {
+      return <><WorkspaceChatSidebar conversation={chatNavigation} disabled={disabled || preparing || Boolean(request.navigationBlocked)} onNew={newChat} onDeleted={() => { if (activeTurn.current) drafts.current.delete(activeTurn.current); activeTurn.current = null; pendingRestore.current = null; setInput(""); setFollowup(""); close() }} />{children({ ...planner, request: {
         ...request,
         panel: <ResearchConversationView onOpenPlan={onOpenPlan} conversation={conversation} currentId={request.followup?.id} currentPrompt={turn.restoreRunId ? "" : input} pending={request.pending} panel={request.panel} />,
         ...(request.hasRun ? { prompt: followup, inputDisabled: request.inputDisabled || disabled || preparing, submitDisabled: !ready || blocked || !followup.trim() || followup.length > 2000,
-          onChange: (value: string) => { setFollowup(value); context.retain(value) },
+          onChange: (value: string) => { persistInput(value); setFollowup(value); context.retain(value) },
           submit: async () => {
             if (advancing.current || !request.followup || !followup.trim() || blocked) return
             advancing.current = true; setPreparing(true)
@@ -134,6 +197,9 @@ function NewPlanSession({ organizationId, userId, canvasId, revision, disabled, 
               const next = await prepareWorkspaceConversationTurn({ mode: "new_objective", organizationId, canvasId, revision }, request.followup.id)
               if (version !== sessionVersion.current || accessVersion !== contextVersion.current) return
               if ("error" in next) { toast.error(next.error); return }
+              const rootId = rootForTurn(request.followup.id)
+              const checkpoint = rootId ? writeConversationComposerDraft(composerDraftStorage(), composerScope, rootId, request.followup.id, followup) : null
+              submittedDraft.current = checkpoint ? { rootId: checkpoint.rootId, editId: checkpoint.editId } : null
               drafts.current.delete(request.followup.id)
               setBoardRevision(revision); setTarget(next.target)
               setInput(followup); setFollowup("")

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
+import { clearConversationComposerSession } from "@/features/workspace-ai"
 
 import { useSupabaseClient } from "@/hooks/use-supabase-client"
 import { toast } from "@/lib/toast"
@@ -304,6 +305,7 @@ export function useAccountSettingsDialogState({
     if (!result.ok) {
       toast.error(result.message)
       if (result.sessionExpired) {
+        clearConversationComposerSession()
         await supabase.auth.signOut().catch(() => undefined)
         router.replace("/login")
         router.refresh()
@@ -312,6 +314,7 @@ export function useAccountSettingsDialogState({
     }
 
     try {
+      clearConversationComposerSession()
       await supabase.auth.signOut().catch(() => undefined)
       router.replace("/")
       router.refresh()

@@ -4,6 +4,7 @@ import { createContext, useContext, useRef, useState, useTransition } from "reac
 import Link from "next/link"
 import dynamic from "next/dynamic"
 import { useRouter } from "next/navigation"
+import { clearConversationComposerSession } from "@/features/workspace-ai"
 import UserRoundIcon from "lucide-react/dist/esm/icons/user-round"
 import LayoutDashboardIcon from "lucide-react/dist/esm/icons/layout-dashboard"
 import SettingsIcon from "lucide-react/dist/esm/icons/settings"
@@ -47,6 +48,7 @@ export function PublicMapDockAvatar() {
       try {
         const response = await fetch("/api/auth/signout", { method: "POST" })
         if (!response.ok) throw new Error("Sign out failed")
+        clearConversationComposerSession()
         setMenuOpen(false)
         router.replace("/")
         router.refresh()

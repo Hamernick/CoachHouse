@@ -9,6 +9,7 @@ import { useForm } from "react-hook-form"
 import { z } from "zod"
 import LoaderCircleIcon from "lucide-react/dist/esm/icons/loader-circle"
 
+import { clearConversationComposerSession, claimConversationComposerSession } from "@/features/workspace-ai"
 import { useSupabaseClient } from "@/hooks/use-supabase-client"
 import {
   DEFAULT_POST_AUTH_REDIRECT,
@@ -147,8 +148,10 @@ export function LoginForm({
 
     void supabase.auth
       .getSession()
-      .then(({ data }) => {
-        if (cancelled) return
+      .then(({ data, error }) => {
+        if (cancelled || error) return
+        if (data.session) claimConversationComposerSession(data.session.user.id)
+        else clearConversationComposerSession()
         const redirectPath = resolveExistingAuthSessionRedirect({
           session: data.session,
           redirectTo: resolvedRedirectTo,

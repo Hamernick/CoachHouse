@@ -1,6 +1,6 @@
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai"
 import { scope } from "./fixture-data"
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import type { ResearchRequest, ResearchResult } from "../../../src/features/workspace-ai/research-types"
 
 for (const protocol of ["json", "stream"] as const) test(`private conversation reloads, refines and adds only the latest plan (${protocol})`, async ({ page }) => {
@@ -579,6 +579,159 @@ for (const { mobile, status } of [{ mobile: false, status: "failed" }, { mobile:
   await expect(input).toBeFocused()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   expect(providerCalls).toBe(0)
+})
+
+async function composerRecoveryFixture(page: Page, status: "failed" | "succeeded" = "failed") {
+  const rootId = "00000000-0000-4000-8000-000000000501"
+  const state = { gate: null as Promise<void> | null, denied: false, failSend: false, deleted: false, calls: 0, reads: 0 }
+  const runs = [{ id: rootId, prompt: "Earlier request", status, target: null as unknown }]
+  const result = (id: string, target: unknown) => ({ runId: id, target, title: "Saved plan", summary: "Saved planning reply.", questions: [], decisions: [], removeReferences: [], sources: [],
+    items: [{ key: "note", title: "Existing note", kind: "note", description: "Saved work", referenceId: null, evidenceIds: [], dependsOn: [] }] })
+  await page.route("**/__fixture/conversation", async route => {
+    state.reads++
+    const { rootId: selected } = route.request().postDataJSON()
+    if (selected) await state.gate
+    const entries = (state.deleted ? [] : selected ? runs : runs.slice(-1)).map(run => ({ id: run.id, rootId, turn: runs.indexOf(run) + 1,
+      createdAt: `2026-11-05T12:00:0${runs.indexOf(run)}Z`, status: run.status, title: state.denied ? null : "Private chat", metadataRevision: 0 }))
+    await route.fulfill({ json: { entries, ...(selected ? { turns: entries.map(entry => ({ ...entry, prompt: state.denied ? "" : runs.find(run => run.id === entry.id)!.prompt,
+      summary: null, applied: false, unavailable: state.denied })) } : {}) } })
+  })
+  await page.route("**/__fixture/revision-read", route => {
+    if (state.denied) return route.fulfill({ json: { error: "Unavailable" } })
+    const { id, target } = route.request().postDataJSON(), run = runs.find(run => run.id === id)!
+    return route.fulfill({ json: { run: { version: 1, id, status: run.status, credits: 0, result: run.status === "succeeded" ? result(id, target) : null,
+      resultRevision: run.status === "succeeded" ? 1 : null, applicability: run.status === "succeeded" ? "review_required" : "unavailable" } } })
+  })
+  await page.route("**/api/workspace-ai/research", route => {
+    state.calls++
+    if (state.failSend) return route.fulfill({ json: { error: "Fixture transient send failure", reserved: false } })
+    const request = route.request().postDataJSON()
+    runs.push({ id: request.id, target: request.target, prompt: request.prompt, status: "succeeded" })
+    return route.fulfill({ json: { run: { version: 1, id: request.id, status: "succeeded", credits: 0, result: result(request.id, request.target), resultRevision: 1, applicability: "review_required" } } })
+  })
+  await page.route("**/__fixture/conversation-update", route => {
+    if (route.request().postDataJSON().change.action === "delete") state.deleted = true
+    return route.fulfill({ json: { ok: true } })
+  })
+  await page.goto("/?revisions&new-objective")
+  const input = page.getByRole("textbox", { name: "Plan an objective or search Particles" })
+  const open = async () => {
+    await page.getByRole("complementary", { name: "App sidebar" }).getByRole("button", { name: "Private chat", exact: true }).click()
+    await expect(page.getByRole("region", { name: "Chat conversation" }).getByText("Earlier request", { exact: true })).toBeVisible()
+  }
+  await open()
+  return { state, input, open }
+}
+const storedComposerDrafts = (page: Page) => page.evaluate(() => Object.entries(sessionStorage).filter(([key]) => key.startsWith("workspace-ai:composer-draft:")))
+
+test("reload restores only authorized user prose and a late read cannot replace newer input", async ({ page }) => {
+  const { state, input } = await composerRecoveryFixture(page)
+  await page.route("**/__fixture/composer-context", route => route.fulfill({ json: { items: [{ id: "document:mission", revision: "1", title: "Private mission", group: "Documents", available: true }], unavailable: [] } }))
+  await input.fill("Keep my own draft")
+  await page.getByRole("button", { name: "Add files and more", exact: true }).click()
+  await page.getByRole("option", { name: "Private mission", exact: true }).click()
+  await expect.poll(async () => JSON.stringify(await storedComposerDrafts(page))).toContain("Keep my own draft")
+  expect(JSON.stringify(await storedComposerDrafts(page))).not.toMatch(/Private mission|document:mission|Private chat/)
+  let release = () => {}
+  state.gate = new Promise<void>(resolve => { release = resolve })
+  const before = state.reads
+  await page.reload()
+  await expect.poll(() => state.reads).toBeGreaterThan(before + 1)
+  await expect(input).toHaveText("")
+  state.gate = null; release()
+  await expect(input).toHaveText("Keep my own draft")
+  await expect(input.getByRole("button")).toHaveCount(0)
+  await page.getByRole("button", { name: "Open", exact: true }).click()
+  await expect(page.getByRole("region", { name: "Chat conversation" })).not.toContainText("Keep my own draft")
+  state.gate = new Promise<void>(resolve => { release = resolve })
+  const loaded = state.reads
+  await page.reload()
+  await expect.poll(() => state.reads).toBeGreaterThan(loaded + 1)
+  await input.fill("Newer text while history loads")
+  state.gate = null; release()
+  await expect(page.getByRole("button", { name: "Private chat", exact: true })).toBeEnabled()
+  await expect(input).toHaveText("Newer text while history loads")
+  expect(state.calls).toBe(0)
+})
+
+test("unavailable history and actor switches remove stored drafts without exposing them", async ({ page }) => {
+  const { state, input, open } = await composerRecoveryFixture(page)
+  await input.fill("Private actor draft")
+  await expect.poll(async () => (await storedComposerDrafts(page)).length).toBe(1)
+  state.denied = true
+  await page.reload()
+  await expect.poll(async () => (await storedComposerDrafts(page)).length).toBe(0)
+  await expect(input).not.toContainText("Private actor draft")
+  state.denied = false
+  await page.reload(); await open()
+  await input.fill("Draft before actor switch")
+  await page.evaluate(async () => {
+    const path = "/fixture-data.ts"
+    const fixture = await import(path)
+    fixture.scope.userId = "00000000-0000-4000-8000-000000000099"
+  })
+  await page.getByRole("button", { name: "Use member role", exact: true }).click()
+  await expect.poll(async () => (await storedComposerDrafts(page)).length).toBe(0)
+  await expect(input).not.toContainText("Draft before actor switch")
+  expect(state.calls).toBe(0)
+})
+
+test("transient send failure retains recovery; confirmed send and deletion clear it", async ({ page }) => {
+  const { state, input, open } = await composerRecoveryFixture(page, "succeeded")
+  await input.fill("Keep until accepted")
+  state.failSend = true
+  await input.press("Enter")
+  await expect.poll(() => state.calls).toBe(1)
+  await expect.poll(async () => JSON.stringify(await storedComposerDrafts(page))).toContain("Keep until accepted")
+  await page.reload(); await open()
+  await expect(input).toHaveText("Keep until accepted")
+  state.failSend = false
+  await input.press("Enter")
+  await expect.poll(() => state.calls).toBe(2)
+  await expect.poll(async () => (await storedComposerDrafts(page)).length).toBe(0)
+  await expect(input).toHaveText("")
+  await input.fill("Delete this draft with its chat")
+  await expect.poll(async () => (await storedComposerDrafts(page)).length).toBe(1)
+  await page.getByRole("button", { name: "Options for Private chat", exact: true }).click()
+  await page.getByRole("menuitem", { name: "Delete", exact: true }).click()
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click()
+  await expect.poll(async () => (await storedComposerDrafts(page)).length).toBe(0)
+})
+
+test("ordinary navigation preserves recovery; unmounted and mounted logout clear it; storage failure is safe", async ({ page }) => {
+  const { input } = await composerRecoveryFixture(page)
+  await input.fill("Keep across navigation")
+  await page.evaluate(() => history.replaceState({}, "", "/?revisions"))
+  await page.getByRole("button", { name: "Use member role", exact: true }).click()
+  await expect(input).toHaveCount(0)
+  await expect.poll(async () => (await storedComposerDrafts(page)).length).toBe(1)
+  await page.evaluate(() => history.replaceState({}, "", "/?revisions&new-objective"))
+  await page.getByRole("button", { name: "Use owner role", exact: true }).click()
+  await expect(input).toHaveText("Keep across navigation")
+  const cleanupPath = `/@fs/${process.cwd()}/src/features/workspace-ai/lib/conversation-composer-draft.ts`
+  await page.evaluate(() => history.replaceState({}, "", "/?revisions"))
+  await page.getByRole("button", { name: "Use member role", exact: true }).click()
+  await expect(input).toHaveCount(0)
+  await page.evaluate(async path => { const drafts = await import(path); drafts.clearConversationComposerSession() }, cleanupPath)
+  await expect.poll(async () => (await storedComposerDrafts(page)).length).toBe(0)
+  await page.evaluate(() => history.replaceState({}, "", "/?revisions&new-objective"))
+  await page.getByRole("button", { name: "Use owner role", exact: true }).click()
+  await expect(input).toHaveText("")
+  await page.getByRole("button", { name: "Private chat", exact: true }).click()
+  await input.fill("Clear the mounted input too")
+  await page.evaluate(async path => { const drafts = await import(path); drafts.clearConversationComposerSession() }, cleanupPath)
+  await expect.poll(async () => (await storedComposerDrafts(page)).length).toBe(0)
+  await expect(input).toHaveCount(0)
+  await expect(page.getByText("Clear the mounted input too", { exact: true })).toHaveCount(0)
+  await page.reload()
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, value) { if (key.startsWith("workspace-ai:composer-draft:")) throw new Error("Fixture storage unavailable"); return setItem.call(this, key, value) }
+  })
+  await page.getByRole("button", { name: "Private chat", exact: true }).click()
+  await input.fill("Keep in memory when storage fails")
+  await expect(input).toHaveText("Keep in memory when storage fails")
+  expect(await storedComposerDrafts(page)).toEqual([])
 })
 
 test("Shift-click selects canvas cards without extending page text selection", async ({ page }) => {
