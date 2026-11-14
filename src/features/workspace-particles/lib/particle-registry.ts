@@ -140,15 +140,15 @@ export function getParticleCapabilityCatalog({ includeSchemas = false, includeSo
   includeSchemas?: boolean; includeSourceContracts?: boolean
 } = {}) {
   const registered = Object.entries(particleRegistry).flatMap(([particleType, definition]) => {
-    const capabilities = "capabilities" in definition ? Object.values(definition.capabilities) : []
+    const capabilities: ParticleCapability[] = "capabilities" in definition ? Object.values(definition.capabilities) : []
     return capabilities.map(capability => ({ particleType, capability, resultKey: "particle_commit" }))
   })
   const outputs = Object.entries(particleRegistry).flatMap(([particleType, definition]) =>
     "outputCapabilities" in definition ? Object.values(definition.outputCapabilities).map(capability => ({ particleType, capability, resultKey: "data_view_create_receipt" })) : [])
   const catalog = [...registered, ...outputs]
   const sourceContracts = includeSourceContracts ? registered.flatMap(({ capability }) => {
-    if (!("sourceContract" in capability)) return []
     const contract = capability.sourceContract
+    if (!contract) return []
     return [{ capabilityId: capability.id, sourceKind: capability.sourceKind,
       schemaVersion: contract.schemaVersion, activation: contract.activation,
       commands: contract.commands.map(command => ({
