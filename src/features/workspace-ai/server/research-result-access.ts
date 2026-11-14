@@ -6,7 +6,8 @@ import { assertPersonalMemoryCurrent, assertOrganizationMemoryCurrent } from "./
 import { validateResearchResponse } from "../lib/research-response"
 import { assertResearchDataViewSources } from "./research-data-view-sources"
 import { knowledgePersonFieldFingerprint } from "./knowledge-person"
-import type { KnowledgeKind, ResearchResult, ResearchTarget } from "../research-types"
+import { researchFormResultSchema, researchFormTargetSchema, type ResearchFormResult, type ResearchFormTarget, type KnowledgeKind, type ResearchResult, type ResearchTarget } from "../research-types"
+import { researchFormCommand } from "../lib/research-contract"
 import type { ResearchContext } from "./research-context"
 import { knowledgeFingerprint, researchContextFingerprint } from "./research-dependencies"
 import { readKnowledgeFile } from "./knowledge-file"
@@ -22,10 +23,17 @@ export function assertResearchProvenance(result: ResearchResult, id: string, tar
     throw new ResearchRecoveryError("invalid_result")
 }
 
+export function assertResearchFormProvenance(input: ResearchFormResult, id: string, target: ResearchFormTarget) {
+  const result = researchFormResultSchema.parse(input)
+  if (result.runId !== id || JSON.stringify(result.target) !== JSON.stringify(researchFormTargetSchema.parse(target)))
+    throw new ResearchRecoveryError("invalid_result")
+  if (result.responseKind === "proposal") researchFormCommand(result)
+}
+
 /** Reauthorize all observed inputs, including uncited evidence. Never return derived
  * prose after stripping an inaccessible citation. Old runs cannot prove full access.
  */
-export async function assertResearchSourcesAccessible(context: ResearchContext, result: ResearchResult, purpose: "apply" | "history" = "apply") {
+export async function assertResearchSourcesAccessible(context: ResearchContext, result: Pick<ResearchResult, "dependencies" | "sources" | "responseKind" | "formEdits" | "noteEdits"> & { target: ResearchContext["target"] }, purpose: "apply" | "history" = "apply") {
   if (!result.dependencies) throw new ResearchRecoveryError("legacy_result")
   const load = knowledgeLoader(context)
   const kinds: Record<string, KnowledgeKind> = { organization: "organization", person: "person", document: "document", file: "document", particle: "particle", calendar: "calendar", opportunity: "opportunity" }
@@ -75,6 +83,10 @@ export async function assertResearchSourcesAccessible(context: ResearchContext, 
         if (source.detailFingerprint && knowledgeFingerprint(await readKnowledgeFile(context, current, undefined, undefined, source.pdfStartPage)) !== source.detailFingerprint)
           throw new ResearchRecoveryError("sources_changed")
       }))
+    }
+    if (result.target.mode === "edit_form") {
+      const source = await runFormSource(context.user.id, { action: "read_form_source", organizationId: result.target.organizationId, formId: result.target.source.id })
+      if (purpose === "apply" && source.revision !== result.target.sourceRevision) throw new ResearchRecoveryError("sources_changed")
     }
   } catch (error) {
     if (error instanceof ResearchRecoveryError) throw error

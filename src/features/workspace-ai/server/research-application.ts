@@ -16,6 +16,43 @@ import { assertResearchCapabilities } from "../lib/research-capabilities"
 import { assertResearchOutputAvailability } from "./research-output-config"
 import { requireResearchOutputDraft } from "./research-output-draft"
 import { inspectResearchDataViewEffects } from "./research-data-view-effects"
+import { researchFormTargetSchema } from "../research-types"
+import { researchFormDraftSchema, applyResearchFormDraft } from "../lib/research-draft"
+import { sameResearchDraft } from "../lib/research-draft-checkpoint"
+import { researchFormCommand } from "../lib/research-contract"
+import { accessResearchFormOutputDraft } from "./research-output-draft"
+import { readResearchFormRunRecord, readResearchFormRun, assertResearchFormChatAccess } from "./research-run"
+import { runFormSource } from "@/features/organization-forms/server"
+
+/** Explicit Apply pins the exact reviewed payload in the existing CAS store.
+ * Transport uncertainty keeps that attempt intact; only an explicit later retry
+ * may issue its identical canonical operation again. No source write on reload. */
+export async function applyResearchForm(input: unknown) {
+  const request = z.strictObject({ runId: z.uuid(), target: researchFormTargetSchema,
+    revision: z.number().int().nonnegative(), editId: z.uuid(), draft: researchFormDraftSchema }).parse(input)
+  const { context, run, result, checkpoint } = await readResearchFormRunRecord(request.runId, request.target)
+  if (!result || result.responseKind !== "proposal" || !checkpoint) throw new Error("Form proposal unavailable")
+  const reviewed = applyResearchFormDraft(result, request.draft)
+  const command = researchFormCommand(reviewed)
+  if (checkpoint.attempted && !sameResearchDraft(checkpoint.draft, request.draft))
+    throw new Error("Keep the exact saved form draft to recover its request")
+  if (checkpoint.application) return readResearchFormRun(run.id, request.target)
+  await assertResearchSourcesAccessible(context, result, "apply")
+  const pinned = await accessResearchFormOutputDraft(result, context.user.id, {
+    revision: request.revision, editId: request.editId, draft: request.draft, attempted: true,
+  })
+  if (!pinned.attempted || !sameResearchDraft(pinned.draft, request.draft)) throw new Error("Form draft changed")
+  if (!pinned.application) {
+    await assertResearchFormChatAccess(context, run)
+    await assertResearchSourcesAccessible(context, result, "apply")
+    const receipt = await runFormSource(context.user.id, command)
+    // Independent ledger/draft readback, not the write response, establishes Apply.
+    const confirmed = await accessResearchFormOutputDraft(result, context.user.id)
+    if (!confirmed.application || JSON.stringify(confirmed.application) !== JSON.stringify(receipt))
+      throw new Error("Form application is unconfirmed. Keep this draft and check status")
+  }
+  return readResearchFormRun(run.id, request.target)
+}
 
 /** The ledger owns evidence/target; typed preview edits cannot supply canonical IDs or authority. */
 export async function loadResearchApplication(input: unknown) {

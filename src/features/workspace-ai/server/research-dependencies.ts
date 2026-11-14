@@ -1,6 +1,6 @@
 import "server-only"
 import { createHash } from "node:crypto"
-import type { KnowledgeRecord, ResearchTarget } from "../research-types"
+import type { KnowledgeRecord } from "../research-types"
 import type { ResearchContext } from "./research-context"
 import { researchContextProjection } from "./research-prompt"
 
@@ -19,6 +19,6 @@ export function knowledgeFingerprint(record: KnowledgeRecord) {
 }
 
 /** Exactly the organization-owned initial context supplied to the model. */
-export function researchContextFingerprint(context: ResearchContext, target: ResearchTarget = context.target) {
+export function researchContextFingerprint(context: ResearchContext, target: ResearchContext["target"] = context.target) {
   return fingerprint(researchContextProjection(context, target))
 }

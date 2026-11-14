@@ -1,11 +1,10 @@
 import "server-only"
 import { formDefinitionSchema } from "@/features/organization-forms"
 import { planFromProposal } from "@/features/workspace-particles"
-import type { ResearchTarget } from "../research-types"
 import type { ResearchContext } from "./research-context"
 
 /** Pending work is selected explicitly; it never becomes an accepted graph plan. */
-export function researchSelectedPlan(context: ResearchContext, target: ResearchTarget = context.target, allowReviewed = false) {
+export function researchSelectedPlan(context: ResearchContext, target: ResearchContext["target"] = context.target, allowReviewed = false) {
   if (target.mode === "new_objective" || !target.plan) {
     if (target.proposalId) throw new Error("Select the pending proposal's plan.")
     return undefined

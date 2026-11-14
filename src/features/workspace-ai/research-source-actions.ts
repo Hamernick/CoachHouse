@@ -1,7 +1,9 @@
 "use server"
 
 import { z } from "zod"
-import { researchTargetSchema } from "./research-types"
+import { researchTargetSchema, researchFormTargetSchema } from "./research-types"
+import { applyResearchForm } from "./server/research-application"
+import { readResearchFormRun } from "./server/research-run"
 import { loadResearchApplication, prepareResearchApplication } from "./server/research-application"
 import { readResearchOutputDraft } from "./server/research-output-draft"
 import { applyResearchDraft, createResearchDraft } from "./lib/research-draft"
@@ -10,6 +12,17 @@ import { researchSourceEffectsSchema } from "./lib/research-data-view"
 import type { ResearchTarget } from "./research-types"
 
 const requestSchema = z.strictObject({ runId: z.uuid(), target: researchTargetSchema })
+export async function readWorkspaceResearchForm(input: unknown) {
+  try {
+    const request = z.strictObject({ runId: z.uuid(), target: researchFormTargetSchema }).parse(input)
+    return { run: await readResearchFormRun(request.runId, request.target) }
+  } catch { return { error: "Saved form research could not be verified. Restore access and retry." } }
+}
+
+export async function applyWorkspaceResearchForm(input: unknown) {
+  try { return { run: await applyResearchForm(input) } }
+  catch { return { error: "Form application could not be confirmed. Keep this draft and check its saved status before retrying the same request." } }
+}
 function applicationRequest(input: z.infer<typeof requestSchema>) {
   return { runId: input.runId, organizationId: input.target.organizationId,
     ...(input.target.mode === "new_objective" ? { target: input.target } : { objectiveId: input.target.objectiveId }) }

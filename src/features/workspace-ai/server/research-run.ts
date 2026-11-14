@@ -24,12 +24,77 @@ import type { ResearchPhase } from "../lib/research-progress"
 import { researchSnapshotSchema } from "../lib/research-snapshot"
 import { savedResearchProcessing } from "../lib/research-processing"
 import type { ResearchItemPreview } from "../lib/research-item-preview"
+import { researchFormResultSchema, researchFormTargetSchema, type ResearchFormTarget, type ResearchFormResult } from "../research-types"
+import { researchFormRunTargetSchema } from "./conversation-target"
+import { researchFormSnapshotSchema } from "../lib/research-snapshot"
+import { assertResearchFormProvenance } from "./research-result-access"
+import { accessResearchFormOutputDraft } from "./research-output-draft"
+import type { ResearchFormDraftCheckpoint } from "../lib/research-draft-checkpoint"
+import { runFormSource } from "@/features/organization-forms/server"
+import type { FormSource } from "@/features/organization-forms"
+import type { ResearchContext } from "./research-context"
 
 const runIdentity = { kind:z.literal("particle_research"), userId:z.uuid().optional(), conversation:researchConversationLinkSchema.optional() }
 export const researchRunSchema=z.object({id:z.uuid(),status:researchSnapshotSchema.shape.status,target:z.union([
   existingResearchTargetSchema.extend({...runIdentity,canvasId:z.string().nullable().optional()}),
   newObjectiveTargetSchema.extend({...runIdentity,userId:z.uuid()}),
 ]),prompt:z.string().optional(),proposal:z.string().nullable(),conversation_messages:z.unknown().optional(),charged_credits:z.number().nullable(),cancel_requested_at:z.string().nullable(),tariff:z.unknown().optional(),max_credits:z.unknown().optional()})
+export const researchFormRunSchema = researchRunSchema.extend({ target: researchFormRunTargetSchema })
+
+/** A second check before disclosure/application closes the context-load window.
+ * SQL must also lock/check deletion when pinning the draft and authorizing runs. */
+export async function assertResearchFormChatAccess(context: ResearchContext, run: z.infer<typeof researchFormRunSchema>) {
+  await assertResearchCanvasAccess(context)
+  const { data, error } = await createSupabaseAdminClient({ actorId: context.user.id, requestTimeoutMs: 10000 }).rpc("manage_workspace_research_conversation", {
+    p_org_id: context.target.organizationId, p_actor_id: context.user.id, p_canvas_id: context.canvasId,
+    p_root_id: run.target.conversation.id, p_operation: "read",
+  })
+  if (error || !data || data.deleted !== false) throw new ResearchRecoveryError("verification_unavailable")
+}
+
+/** Read only: never reserve, settle, retry a source write, or infer application
+ * from a preview/attempt. Existing SQL derives receipts from the exact saved draft. */
+export async function readResearchFormRunRecord(id: string, input: ResearchFormTarget) {
+  z.uuid().parse(id)
+  const target = researchFormTargetSchema.parse(input)
+  const context = await loadResearchContext(target, false)
+  const run = researchFormRunSchema.parse(await readAiRun(id, target.organizationId, context.user.id))
+  const { kind: _kind, userId: _userId, conversation: _conversation, ...stored } = run.target
+  if (run.id !== id || run.target.userId !== context.user.id || run.target.canvasId !== context.canvasId ||
+      JSON.stringify(researchFormTargetSchema.parse(stored)) !== JSON.stringify(target))
+    throw new ResearchRecoveryError("scope_mismatch")
+  await assertResearchFormChatAccess(context, run)
+  let result: ResearchFormResult | null = null
+  let checkpoint: ResearchFormDraftCheckpoint | null = null
+  let source: FormSource | null = null
+  if (run.status === "succeeded") {
+    try { result = researchFormResultSchema.parse(JSON.parse(run.proposal ?? "null")) }
+    catch { throw new ResearchRecoveryError("invalid_result") }
+    assertResearchFormProvenance(result, id, target)
+    if (result.responseKind === "proposal") {
+      // This RPC checks created-source authority before returning an applied-create
+      // draft. Old SQL lacks this shape and fails closed rather than guessing.
+      checkpoint = await accessResearchFormOutputDraft(result, context.user.id)
+      if (checkpoint.application) source = await runFormSource(context.user.id, {
+        action: "read_form_source", organizationId: target.organizationId, formId: checkpoint.application.formId,
+      })
+    }
+    await assertResearchSourcesAccessible(context, result, "history")
+  }
+  await assertResearchFormChatAccess(context, run)
+  return { context, run, result, checkpoint, source }
+}
+
+export async function readResearchFormRun(id: string, target: ResearchFormTarget) {
+  const { run, result, checkpoint, source } = await readResearchFormRunRecord(id, target)
+  const processing = savedResearchProcessing(run.tariff, run.max_credits)
+  const applied = Boolean(checkpoint?.application && source)
+  return researchFormSnapshotSchema.parse({ version: 2, id: run.id, status: run.status, credits: run.charged_credits,
+    ...(processing ? { processing } : {}), result: applied ? null : result,
+    ...(applied && source ? { appliedSource: { source: { schemaVersion: 1, kind: "workspace_form", organizationId: target.organizationId, id: source.formId }, sourceRevision: source.revision } } : {}),
+    resultRevision: result ? 1 : null,
+    applicability: applied ? "already_applied" : result ? result.responseKind === "proposal" ? "review_required" : "read_only" : "unavailable" })
+}
 export async function readResearchRun(id:string,target:ResearchTarget) {
   z.uuid().parse(id)
   const context=await loadResearchContext(target,false)

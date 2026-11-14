@@ -4,3 +4,5 @@ export { readAiDocumentApplication, commitAiDocumentApplication } from "./docume
 export * from "./generation"
 export { handleWorkspaceResearch } from "./server/research-run"
 export { prepareResearchApplication } from "./server/research-application"
+export { applyResearchForm } from "./server/research-application"
+export { readResearchFormRun } from "./server/research-run"

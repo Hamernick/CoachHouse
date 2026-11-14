@@ -1,13 +1,46 @@
 import { isResearchReply } from "./research-response"
 import { z } from "zod"
-import { formDefinitionSchema } from "@/features/organization-forms"
-import { researchResultSchema, type ResearchResult } from "../research-types"
+import { formDefinitionSchema, formSourceContentSchema, formContentPatchSchema } from "@/features/organization-forms"
+import { researchResultSchema, researchFormProposalSchema, type ResearchFormProposal, type ResearchResult } from "../research-types"
 
 import { mergeResearchBranches, researchBranchDraftSchema } from "./research-branch-draft"
 import { validateResearchRelationships } from "./research-relationships"
 import { validateResearchForms } from "./research-form"
 import { validateResearchDataViews } from "./research-data-view"
-import { mergeReviewedForms } from "./research-form-edits"
+import { mergeReviewedForms, materializeFormContentPatch } from "./research-form-edits"
+
+/** Version 5 uses the same private checkpoint/CAS store. Neither reviewed nor
+ * unfinished drafts can replace server-owned identity, before data or revision. */
+export const researchFormDraftSchema = z.discriminatedUnion("mode", [
+  z.strictObject({ version: z.literal(5), mode: z.literal("create_form"), content: formSourceContentSchema }),
+  z.strictObject({ version: z.literal(5), mode: z.literal("edit_form"), patch: formContentPatchSchema }),
+])
+export const researchFormRecoveryDraftSchema = z.discriminatedUnion("mode", [
+  researchFormDraftSchema.options[0].extend({ content: formSourceContentSchema.extend({ title: z.string().max(240) }) }),
+  researchFormDraftSchema.options[1].extend({ patch: formContentPatchSchema.extend({ title: z.string().max(240).nullable().optional() }) }),
+])
+export type ResearchFormDraft = z.infer<typeof researchFormDraftSchema>
+export function createResearchFormDraft(input: ResearchFormProposal): ResearchFormDraft {
+  const result = researchFormProposalSchema.parse(input)
+  return researchFormDraftSchema.parse(result.target.mode === "create_form"
+    ? { version: 5, mode: "create_form", content: structuredClone(result.content) }
+    : { version: 5, mode: "edit_form", patch: structuredClone(result.patch) })
+}
+export function applyResearchFormDraft(input: ResearchFormProposal, raw?: unknown): ResearchFormProposal {
+  const result = researchFormProposalSchema.parse(input)
+  if (raw === undefined) return result
+  const draft = researchFormDraftSchema.parse(raw)
+  if (draft.mode !== result.target.mode) throw new Error("Keep the original form target")
+  const content = draft.mode === "create_form" ? draft.content : materializeFormContentPatch(draft.patch, result.before)
+  validateResearchForms([{ kind: "form", form: content.definition }])
+  return researchFormProposalSchema.parse({ ...result, content, patch: draft.mode === "edit_form" ? draft.patch : null })
+}
+export function validateResearchFormRecoveryDraft(result: ResearchFormProposal, raw: unknown, attempted: boolean) {
+  const draft = researchFormRecoveryDraftSchema.parse(raw)
+  if (draft.mode !== result.target.mode) throw new Error("Keep the original form target")
+  // Unfinished recovery is never executable; Apply revalidates all patch semantics.
+  if (attempted) applyResearchFormDraft(result, draft)
+}
 
 const copyItem = z.strictObject({
   key: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/),

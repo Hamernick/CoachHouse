@@ -12,6 +12,14 @@ const coverage = (total: number, limit: number) => ({ shown: Math.min(total, lim
 
 /** The selected plan is complete or rejected; other context is an explicit bounded overview. */
 export function researchContextProjection(context: ResearchContext, target = context.target, formContext = false) {
+  if (target.mode === "create_form") return { mode: target.mode, canvasId: target.canvasId,
+    instruction: "Propose one independent private form only when requested. No source or placement has been created." }
+  if (target.mode === "edit_form") {
+    if (!context.formSource || context.formSource.formId !== target.source.id) throw new Error("Form unavailable.")
+    return { mode: target.mode, canvasId: target.canvasId, source: target.source,
+      sourceRevision: context.formSource.revision, content: { title: context.formSource.title, description: context.formSource.description, definition: context.formSource.definition },
+      instruction: "Use explicit patches for requested changes only. Omitted fields and questions are retained. Removals must be explicit. No source IDs, revisions, permissions or operation IDs may be authored by the model." }
+  }
   const objectives = context.graph.particles.filter(item => item.type === "objective" && !context.inaccessibleParticleIds?.has(`particle:${item.id}`))
   if (target.mode === "new_objective") return {
     mode: "new_objective", canvasId: target.canvasId,

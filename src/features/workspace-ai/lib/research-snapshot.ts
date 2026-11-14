@@ -1,7 +1,24 @@
 import { isResearchReply, validateResearchResponse } from "./research-response"
 import { z } from "zod"
-import { researchHistorySchema, researchResultSchema } from "../research-types"
+import { researchHistorySchema, researchResultSchema, researchFormResultSchema } from "../research-types"
+import { formSourceReferenceSchema, formSourceRevisionSchema } from "@/features/organization-forms"
 import { researchProcessingSchema } from "./research-processing"
+
+/** Same saved run state machine, with a source receipt instead of an objective.
+ * Preview or attempted draft state is never proof of a canonical form write. */
+export const researchFormSnapshotSchema = z.strictObject({
+  version: z.literal(2), id: z.uuid(), status: researchHistorySchema.element.shape.status,
+  credits: z.number().nonnegative().nullable(), processing: researchProcessingSchema.optional(),
+  result: researchFormResultSchema.nullable(),
+  appliedSource: z.strictObject({ source: formSourceReferenceSchema, sourceRevision: formSourceRevisionSchema }).optional(),
+  resultRevision: z.literal(1).nullable(), applicability: z.enum(["unavailable", "review_required", "already_applied", "read_only"]),
+}).superRefine((snapshot, context) => {
+  const applied = Boolean(snapshot.appliedSource), result = snapshot.result
+  if ((snapshot.status === "succeeded" ? Boolean(result) === applied : Boolean(result) || applied) ||
+      (result && result.runId !== snapshot.id) || snapshot.resultRevision !== (snapshot.status === "succeeded" ? 1 : null) ||
+      snapshot.applicability !== (applied ? "already_applied" : result ? result.responseKind === "proposal" ? "review_required" : "read_only" : "unavailable"))
+    context.addIssue({ code: "custom", message: "Inconsistent saved form research state" })
+})
 
 // Only a validated, durable success can expose a proposal. Progress and terminal
 // failure are never substitutes for a saved result or an application receipt.

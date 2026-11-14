@@ -12,6 +12,21 @@ import { createKnowledgeTools } from "./server/knowledge-tools"
 import { knowledgeSearchSchema, researchHistorySchema, type ResearchTarget } from "./research-types"
 import { savedResearchProcessing } from "./lib/research-processing"
 import { researchRecoveryResponse } from "./server/research-recovery"
+import { resolveAuthenticatedAppContext } from "@/lib/auth/request-context"
+import { researchFormTargetSchema } from "./research-types"
+
+/** Stop-only authority belongs to the existing actor-bound SQL operation. Do not
+ * disclose/read a revoked source merely to stop spending on its active request. */
+export async function stopWorkspaceResearchForm(input: unknown) {
+  try {
+    const request = z.strictObject({ runId: z.uuid(), target: researchFormTargetSchema }).parse(input)
+    const actor = await resolveAuthenticatedAppContext()
+    if (actor.activeOrg.orgId !== request.target.organizationId) throw new Error("Scope changed")
+    const requested = await cancelAiRun(request.runId, request.target.organizationId, actor.user.id)
+    if (typeof requested !== "boolean") throw new Error("Stop could not be verified")
+    return { ok: true, requested }
+  } catch { return { error: "Research could not be stopped. Check status." } }
+}
 
 export async function quoteWorkspaceResearch(target:ResearchTarget, publicBrief?: ResearchPublicBrief) {
   try {

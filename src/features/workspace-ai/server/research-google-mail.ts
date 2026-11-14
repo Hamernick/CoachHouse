@@ -36,7 +36,7 @@ export async function assertResearchGoogleMailCurrent(context: ResearchContext, 
   signal.throwIfAborted()
 }
 
-export function assertResearchGoogleMailResult(result: ResearchResult) {
+export function assertResearchGoogleMailResult(result: Pick<ResearchResult, "dependencies" | "sources" | "responseKind" | "noteEdits" | "formEdits">) {
   const dependency = result.dependencies?.googleMail
   const sources = result.sources.filter(source => source.kind === "gmail")
   if (sources.some(source => !dependency?.messages.some(message => source.id === `gmail:${message.id}` && source.revision === message.fingerprint)))
