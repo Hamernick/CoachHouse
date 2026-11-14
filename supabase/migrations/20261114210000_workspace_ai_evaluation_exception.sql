@@ -50,10 +50,16 @@ returns numeric language sql stable security definer set search_path='' as $$
 $$;
 
 -- Patch only known existing admission definitions. Fail migration on drift.
--- The wrapper covers plan/research; the private base also guards direct calls.
-do $$ declare definition text; needle text; signature text; begin
+-- Preserve the public closure/authority/replay wrapper byte-for-byte. Patch its
+-- existing inner admission function and private base, retaining both ACLs.
+do $$ declare definition text; needle text; signature text; wrapper text; begin
+ wrapper:=pg_get_functiondef('public.reserve_workspace_ai_run(uuid,uuid,uuid,text,jsonb,text,jsonb,integer,integer)'::regprocedure);
+ needle:='return public.reserve_workspace_ai_run_before_closure(p_id,p_org_id,p_actor_id,p_hash,p_target,p_prompt,p_tariff,p_max_credits,p_max_cost);';
+ if (length(wrapper)-length(replace(wrapper,needle,'')))/length(needle)<>1
+   or position('perform public.guard_uploaded_document_organization(p_org_id);' in wrapper)=0 then
+   raise exception 'Unexpected AI public closure admission chain'; end if;
  foreach signature in array array[
-   'public.reserve_workspace_ai_run(uuid,uuid,uuid,text,jsonb,text,jsonb,integer,integer)',
+   'public.reserve_workspace_ai_run_before_closure(uuid,uuid,uuid,text,jsonb,text,jsonb,integer,integer)',
    'public.reserve_workspace_ai_run_service_limits(uuid,uuid,uuid,text,jsonb,text,jsonb,integer,integer)'
  ] loop
    definition:=pg_get_functiondef(signature::regprocedure);
@@ -69,6 +75,8 @@ do $$ declare definition text; needle text; signature text; begin
        raise exception ''AI provider exposure is unknown''; end if;
 ' ||needle);
  end loop;
+ if pg_get_functiondef('public.reserve_workspace_ai_run(uuid,uuid,uuid,text,jsonb,text,jsonb,integer,integer)'::regprocedure)<>wrapper then
+   raise exception 'AI public closure admission wrapper changed'; end if;
 end $$;
 
 create or replace function public.managed_workspace_ai_accounting(p_action text,p_id uuid,p_org_id uuid,p_actor_id uuid,p_payload jsonb)

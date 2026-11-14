@@ -225,11 +225,15 @@ select pg_temp.check_managed(pg_temp.managed_call('read')->'authorization'->>'pr
 reset role;
 select pg_temp.check_managed(public.workspace_ai_provider_exposure(null) is null
  and public.workspace_ai_provider_exposure('00000000-0000-0000-0000-000000000001') is null,'global and organization unknown exposure');
+set local role service_role;
 do $$ begin
  begin perform public.reserve_workspace_ai_run('99000000-0000-4000-8000-000000000002',
    '00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',repeat('b',64),'{}','fixture','{}',1,1);
    raise exception 'Competing admission succeeded'; exception when others then
      if position('provider exposure is unknown' in sqlerrm)=0 then raise; end if; end;
+end $$;
+reset role;
+do $$ begin
  begin perform public.reserve_workspace_ai_run_service_limits('99000000-0000-4000-8000-000000000002',
    '00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',repeat('b',64),'{}','fixture','{}',1,1);
    raise exception 'Private base bypassed unknown'; exception when others then
