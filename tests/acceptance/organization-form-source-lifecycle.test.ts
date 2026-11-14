@@ -18,6 +18,8 @@ const { revision, layout, ...address } = placement
 const savePlacement = formSourceCommandSchema.parse({ ...address, action: "save_form_placement", operationId: id(70), expectedPlacementRevision: revision, layout })
 const unplace = formSourceCommandSchema.parse({ ...address, action: "unplace_form_source", operationId: id(71), expectedPlacementRevision: revision })
 const reads = [
+  { command: f.directory.command, value: f.directory.empty },
+  { command: f.directory.command, value: f.directory.accessible },
   { command: formSourceCommandSchema.parse({ action: "read_form_source", organizationId: f.actors.organizationId, formId: source.formId }), value: source },
   { command: formSourceCommandSchema.parse({ action: "form_source_entry", organizationId: f.actors.organizationId, formId: source.formId }), value: { formId: source.formId, title: source.title, canManageInvitations: true } },
   { command: formSourceCommandSchema.parse({ action: "form_source_directory", organizationId: f.actors.organizationId, formId: source.formId }), value: { forms: [{ formId: source.formId, title: source.title }], next: null } },
