@@ -10,8 +10,9 @@ import { OrganizationFormBuilder } from "./organization-form-builder"
 import type { FormAccessTarget } from "../lib/form-review-access"
 type Save = Extract<FormSourceCommand, { action: "save_form_source" }>
 /** Edits the canonical draft only. Published versions remain immutable. */
-export function OrganizationFormSourceEditor({ versionId, target, formId, onClose }: {
+export function OrganizationFormSourceEditor({ versionId, target, formId, onClose, editable = true, onDirtyChange, onSaved }: {
   versionId?: string; target?: FormAccessTarget; formId: string; onClose: () => void
+  editable?: boolean; onDirtyChange?: (dirty: boolean) => void; onSaved?: () => Promise<boolean> | boolean
 }) {
   const address = useMemo(() => target ?? { versionId: versionId! }, [target, versionId])
   const id = useId(); const busy = useRef(false); const heading = useRef<HTMLHeadingElement>(null)
@@ -21,11 +22,15 @@ export function OrganizationFormSourceEditor({ versionId, target, formId, onClos
   const [pending, setPending] = useState(false); const [error, setError] = useState("")
   const [retry, setRetry] = useState<Save | null>(null)
   const [conflict, setConflict] = useState(false); const [saved, setSaved] = useState(false)
+  const [refreshFailed, setRefreshFailed] = useState(false)
   const locked = pending || Boolean(retry)
+  const dirty = Boolean(draft && source && JSON.stringify(draft) !== JSON.stringify({ title: source.title, description: source.description, definition: source.definition }))
   useEffect(() => { heading.current?.focus() }, [])
-  const draftRef = useRef(draft); draftRef.current = draft
+  const dirtyRef = useRef(false); dirtyRef.current = dirty || locked
+  useEffect(() => { onDirtyChange?.(dirty || locked) }, [dirty, locked, onDirtyChange])
+  useEffect(() => () => { onDirtyChange?.(false) }, [onDirtyChange])
   useEffect(() => {
-    const warn = (event: BeforeUnloadEvent) => { if (draftRef.current) { event.preventDefault(); event.returnValue = "" } }
+    const warn = (event: BeforeUnloadEvent) => { if (dirtyRef.current) { event.preventDefault(); event.returnValue = "" } }
     window.addEventListener("beforeunload", warn)
     return () => window.removeEventListener("beforeunload", warn)
   }, [])
@@ -50,7 +55,7 @@ export function OrganizationFormSourceEditor({ versionId, target, formId, onClos
     finally { busy.current = false; setPending(false) }
   }
   async function save() {
-    if (!draft || !source || busy.current || conflict) return
+    if (!editable || !draft || !source || busy.current || conflict) return
     const parsed = formSourceContentSchema.safeParse(draft)
     if (!parsed.success) { setError("Enter a title and check the form fields."); return }
     const command: Save = retry ?? { action: "save_form_source", ...address, operationId: crypto.randomUUID(), expectedRevision: source.revision, content: parsed.data }
@@ -59,6 +64,9 @@ export function OrganizationFormSourceEditor({ versionId, target, formId, onClos
       const receipt = formSourceReceiptSchema.parse(await sendFormCommand(command))
       if (receipt.formId !== formId || receipt.operationId !== command.operationId) throw new Error("Invalid receipt")
       setRetry(null); setSaved(true); setDraft(null)
+      // Source confirmation stands independently of projection refresh. A failed
+      // refresh must never turn a confirmed save into an uncertain mutation.
+      if (onSaved) void Promise.resolve().then(onSaved).then((refreshed) => setRefreshFailed(!refreshed)).catch(() => setRefreshFailed(true))
     } catch (failure) {
       setRetry(!(failure instanceof IntakeRequestError) || failure.uncertain ? command : null)
       setConflict(failure instanceof IntakeRequestError && [401, 403, 409].includes(failure.status))
@@ -67,13 +75,14 @@ export function OrganizationFormSourceEditor({ versionId, target, formId, onClos
   }
   if (saved) return <section aria-label="Edit form" className="space-y-3 rounded-xl border p-3">
     <p role="status" className="text-sm">Form saved. Published versions are unchanged.</p>
+    {refreshFailed && <p role="alert" className="text-sm">The form is saved. Refresh the canvas to see the latest version.</p>}
     <Button size="lg" color="primary" type="button" className="min-h-11 rounded-xl" onClick={onClose}>Done</Button>
   </section>
   return <section aria-label="Edit form" className="flex min-w-0 flex-col gap-3 rounded-xl border p-3">
     <h2 ref={heading} tabIndex={-1} className="text-sm font-medium">Edit form</h2>
     <p className="text-muted-foreground text-xs">Changes update the saved draft across its boards. Publishing requires a separate review.</p>
     {!draft && !error && <p role="status" className="text-sm">Loading form…</p>}
-    {draft && <fieldset disabled={locked} className="flex min-w-0 flex-col gap-3">
+    {draft && <fieldset disabled={locked || !editable} className="flex min-w-0 flex-col gap-3">
       <legend className="sr-only">Form draft</legend>
       <label htmlFor={`${id}-title`} className="text-xs">Title</label>
       <Input size="2xl" id={`${id}-title`} value={draft.title} maxLength={240} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
@@ -93,7 +102,7 @@ export function OrganizationFormSourceEditor({ versionId, target, formId, onClos
       </div>
     </section>}
     <div className="flex flex-wrap gap-2">
-      {draft && <Button size="lg" color="primary" type="button" className="min-h-11 rounded-xl" disabled={pending || conflict || Boolean(review)} onClick={() => void save()}>{retry ? "Retry save" : pending ? "Saving…" : "Save form"}</Button>}
+      {draft && editable && <Button size="lg" color="primary" type="button" className="min-h-11 rounded-xl" disabled={pending || conflict || Boolean(review)} onClick={() => void save()}>{retry ? "Retry save" : pending ? "Saving…" : "Save form"}</Button>}
       {(conflict || (!draft && error)) && <Button size="lg" color="primary" type="button" variant="outline" className="min-h-11 rounded-xl" disabled={locked} onClick={() => void reload()}>Review saved form</Button>}
       <Button size="lg" color="primary" type="button" variant="ghost" className="min-h-11 rounded-xl" disabled={locked} onClick={onClose}>Cancel</Button>
     </div>

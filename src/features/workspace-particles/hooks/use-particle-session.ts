@@ -65,6 +65,7 @@ export function useParticleSession({
     setSelectionRequest((value) => value + 1)
   }, [])
   const current = useRef(result)
+  const deniedWorkspace = useRef<string | null>(null)
   const inFlight = useRef(false)
   const retryBatch = useRef<ParticleBatch | null>(null)
   const retryOptimistic = useRef(false)
@@ -76,7 +77,7 @@ export function useParticleSession({
   const historyState = history.snapshot(result.ok ? result.value : null)
   current.current = result
   useEffect(() => {
-    if (inFlight.current) return
+    if (inFlight.current || deniedWorkspace.current === workspaceId) return
     setResult((previous) =>
       !previous.ok ||
       !initial.ok ||
@@ -85,7 +86,7 @@ export function useParticleSession({
         ? initial
         : previous
     )
-  }, [initial, pending])
+  }, [initial, pending, workspaceId])
   const send = useCallback(
     async (
       batch: ParticleBatch,
@@ -304,29 +305,29 @@ export function useParticleSession({
     },
     [commit, workspaceId, select, send]
   )
-  const retry = useCallback(async () => {
-    if (retryBatch.current)
-      return send(
-        retryBatch.current,
-        retryDirection.current,
-        retryOptimistic.current
-      ).then(Boolean)
-    if (inFlight.current) return false
+  // A source save only refreshes its projection. It must never replay a queued
+  // board mutation or discard the operation needed to reconcile that mutation.
+  const refresh = useCallback(async () => {
+    if (inFlight.current || retryBatch.current) return false
     inFlight.current = true
     setPending(true)
     try {
       const loaded = await load()
       if (!loaded.ok) {
         setError(loaded.error)
+        if (loaded.code === "scope") {
+          deniedWorkspace.current = workspaceId
+          setResult(loaded); current.current = loaded
+        }
         return false
       }
       if (loaded.value.workspaceId !== workspaceId) {
         setError("Workspace changed. Reload the page.")
         return false
       }
-      setResult(loaded)
-      setError(null)
-      setSaved(false)
+      deniedWorkspace.current = null
+      setResult(loaded); current.current = loaded
+      setError(null); setSaved(false)
       return true
     } catch {
       setError("Unable to refresh. Try again.")
@@ -335,7 +336,12 @@ export function useParticleSession({
       inFlight.current = false
       setPending(false)
     }
-  }, [load, send, workspaceId])
+  }, [load, workspaceId])
+  const retry = useCallback(async () => {
+    if (retryBatch.current)
+      return send(retryBatch.current, retryDirection.current, retryOptimistic.current).then(Boolean)
+    return refresh()
+  }, [send, refresh])
   const getCurrentGraph = useCallback(() => (current.current.ok ? current.current.value : null), [])
   return useMemo(
     () => ({
@@ -355,7 +361,7 @@ export function useParticleSession({
       travel,
       undoLabel: historyState.undoLabel,
       redoLabel: historyState.redoLabel,
-      retry,
+      retry, refresh,
       editable: canEdit && result.ok && !pending && !error,
     }),
     [
@@ -376,7 +382,7 @@ export function useParticleSession({
       travel,
       historyState.undoLabel,
       historyState.redoLabel,
-      retry,
+      retry, refresh,
       canEdit,
     ]
   )

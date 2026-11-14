@@ -45,6 +45,7 @@ export function WorkspaceParticleInspectorSlot({ session, workspaceCanvasId }: P
       editable={session.editable}
       pending={session.pending}
       onSave={session.edit}
+      onSourceSaved={session.refresh}
       onClose={() => { session.closeGuard.request() }}
       onDirtyChange={session.setDirty}
       calendarEntryRequest={session.calendarEntryRequest}

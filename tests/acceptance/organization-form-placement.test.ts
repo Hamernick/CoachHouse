@@ -1,9 +1,16 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { SupabaseClient } from "@supabase/supabase-js"
+import type { Database } from "../../src/lib/supabase"
+const projection = vi.hoisted(() => ({ admin: vi.fn(), rpc: vi.fn() }))
+vi.mock("server-only", () => ({}))
+vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: projection.admin }))
+import { readWorkspaceBoardForProjection } from "../../src/lib/organization/particle-board-read"
 import { sendFormCommand, IntakeRequestError } from "../../src/features/organization-forms/hooks/intake-client"
 import { particleWidgetSchema } from "../../src/features/workspace-particles/lib/particle-widget-schema"
 import { organizationFormLifecycleFixture } from "../fixtures/organization-form-lifecycle"
 
 afterEach(() => vi.unstubAllGlobals())
+beforeEach(() => { projection.rpc.mockReset(); projection.admin.mockReset().mockReturnValue({ rpc: projection.rpc }) })
 
 describe("form source transport and placement projections", () => {
   it("preserves the exact source-save operation after a lost reply", async () => {
@@ -47,5 +54,27 @@ describe("form source transport and placement projections", () => {
     expect(particleWidgetSchema.safeParse({ ...legacy, sourceRevision: migrated.sourceRevision }).success).toBe(false)
     expect(particleWidgetSchema.safeParse({ ...migrated, sourceRevision: 3 }).success).toBe(false)
     expect(particleWidgetSchema.safeParse({ ...migrated, source: { ...migrated.source, kind: "workspace_note" } }).success).toBe(false)
+  })
+
+  it("reads the actor-bound canonical projection even when raw board reads would succeed", async () => {
+    const f = organizationFormLifecycleFixture(), raw = { from: vi.fn() }, state = { particleGraph: { source: "canonical" } }
+    projection.rpc.mockResolvedValue({ data: { state }, error: null })
+    const result = await readWorkspaceBoardForProjection(raw as unknown as SupabaseClient<Database>, f.actors.organizationId, f.actors.creatorId)
+    expect(result).toEqual({ data: { state }, error: null })
+    expect(projection.admin).toHaveBeenCalledWith({ actorId: f.actors.creatorId, requestTimeoutMs: 10000 })
+    expect(projection.rpc).toHaveBeenCalledWith("read_workspace_canvas_projection", { p_org_id: f.actors.organizationId, p_actor_id: f.actors.creatorId })
+    expect(raw.from).not.toHaveBeenCalled()
+  })
+
+  it("never falls back to stale board bytes after denial, invalid projection or unavailable authority", async () => {
+    const f = organizationFormLifecycleFixture(), raw = { from: vi.fn() }
+    for (const reply of [{ data: null, error: { code: "42501", message: "Revoked" } }, { data: {}, error: null }, { data: { state: null }, error: null }]) {
+      projection.rpc.mockResolvedValue(reply)
+      const result = await readWorkspaceBoardForProjection(raw as unknown as SupabaseClient<Database>, f.actors.organizationId, f.actors.revokedId)
+      expect(result.data).toBeNull(); expect(result.error).toBeTruthy()
+    }
+    projection.admin.mockImplementation(() => { throw new Error("Missing server credentials") })
+    expect((await readWorkspaceBoardForProjection(raw as unknown as SupabaseClient<Database>, f.actors.organizationId, f.actors.creatorId)).error).toBeTruthy()
+    expect(raw.from).not.toHaveBeenCalled()
   })
 })

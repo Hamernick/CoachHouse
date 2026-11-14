@@ -3,22 +3,21 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 import type { Database, Json } from "@/lib/supabase"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 
-/** Server-only canvas-filtered input for readers that subsequently project source
- * audiences. Never return its unfiltered state to a client or persist a projection.
- * Ordinary readers keep RLS; only exact source/canvas denials take this path.
- * The RPC independently checks current parent access and the verified actor. */
-export async function readWorkspaceBoardForProjection(supabase: SupabaseClient<Database>, orgId: string, actorId: string, signal?: AbortSignal) {
-  const query = supabase.from("organization_workspace_boards").select("state").eq("org_id", orgId)
-  const result = await (signal ? query.abortSignal(signal) : query).maybeSingle()
-  if (result.error?.code !== "42501" || !["Board source access required.", "Workspace audience access required."].includes(result.error.message)) return result
+/** One actor-bound projection path for mixed and migrated boards. The RPC keeps
+ * legacy kinds while hydrating independent forms from canonical sources. Raw
+ * board JSON is not a form reader after cutover and is never a success fallback.
+ * Callers must still apply source audiences; never persist this read projection. */
+export async function readWorkspaceBoardForProjection(_supabase: SupabaseClient<Database>, orgId: string, actorId: string, signal?: AbortSignal) {
+  const unavailable = { code: "PGRST000", message: "Unable to load the authorized workspace projection.", details: "", hint: "" }
   try {
     const admin = createSupabaseAdminClient({ actorId, requestTimeoutMs: 10000 })
-    const fallback = await admin.rpc("read_workspace_canvas_projection", { p_org_id: orgId, p_actor_id: actorId })
-    if (fallback.error) return { data: null, error: fallback.error }
-    if (fallback.data === null) return { data: null, error: null }
-    if (typeof fallback.data !== "object" || Array.isArray(fallback.data) ||
-      !("state" in fallback.data) || typeof fallback.data.state !== "object" ||
-      !fallback.data.state || Array.isArray(fallback.data.state)) return { data: null, error: result.error }
-    return { data: { state: fallback.data.state as Json }, error: null }
-  } catch { return { data: null, error: result.error } }
+    const query = admin.rpc("read_workspace_canvas_projection", { p_org_id: orgId, p_actor_id: actorId })
+    const result = await (signal ? query.abortSignal(signal) : query)
+    if (result.error) return { data: null, error: result.error }
+    if (result.data === null) return { data: null, error: null }
+    if (typeof result.data !== "object" || Array.isArray(result.data) ||
+      !("state" in result.data) || typeof result.data.state !== "object" ||
+      !result.data.state || Array.isArray(result.data.state)) return { data: null, error: unavailable }
+    return { data: { state: result.data.state as Json }, error: null }
+  } catch { return { data: null, error: unavailable } }
 }

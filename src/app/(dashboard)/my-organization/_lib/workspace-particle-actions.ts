@@ -17,8 +17,8 @@ export async function loadWorkspaceParticleGraphAction(workspaceCanvasId?: strin
   if (error)
     return {
       ok: false,
-      code: "unavailable",
-      error: "Unable to load Particles. Try again.",
+      code: error.code === "42501" ? "scope" : "unavailable",
+      error: error.code === "42501" ? "Workspace access is unavailable." : "Unable to load Particles. Try again.",
     }
   let state
   try { state = selectWorkspaceState(data?.state, workspaceCanvasId) }

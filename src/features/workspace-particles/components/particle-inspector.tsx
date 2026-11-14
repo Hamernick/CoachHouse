@@ -3,9 +3,10 @@
 import { ParticleButton as Button, ParticleInput as Input, ParticleTextarea as Textarea } from "@/components/ui/particle-ui"
 
 import { WorkspaceDataViewsPanel } from "@/features/workspace-data-views"
-import { OrganizationFormSourceSharing, useFormSourceAccess } from "@/features/organization-forms/client"
+import { OrganizationFormSourceSharing, OrganizationFormSourceEditor, useFormSourceAccess } from "@/features/organization-forms/client"
+import type { FormSourceReference } from "@/features/organization-forms"
 import { getParticleNotes, workspaceNoteDocuments } from "../lib/particle-notes"
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useId, useMemo, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import { useWorkspaceEditorStatus } from "@/components/workspace/workspace-editor-status"
 import { ParticleEditorHeader, PARTICLE_EDITOR_HEADER_ACTION } from "./particle-editor-header"
@@ -48,6 +49,8 @@ const DocumentFileWindow = dynamic(() => import("@/features/document-editing/cli
 })
 
 export function ParticleInspector(props: Parameters<typeof ParticleMetadataInspector>[0]) {
+  const form = props.particle.type === "activity" && props.particle.data.widget?.kind === "form" ? props.particle.data.widget : null
+  if (form?.source) return <CanonicalFormInspector key={`${form.source.organizationId}:${form.source.id}`} {...props} source={form.source} />
   if (props.particle.type === "activity" && props.particle.data.widget?.kind === "data_view") return <section className="flex min-w-0 flex-col">
     <ParticleEditorHeader title={props.particle.title} actions={<Button color="secondary" uniform variant="ghost" size="lg" aria-label="Close data view" onClick={props.onClose}><XIcon aria-hidden /></Button>} />
     <div className="p-3"><WorkspaceDataViewsPanel organizationId={props.particle.workspaceId} viewId={props.particle.data.widget.viewId} editable={props.editable} onDirtyChange={props.onDirtyChange} /></div>
@@ -63,6 +66,29 @@ export function ParticleInspector(props: Parameters<typeof ParticleMetadataInspe
   const source = particleFileEditingSource(props.particle)
   if (source) return <DocumentFileWindow key={`${source.organizationId}:${source.fileId}`} source={source} label={props.particle.title} onClose={props.onClose} onDirtyChange={props.onDirtyChange} />
   return <ParticleMetadataInspector {...props} />
+}
+
+/** Reuse the domain editor and existing access/recovery controls. Never submit a
+ * source-body edit through the placement/board onSave callback. */
+function CanonicalFormInspector({ source, editable, pending, onClose, onDirtyChange, onSourceSaved }: Parameters<typeof ParticleMetadataInspector>[0] & { source: FormSourceReference }) {
+  const access = useFormSourceAccess(source.organizationId, source.id)
+  const target = useMemo(() => ({ organizationId: source.organizationId, formId: source.id }), [source.organizationId, source.id])
+  const [dirty, setDirty] = useState(false), [accessLocked, setAccessLocked] = useState(false)
+  useEffect(() => { onDirtyChange(dirty || accessLocked) }, [dirty, accessLocked, onDirtyChange])
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange])
+  return <section className="nodrag nopan nowheel min-w-0">
+    {!access.canEdit && <p role="status" className="px-4 py-3 text-sm text-muted-foreground">
+      {access.loading ? "Checking form access…" : access.unavailable ? "Unable to verify form access. Your draft is still here." : "Read-only form. Ask its manager for Edit access."}
+    </p>}
+    <OrganizationFormSourceSharing organizationId={source.organizationId} formId={source.id}
+      canManage={editable && access.canManageAccess} disabled={pending || dirty} locked={accessLocked}
+      onLockChange={setAccessLocked} onRecovered={access.refresh} />
+    <fieldset disabled={accessLocked || pending} className="min-w-0">
+      <legend className="sr-only">Form draft editor</legend>
+      <OrganizationFormSourceEditor target={target} formId={source.id}
+        editable={editable && Boolean(access.canEdit)} onClose={onClose} onDirtyChange={setDirty} onSaved={onSourceSaved} />
+    </fieldset>
+  </section>
 }
 
 function ParticleMetadataInspector({
@@ -89,6 +115,7 @@ function ParticleMetadataInspector({
   editable: boolean
   pending: boolean
   onSave: (particle: Particle) => Promise<boolean>
+  onSourceSaved?: () => Promise<boolean> | boolean
   onClose: () => void
   onDirtyChange: (dirty: boolean) => void
 }) {
