@@ -33,8 +33,15 @@ export type GoogleCalendarOauthIntentsTable = {
     state_sha256: string
     verifier: Json
     expires_at: string
+    requested_capabilities: string[]
+    expected_google_subject: string | null
+    expected_connection_revision: string | null
   }
-  Insert: GoogleCalendarOauthIntentsTable["Row"]
+  Insert: Pick<
+    GoogleCalendarOauthIntentsTable["Row"],
+    "user_id" | "state_sha256" | "verifier" | "expires_at"
+  > &
+    Partial<GoogleCalendarOauthIntentsTable["Row"]>
   Update: Partial<GoogleCalendarOauthIntentsTable["Row"]>
   Relationships: []
 }
