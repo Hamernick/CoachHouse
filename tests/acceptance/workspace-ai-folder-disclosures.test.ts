@@ -96,8 +96,14 @@ it("reauthorizes particle metadata, generated members and plan summaries without
 it("checks implicit objective context before returning it for generation",async()=>{
  const current=filePlanContext()
  current.graph.particles.push(particle(14,"objective"))
- mocks.actor.mockResolvedValue({...current,activeOrg:{orgId:WORKSPACE,role:"owner"},supabase:{from:()=>query({state:{particleGraph:current.graph}})}})
+ const sourceRpc=mocks.rpc.getMockImplementation()!
+ mocks.rpc.mockImplementation((name,args)=>name==="read_workspace_canvas_projection"
+  ?query({state:{particleGraph:current.graph}}):sourceRpc(name,args))
+ const rawRead=vi.fn(()=>{throw new Error("Unexpected raw board read")})
+ mocks.actor.mockResolvedValue({...current,activeOrg:{orgId:WORKSPACE,role:"owner"},supabase:{from:rawRead}})
  expect((await loadResearchContext(target,true,{includeDataViewSources:false})).graph).toEqual(current.graph)
+ expect(mocks.rpc).toHaveBeenCalledWith("read_workspace_canvas_projection",{p_org_id:WORKSPACE,p_actor_id:current.user.id})
+ expect(rawRead).not.toHaveBeenCalled()
  allowed=false
  const projected=await loadResearchContext(target,true,{includeDataViewSources:false})
  expect(projected.graph).toEqual(current.graph)
@@ -251,18 +257,19 @@ function coreContext(source: Record<string, unknown>): ResearchContext {
  return { ...context, supabase: { from: (table: string) => query(table === "organizations" ? { profile, updated_at: file.updated_at } : []) } } as unknown as ResearchContext
 }
 it.each([
- ["legacy editor", {}, true],
- ["explicit editor with retained Drive", { documentSource: "editor", driveSource }, true],
- ["legacy Drive", { driveSource }, false],
- ["explicit Drive", { documentSource: "google_drive", driveSource }, false],
- ["missing Drive", { documentSource: "google_drive" }, false],
- ["invalid Drive", { documentSource: "google_drive", driveSource: { ...driveSource, webViewLink: "https://example.com/private" } }, false],
-] as const)("research search and exact reads respect %s", async (_name, source, available) => {
+ ["legacy editor", {}, true, true],
+ ["explicit editor with retained Drive", { documentSource: "editor", driveSource }, true, true],
+ ["legacy Drive", { driveSource }, true, false],
+ ["explicit Drive", { documentSource: "google_drive", driveSource }, true, false],
+ ["missing Drive", { documentSource: "google_drive" }, false, false],
+ ["invalid Drive", { documentSource: "google_drive", driveSource: { ...driveSource, webViewLink: "https://example.com/private" } }, false, false],
+] as const)("research search and exact reads respect %s", async (_name, source, available, editorBody) => {
  const load = knowledgeLoader(coreContext(source))
  for (const id of [undefined, "document:vision"]) {
   const records = await load("document", "", id)
   expect(records.some(record => record.id === "document:vision")).toBe(available)
-  expect(JSON.stringify(records).includes("Editor body")).toBe(available)
+  expect(JSON.stringify(records).includes("Editor body")).toBe(editorBody)
+  if (available && !editorBody) expect(records.find(record => record.id === "document:vision")).toMatchObject({ contentAvailable: false })
  }
 })
 it.each(["history", "apply"] as const)("withholds derived %s after the selected document source changes without a revision change", async purpose => {
