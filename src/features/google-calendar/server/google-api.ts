@@ -6,33 +6,68 @@ import {
   hasCalendarReadScopes,
 } from "./config"
 
+// Keep the request deadline active through streamed body consumption.
+const responseSignals = new WeakMap<Response, AbortSignal>()
+const MAX_CALENDAR_RESPONSE_BYTES = 2 * 1024 * 1024
+const MAX_AUTH_RESPONSE_BYTES = 64 * 1024
+async function boundedJson<T>(response: Response, limit: number, callerSignal?: AbortSignal): Promise<T> {
+  const signal = responseSignals.get(response) ?? callerSignal
+  const reader = response.body?.getReader()
+  const cancel = () => { void reader?.cancel().catch(() => {}) }
+  signal?.addEventListener("abort", cancel, { once: true })
+  try {
+    if (signal?.aborted) throw new Error("aborted")
+    const length = Number(response.headers.get("content-length"))
+    if (Number.isFinite(length) && length > limit) throw new CalendarError("calendar_too_large", 422)
+    if (!reader) throw new Error("missing body")
+    const chunks: Uint8Array[] = []
+    let bytes = 0
+    while (true) {
+      const { done, value } = await reader.read()
+      if (signal?.aborted) throw new Error("aborted")
+      if (done) break
+      bytes += value.byteLength
+      if (bytes > limit) throw new CalendarError("calendar_too_large", 422)
+      chunks.push(value)
+    }
+    return JSON.parse(Buffer.concat(chunks, bytes).toString("utf8")) as T
+  } catch (error) {
+    cancel()
+    if (callerSignal?.aborted) throw new CalendarError("canceled", 499)
+    if (error instanceof CalendarError) throw error
+    throw new CalendarError("provider_unavailable", 503)
+  } finally {
+    signal?.removeEventListener("abort", cancel)
+    reader?.releaseLock()
+  }
+}
+
 export async function googleFetch(url: string, init: RequestInit = {}) {
   if (init.signal?.aborted) throw new CalendarError("canceled", 499)
+  const signal = init.signal
+    ? AbortSignal.any([init.signal, AbortSignal.timeout(10000)])
+    : AbortSignal.timeout(10000)
   let response: Response
   try {
     response = await fetch(url, {
       ...init,
       cache: "no-store",
       redirect: "error",
-      signal: init.signal
-        ? AbortSignal.any([init.signal, AbortSignal.timeout(10000)])
-        : AbortSignal.timeout(10000),
+      signal,
     })
   } catch {
     if (init.signal?.aborted) throw new CalendarError("canceled", 499)
     throw new CalendarError("provider_unavailable", 503)
   }
+  responseSignals.set(response, signal)
   if (response.status === 401)
     throw new CalendarError("reconnect_required", 409)
   if (response.status === 429) throw new CalendarError("rate_limited", 429)
   if (response.status === 403) {
-    const failure = await response
-      .clone()
-      .json()
-      .catch(() => ({}))
-    const reasons =
-      failure?.error?.errors?.map((item: { reason?: string }) => item.reason) ??
-      []
+    const failure = await boundedJson<{ error?: { errors?: { reason?: string }[] } }>(response, MAX_AUTH_RESPONSE_BYTES, init.signal ?? undefined)
+    const reasons = Array.isArray(failure?.error?.errors)
+      ? failure.error.errors.flatMap((item) => typeof item?.reason === "string" ? [item.reason] : [])
+      : []
     if (reasons.some((reason: string) => /[Rr]ateLimit|quota/.test(reason)))
       throw new CalendarError("rate_limited", 429)
     throw new CalendarError("calendar_unavailable", 403)
@@ -59,7 +94,7 @@ export async function exchangeCalendarCode(code: string, verifier: string) {
     }),
   })
   if (!response.ok) throw new CalendarError("authorization_denied")
-  const tokens = (await response.json()) as TokenResponse
+  const tokens = await boundedJson<TokenResponse>(response, MAX_AUTH_RESPONSE_BYTES)
   if (!tokens.access_token || !tokens.id_token)
     throw new CalendarError("authorization_denied")
   const scopes = (tokens.scope ?? "").split(" ")
@@ -94,7 +129,7 @@ export async function refreshCalendarToken(refreshToken: string) {
   if (response.status === 400)
     throw new CalendarError("reconnect_required", 409)
   if (!response.ok) throw new CalendarError("provider_unavailable", 503)
-  const token = (await response.json()) as TokenResponse
+  const token = await boundedJson<TokenResponse>(response, MAX_AUTH_RESPONSE_BYTES)
   if (!token.access_token) throw new CalendarError("reconnect_required", 409)
   return token.access_token
 }
@@ -117,12 +152,7 @@ export async function calendarRequest<T>(
     throw new CalendarError("google_" + response.status, response.status)
   if (!response.ok) throw new CalendarError("provider_unavailable", 503)
   if (response.status === 204) return undefined as T
-  try {
-    return (await response.json()) as T
-  } catch {
-    if (init.signal?.aborted) throw new CalendarError("canceled", 499)
-    throw new CalendarError("provider_unavailable", 503)
-  }
+  return boundedJson<T>(response, MAX_CALENDAR_RESPONSE_BYTES, init.signal ?? undefined)
 }
 export async function listCalendarChoices(
   token: string

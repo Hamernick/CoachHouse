@@ -79,14 +79,40 @@ export async function readCalendarIdentity(context: CalendarActionContext) {
   const row = await access(context)
   return { actorId: context.userId, orgId: context.orgId, googleSubject: row.google_subject, connectionRevision: row.revision, calendarIds: stateOf(row).selected.map((calendar) => calendar.id), grantedScopes: row.granted_scopes }
 }
-export async function readCalendarActions(context: CalendarActionContext, operationId?: string) {
+async function storedCalendarActions(context: CalendarActionContext, operationId?: string) {
   await access(context)
   return operationId
     ? calendarActionStore<CalendarReviewedAction>(context.userId, context.orgId, operationId, "read")
     : calendarActionStore<CalendarReviewedAction[]>(context.userId, context.orgId, null, "list")
 }
+export async function readCalendarActions(context: CalendarActionContext, operationId?: string) {
+  const guard = async (binding: CalendarReviewedPayload, exactRevision = true) => {
+    const row = await access(context, binding, false, exactRevision)
+    if (!row.granted_scopes.some((scope) => ["calendar", "calendar.readonly", "calendar.events", "calendar.events.readonly"].some((name) => scope === "https://www.googleapis.com/auth/" + name))) throw new CalendarError("calendar_unavailable", 403)
+    return row
+  }
+  const stored = await storedCalendarActions(context, operationId)
+  const actions = Array.isArray(stored) ? stored : [stored]
+  const checked = new Map<string, CalendarReviewedPayload>()
+  for (const action of actions) {
+    const row = await guard(action.payload, false)
+    const binding = { ...action.payload, connectionRevision: row.revision }
+    if (checked.has(binding.calendarId)) continue
+    const token = await accessToken(row)
+    await guard(binding)
+    const authority = await calendarRequest<unknown>(token, pathFor(binding.calendarId) + "?maxResults=1&fields=accessRole", { signal: context.signal })
+    // Reader roles can hide private event details already present in a saved review.
+    if (!z.object({ accessRole: z.enum(["writer", "owner"]) }).safeParse(authority).success) throw new CalendarError("calendar_unavailable", 403)
+    await guard(binding)
+    checked.set(binding.calendarId, binding)
+  }
+  // A later provider call may overlap local revocation of an earlier calendar.
+  for (const binding of checked.values()) await guard(binding)
+  await access(context)
+  return stored
+}
 async function actionFor(context: CalendarActionContext, operationId: string, hash: string) {
-  const action = await readCalendarActions(context, operationId) as CalendarReviewedAction
+  const action = await storedCalendarActions(context, operationId) as CalendarReviewedAction
   const { payloadHash, ...payload } = action.payload
   if (action.payloadHash !== hash || payloadHash !== hash || calendarPayloadHash(payload) !== hash) throw new CalendarError("action_conflict", 409)
   return action

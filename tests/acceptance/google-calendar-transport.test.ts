@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { calendarRequest, googleFetch } from "@/features/google-calendar/server/google-api"
+import { calendarRequest, googleFetch, exchangeCalendarCode, refreshCalendarToken } from "@/features/google-calendar/server/google-api"
+
+vi.mock("@/features/google-calendar/server/config", () => ({
+  calendarConfig: () => ({ clientId: "fixture", clientSecret: "fixture", redirectUri: "http://localhost/callback" }),
+  hasCalendarReadScopes: () => true,
+}))
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -106,5 +111,67 @@ describe("Calendar provider transport", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
     await expect(calendarRequest("token", "calendars/selected/events/existing", { method: "DELETE" }))
       .resolves.toBeUndefined()
+  })
+})
+
+
+describe("bounded Calendar response streams", () => {
+  function oversized(status = 200, declaredLength?: string) {
+    let pulls = 0
+    const cancel = vi.fn()
+    const response = new Response(new ReadableStream<Uint8Array>({
+      pull(controller) { pulls++; controller.enqueue(new Uint8Array(64 * 1024).fill(32)) },
+      cancel,
+    }), { status, headers: declaredLength ? { "content-length": declaredLength } : {} })
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response))
+    return { cancel, pulls: () => pulls }
+  }
+  it.each([undefined, "1"])("bounds decoded chunks without trusting content-length %s", async (length) => {
+    const stream = oversized(200, length)
+    await expect(calendarRequest("token", "calendars/selected/events")).rejects.toMatchObject({ code: "calendar_too_large", status: 422 })
+    expect(stream.cancel).toHaveBeenCalledTimes(1)
+    expect(stream.pulls()).toBeLessThanOrEqual(34)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+  it("rejects declared oversized bodies before consuming them", async () => {
+    const stream = oversized(200, String(2 * 1024 * 1024 + 1))
+    await expect(calendarRequest("token", "calendars/selected/events")).rejects.toMatchObject({ code: "calendar_too_large" })
+    expect(stream.cancel).toHaveBeenCalledTimes(1)
+    expect(stream.pulls()).toBeLessThanOrEqual(1)
+  })
+  it("bounds provider error bodies before parsing quota reasons", async () => {
+    const stream = oversized(403)
+    await expect(calendarRequest("token", "calendars/selected/events")).rejects.toMatchObject({ code: "calendar_too_large" })
+    expect(stream.cancel).toHaveBeenCalledTimes(1)
+    expect(stream.pulls()).toBeLessThanOrEqual(3)
+  })
+  it.each(["refresh", "exchange"])("bounds OAuth %s bodies before parsing", async (operation) => {
+    const stream = oversized()
+    await expect(operation === "refresh" ? refreshCalendarToken("fixture") : exchangeCalendarCode("fixture", "fixture"))
+      .rejects.toMatchObject({ code: "calendar_too_large" })
+    expect(stream.cancel).toHaveBeenCalledTimes(1)
+    expect(stream.pulls()).toBeLessThanOrEqual(3)
+  })
+  it("parses valid UTF-8 split across chunks at the byte limit", async () => {
+    const json = JSON.stringify({ text: "é" + "x".repeat(2 * 1024 * 1024 - 13) })
+    const bytes = new TextEncoder().encode(json)
+    expect(bytes.byteLength).toBe(2 * 1024 * 1024)
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(bytes.slice(0, 10)); controller.enqueue(bytes.slice(10)); controller.close()
+    } }))))
+    await expect(calendarRequest("token", "calendars/selected/events")).resolves.toEqual(JSON.parse(json))
+  })
+  it.each(["caller", "deadline"])("cancels a stalled body on %s abort after response headers", async (source) => {
+    const caller = new AbortController(), deadline = new AbortController()
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal)
+    const cancel = vi.fn()
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode('{"partial":')) }, cancel }))))
+    const result = calendarRequest("token", "calendars/selected/events", { signal: caller.signal })
+    const rejected = expect(result).rejects.toMatchObject({ code: source === "caller" ? "canceled" : "provider_unavailable" })
+    await Promise.resolve(); await Promise.resolve()
+    ;(source === "caller" ? caller : deadline).abort()
+    await rejected
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 })

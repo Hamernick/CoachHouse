@@ -226,3 +226,44 @@ test("permission upgrade is explicit and a canceled departure preserves the draf
   await expect(page.getByLabel("Event title", { exact: true })).toHaveValue("Unsaved event")
   expect(api.counts().dispatches).toBe(0)
 })
+
+
+for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 1000 }, { width: 2560, height: 1440 }]) {
+  test(`saved description and location are fully reviewed at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    const api = await mockApi(page)
+    await page.goto("/"); await fillDraft(page)
+    await page.getByRole("button", { name: "Review event", exact: true }).click()
+    await expect(page.getByRole("button", { name: "Confirm event", exact: true })).toBeVisible()
+    const action = [...api.actions.values()][0]
+    action.payload.patch.description = "Agenda line one\nAgenda line two <b>literal markup</b>"
+    action.payload.patch.location = "Conference room " + "A".repeat(300)
+    await page.reload()
+    await page.getByRole("button", { name: "Reviewed event · Ready for confirmation", exact: true }).click()
+    await expect(page.getByText("Description: " + action.payload.patch.description, { exact: true })).toBeVisible()
+    await expect(page.getByText("Location: " + action.payload.patch.location, { exact: true })).toBeVisible()
+    expect(await page.locator("body").evaluate((body) => body.scrollWidth <= window.innerWidth)).toBe(true)
+    expect(api.counts().dispatches).toBe(0)
+    const confirm = page.getByRole("button", { name: "Confirm event", exact: true })
+    await confirm.focus(); await page.keyboard.press("Enter")
+    await expect(page.getByRole("link", { name: "Open confirmed event in Google Calendar" })).toBeVisible()
+    expect(api.counts().dispatches).toBe(1)
+  })
+}
+
+test("saved update explicitly discloses clearing description and location", async ({ page }) => {
+  const api = await mockApi(page)
+  await page.goto("/")
+  await page.getByRole("button", { name: "Read current events", exact: true }).click()
+  await page.getByRole("button", { name: "Edit", exact: true }).click()
+  await page.getByRole("button", { name: "Review event", exact: true }).click()
+  await expect(page.getByRole("button", { name: "Confirm event", exact: true })).toBeVisible()
+  const action = [...api.actions.values()][0]
+  action.payload.patch.description = ""; action.payload.patch.location = ""
+  await page.reload()
+  await page.getByRole("button", { name: "Existing series · Ready for confirmation", exact: true }).click()
+  await expect(page.getByText("Description: Clear description", { exact: true })).toBeVisible()
+  await expect(page.getByText("Location: Clear location", { exact: true })).toBeVisible()
+  await expect(page.getByText("Whole recurring series", { exact: false })).toBeVisible()
+  expect(api.counts().dispatches).toBe(0)
+})

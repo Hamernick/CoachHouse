@@ -65,6 +65,7 @@ beforeEach(() => {
       remote = { ...providerEvent(), ...(init.method === "PATCH" ? remote : {}), ...body, etag: '"etag2"' }
       return structuredClone(remote)
     }
+    if (_path.includes("fields=accessRole")) return { accessRole: "owner" }
     if (!remote) throw new CalendarError("google_404", 404)
     return structuredClone(remote)
   })
@@ -240,6 +241,85 @@ describe("reviewed Calendar effects", () => {
     await expect(prepareCalendarAction(context(), operationId, { ...updateInput(), scope: "event" })).rejects.toMatchObject({ code: "unsupported_recurrence_scope" })
     await expect(prepareCalendarAction(context(), operationId, { ...updateInput(), patch: { attendees: [] } })).rejects.toMatchObject({ code: "invalid_event" })
     expect(mutations()).toHaveLength(0)
+  })
+})
+
+describe("saved Calendar disclosure authority", () => {
+  it.each([["list", "writer"], ["item", "owner"]])("checks fresh provider authority before %s disclosure as %s", async (kind, accessRole) => {
+    const action = await prepareCalendarAction(context(), operationId, createInput())
+    mock.request.mockResolvedValue({ accessRole })
+    const result = await readCalendarActions(context(), kind === "item" ? operationId : undefined)
+    expect(Array.isArray(result) ? result[0] : result).toEqual(action)
+    expect(mock.token).toHaveBeenCalledTimes(1)
+    expect(mock.request).toHaveBeenCalledWith("token", `calendars/${encodeURIComponent(calendarId)}/events?maxResults=1&fields=accessRole`, { signal: undefined })
+    expect(mutations()).toHaveLength(0)
+  })
+  it.each(["none", "freeBusyReader", "reader", "writerWithoutPrivateAccess", undefined])("withholds saved private fields for provider role %s", async (accessRole) => {
+    await prepareCalendarAction(context(), operationId, createInput())
+    mock.request.mockResolvedValue({ accessRole })
+    await expect(readCalendarActions(context())).rejects.toMatchObject({ code: "calendar_unavailable" })
+    await expect(readCalendarActions(context(), operationId)).rejects.toMatchObject({ code: "calendar_unavailable" })
+    expect(actions.get(operationId)?.state).toBe("reviewed")
+  })
+  it.each(["reconnect_required", "calendar_unavailable", "google_404", "provider_unavailable"])("withholds stored reviews after provider failure %s", async (code) => {
+    await prepareCalendarAction(context(), operationId, createInput())
+    mock.request.mockRejectedValue(new CalendarError(code, 403))
+    await expect(readCalendarActions(context())).rejects.toMatchObject({ code })
+    await expect(readCalendarActions(context(), operationId)).rejects.toMatchObject({ code })
+    expect(mutations()).toHaveLength(0)
+  })
+  it("rechecks account, selection, scope and organization after provider authorization", async () => {
+    await prepareCalendarAction(context(), operationId, createInput())
+    mock.request.mockImplementation(async () => { row.google_subject = "other"; return { accessRole: "owner" } })
+    await expect(readCalendarActions(context())).rejects.toMatchObject({ code: "connection_changed" })
+    row.google_subject = "subject"
+    mock.request.mockImplementation(async () => { row.state.selected = []; return { accessRole: "owner" } })
+    await expect(readCalendarActions(context())).rejects.toMatchObject({ code: "calendar_unavailable" })
+    row.state.selected = [{ id: calendarId }]
+    mock.request.mockImplementation(async () => { authorize.mockRejectedValue(new CalendarError("forbidden", 403)); return { accessRole: "owner" } })
+    await expect(readCalendarActions(context())).rejects.toMatchObject({ code: "forbidden" })
+    authorize.mockResolvedValue(undefined)
+    row.granted_scopes = ["https://www.googleapis.com/auth/calendar.events.freebusy"]
+    mock.request.mockClear()
+    await expect(readCalendarActions(context())).rejects.toMatchObject({ code: "calendar_unavailable" })
+    expect(mock.request).not.toHaveBeenCalled()
+  })
+  it("withholds foreign accounts and scope revocation during the provider check", async () => {
+    await prepareCalendarAction(context(), operationId, createInput())
+    row.google_subject = "foreign"
+    await expect(readCalendarActions(context(), operationId)).rejects.toMatchObject({ code: "connection_changed" })
+    expect(mock.request).not.toHaveBeenCalled()
+    row.google_subject = "subject"
+    mock.request.mockImplementation(async () => { row.granted_scopes = []; return { accessRole: "owner" } })
+    await expect(readCalendarActions(context())).rejects.toMatchObject({ code: "calendar_unavailable" })
+  })
+  it("refreshes tokens and deduplicates authority probes only within one response", async () => {
+    await prepareCalendarAction(context(), operationId, createInput())
+    await prepareCalendarAction(context(), "44444444-4444-4444-8444-444444444444", createInput())
+    await readCalendarActions(context())
+    expect(mock.request).toHaveBeenCalledTimes(1)
+    await readCalendarActions(context())
+    expect(mock.request).toHaveBeenCalledTimes(2)
+    row.revision = "harmless-sync"
+    await expect(readCalendarActions(context())).resolves.toHaveLength(2)
+  })
+  it("withholds item, list and terminal replay bodies without resetting dispatch state", async () => {
+    const action = await prepareCalendarAction(context(), operationId, createInput())
+    await executeCalendarAction(context(), operationId, action.payloadHash)
+    mock.request.mockRejectedValue(new CalendarError("calendar_unavailable", 403))
+    const base = "http://localhost/api/integrations/google-calendar/actions"
+    const routeContext = { params: Promise.resolve({ operationId }) }
+    const responses = [
+      await calendarActionCollection(new NextRequest(base + "?expectedOrgId=" + orgId)),
+      await calendarActionItem(new NextRequest(base + "/" + operationId + "?expectedOrgId=" + orgId), routeContext),
+      await calendarActionItem(new NextRequest(base + "/" + operationId, { method: "POST", headers: { origin: "http://localhost", "content-type": "application/json" }, body: JSON.stringify({ command: "execute", expectedOrgId: orgId, payloadHash: action.payloadHash }) }), routeContext),
+    ]
+    for (const response of responses) {
+      expect(response.status).toBe(403)
+      expect(await response.json()).toEqual({ code: "calendar_unavailable" })
+    }
+    expect(actions.get(operationId)?.state).toBe("confirmed")
+    expect(mutations()).toHaveLength(1)
   })
 })
 

@@ -56,6 +56,11 @@ async function handle(request: NextRequest, operationId?: string) {
         result = { action: await run(context, operationId, command.payloadHash) }
       }
     }
+    // POST responses also disclose saved payloads/receipts, including terminal replays.
+    if (request.method === "POST") {
+      const saved = (result as { action: { operationId: string } }).action
+      result = { action: await readCalendarActions(context, saved.operationId) }
+    }
     response = NextResponse.json(result, { headers: { "cache-control": "no-store" } })
   } catch (error) {
     const failure = error instanceof CalendarError ? error : new CalendarError("provider_unavailable", 503)
