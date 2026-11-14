@@ -37,10 +37,10 @@ function fixture() {
   const dataBinding = (): ManagedDataBinding => ({ actorId: scope.actorId, organizationId: scope.organizationId, conversationId: scope.conversationId,
     configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision, providerSessionId: saved?.sessionId ?? null })
   const boundary: ManagedApplicationBoundary = {
-    authorize: vi.fn(async (_scope, purpose) => { if (!allowed && purpose !== "cancel") throw new Error("Denied") }),
+    authorize: vi.fn(async (_scope, purpose) => { if (!allowed && purpose !== "cancel" && purpose !== "usage") throw new Error("Denied") }),
     readDataAuthority: vi.fn(async () => ({ binding: dataBinding(), accessAllowed: true as const })),
     readBinding: vi.fn(async () => { if (!saved) throw new Error("Missing binding"); return saved }),
-    admit: vi.fn(async () => {}), // Explicit controlled fixture, NOT a production admission implementation.
+    admit: vi.fn(async () => ({ dispatch: true })), // Explicit controlled fixture, NOT a production admission implementation.
     bind: vi.fn(async (current, observation) => { saved = { ...current, sessionId: observation.sessionId } }),
     observe: vi.fn(async () => {}),
     executeFunction: vi.fn(async (current, call) => {
@@ -86,6 +86,16 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
     await expect(f.adapter.start(scope, "start-1")).rejects.toThrow("Unknown maximum")
     expect(f.calls).toHaveLength(0)
   })
+  it("does not dispatch a duplicate start when durable admission returns false", async () => {
+    const f = fixture(); vi.mocked(f.boundary.admit).mockResolvedValue({ dispatch: false })
+    await expect(f.adapter.start(scope, "start-1")).rejects.toThrow("already claimed or denied")
+    expect(f.calls).toHaveLength(0)
+  })
+  it("does not resend continuation when its durable claim already exists", async () => {
+    const f = fixture(); f.bind(); vi.mocked(f.boundary.admit).mockResolvedValue({ dispatch: false })
+    await expect(f.adapter.continue(scope, "message-2", "same-session-follow-up")).rejects.toThrow("already claimed or denied")
+    expect(f.calls).toHaveLength(0)
+  })
   it("never retries an uncertain create or treats it as free", async () => {
     const f = fixture(); f.respond(() => { throw new Error("Connection lost") })
     await expect(f.adapter.start(scope, "start-1")).rejects.toThrow("do not create another")
@@ -121,11 +131,13 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
     expect(await f.adapter.retrieve(scope, "previous")).toMatchObject({ hasMore: true, lastId: "cursor_1" })
     expect(f.calls[1].url).toContain("after=previous")
   })
-  it("handles only current required actions and reuses saved function effects", async () => {
+  it("handles current required actions once and denies duplicate result dispatch", async () => {
     const f = fixture(); f.bind()
     await f.adapter.answerFunction(scope, "function-1", pending)
-    await f.adapter.answerFunction(scope, "function-1", pending)
+    vi.mocked(f.boundary.admit).mockResolvedValue({ dispatch: false })
+    await expect(f.adapter.answerFunction(scope, "function-1", pending)).rejects.toThrow("already claimed or denied")
     expect(f.effects()).toBe(1)
+    expect(f.calls.filter(c => c.method === "POST")).toHaveLength(1)
     expect(f.calls.filter(c => c.method === "POST")[0].body).toMatchObject({ events: [{ type: "agent.session.input.tool_result", turn_id: "turn_1", call_id: "call_1", success: true, output: JSON.stringify({ fixture: "m1a-fixed-probe-v1", value: "synthetic-ok" }) }] })
   })
   it("rejects stale call IDs and noncanonical function arguments", async () => {
@@ -147,7 +159,7 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
     expect(f.calls.every(c => c.method === "GET")).toBe(true)
   })
   it("does not dispatch after access changes during admission", async () => {
-    const f = fixture(); f.bind(); vi.mocked(f.boundary.admit).mockImplementation(async () => { f.deny() })
+    const f = fixture(); f.bind(); vi.mocked(f.boundary.admit).mockImplementation(async () => { f.deny(); return { dispatch: true } })
     await expect(f.adapter.continue(scope, "message-2", "same-session-follow-up")).rejects.toThrow("Denied")
     expect(f.calls).toHaveLength(0)
   })
@@ -172,6 +184,11 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
     expect(f.calls[0].body).toEqual({ events: [{ type: "agent.session.input.cancel" }] })
     expect(f.boundary.readDataAuthority).not.toHaveBeenCalled()
   })
+  it("does not resubmit an already claimed cancellation", async () => {
+    const f = fixture(); f.bind(); f.deny(); vi.mocked(f.boundary.admit).mockResolvedValue({ dispatch: false })
+    await expect(f.adapter.cancel(scope, "cancel-1")).rejects.toThrow("already claimed or denied")
+    expect(f.calls).toHaveLength(0)
+  })
   it.each(["actorId", "organizationId", "runId"] as const)("denies stop requests with a foreign %s", async key => {
     const f = fixture(); f.bind(); f.deny()
     await expect(f.adapter.cancel({ ...scope, [key]: "55555555-5555-4555-8555-555555555555" }, "cancel-1")).rejects.toThrow("scope mismatch")
@@ -185,6 +202,24 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
     f.respond(() => json(turn({ ...usage, output_tokens: 5, total_tokens: 15 }, "cancelled")))
     expect(await f.adapter.retrieveTurn(scope, "turn_1")).toMatchObject({ usage: { output_tokens: 5 }, status: "cancelled", certainty: "provisional" })
     expect(f.boundary.observe).not.toHaveBeenCalled()
+  })
+  it("retrieves only accounting metadata after revocation and rejects foreign usage access", async () => {
+    const f = fixture(); f.bind(); f.deny(); f.respond(() => json({ ...turn({ ...usage,
+      private_content: "must not disclose", input_tokens_details: { cached_tokens: 0, private_content: "must not disclose" } }, "cancelled"), private_content: "must not disclose" }))
+    const result = await f.adapter.retrieveTurn({ ...scope, accessRevision: "revoked-2" }, "turn_1")
+    expect(result).toMatchObject({ usage, status: "cancelled", certainty: "provisional" })
+    expect(JSON.stringify(result)).not.toContain("must not disclose")
+    expect(f.boundary.readDataAuthority).not.toHaveBeenCalled()
+    await expect(f.adapter.retrieveTurn({ ...scope, actorId: "55555555-5555-4555-8555-555555555555" }, "turn_1")).rejects.toThrow("scope mismatch")
+    expect(f.calls).toHaveLength(1)
+  })
+  it("keeps missing or invalid token fields unknown without returning provider text", async () => {
+    const f = fixture(); f.bind(); f.deny(); f.respond(() => json(turn({ input_tokens: "private sentinel", output_tokens: -1,
+      total_tokens: 0, output_tokens_details: { reasoning_tokens: 1.5, private_content: "private sentinel" } })))
+    const result = await f.adapter.retrieveTurn(scope, "turn_1")
+    expect(result.usage).toEqual({ input_tokens: null, input_tokens_details: { cached_tokens: null }, output_tokens: null,
+      output_tokens_details: { reasoning_tokens: null }, total_tokens: 0 })
+    expect(JSON.stringify(result)).not.toContain("private sentinel")
   })
   it("filters late, foreign-session and subagent events from the expected root turn", () => {
     const event = { type: "agent.session.turn.completed", session_id: "sess_1", turn: turn() } as AgentSessionEvent

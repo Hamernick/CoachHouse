@@ -1,4 +1,4 @@
-import type { AgentSession, AgentSessionEvent, TokenUsage } from "openai/resources/beta/agents/agents"
+import type { AgentSession, AgentSessionEvent } from "openai/resources/beta/agents/agents"
 import type { ManagedDataAuthority } from "./server/managed-data-boundary"
 
 /** Server-derived identity. Provider IDs and model text never grant application access. */
@@ -14,7 +14,11 @@ export type ManagedSessionScope = Readonly<{
 export type ManagedSessionBinding = ManagedSessionScope & { sessionId: string }
 export type ManagedFunctionCall = AgentSession.SessionRequiredActionResourceFunctionCall
 export type ManagedFunctionResult = { success: true; output: string } | { success: false; error: string }
-export type ManagedPurpose = "start" | "continue" | "read" | "function" | "cancel"
+export type ManagedPurpose = "start" | "continue" | "read" | "function" | "cancel" | "usage"
+export type ManagedAdmissionOperation = { operationId: string; payloadHash: string } & (
+  | { kind: "start" | "continue" | "cancel" }
+  | { kind: "function"; sessionId: string; turnId: string; callId: string }
+)
 
 export type ManagedProviderObservation = {
   operationId: string
@@ -29,23 +33,27 @@ export type ManagedProviderObservation = {
 export interface ManagedApplicationBoundary {
   authorize(scope: ManagedSessionScope, purpose: ManagedPurpose): Promise<void>
   readDataAuthority(scope: ManagedSessionScope): Promise<ManagedDataAuthority>
-  readBinding(scope: ManagedSessionScope): Promise<ManagedSessionBinding>
-  admit(scope: ManagedSessionScope, operation: {
-    operationId: string; kind: "start" | "continue" | "function"; payloadHash: string
-  }): Promise<void>
+  readBinding(scope: ManagedSessionScope, purpose: "read" | "cancel" | "usage"): Promise<ManagedSessionBinding>
+  admit(scope: ManagedSessionScope, operation: ManagedAdmissionOperation): Promise<{ dispatch: boolean }>
   bind(scope: ManagedSessionScope, observation: ManagedProviderObservation & { sessionId: string }): Promise<void>
   observe(scope: ManagedSessionScope, observation: ManagedProviderObservation): Promise<void>
   /** Canonical handler must reauthorize and durably deduplicate by session/turn/call;
    * unknown effects require reconciliation, never automatic re-execution.
    */
-  executeFunction(binding: ManagedSessionBinding, call: ManagedFunctionCall): Promise<ManagedFunctionResult>
+  executeFunction(binding: ManagedSessionBinding, call: ManagedFunctionCall, attemptId: string): Promise<ManagedFunctionResult>
 }
 
 export type ManagedUsageSnapshot = {
   sessionId: string
   turnId: string
   retrievedAt: string
-  usage: TokenUsage | null
+  usage: {
+    input_tokens: number | null
+    input_tokens_details: { cached_tokens: number | null }
+    output_tokens: number | null
+    output_tokens_details: { reasoning_tokens: number | null }
+    total_tokens: number | null
+  } | null
   certainty: "unknown" | "provisional"
 }
 
