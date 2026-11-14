@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { createHash } from "node:crypto"
 import OpenAI from "openai"
 import type { ManagedAccountingCommand } from "../../src/features/ai-credits/accounting"
 import { runManagedEvaluationOperator, runManagedEvaluationOperatorFromConfig, cleanupManagedEvaluation } from "../../src/features/workspace-ai/server/managed-evaluation-operator"
-import { managedEvaluation, managedEvaluationPolicy, managedEvaluationTariff } from "../../src/features/workspace-ai/server/managed-evaluation"
+import { managedEvaluation, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationTariff } from "../../src/features/workspace-ai/server/managed-evaluation"
 
 vi.mock("server-only", () => ({}))
 const directories: string[] = []
@@ -14,7 +15,7 @@ const scope = { organizationId: "11111111-1111-4111-8111-111111111111", actorId:
   conversationId: "33333333-3333-4333-8333-333333333333", runId: "44444444-4444-4444-8444-444444444444",
   configurationVersion: managedEvaluation.version, accessRevision: "access-1" }
 const tariff = { version: managedEvaluationTariff.version, model: managedEvaluationTariff.model,
-  inputMicrodollarsPerMillion: 10_000_000, cachedMicrodollarsPerMillion: 1_000_000, outputMicrodollarsPerMillion: 50_000_000, microdollarsPerCredit: 2_000 }
+  inputMicrodollarsPerMillion: 2_000_000, cachedMicrodollarsPerMillion: 100_000, outputMicrodollarsPerMillion: 10_000_000, microdollarsPerCredit: 2_000 }
 const dataBinding = { actorId: scope.actorId, organizationId: scope.organizationId, conversationId: scope.conversationId,
   configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision, providerSessionId: null }
 const configurationHash = managedEvaluationPolicy(dataBinding, { binding: dataBinding, accessAllowed: true }, 0).configurationHash
@@ -24,7 +25,7 @@ async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), "p02-operator-")); directories.push(directory)
   const authorization = { mode: "synthetic_one_test_exception" as const, id: "approval-1", approvalReference: "separate-paid-approval-fixture",
     unknownExpenseAccepted: true as const, evaluationId: scope.runId, organizationId: scope.organizationId, actorId: scope.actorId,
-    providerProjectId: "proj_offline_fixture", configurationHash, model: "gpt-6-astra" as const,
+    providerProjectId: "proj_offline_fixture", configurationHash, model: "gpt-6.1-sol" as const,
     scope: { conversationId: scope.conversationId, configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision },
     maximumExposureMicrodollars: null, boundEvidence: null, sessionSpendThresholdCents: 100 as const,
     deadlineAt: Date.now() + 360_000, accountQualified: true, processingQualified: true, tariff }
@@ -127,8 +128,8 @@ describe("default-off fixed managed evaluation operator", () => {
     const f = await fixture(), path = join(directories.at(-1)!, "operator-config.json")
     const config = { mode: "prepare", paidApprovalPath: null, scope, tariff, receiptPath: f.input.receiptPath,
       credentialPath: "/must-not-read/provider.env", bridge: { python: "/usr/local/bin/python3", path: "/must-not-read/bridge.py",
-        custodyPath: "/must-not-read/custody.json", sha256: "73592e48b2b8e90ec273eefd398d3e0523f0d18d4cc63999cc93755e77cb7eaf",
-        custodySha256: "9a7b3a1067890d3cd5894121b3a193dfbf0e6e8ff2cbde3ea45b4d15922993af" } }
+        custodyPath: "/must-not-read/custody.json", sha256: "32e736fb478371c11b98b5fcf1705bbf96f19b322693335e77f92323e108f370",
+        custodySha256: "c6a2eb78ecaadbb4afacbf3ad3460cf79b7c976b32070e1cb73bdd36dd4ec69a" } }
     await writeFile(path, JSON.stringify(config), { mode: 0o600 })
     expect(await runManagedEvaluationOperatorFromConfig(path)).toMatchObject({ state: "prepared", dispatchAllowed: false })
     await writeFile(path, JSON.stringify({ ...config, mode: "execute" }))
@@ -155,6 +156,16 @@ describe("default-off fixed managed evaluation operator", () => {
     const f = await fixture()
     await expect(runManagedEvaluationOperator({ ...f.input, tariff: { ...tariff, version: "synthetic-v1" } })).rejects.toThrow("preflight denied")
     expect(f.commands).toHaveLength(0); expect(f.input.loadClient).not.toHaveBeenCalled()
+  })
+  it("rejects the previous Astra request hash while retaining the v1 behavior contract", async () => {
+    const f = await fixture()
+    const request = managedEvaluationRequest(dataBinding, { binding: dataBinding, accessAllowed: true })
+    const oldRequest = { ...request, agent: { ...request.agent, model: "gpt-6-astra" } }
+    f.approval.authorization.configurationHash = createHash("sha256").update(JSON.stringify(oldRequest)).digest("hex")
+    expect(f.approval.authorization.configurationHash).not.toBe(configurationHash)
+    expect(managedEvaluation.version).toBe("m1a-synthetic-v1")
+    await expect(runManagedEvaluationOperator(f.input)).rejects.toThrow("preflight denied")
+    expect(f.commands).toHaveLength(0); expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toHaveLength(0)
   })
   it("reserves and verifies authoritative project before credentials; mismatch sends no HTTP", async () => {
     const f = await fixture()

@@ -18,7 +18,7 @@ const scope: ManagedSessionScope = {
   conversationId: "33333333-3333-4333-8333-333333333333", runId: "44444444-4444-4444-8444-444444444444",
   configurationVersion: managedEvaluation.version, accessRevision: "access-1",
 }
-const tariff = { model: "gpt-6-astra", version: "synthetic-v1", inputMicrodollarsPerMillion: 1_000_000,
+const tariff = { model: "gpt-6.1-sol", version: "synthetic-v1", inputMicrodollarsPerMillion: 1_000_000,
   cachedMicrodollarsPerMillion: 0, outputMicrodollarsPerMillion: 2_000_000, microdollarsPerCredit: 10 }
 const quote = (value: unknown) => `'${String(value).replaceAll("'", "''")}'`
 const pending = { type: "function_call", turn_id: "turn_1", call_id: "call_1", name: "coach_house_synthetic_probe", arguments: { fixture: "m1a-fixed-probe-v1" } }

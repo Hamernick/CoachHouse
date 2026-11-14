@@ -67,7 +67,7 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
   it("constructs only the P01 synthetic payload and leaves real dispatch unqualified", () => {
     const f = fixture(); const b = f.dataBinding()
     const request = managedEvaluationRequest(b, { binding: b, accessAllowed: true })
-    expect(request).toMatchObject({ environment: { type: "none" }, vault_ids: [], spend_control: { limit: 100 }, agent: { model: "gpt-6-astra", multi_agent: { enabled: false }, compaction: { async: false } } })
+    expect(request).toMatchObject({ environment: { type: "none" }, vault_ids: [], spend_control: { limit: 100 }, agent: { model: "gpt-6.1-sol", multi_agent: { enabled: false }, compaction: { async: false } } })
     expect(request.agent?.tools).toHaveLength(1)
     expect(managedEvaluation).toMatchObject({ dispatchAllowed: false, authorizedMicrodollars: 0, maximumExposureMicrodollars: null, maximumAdmittedTurns: 3 })
     expect(managedEvaluationSequence).toHaveLength(9)

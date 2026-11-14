@@ -7,7 +7,7 @@ import { MANAGED_SYNTHETIC_BOUNDARY_VERSION, MANAGED_SYNTHETIC_FUNCTION_NAME, pr
 /** Proposed configuration only. This module performs no provider or database I/O. */
 export const managedEvaluation = {
   version: "m1a-synthetic-v1",
-  model: "gpt-6-astra",
+  model: "gpt-6.1-sol",
   apiContract: "agents=v1",
   maximumSessions: 1,
   maximumAdmittedTurns: 3,
@@ -28,11 +28,11 @@ export const managedEvaluation = {
 /** P10-reviewed standard pricing. Cache-write charges are not separately observable
  * in this projection; this remains an incomplete provisional estimate. */
 export const managedEvaluationTariff = {
-  version: "openai-gpt-6-astra-standard-2026-11-14", model: "gpt-6-astra",
-  inputMicrodollarsPerMillion: 10_000_000, cachedMicrodollarsPerMillion: 1_000_000, outputMicrodollarsPerMillion: 50_000_000,
+  version: "openai-gpt-6.1-sol-standard-2026-11-14", model: "gpt-6.1-sol",
+  inputMicrodollarsPerMillion: 2_000_000, cachedMicrodollarsPerMillion: 100_000, outputMicrodollarsPerMillion: 10_000_000,
   // Existing schema denomination only. M1a never charges or quotes credits.
   microdollarsPerCredit: 2_000,
-  sources: ["https://developers.openai.com/api/docs/pricing", "https://developers.openai.com/api/docs/models/gpt-6-astra"],
+  sources: ["https://developers.openai.com/api/docs/pricing", "https://developers.openai.com/api/docs/models/gpt-6.1-sol"],
 } as const
 
 export function managedEvaluationInput(binding: ManagedDataBinding, authority: ManagedDataAuthority,
