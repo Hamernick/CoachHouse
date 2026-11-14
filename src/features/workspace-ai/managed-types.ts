@@ -1,0 +1,58 @@
+import type { AgentSession, AgentSessionEvent, TokenUsage } from "openai/resources/beta/agents/agents"
+import type { ManagedDataAuthority } from "./server/managed-data-boundary"
+
+/** Server-derived identity. Provider IDs and model text never grant application access. */
+export type ManagedSessionScope = Readonly<{
+  organizationId: string
+  actorId: string
+  conversationId: string
+  runId: string
+  configurationVersion: string
+  accessRevision: string
+}>
+
+export type ManagedSessionBinding = ManagedSessionScope & { sessionId: string }
+export type ManagedFunctionCall = AgentSession.SessionRequiredActionResourceFunctionCall
+export type ManagedFunctionResult = { success: true; output: string } | { success: false; error: string }
+export type ManagedPurpose = "start" | "continue" | "read" | "function" | "cancel"
+
+export type ManagedProviderObservation = {
+  operationId: string
+  sessionId: string | null
+  requestId: string | null
+  state: "accepted" | "unknown"
+}
+
+/** Existing application admission/persistence/accounting owners supply these ports.
+ * No permissive implementation or production route is registered by this adapter.
+ */
+export interface ManagedApplicationBoundary {
+  authorize(scope: ManagedSessionScope, purpose: ManagedPurpose): Promise<void>
+  readDataAuthority(scope: ManagedSessionScope): Promise<ManagedDataAuthority>
+  readBinding(scope: ManagedSessionScope): Promise<ManagedSessionBinding>
+  admit(scope: ManagedSessionScope, operation: {
+    operationId: string; kind: "start" | "continue" | "function"; payloadHash: string
+  }): Promise<void>
+  bind(scope: ManagedSessionScope, observation: ManagedProviderObservation & { sessionId: string }): Promise<void>
+  observe(scope: ManagedSessionScope, observation: ManagedProviderObservation): Promise<void>
+  /** Canonical handler must reauthorize and durably deduplicate by session/turn/call;
+   * unknown effects require reconciliation, never automatic re-execution.
+   */
+  executeFunction(binding: ManagedSessionBinding, call: ManagedFunctionCall): Promise<ManagedFunctionResult>
+}
+
+export type ManagedUsageSnapshot = {
+  sessionId: string
+  turnId: string
+  retrievedAt: string
+  usage: TokenUsage | null
+  certainty: "unknown" | "provisional"
+}
+
+/** UI filtering is scoped to a bound session and the expected root turn. */
+export function isManagedTurnEvent(event: AgentSessionEvent, sessionId: string, turnId: string): boolean {
+  if ("session_id" in event && event.session_id !== sessionId) return false
+  if ("session" in event && event.session.id !== sessionId) return false
+  if ("turn" in event) return event.turn.id === turnId && event.turn.subagent_id === null
+  return "turn_id" in event && event.turn_id === turnId && !("subagent_id" in event && event.subagent_id !== null)
+}

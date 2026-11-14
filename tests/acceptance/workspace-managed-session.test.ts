@@ -1,0 +1,196 @@
+import { describe, expect, it, vi } from "vitest"
+import OpenAI from "openai"
+import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
+import { createManagedSessionAdapter } from "../../src/features/workspace-ai/server/managed-session"
+import { managedEvaluation, managedEvaluationInput, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationSequence } from "../../src/features/workspace-ai/server/managed-evaluation"
+import { executeManagedSyntheticProbe, type ManagedDataBinding } from "../../src/features/workspace-ai/server/managed-data-boundary"
+import { isManagedTurnEvent, type ManagedApplicationBoundary, type ManagedFunctionResult, type ManagedSessionBinding, type ManagedSessionScope } from "../../src/features/workspace-ai/managed-types"
+
+vi.mock("server-only", () => ({}))
+const scope: ManagedSessionScope = {
+  organizationId: "11111111-1111-4111-8111-111111111111", actorId: "22222222-2222-4222-8222-222222222222",
+  conversationId: "33333333-3333-4333-8333-333333333333", runId: "44444444-4444-4444-8444-444444444444",
+  configurationVersion: managedEvaluation.version, accessRevision: "access-1",
+}
+const pending = { type: "function_call", turn_id: "turn_1", call_id: "call_1", name: "coach_house_synthetic_probe", arguments: { fixture: "m1a-fixed-probe-v1" } }
+const session = () => ({ id: "sess_1", object: "agent.session", agent: {}, created_at: 0, last_active_at: 0,
+  environment: { type: "none" }, error: null, metadata: {}, required_actions: [pending], status: "requires_action", usage: null, vault_ids: [] })
+const turn = (usage: unknown = null, status = "completed") => ({ id: "turn_1", session_id: "sess_1", object: "agent.session.turn", agent_id: "agent_1",
+  completed_at: 1, created_at: 0, started_at: 0, error: null, subagent_id: null, status, usage })
+const usage = { input_tokens: 10, input_tokens_details: { cached_tokens: 0 }, output_tokens: 3, output_tokens_details: { reasoning_tokens: 1 }, total_tokens: 13 }
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "x-request-id": "req_fixture" } })
+type RecordedRequest = { url: string; method: string; body: Record<string, unknown> | null; headers: Headers }
+
+function fixture() {
+  let saved: ManagedSessionBinding | null = null
+  let allowed = true
+  const calls: RecordedRequest[] = []
+  const receipts = new Map<string, ManagedFunctionResult>()
+  let effects = 0
+  let respond = (request: RecordedRequest): Response => {
+    if (request.url.includes("/items")) return json({ object: "list", data: [{ id: "item_1", type: "message", status: "completed" }], has_more: false, last_id: "item_1", first_id: "item_1" })
+    if (request.url.includes("/turns/")) return json(turn())
+    if (request.url.endsWith("/events") && request.method === "POST") return new Response(null, { status: 202, headers: { "x-request-id": "req_fixture" } })
+    if (request.url.endsWith("/events")) return new Response('data: {"type":"agent.session.idle","event_id":"event_1","session":{"id":"sess_1"}}\n\n', { headers: { "content-type": "text/event-stream" } })
+    return json(session())
+  }
+  const dataBinding = (): ManagedDataBinding => ({ actorId: scope.actorId, organizationId: scope.organizationId, conversationId: scope.conversationId,
+    configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision, providerSessionId: saved?.sessionId ?? null })
+  const boundary: ManagedApplicationBoundary = {
+    authorize: vi.fn(async (_scope, purpose) => { if (!allowed && purpose !== "cancel") throw new Error("Denied") }),
+    readDataAuthority: vi.fn(async () => ({ binding: dataBinding(), accessAllowed: true as const })),
+    readBinding: vi.fn(async () => { if (!saved) throw new Error("Missing binding"); return saved }),
+    admit: vi.fn(async () => {}), // Explicit controlled fixture, NOT a production admission implementation.
+    bind: vi.fn(async (current, observation) => { saved = { ...current, sessionId: observation.sessionId } }),
+    observe: vi.fn(async () => {}),
+    executeFunction: vi.fn(async (current, call) => {
+      const key = `${current.sessionId}/${call.turn_id}/${call.call_id}`
+      const existing = receipts.get(key)
+      if (existing) return existing
+      const result: ManagedFunctionResult = { success: true, output: JSON.stringify(executeManagedSyntheticProbe({ binding: dataBinding(), name: call.name, arguments: call.arguments }, { binding: dataBinding(), accessAllowed: true })) }
+      receipts.set(key, result); effects++
+      return result
+    }),
+  }
+  const client = new OpenAI({ apiKey: "offline-fixture-key", maxRetries: 0, fetch: async (input, init) => {
+    const request = { url: String(input), method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null, headers: new Headers(init?.headers) }
+    calls.push(request)
+    return respond(request)
+  } })
+  return { adapter: createManagedSessionAdapter(client, boundary), boundary, calls, dataBinding, receipts,
+    effects: () => effects, deny: () => { allowed = false }, respond: (handler: typeof respond) => { respond = handler },
+    bind: () => { saved = { ...scope, sessionId: "sess_1" } },
+  }
+}
+
+describe("official managed session adapter (offline HTTP fixtures)", () => {
+  it("constructs only the P01 synthetic payload and leaves real dispatch unqualified", () => {
+    const f = fixture(); const b = f.dataBinding()
+    const request = managedEvaluationRequest(b, { binding: b, accessAllowed: true })
+    expect(request).toMatchObject({ environment: { type: "none" }, vault_ids: [], spend_control: { limit: 100 }, agent: { model: "gpt-6-astra", multi_agent: { enabled: false }, compaction: { async: false } } })
+    expect(request.agent?.tools).toHaveLength(1)
+    expect(managedEvaluation).toMatchObject({ dispatchAllowed: false, authorizedMicrodollars: 0, maximumExposureMicrodollars: null, maximumAdmittedTurns: 3 })
+    expect(managedEvaluationSequence).toHaveLength(9)
+    expect(managedEvaluationPolicy(b, { binding: b, accessAllowed: true }, 1_000)).toMatchObject({ authorizedMicrodollars: 0, maximumExposureMicrodollars: null, boundEvidence: null, accountQualified: false, processingQualified: false, deadlineAt: 361_000 })
+    expect(() => managedEvaluationInput(b, { binding: b, accessAllowed: true }, "same-session-follow-up")).toThrow()
+  })
+  it("uses the real SDK beta endpoint and persists session/request binding", async () => {
+    const f = fixture(); await f.adapter.start(scope, "start-1")
+    expect(f.calls).toHaveLength(1)
+    expect(f.calls[0].url).toBe("https://api.openai.com/v1/agents/sessions")
+    expect(f.calls[0].headers.get("openai-beta")).toBe("agents=v1")
+    expect(f.boundary.bind).toHaveBeenCalledWith(scope, expect.objectContaining({ sessionId: "sess_1", requestId: "req_fixture" }))
+  })
+  it("denies unfunded start before HTTP", async () => {
+    const f = fixture(); vi.mocked(f.boundary.admit).mockRejectedValue(new Error("Unknown maximum exposure"))
+    await expect(f.adapter.start(scope, "start-1")).rejects.toThrow("Unknown maximum")
+    expect(f.calls).toHaveLength(0)
+  })
+  it("never retries an uncertain create or treats it as free", async () => {
+    const f = fixture(); f.respond(() => { throw new Error("Connection lost") })
+    await expect(f.adapter.start(scope, "start-1")).rejects.toThrow("do not create another")
+    expect(f.calls).toHaveLength(1)
+    expect(f.boundary.observe).toHaveBeenLastCalledWith(scope, expect.objectContaining({ state: "unknown" }))
+  })
+  it("retains a known session ID when local binding persistence fails", async () => {
+    const f = fixture(); vi.mocked(f.boundary.bind).mockRejectedValue(new Error("Persistence unavailable"))
+    await expect(f.adapter.start(scope, "start-1")).rejects.toThrow("reconciliation")
+    expect(f.boundary.observe).toHaveBeenLastCalledWith(scope, expect.objectContaining({ sessionId: "sess_1", state: "unknown" }))
+  })
+  it("subscribes before same-session continuation and sends the saved idempotency key", async () => {
+    const f = fixture(); f.bind()
+    const stream = await f.adapter.subscribe(scope)
+    await f.adapter.continue(scope, "message-2", "same-session-follow-up")
+    stream.controller.abort()
+    expect(f.calls.map(c => c.method)).toEqual(["GET", "POST"])
+    expect(f.calls[1].headers.get("idempotency-key")).toBe("message-2")
+    expect(f.calls[1].url).toContain("/sess_1/events")
+    expect(f.calls[1].body).toMatchObject({ events: [{ type: "agent.session.input.message" }] })
+  })
+  it("recovers saved items after disconnect without dispatch or a new session", async () => {
+    const f = fixture(); f.bind()
+    const first = await f.adapter.subscribe(scope); first.controller.abort()
+    const next = await f.adapter.subscribe(scope)
+    const recovered = await f.adapter.retrieve(scope)
+    next.controller.abort()
+    expect(recovered.items[0].id).toBe("item_1")
+    expect(f.calls.every(call => call.method === "GET")).toBe(true)
+  })
+  it("preserves pagination rather than calling one page complete history", async () => {
+    const f = fixture(); f.bind(); f.respond(r => r.url.includes("/items") ? json({ data: [{ id: "cursor_1", type: "message", status: "completed" }], has_more: true, last_id: "cursor_1", first_id: "cursor_1" }) : json(session()))
+    expect(await f.adapter.retrieve(scope, "previous")).toMatchObject({ hasMore: true, lastId: "cursor_1" })
+    expect(f.calls[1].url).toContain("after=previous")
+  })
+  it("handles only current required actions and reuses saved function effects", async () => {
+    const f = fixture(); f.bind()
+    await f.adapter.answerFunction(scope, "function-1", pending)
+    await f.adapter.answerFunction(scope, "function-1", pending)
+    expect(f.effects()).toBe(1)
+    expect(f.calls.filter(c => c.method === "POST")[0].body).toMatchObject({ events: [{ type: "agent.session.input.tool_result", turn_id: "turn_1", call_id: "call_1", success: true, output: JSON.stringify({ fixture: "m1a-fixed-probe-v1", value: "synthetic-ok" }) }] })
+  })
+  it("rejects stale call IDs and noncanonical function arguments", async () => {
+    const f = fixture(); f.bind()
+    await expect(f.adapter.answerFunction(scope, "function-1", { ...pending, call_id: "old" })).rejects.toThrow("no longer pending")
+    f.respond(() => json({ ...session(), required_actions: [{ ...pending, arguments: { fixture: "private-data" } }] }))
+    await expect(f.adapter.answerFunction(scope, "function-2", pending)).rejects.toThrow("data boundary denied")
+    expect(f.boundary.executeFunction).not.toHaveBeenCalled()
+    expect(f.calls.every(c => c.method === "GET")).toBe(true)
+  })
+  it("denies foreign scope before provider access", async () => {
+    const f = fixture(); f.bind()
+    await expect(f.adapter.retrieve({ ...scope, actorId: "55555555-5555-4555-8555-555555555555" })).rejects.toThrow("scope mismatch")
+    expect(f.calls).toHaveLength(0)
+  })
+  it("rejects application-function output outside the fixed synthetic data boundary", async () => {
+    const f = fixture(); f.bind(); vi.mocked(f.boundary.executeFunction).mockResolvedValue({ success: true, output: "unexpected private content" })
+    await expect(f.adapter.answerFunction(scope, "function-1", pending)).rejects.toThrow("synthetic result mismatch")
+    expect(f.calls.every(c => c.method === "GET")).toBe(true)
+  })
+  it("does not dispatch after access changes during admission", async () => {
+    const f = fixture(); f.bind(); vi.mocked(f.boundary.admit).mockImplementation(async () => { f.deny() })
+    await expect(f.adapter.continue(scope, "message-2", "same-session-follow-up")).rejects.toThrow("Denied")
+    expect(f.calls).toHaveLength(0)
+  })
+  it("withholds retrieved content after access revocation while permitting stop-only cancel", async () => {
+    const f = fixture(); f.bind()
+    f.respond(request => { if (request.url.includes("/items")) { f.deny(); return json({ data: [], has_more: false, last_id: null }) }; if (request.method === "POST") return new Response(null, { status: 202 }); return json(session()) })
+    await expect(f.adapter.retrieve(scope)).rejects.toThrow("Denied")
+    await expect(f.adapter.continue(scope, "message-2", "same-session-follow-up")).rejects.toThrow("Denied")
+    await f.adapter.cancel(scope, "cancel-1")
+    expect(f.calls.filter(c => c.method === "POST").map(c => c.body)).toEqual([{ events: [{ type: "agent.session.input.cancel" }] }])
+    expect(f.boundary.executeFunction).not.toHaveBeenCalled()
+  })
+  it("checks current access before yielding each streamed event", async () => {
+    const f = fixture(); f.bind(); const stream = await f.adapter.subscribe(scope); f.deny()
+    await expect(stream[Symbol.asyncIterator]().next()).rejects.toThrow("Denied")
+    expect(stream.controller.signal.aborted).toBe(true)
+  })
+  it("lets the owner cancel its old session after access and configuration revision changes", async () => {
+    const f = fixture(); f.bind(); f.deny()
+    await f.adapter.cancel({ ...scope, accessRevision: "revoked-2", configurationVersion: "changed-config" }, "cancel-1")
+    expect(f.calls).toHaveLength(1)
+    expect(f.calls[0].body).toEqual({ events: [{ type: "agent.session.input.cancel" }] })
+    expect(f.boundary.readDataAuthority).not.toHaveBeenCalled()
+  })
+  it.each(["actorId", "organizationId", "runId"] as const)("denies stop requests with a foreign %s", async key => {
+    const f = fixture(); f.bind(); f.deny()
+    await expect(f.adapter.cancel({ ...scope, [key]: "55555555-5555-4555-8555-555555555555" }, "cancel-1")).rejects.toThrow("scope mismatch")
+    expect(f.calls).toHaveLength(0)
+  })
+  it("keeps null and revised usage provisional without settling or summing snapshots", async () => {
+    const f = fixture(); f.bind()
+    expect(await f.adapter.retrieveTurn(scope, "turn_1")).toMatchObject({ usage: null, certainty: "unknown" })
+    f.respond(() => json(turn(usage)))
+    expect(await f.adapter.retrieveTurn(scope, "turn_1")).toMatchObject({ usage, certainty: "provisional" })
+    f.respond(() => json(turn({ ...usage, output_tokens: 5, total_tokens: 15 }, "cancelled")))
+    expect(await f.adapter.retrieveTurn(scope, "turn_1")).toMatchObject({ usage: { output_tokens: 5 }, status: "cancelled", certainty: "provisional" })
+    expect(f.boundary.observe).not.toHaveBeenCalled()
+  })
+  it("filters late, foreign-session and subagent events from the expected root turn", () => {
+    const event = { type: "agent.session.turn.completed", session_id: "sess_1", turn: turn() } as AgentSessionEvent
+    expect(isManagedTurnEvent(event, "sess_1", "turn_1")).toBe(true)
+    expect(isManagedTurnEvent(event, "sess_2", "turn_1")).toBe(false)
+    expect(isManagedTurnEvent(event, "sess_1", "turn_2")).toBe(false)
+    expect(isManagedTurnEvent({ ...event, turn: { ...turn(), subagent_id: "child" } } as AgentSessionEvent, "sess_1", "turn_1")).toBe(false)
+  })
+})
