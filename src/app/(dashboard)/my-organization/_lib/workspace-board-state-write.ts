@@ -1,3 +1,4 @@
+import { readWorkspaceBoardForProjection } from "@/lib/organization/particle-board-read"
 import { assertWorkspaceCanvasAccess, WORKSPACE_CANVAS_ACCESS_ERROR } from "@/lib/organization/workspace-canvas-access"
 import { selectWorkspaceState, mergeWorkspaceState } from "@/features/workspace-management"
 import { projectStoredParticleGraphAudience } from "@/features/workspace-particles/server"
@@ -16,6 +17,7 @@ export const WORKSPACE_BOARD_WRITE_CONFLICT_ERROR =
 
 type WorkspaceBoardSnapshot = {
   stored?: Json
+  projection?: Json
   exists: boolean
   revision: string | null
   state: WorkspaceBoardState | null
@@ -122,14 +124,17 @@ export async function persistWorkspaceBoardState({
         .maybeSingle<{ state: unknown; updated_at: string }>()
 
       if (error) return { error: "Unable to save workspace layout." }
+      const projection = await readWorkspaceBoardForProjection(supabase, orgId, userId)
+      if (projection.error) return { error: "Unable to load the authorized workspace projection." }
       try {
         return {
           snapshot: {
             stored: data?.state as Json | undefined,
+            projection: projection.data?.state,
             exists: Boolean(data),
             revision: data?.updated_at ?? null,
-            state: data?.state || workspaceCanvasId
-              ? readWorkspaceBoardStateValue(selectWorkspaceState(data?.state, workspaceCanvasId))
+            state: projection.data?.state || workspaceCanvasId
+              ? readWorkspaceBoardStateValue(selectWorkspaceState(projection.data?.state, workspaceCanvasId))
               : null,
           },
         }
@@ -141,13 +146,15 @@ export async function persistWorkspaceBoardState({
       const state = mergeWorkspaceState(snapshot.stored, nextState, workspaceCanvasId)
 
       // The database rechecks editor/closure authority under locks, then compares
-      // the complete snapshot and exact row revision. Never save a projection.
+      // both raw storage and the authorized projection. SQL removes canonical
+      // form bodies and preserves hidden edges before delegating raw persistence.
       const { data, error } = await supabase.rpc("commit_workspace_board", {
         p_org_id: orgId,
         p_actor_id: userId,
         p_expected_revision: snapshot.revision,
         p_expected_state: snapshot.exists ? snapshot.stored ?? null : null,
         p_state: state,
+        p_expected_projection: snapshot.projection ?? null,
       })
       if (error) return { status: "error", error: workspaceBoardWriteError(error) }
       if (data === true) return { status: "written" }
@@ -157,9 +164,12 @@ export async function persistWorkspaceBoardState({
   })
   if ("error" in result) return result
   try {
-    const boardState = result.boardState.particleGraph === undefined ? result.boardState : {
-      ...result.boardState,
-      particleGraph: await projectStoredParticleGraphAudience(result.boardState.particleGraph, orgId, userId),
+    const projection = await readWorkspaceBoardForProjection(supabase, orgId, userId)
+    if (projection.error || !projection.data) return { error: "Unable to load saved workspace. Refresh and try again." }
+    const current = readWorkspaceBoardStateValue(selectWorkspaceState(projection.data.state, workspaceCanvasId))
+    const boardState = current.particleGraph === undefined ? current : {
+      ...current,
+      particleGraph: await projectStoredParticleGraphAudience(current.particleGraph, orgId, userId),
     }
     // Even layout-only/no-op responses require current access after persistence.
     await assertWorkspaceCanvasAccess({ supabase, orgId, userId, workspaceCanvasId })

@@ -1,5 +1,10 @@
 import { assertParticleSourceReferenceAccess, assertParticleAudienceMutation } from "@/features/workspace-particles/server"
 import "server-only"
+import { formParticleBatchSchema } from "@/features/workspace-particles"
+import { runFormSource, FormIntakeError } from "@/features/organization-forms/server"
+import { readWorkspaceBoardForProjection } from "@/lib/organization/particle-board-read"
+import { selectWorkspaceState } from "@/features/workspace-management"
+import { projectParticleGraphAudience } from "@/features/workspace-particles/server"
 import { assertWorkspaceCanvasAccess } from "@/lib/organization/workspace-canvas-access"
 
 import { workspaceIdSchema } from "@/features/workspace-management"
@@ -38,6 +43,10 @@ export async function writeWorkspaceParticleBatch(
     supabase: actor.supabase,
     userId: actor.user.id,
   })
+  if (input && typeof input === "object" && "formPlacement" in input) {
+    if (!canEdit) return { ok: false, code: "scope", error: "Workspace editing access required." }
+    return writeFormPlacement(input, actor, workspaceCanvasId)
+  }
   const mutation = await prepareAuthorizedParticleMutation({
     input,
     workspaceId: actor.activeOrg.orgId,
@@ -97,7 +106,10 @@ export async function writeWorkspaceParticleBatch(
     revalidatePath("/organization/workspace")
     // Recheck disclosure after persistence, including old values in undo.
     // A lost response remains recoverable through the existing batch receipt.
-    const graph = await assertParticleAudienceMutation(previousGraph, commit.graph, actor.user.id)
+    const current = readParticleGraph(result.boardState.particleGraph, actor.activeOrg.orgId)
+    if (!current.ok) throw new ParticleMutationError(current.code, current.error)
+    await assertParticleAudienceMutation(previousGraph, commit.graph, actor.user.id)
+    const graph = current.value
     // Source/undo checks above may await other services. Recheck the canvas at
     // the final disclosure boundary too, even for an idempotent batch replay.
     await assertWorkspaceCanvasAccess({ supabase, orgId: actor.activeOrg.orgId, userId: actor.user.id, workspaceCanvasId })
@@ -110,5 +122,30 @@ export async function writeWorkspaceParticleBatch(
       code: "unavailable",
       error: "Unable to save Particles. Try again.",
     }
+  }
+}
+
+/** Source/layout authority and durable replay belong to the form writer. No
+ * inferred graph inverse can safely restore a deleted canonical placement. */
+async function writeFormPlacement(input: unknown, actor: Exclude<Awaited<ReturnType<typeof resolveActor>>, { error: string }>, workspaceCanvasId?: string): Promise<ParticleResult<ParticleCommit>> {
+  const parsed = formParticleBatchSchema.safeParse(input)
+  if (!parsed.success) return { ok: false, code: "invalid", error: "Invalid form placement operation." }
+  if (parsed.data.workspaceId !== actor.activeOrg.orgId) return { ok: false, code: "scope", error: "Workspace changed." }
+  try {
+    await runFormSource(actor.user.id, { ...parsed.data.formPlacement, schemaVersion: 1,
+      organizationId: actor.activeOrg.orgId, canvasId: workspaceCanvasId ?? null })
+    const projection = await readWorkspaceBoardForProjection(actor.supabase, actor.activeOrg.orgId, actor.user.id)
+    if (projection.error || !projection.data) throw new Error("Unconfirmed projection")
+    const state = selectWorkspaceState(projection.data.state, workspaceCanvasId)
+    const current = readParticleGraph(state && typeof state === "object" && !Array.isArray(state) ? state.particleGraph : undefined, actor.activeOrg.orgId)
+    if (!current.ok) throw new Error("Unconfirmed graph")
+    const graph = await projectParticleGraphAudience(current.value, actor.user.id)
+    await assertWorkspaceCanvasAccess({ supabase: actor.supabase, orgId: actor.activeOrg.orgId, userId: actor.user.id, workspaceCanvasId })
+    revalidatePath("/workspace"); revalidatePath("/my-organization"); revalidatePath("/organization/workspace")
+    return { ok: true, value: { graph, inverse: [], replayed: false } }
+  } catch (error) {
+    if (error instanceof FormIntakeError) return { ok: false,
+      code: error.status === 401 || error.status === 403 ? "scope" : error.status === 409 ? "conflict" : error.status === 400 ? "invalid" : "unavailable", error: error.message }
+    return { ok: false, code: "unavailable", error: "Unable to confirm the placement. Retry the same request." }
   }
 }

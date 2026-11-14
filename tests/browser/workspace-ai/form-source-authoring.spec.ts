@@ -20,6 +20,7 @@ test("external editor preserves its operation after a lost save reply and reload
     saved = { ...source, ...command.content, revision: "b".repeat(64) }
     // The canonical write completed, but no HTTP status/body reached the client.
     if (++attempts === 1) return route.abort("connectionreset")
+    if (attempts === 2) return route.fulfill({ status: 403, json: { error: "Access changed. Restore access and retry.", uncertain: false } })
     return route.fulfill({ json: { value: { formId: id(20), operationId: command.operationId, revision: saved.revision } } })
   })
   await page.goto("/?form-intake&direct-responses")
@@ -40,7 +41,9 @@ test("external editor preserves its operation after a lost save reply and reload
   await expect(page.getByRole("textbox", { name: "Title", exact: true })).toBeDisabled()
   await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeDisabled()
   await page.getByRole("button", { name: "Retry save" }).click()
-  expect(writes[0]).toEqual(writes[1])
+  await expect(page.getByRole("textbox", { name: "Title", exact: true })).toBeDisabled()
+  await page.getByRole("button", { name: "Retry save" }).click()
+  expect(writes[0]).toEqual(writes[1]); expect(writes[0]).toEqual(writes[2])
   await expect(page.getByRole("status")).toHaveText("Form saved. Published versions are unchanged.")
   await page.getByRole("button", { name: "Done", exact: true }).click()
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Published form")
@@ -174,4 +177,100 @@ test("projection refresh neither replays an uncertain board write nor retains de
   await expect(page.getByLabel("Projection title")).toHaveText("Unavailable")
   await expect(page.getByRole("textbox", { name: "Title", exact: true })).toHaveCount(0)
   expect(loads).toBe(1); expect(boardWrites).toBe(1)
+})
+
+
+test("manual form Save keeps exact retry identity and Add uses the confirmed source", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 950 }); await page.emulateMedia({ reducedMotion: "reduce" })
+  const requests: { operationId: string; content: { title: string } }[] = []
+  const edits: { operationId: string; formId: string; expectedRevision: string }[] = []
+  await page.route("**/fixture-create-form", async route => {
+    const request = route.request().postDataJSON(); requests.push(request)
+    if (requests.length === 1) return route.abort("connectionreset")
+    if (requests.length === 2) return route.fulfill({ json: { ok: false, code: "scope", error: "Access changed. Restore access and retry." } })
+    return route.fulfill({ json: { ok: true, value: { formId: id(120), operationId: request.operationId, revision: "a".repeat(64) } } })
+  })
+  await page.route("**/api/public/forms/intake", route => {
+    const command = route.request().postDataJSON(); edits.push(command)
+    expect(command.action).toBe("save_form_source")
+    return route.fulfill({ json: { value: { formId: id(120), operationId: command.operationId, revision: "b".repeat(64) } } })
+  })
+  await page.goto("/?form-source&new-form")
+  const name = page.getByRole("textbox", { name: "Form name", exact: true })
+  const add = page.getByRole("button", { name: "Add to canvas", exact: true })
+  await name.fill("Independent registration")
+  await expect(add).toBeDisabled()
+  await page.getByRole("button", { name: "Save form", exact: true }).click()
+  await expect(name).toBeDisabled(); await expect(add).toBeDisabled()
+  await expect(page.getByLabel("Added form")).toHaveText("null")
+  await page.getByRole("button", { name: "Retry save", exact: true }).click()
+  await expect(page.getByRole("alert")).toHaveText("Access changed. Restore access and retry.")
+  await expect(name).toBeDisabled()
+  await page.getByRole("button", { name: "Retry save", exact: true }).click()
+  await expect(page.getByText("Form saved. Add it to this canvas when ready.")).toBeVisible()
+  await expect(page.getByLabel("Window save state")).toHaveText("clean")
+  expect(requests[1]).toEqual(requests[0]); expect(requests[2]).toEqual(requests[0]); expect(requests[0]).not.toHaveProperty("formId")
+  await expect(add).toBeEnabled()
+  await name.fill("Edited independent registration")
+  await expect(add).toBeDisabled()
+  await page.getByRole("button", { name: "Save form", exact: true }).click()
+  await expect(add).toBeEnabled()
+  expect(edits[0]).toMatchObject({ formId: id(120), expectedRevision: "a".repeat(64) })
+  await add.click()
+  const placed = JSON.parse(await page.getByLabel("Added form").innerText())
+  expect(placed.id).not.toBe(id(120))
+  expect(placed.title).toBe("Edited independent registration")
+  expect(placed.data.widget).toMatchObject({ source: { id: id(120), organizationId: id(1) }, sourceRevision: "b".repeat(64) })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+
+test("saved form Add and unplace retain exact requests; reuse creates a fresh placement", async ({ page }) => {
+  const writes: { id: string; formPlacement: { operationId: string; formId: string; placementId: string; action: string; expectedSourceRevision?: string }; operations: { particle: Record<string, unknown> }[] }[] = []
+  let sourceRevision = "a".repeat(64)
+  let graph = { schemaVersion: 1, workspaceId: id(1), revision: 0, minimumBaseRevision: 0, rootId: null, receipts: [], connections: [], particles: [] as Record<string, unknown>[] }
+  await page.route("**/api/public/forms/intake", route => {
+    const command = route.request().postDataJSON()
+    return route.fulfill({ json: { value: command.action === "form_source_directory"
+      ? { forms: [{ formId: id(120), title: "Saved registration" }], next: null }
+      : { ...source, formId: id(120), title: "Saved registration", revision: sourceRevision } } })
+  })
+  await page.route("**/fixture-placement", async route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { ok: true, value: graph } })
+    const request = route.request().postDataJSON(); writes.push(request)
+    const intent = request.formPlacement
+    expect(intent.operationId).toBe(request.id); expect(intent.formId).toBe(id(120))
+    if (writes.length === 1 || writes.length === 7) graph = { ...graph, revision: graph.revision + 1, particles: [{ ...request.operations[0].particle, revision: 0 }] }
+    if (writes.length === 3) graph = { ...graph, revision: graph.revision + 1, particles: [] }
+    if (writes.length === 1 || writes.length === 3) return route.abort("connectionreset")
+    if (writes.length === 4) return route.fulfill({ json: { ok: false, code: "scope", error: "Restore access before retrying." } })
+    if (writes.length === 6) { sourceRevision = "b".repeat(64); return route.fulfill({ json: { ok: false, code: "conflict", error: "Form changed. Review its current draft." } }) }
+    return route.fulfill({ json: { ok: true, value: { graph, inverse: [], replayed: false } } })
+  })
+  await page.goto("/?form-source&saved-forms")
+  await page.getByRole("button", { name: "Saved forms", exact: true }).click()
+  const forms = page.getByRole("region", { name: "Saved forms", exact: true })
+  await forms.getByRole("button", { name: "Add to canvas", exact: true }).click()
+  await forms.getByRole("button", { name: "Retry Add", exact: true }).click()
+  await expect(forms.getByRole("button", { name: "On this canvas", exact: true })).toBeDisabled()
+  expect(writes[1]).toEqual(writes[0])
+  await page.getByRole("button", { name: "Remove placement", exact: true }).click()
+  await page.getByRole("button", { name: "Retry placement", exact: true }).click()
+  await expect(page.getByText("Restore access before retrying.").first()).toBeVisible()
+  await page.getByRole("button", { name: "Retry placement", exact: true }).click()
+  await expect(page.getByLabel("Form placements")).toHaveText("[]")
+  expect(writes[4]).toEqual(writes[2])
+  expect(writes[3]).toEqual(writes[2]); expect(writes[2].formPlacement.action).toBe("unplace_form_source")
+  await forms.getByRole("button", { name: "Add to canvas", exact: true }).click()
+  await forms.getByRole("button", { name: "Review saved forms", exact: true }).click()
+  await forms.getByRole("button", { name: "Add to canvas", exact: true }).click()
+  await expect(forms.getByRole("button", { name: "On this canvas", exact: true })).toBeDisabled()
+  expect(writes[6].formPlacement.formId).toBe(writes[0].formPlacement.formId)
+  expect(writes[6].formPlacement.expectedSourceRevision).toBe("b".repeat(64))
+  expect(writes[6].formPlacement.placementId).not.toBe(writes[0].formPlacement.placementId)
+  await forms.getByRole("button", { name: "Saved registration", exact: true }).click()
+  await page.getByRole("textbox", { name: "Description", exact: true }).fill("Unsaved library edit")
+  await expect(page.getByLabel("Window save state")).toHaveText("dirty")
+  await page.getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(page.getByLabel("Window save state")).toHaveText("clean")
 })

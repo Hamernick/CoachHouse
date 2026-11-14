@@ -2,8 +2,8 @@
 
 import { ParticleButton as Button, ParticleInput as Input, ParticleTextarea as Textarea } from "@/components/ui/particle-ui"
 
-import { OrganizationFormBuilder } from "@/features/organization-forms/client"
-import type { FormDefinition } from "@/features/organization-forms"
+import { OrganizationFormBuilder, useFormDraftPersistence, type CreateFormDraft } from "@/features/organization-forms/client"
+import { formSourceContentSchema, type FormDefinition } from "@/features/organization-forms"
 import { useWorkspaceEditorStatus } from "@/components/workspace/workspace-editor-status"
 
 import { motion, useReducedMotion } from "motion/react"
@@ -42,7 +42,13 @@ export function ParticlePresetEditor({
   onBack,
   onAdd,
   backLabel,
+  onSaveForm,
+  unconfirmedPlacement = false,
+  onPlacementReview,
 }: {
+  onSaveForm?: CreateFormDraft
+  unconfirmedPlacement?: boolean
+  onPlacementReview?: () => Promise<boolean>
   backLabel?: string
   preset: ParticlePreset
   workspaceId: string
@@ -65,6 +71,12 @@ export function ParticlePresetEditor({
   const [fields, setFields] = useState(DEFAULT_PRESET_FIELDS)
   const [form, setForm] = useState<FormDefinition>({ questions: [] })
   const [formPreview, setFormPreview] = useState(false)
+  const formSave = useFormDraftPersistence(workspaceId, onSaveForm)
+  const independentForm = preset.id === "form" && Boolean(onSaveForm)
+  const savedForm = independentForm && formSave.source
+  const formContent = { title, description, definition: form }
+  const parsedFormContent = formSourceContentSchema.safeParse(formContent)
+  const formSaved = Boolean(savedForm && parsedFormContent.success && JSON.stringify(parsedFormContent.data) === JSON.stringify({ title: savedForm.title, description: savedForm.description, definition: savedForm.definition }))
   const [previewEdit, setPreviewEdit] = useState<{
     baseline: Particle
     particle: Particle
@@ -77,7 +89,7 @@ export function ParticlePresetEditor({
     titleInput.current?.focus({ preventScroll: true })
   }, [])
   const id = useId()
-  const dirty =
+  const dirty = independentForm ? !formSaved && Boolean(title || description || form.questions.length) :
     previewEdit !== null ||
     form.questions.length > 0 ||
     title !== initialTitle ||
@@ -129,7 +141,7 @@ export function ParticlePresetEditor({
       ? previewEdit.particle
       : result.particle ?? emptyPreview
   const submit = async (retry = false) => {
-    if (submitting.current || (disabled && !retry) || pending) return
+    if (submitting.current || (disabled && !retry) || pending || (independentForm && (!formSaved || formSave.locked))) return
     if (needsFormName) {
       setMessage("Name this form before adding it.")
       return
@@ -146,7 +158,10 @@ export function ParticlePresetEditor({
     setAdding(true)
     setMessage(null)
     try {
-      if (await onAdd(previewParticle)) onBack()
+      const prepared = savedForm && previewParticle.type === "activity"
+        ? { ...previewParticle, data: { ...previewParticle.data, widget: { kind: "form" as const, definition: savedForm.definition, source: { schemaVersion: 1 as const, kind: "workspace_form" as const, organizationId: workspaceId, id: savedForm.formId }, sourceRevision: savedForm.revision } } }
+        : previewParticle
+      if (await onAdd(prepared)) onBack()
       else setMessage("Not confirmed yet. Your draft is still here.")
     } catch {
       setMessage("Unable to add this Particle. Your draft is still here.")
@@ -155,13 +170,14 @@ export function ParticlePresetEditor({
       setAdding(false)
     }
   }
-  const busy = pending || adding
+  const busy = pending || adding || (independentForm && formSave.pending)
+  const formLocked = independentForm && formSave.locked
   useWorkspaceEditorStatus({
     label: title || preset.label,
     dirty,
-    draft: true,
-    pending: adding,
-    error: Boolean(message),
+    draft: independentForm ? !formSaved : true,
+    pending: busy,
+    error: Boolean(message || (independentForm && formSave.error)),
   })
   const editorFields = (
     <FieldGroup id={`${id}-fields`} className={cn(styles.fields, styles.presetFields, preset.id === "form" && styles.formFields)}>
@@ -181,7 +197,7 @@ export function ParticlePresetEditor({
           required={preset.id === "form"}
           value={title}
           maxLength={240}
-          disabled={disabled || busy || Boolean(error)}
+          disabled={disabled || busy || formLocked || Boolean(error)}
           onChange={(event) => setTitle(event.target.value)}
         />
       </Field>
@@ -199,7 +215,7 @@ export function ParticlePresetEditor({
               value={description}
               placeholder="Add context, details, or a brief…"
               maxLength={10000}
-              disabled={disabled || busy || Boolean(error)}
+              disabled={disabled || busy || formLocked || Boolean(error)}
               onChange={(event) => setDescription(event.target.value)}
             />
           </Field>
@@ -216,7 +232,7 @@ export function ParticlePresetEditor({
               id={`${id}-${field.key}`}
               value={fields[field.key]}
               maxLength={10000}
-              disabled={disabled || busy || Boolean(error)}
+              disabled={disabled || busy || formLocked || Boolean(error)}
               onChange={(event) =>
                 setFields({ ...fields, [field.key]: event.target.value })
               }
@@ -228,7 +244,7 @@ export function ParticlePresetEditor({
               step="any"
               value={fields[field.key]}
               maxLength={240}
-              disabled={disabled || busy || Boolean(error)}
+              disabled={disabled || busy || formLocked || Boolean(error)}
               onChange={(event) =>
                 setFields({ ...fields, [field.key]: event.target.value })
               }
@@ -236,7 +252,7 @@ export function ParticlePresetEditor({
           )}
         </Field>
       ))}
-      {preset.id === "form" && <OrganizationFormBuilder preview={formPreview} onPreviewChange={setFormPreview} showPreviewControl={false} definition={form} disabled={disabled || busy || Boolean(error)} onChange={setForm}/>}
+      {preset.id === "form" && <OrganizationFormBuilder preview={formPreview} onPreviewChange={setFormPreview} showPreviewControl={false} definition={form} disabled={disabled || busy || formLocked || Boolean(error)} onChange={setForm}/>}
       {preset.id === "message" && (
         <p className="text-muted-foreground text-xs">
           Saved as an email draft. Nothing will be sent.
@@ -267,7 +283,7 @@ export function ParticlePresetEditor({
 
     >
       <ParticleEditorHeader title={preset.label} leading={
-        <ParticleDraftBackButton label={backLabel} dirty={dirty} pending={busy} onBack={onBack} />
+        <ParticleDraftBackButton label={backLabel} dirty={dirty} pending={busy || (independentForm && formSave.retry)} onBack={onBack} />
       } actions={
         <Button color="primary" uniform
           type="submit"
@@ -276,7 +292,7 @@ export function ParticlePresetEditor({
           className={PARTICLE_EDITOR_HEADER_ACTION}
           aria-label={busy ? "Adding to canvas" : "Add to canvas"}
           title="Add to canvas"
-          disabled={disabled || busy || !result.particle || needsFormName}
+          disabled={disabled || busy || !result.particle || needsFormName || (independentForm && (!formSaved || formSave.locked))}
         >
           {busy ? <LoaderCircleIcon className="motion-safe:animate-spin" aria-hidden /> : <PlusIcon aria-hidden />}
         </Button>
@@ -309,6 +325,20 @@ export function ParticlePresetEditor({
           />
         </div>
       </ScrollArea>
+      {independentForm && <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
+        <Button color="primary" size="lg" type="button" disabled={disabled || busy || formSave.conflict || Boolean(formSave.review) || formSaved} onClick={() => void formSave.save(formContent)}>{formSave.retry ? "Retry save" : formSave.pending ? "Saving…" : "Save form"}</Button>
+        {error && !unconfirmedPlacement && onPlacementReview && savedForm && <Button color="secondary" size="lg" type="button" disabled={busy} onClick={() => { void onPlacementReview().then(ok => { if (ok) void formSave.reviewSaved() }) }}>Review saved form</Button>}
+        {formSaved && <p role="status" className="text-muted-foreground text-sm">Form saved. Add it to this canvas when ready.</p>}
+        {formSave.error && <p role="alert" className="text-destructive text-sm">{formSave.error}</p>}
+        {formSave.conflict && savedForm && <Button color="secondary" size="lg" type="button" disabled={busy} onClick={() => void formSave.reviewSaved()}>Review saved form</Button>}
+        {formSave.review && <section aria-label="Saved form review" className="w-full space-y-2">
+          <h3 className="text-sm font-medium">Saved: {formSave.review.title}</h3>
+          <p className="whitespace-pre-wrap text-sm">{formSave.review.description}</p>
+          <OrganizationFormBuilder definition={formSave.review.definition} disabled onChange={() => {}} />
+          <Button color="secondary" size="lg" type="button" onClick={formSave.acceptReview}>Keep my draft</Button>
+          <Button color="secondary" size="lg" type="button" onClick={() => { const saved = formSave.review!; setTitle(saved.title); setDescription(saved.description); setForm(saved.definition); formSave.acceptReview() }}>Use saved form</Button>
+        </section>}
+      </div>}
       <div role="status" className={cn(styles.feedback, "text-muted-foreground px-4 pb-3")}>
         {error ?? message}
         {error && (
@@ -321,7 +351,7 @@ export function ParticlePresetEditor({
               else onRetry()
             }}
           >
-            Retry save
+            {independentForm ? "Retry Add" : "Retry save"}
           </Button>
         )}
       </div>

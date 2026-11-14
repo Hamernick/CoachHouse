@@ -78,3 +78,6 @@ export {
   planLocalPersonPlacementRecovery,
   type PersonPlacement,
 } from "./person-placement"
+
+export { formParticleBatchSchema } from "./particle-command"
+export { workspaceFormSourceContract } from "./particle-capability-contract"

@@ -1,4 +1,5 @@
 "use client"
+import { useWorkspaceEditorStatus } from "@/components/workspace/workspace-editor-status"
 import { useEffect, useId, useMemo, useRef, useState } from "react"
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
 import { ParticleInput as Input } from "@/components/ui/particle-ui"
@@ -25,6 +26,7 @@ export function OrganizationFormSourceEditor({ versionId, target, formId, onClos
   const [refreshFailed, setRefreshFailed] = useState(false)
   const locked = pending || Boolean(retry)
   const dirty = Boolean(draft && source && JSON.stringify(draft) !== JSON.stringify({ title: source.title, description: source.description, definition: source.definition }))
+  useWorkspaceEditorStatus({ label: draft?.title || source?.title || "Form", dirty, pending: locked, error: Boolean(error) })
   useEffect(() => { heading.current?.focus() }, [])
   const dirtyRef = useRef(false); dirtyRef.current = dirty || locked
   useEffect(() => { onDirtyChange?.(dirty || locked) }, [dirty, locked, onDirtyChange])
@@ -68,8 +70,9 @@ export function OrganizationFormSourceEditor({ versionId, target, formId, onClos
       // refresh must never turn a confirmed save into an uncertain mutation.
       if (onSaved) void Promise.resolve().then(onSaved).then((refreshed) => setRefreshFailed(!refreshed)).catch(() => setRefreshFailed(true))
     } catch (failure) {
-      setRetry(!(failure instanceof IntakeRequestError) || failure.uncertain ? command : null)
-      setConflict(failure instanceof IntakeRequestError && [401, 403, 409].includes(failure.status))
+      const preserve = !(failure instanceof IntakeRequestError) || failure.uncertain || (Boolean(retry) && [401, 403].includes(failure.status))
+      setRetry(preserve ? command : null)
+      setConflict(!preserve && failure instanceof IntakeRequestError && [401, 403, 409].includes(failure.status))
       setError(failure instanceof IntakeRequestError ? failure.message : "Unable to confirm. Retry the same request.")
     } finally { busy.current = false; setPending(false) }
   }

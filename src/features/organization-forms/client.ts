@@ -12,3 +12,5 @@ export { OrganizationFormAnswerField } from "./components/organization-form-answ
 
 export { OrganizationFormSourceEntry } from "./components/organization-form-source-entry"
 export { OrganizationFormSourceEditor } from "./components/organization-form-source-editor"
+
+export { useFormDraftPersistence, sendFormCommand, type CreateFormDraft } from "./hooks/intake-client"

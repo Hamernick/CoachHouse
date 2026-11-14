@@ -5,6 +5,7 @@ import { useCanvasParticleSources } from "@/components/workspace/workspace-canva
 import { toast } from "@/lib/toast"
 import { notifyNotesChanged } from "@/lib/modules/notes-events"
 import { getParticleNotes } from "../lib/particle-notes"
+import { prepareFormParticleTransport, type ParticleTransportBatch } from "../lib/particle-command"
 import { particleCreationConflict } from "../lib/particle-event"
 import { useParticleResearch, type ResearchTransport } from "./use-particle-research"
 import { useParticleCalendarInvalidation } from "./use-particle-calendar-invalidation"
@@ -27,8 +28,18 @@ import type {
 } from "../types"
 
 export type ParticleTransport = (
-  batch: ParticleBatch
+  batch: ParticleTransportBatch
 ) => Promise<ParticleResult<ParticleCommit>>
+
+function useParticleSelectionState() {
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectionRequest, setSelectionRequest] = useState(0)
+  const select = useCallback((id: string | null) => {
+    setSelectedId(id)
+    setSelectionRequest((value) => value + 1)
+  }, [])
+  return { selectedId, selectionRequest, select }
+}
 
 export function useParticleSession({
   workspaceId,
@@ -58,16 +69,12 @@ export function useParticleSession({
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [selectionRequest, setSelectionRequest] = useState(0)
-  const select = useCallback((id: string | null) => {
-    setSelectedId(id)
-    setSelectionRequest((value) => value + 1)
-  }, [])
+  const { selectedId, selectionRequest, select } = useParticleSelectionState()
   const current = useRef(result)
   const deniedWorkspace = useRef<string | null>(null)
   const inFlight = useRef(false)
   const retryBatch = useRef<ParticleBatch | null>(null)
+  const retryTransport = useRef<ParticleTransportBatch | null>(null)
   const retryOptimistic = useRef(false)
   const retryDirection = useRef<ParticleHistoryDirection | undefined>(undefined)
   const history = useMemo(
@@ -117,9 +124,13 @@ export function useParticleSession({
           }
           setOptimistic(projection.value.graph)
         }
-        const committed = await transport(batch)
+        const request = retryTransport.current?.id === batch.id ? { ok: true as const, value: retryTransport.current }
+          : prepareFormParticleTransport(batch, current.current.ok ? current.current.value : null)
+        if (!request.ok) { retryBatch.current = null; setError(request.error); return null }
+        retryTransport.current = request.value
+        const committed = await transport(request.value)
         if (!committed.ok) {
-          if (committed.code !== "unavailable") retryBatch.current = null
+          if (committed.code !== "unavailable" && !("formPlacement" in request.value && retrying && committed.code === "scope")) retryBatch.current = null
           setError(committed.error)
           if (optimisticPlacement)
             toast.error("Placement was not saved", {
@@ -309,8 +320,7 @@ export function useParticleSession({
   // board mutation or discard the operation needed to reconcile that mutation.
   const refresh = useCallback(async () => {
     if (inFlight.current || retryBatch.current) return false
-    inFlight.current = true
-    setPending(true)
+    inFlight.current = true; setPending(true)
     try {
       const loaded = await load()
       if (!loaded.ok) {
@@ -342,6 +352,7 @@ export function useParticleSession({
       return send(retryBatch.current, retryDirection.current, retryOptimistic.current).then(Boolean)
     return refresh()
   }, [send, refresh])
+  const hasUnconfirmedWrite = Boolean(retryBatch.current)
   const getCurrentGraph = useCallback(() => (current.current.ok ? current.current.value : null), [])
   return useMemo(
     () => ({
@@ -361,7 +372,7 @@ export function useParticleSession({
       travel,
       undoLabel: historyState.undoLabel,
       redoLabel: historyState.redoLabel,
-      retry, refresh,
+      retry, refresh, hasUnconfirmedWrite,
       editable: canEdit && result.ok && !pending && !error,
     }),
     [
@@ -382,7 +393,7 @@ export function useParticleSession({
       travel,
       historyState.undoLabel,
       historyState.redoLabel,
-      retry, refresh,
+      retry, refresh, hasUnconfirmedWrite,
       canEdit,
     ]
   )

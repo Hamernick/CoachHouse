@@ -5,19 +5,22 @@ const projection = vi.hoisted(() => ({ admin: vi.fn(), rpc: vi.fn() }))
 const creation = vi.hoisted(() => ({ actor: vi.fn(), source: vi.fn() }))
 vi.mock("server-only", () => ({}))
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: projection.admin }))
-vi.mock("@/app/(dashboard)/my-organization/_lib/workspace-actions-support", () => ({ resolveActor: creation.actor }))
-vi.mock("@/app/(dashboard)/my-organization/_lib/workspace-particle-write", () => ({ writeWorkspaceParticleBatch: vi.fn() }))
-vi.mock("@/features/workspace-particles/server", () => ({ projectParticleGraphAudience: vi.fn() }))
+vi.mock("@/app/(dashboard)/my-organization/_lib/workspace-actions-support", () => ({ resolveActor: creation.actor, canEditWorkspaceLayout: async () => true }))
+vi.mock("@/features/workspace-particles/server", () => ({ projectParticleGraphAudience: async (graph: unknown) => graph }))
 vi.mock("@/features/organization-forms/server", async () => ({
   runFormSource: creation.source,
   FormIntakeError: (await import("../../src/features/organization-forms/server/intake-error")).FormIntakeError,
 }))
 import { readWorkspaceBoardForProjection } from "../../src/lib/organization/particle-board-read"
+import { writeWorkspaceParticleBatch } from "../../src/app/(dashboard)/my-organization/_lib/workspace-particle-write"
 import { createWorkspaceFormSourceAction } from "../../src/app/(dashboard)/my-organization/_lib/workspace-particle-actions"
 import { FormIntakeError } from "../../src/features/organization-forms/server/intake-error"
 import { sendFormCommand, IntakeRequestError } from "../../src/features/organization-forms/hooks/intake-client"
 import { particleWidgetSchema } from "../../src/features/workspace-particles/lib/particle-widget-schema"
-import { organizationFormLifecycleFixture } from "../fixtures/organization-form-lifecycle"
+import { prepareFormParticleTransport, formParticleBatchSchema } from "../../src/features/workspace-particles/lib/particle-command"
+import { createParticle } from "../../src/features/workspace-particles/lib/particle-registry"
+import { emptyParticleGraph } from "../../src/features/workspace-particles/lib/graph-validation"
+import { organizationFormLifecycleFixture, formFixtureId } from "../fixtures/organization-form-lifecycle"
 
 afterEach(() => vi.unstubAllGlobals())
 beforeEach(() => {
@@ -119,5 +122,48 @@ describe("form source transport and placement projections", () => {
     projection.admin.mockImplementation(() => { throw new Error("Missing server credentials") })
     expect((await readWorkspaceBoardForProjection(raw as unknown as SupabaseClient<Database>, f.actors.organizationId, f.actors.creatorId)).error).toBeTruthy()
     expect(raw.from).not.toHaveBeenCalled()
+  })
+})
+
+
+describe("canonical form placement dispatch", () => {
+  function fixture() {
+    const f = organizationFormLifecycleFixture(), graph = emptyParticleGraph(f.actors.organizationId)
+    const item = createParticle("activity", { id: f.shared.placements[0].placementId, workspaceId: graph.workspaceId, title: f.standalone.source.title, now: "2026-11-01T12:00:00Z" })
+    if (item.type !== "activity") throw new Error("Fixture")
+    item.data.widget = { kind: "form", definition: f.standalone.source.definition, source: f.standalone.reference, sourceRevision: f.standalone.source.revision }
+    graph.particles = [item]
+    return { f, graph, item, base: { id: formFixtureId(95), workspaceId: graph.workspaceId, baseRevision: 0, requireExactRevision: false } }
+  }
+  it("maps create/move/unplace to separate domain revisions and refuses mixed operations", () => {
+    const { graph, item, base, f } = fixture()
+    const add = prepareFormParticleTransport({ ...base, operations: [{ kind: "put_particle", particle: item, expectedRevision: null }] }, graph)
+    expect(add).toMatchObject({ ok: true, value: { formPlacement: { action: "place_form_source", formId: f.standalone.source.formId, expectedSourceRevision: f.standalone.source.revision } } })
+    const move = { kind: "move_particles" as const, mode: "manual" as const, positions: [{ id: item.id, expectedRevision: 0, position: { x: 200, y: 300 } }] }
+    expect(prepareFormParticleTransport({ ...base, operations: [move] }, graph)).toMatchObject({ ok: true, value: { formPlacement: { action: "save_form_placement", expectedPlacementRevision: 0, layout: { position: { x: 200, y: 300 } } } } })
+    const remove = prepareFormParticleTransport({ ...base, operations: [{ kind: "remove_particle", id: item.id, expectedRevision: 0 }] }, graph)
+    expect(remove).toMatchObject({ ok: true, value: { formPlacement: { action: "unplace_form_source", formId: f.standalone.source.formId, placementId: item.id, expectedPlacementRevision: 0 } } })
+    expect(prepareFormParticleTransport({ ...base, operations: [move, { kind: "set_root", id: null, expectedId: null }] }, graph)).toMatchObject({ ok: false, code: "invalid" })
+    if (!remove.ok || !("formPlacement" in remove.value)) throw new Error("Expected envelope")
+    expect(formParticleBatchSchema.safeParse({ ...remove.value, formPlacement: { ...remove.value.formPlacement, placementId: formFixtureId(999) } }).success).toBe(false)
+    expect(formParticleBatchSchema.safeParse({ ...remove.value, formPlacement: { ...remove.value.formPlacement, operationId: formFixtureId(999) } }).success).toBe(false)
+    expect(formParticleBatchSchema.safeParse({ ...remove.value, formPlacement: { ...remove.value.formPlacement, organizationId: f.actors.foreignOrganizationId } }).success).toBe(false)
+  })
+  it("dispatches exact unplace retry with its retained source identity after projection disappears", async () => {
+    const { f, graph, item, base } = fixture()
+    const request = prepareFormParticleTransport({ ...base, operations: [{ kind: "remove_particle", id: item.id, expectedRevision: 0 }] }, graph)
+    if (!request.ok) throw new Error("Expected request")
+    const client = { rpc: projection.rpc }
+    creation.actor.mockResolvedValue({ user: { id: f.actors.creatorId }, activeOrg: { orgId: graph.workspaceId, role: "owner" }, supabase: client })
+    creation.source.mockRejectedValueOnce(new FormIntakeError(503, "Unknown", true)).mockResolvedValue({})
+    const empty = { ...graph, revision: 1, particles: [] }
+    projection.rpc.mockResolvedValue({ data: { state: { particleGraph: empty } }, error: null })
+    expect(await writeWorkspaceParticleBatch(request.value)).toMatchObject({ ok: false, code: "unavailable" })
+    expect(await writeWorkspaceParticleBatch(request.value)).toMatchObject({ ok: true, value: { graph: empty, inverse: [] } })
+    expect(creation.source.mock.calls[0]).toEqual(creation.source.mock.calls[1])
+    expect(creation.source.mock.calls[1]).toEqual([f.actors.creatorId, expect.objectContaining({ organizationId: graph.workspaceId, canvasId: null, operationId: base.id, formId: f.standalone.source.formId })])
+    creation.actor.mockResolvedValue({ user: { id: f.actors.creatorId }, activeOrg: { orgId: f.actors.foreignOrganizationId, role: "owner" }, supabase: client })
+    expect(await writeWorkspaceParticleBatch(request.value)).toMatchObject({ ok: false, code: "scope" })
+    expect(creation.source).toHaveBeenCalledTimes(2)
   })
 })

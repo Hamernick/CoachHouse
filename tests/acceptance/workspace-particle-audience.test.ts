@@ -435,7 +435,7 @@ it("rechecks canvas admission on CAS retry without compiling another snapshot", 
   expect(buildState).toHaveBeenCalledTimes(1)
   expect(db.writes()).toBe(0)
 })
-it.each([2, 3])("withholds graph, receipts and undo when canvas access changes at response check %s", async check => {
+it.each([3, 4, 5])("withholds graph, receipts and undo when canvas access changes at response check %s", async check => {
   const initial = fixture(), db = database(initial)
   allowed = true; revokeOnCanvasRead = check
   const result = await writeWorkspaceParticleBatch(batch(75, [{ kind: "remove_particle", id: initial.particles[3].id, expectedRevision: 0 }]))
@@ -444,4 +444,14 @@ it.each([2, 3])("withholds graph, receipts and undo when canvas access changes a
   expect(JSON.stringify(result)).not.toContain("Secret")
   expect(db.writes()).toBe(1)
   expect(db.state().particleGraph.particles.some(item => item.id === initial.particles[3].id)).toBe(false)
+})
+
+it("rejects revocation between raw and projected snapshots before any write", async () => {
+  const initial = fixture(), db = database(initial)
+  allowed = true; revokeOnCanvasRead = 2
+  const result = await writeWorkspaceParticleBatch(batch(76, [{ kind: "remove_particle", id: initial.particles[3].id, expectedRevision: 0 }]))
+  expect(result).toMatchObject({ ok: false })
+  expect(result).not.toHaveProperty("value")
+  expect(db.writes()).toBe(0)
+  expect(db.state().particleGraph).toEqual(initial)
 })

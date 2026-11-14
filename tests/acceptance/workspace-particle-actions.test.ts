@@ -135,8 +135,8 @@ describe("organization-owned person references", () => {
   ])
   function stored(item: Particle) {
     mocks.persist.mockImplementation(async (args: { updateParticleGraph: (value: Json) => Promise<Json> }) => {
-      await args.updateParticleGraph(graph([item]))
-      return { ok: true }
+      const particleGraph = await args.updateParticleGraph(graph([item]))
+      return { ok: true, boardState: { particleGraph } }
     })
   }
   it("resolves person IDs from the active organization profile once per batch", async () => {
@@ -220,8 +220,8 @@ describe("Core Document Drive placement", () => {
     const saved = document()
     function stored(hidden: boolean) {
       mocks.persist.mockImplementation(async (args: { updateParticleGraph: (value: Json) => Promise<Json> }) => {
-        await args.updateParticleGraph(graph([{ ...saved, canvasHidden: hidden }]))
-        return { ok: true }
+        const particleGraph = await args.updateParticleGraph(graph([{ ...saved, canvasHidden: hidden }]))
+        return { ok: true, boardState: { particleGraph } }
       })
     }
     stored(false)
@@ -316,8 +316,8 @@ describe("file placement source authorization", () => {
       source: { kind: "drive", id: ID(601), webViewLink: url } }, ID(51), NOW)
   function stored(value: ParticleGraph) {
     mocks.persist.mockImplementation(async (args: { updateParticleGraph: (input: Json) => Json | Promise<Json> }) => {
-      await args.updateParticleGraph(value)
-      return { ok: true }
+      const particleGraph = await args.updateParticleGraph(value)
+      return { ok: true, boardState: { particleGraph } }
     })
   }
   const put = (value: Particle = file(), expectedRevision: number | null = null) =>
@@ -457,8 +457,8 @@ describe("authenticated Particle action boundary", () => {
     if (saved.type !== "activity" || saved.data.widget?.kind !== "event") throw new Error("Wrong fixture")
     const stored = graph([saved])
     mocks.persist.mockImplementation(async (args: { updateParticleGraph: (input: Json) => Json | Promise<Json> }) => {
-      await args.updateParticleGraph(stored)
-      return { ok: true }
+      const particleGraph = await args.updateParticleGraph(stored)
+      return { ok: true, boardState: { particleGraph } }
     })
     mocks.calendarAccess.mockResolvedValue({ orgId: WORKSPACE, canManageCalendar: false })
     expect(await applyWorkspaceParticleBatchAction(batch(120, [{ kind: "put_particle", expectedRevision: 0,
@@ -551,7 +551,7 @@ describe("Particle responsibility through the authorized writer", () => {
   })
   it.each(["activity", "calendar", "people", "decision", "metric", "workflow", "finance"] as const)("saves and validates team assignments on %s particles", async type => {
     const item = particle(2, type)
-    mocks.persist.mockImplementation(async (args: { updateParticleGraph: (value: Json) => Promise<Json> }) => { await args.updateParticleGraph(graph([particle(1, "objective"), item])); return { ok: true } })
+    mocks.persist.mockImplementation(async (args: { updateParticleGraph: (value: Json) => Promise<Json> }) => { const particleGraph = await args.updateParticleGraph(graph([particle(1, "objective"), item])); return { ok: true, boardState: { particleGraph } } })
     const changed = { ...item, responsibility }
     expect(await applyWorkspaceParticleBatchAction(put(changed))).toMatchObject({ ok: false, code: "scope" })
     mocks.team.mockResolvedValue({ data: [{ member_id: ID(701), member_email: "alex@example.org" }, { member_id: ID(702), member_email: "sam@example.org" }], error: null })
@@ -563,7 +563,7 @@ describe("Particle responsibility through the authorized writer", () => {
   })
   it("assigns an existing document without changing or reloading its source", async () => {
     const document = createLibraryDocumentParticle(WORKSPACE, { name: "Review.pdf", mimeType: "application/pdf", fileId: ID(801), size: 1234 }, ID(2), NOW)
-    mocks.persist.mockImplementation(async (args: { updateParticleGraph: (value: Json) => Promise<Json> }) => { await args.updateParticleGraph(graph([document])); return { ok: true } })
+    mocks.persist.mockImplementation(async (args: { updateParticleGraph: (value: Json) => Promise<Json> }) => { const particleGraph = await args.updateParticleGraph(graph([document])); return { ok: true, boardState: { particleGraph } } })
     mocks.team.mockResolvedValue({ data: [{ member_id: ID(701), member_email: "alex@example.org" }, { member_id: ID(702), member_email: "sam@example.org" }], error: null })
     const result = await applyWorkspaceParticleBatchAction(put({ ...document, responsibility }))
     expect(result).toMatchObject({ ok: true })
@@ -584,7 +584,7 @@ describe("Particle responsibility through the authorized writer", () => {
     expect(mocks.revalidate).not.toHaveBeenCalled()
   })
   it("retains unchanged unavailable references but revalidates changed roles", async () => {
-    mocks.persist.mockImplementation(async (args: { updateParticleGraph: (value: Json) => Promise<Json> }) => { await args.updateParticleGraph(graph([assigned()])); return { ok: true } })
+    mocks.persist.mockImplementation(async (args: { updateParticleGraph: (value: Json) => Promise<Json> }) => { const particleGraph = await args.updateParticleGraph(graph([assigned()])); return { ok: true, boardState: { particleGraph } } })
     expect(await applyWorkspaceParticleBatchAction(put({ ...assigned(), title: "Updated" }))).toMatchObject({ ok: true })
     expect(mocks.profile).not.toHaveBeenCalled()
     mocks.profile.mockResolvedValue({ data: { profile: { org_people: [] } }, error: null })
@@ -593,7 +593,7 @@ describe("Particle responsibility through the authorized writer", () => {
     expect(await applyWorkspaceParticleBatchAction(put({ ...assigned(), responsibility: { version: 1, ownerId: null, contributorIds: [] } }))).toMatchObject({ ok: true })
   })
   it("rejects stale assignment edits before checking sources", async () => {
-    mocks.persist.mockImplementation(async (args: { updateParticleGraph: (value: Json) => Promise<Json> }) => { await args.updateParticleGraph({ ...graph([{ ...particle(1, "objective"), revision: 1 }]), revision: 1 }); return { ok: true } })
+    mocks.persist.mockImplementation(async (args: { updateParticleGraph: (value: Json) => Promise<Json> }) => { const particleGraph = await args.updateParticleGraph({ ...graph([{ ...particle(1, "objective"), revision: 1 }]), revision: 1 }); return { ok: true, boardState: { particleGraph } } })
     expect(await applyWorkspaceParticleBatchAction(put(assigned()))).toMatchObject({ ok: false, code: "conflict" })
     expect(mocks.profile).not.toHaveBeenCalled()
   })
@@ -618,7 +618,7 @@ describe("membership assignment source permissions", () => {
     return { ...item, data: { ...item.data, planning: { proposals: [], plans: [1, 2].map(index => ({ id: ID(820 + index), revision: 0, title: `Plan ${index}`, particleIds: [ID(2)], ...(assignedPlan === index ? { assignments: [{ particleId: ID(2), responsibility }] } : {}) })) } } }
   }
   it("rechecks team access when assigning the same person in another plan", async () => {
-    mocks.persist.mockImplementation(async (args: { updateParticleGraph: (input: Json) => Promise<Json> }) => { await args.updateParticleGraph(graph([objective(1), particle(2)])); return { ok: true } })
+    mocks.persist.mockImplementation(async (args: { updateParticleGraph: (input: Json) => Promise<Json> }) => { const particleGraph = await args.updateParticleGraph(graph([objective(1), particle(2)])); return { ok: true, boardState: { particleGraph } } })
     mocks.profile.mockResolvedValue({ data: { profile: { org_people: [] } }, error: null })
     const input = batch(824, [{ kind: "put_particle", particle: objective(2), expectedRevision: 0 }])
     expect(await applyWorkspaceParticleBatchAction(input)).toMatchObject({ ok: false, code: "scope" })
@@ -626,7 +626,7 @@ describe("membership assignment source permissions", () => {
     expect(await applyWorkspaceParticleBatchAction(input)).toMatchObject({ ok: true })
   })
   it("allows unchanged unavailable memberships to move and be removed", async () => {
-    mocks.persist.mockImplementation(async (args: { updateParticleGraph: (input: Json) => Promise<Json> }) => { await args.updateParticleGraph(graph([objective(1), particle(2)])); return { ok: true } })
+    mocks.persist.mockImplementation(async (args: { updateParticleGraph: (input: Json) => Promise<Json> }) => { const particleGraph = await args.updateParticleGraph(graph([objective(1), particle(2)])); return { ok: true, boardState: { particleGraph } } })
     expect(await applyWorkspaceParticleBatchAction(batch(825, [{ kind: "put_particle", particle: { ...objective(1), position: { x: 50, y: 60 } }, expectedRevision: 0 }]))).toMatchObject({ ok: true })
     expect(await applyWorkspaceParticleBatchAction(batch(826, [{ kind: "put_particle", particle: objective(0), expectedRevision: 0 }]))).toMatchObject({ ok: true })
     expect(mocks.profile).not.toHaveBeenCalled()

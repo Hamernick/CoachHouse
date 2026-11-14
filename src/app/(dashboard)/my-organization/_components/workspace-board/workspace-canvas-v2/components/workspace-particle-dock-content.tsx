@@ -1,5 +1,7 @@
 "use client"
 
+import { createWorkspaceFormSourceAction } from "../../../../_lib/workspace-particle-actions"
+
 import dynamic from "next/dynamic"
 import type { ReactNode } from "react"
 import { WorkspaceAiComposer, WorkspaceNewPlan } from "@/features/workspace-ai/client"
@@ -136,6 +138,10 @@ export function WorkspaceParticleLibrarySlot({
       images={session.images}
       workspaceId={session.graph?.workspaceId}
       externalQuery={session.libraryQuery}
+      onSaveForm={createWorkspaceFormSourceAction}
+      onFormSaved={session.refresh}
+      unconfirmedPlacement={session.hasUnconfirmedWrite}
+      onPlacementReview={session.refresh}
       onAddPreset={(particle) =>
         session.create(particle.type, particle.title, particle)
       }
