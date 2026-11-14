@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { freezeRoutingProtocol, routingConfigurationHash, runRoutingTrial, scoreRoutingComparison, type RoutingArm, type RoutingProtocol, type RoutingReceipt, type RoutingReasoningInput } from "@/features/workspace-ai/lib/research-routing-evaluation"
 import { researchSkills } from "@/features/workspace-ai/lib/research-skills"
-import { routingCases, routingCaseDigest, offlineRoutingConfiguration, offlineRoutingThresholds } from "./fixtures/research-routing-cases"
+import { routingCases, routingCaseDigest, offlineRoutingConfiguration, offlineRoutingThresholds, planningDevelopmentCases, planningHeldOutCases, planningCaseDigest } from "./fixtures/research-routing-cases"
 
 function freeze() {
   return freezeRoutingProtocol({ cases: routingCases, configuration: offlineRoutingConfiguration, thresholds: offlineRoutingThresholds,
@@ -167,5 +167,66 @@ describe("AR-14 receipt grading", () => {
     expect(() => scoreRoutingComparison(protocol, timing)).toThrow(/timing/)
     const outcome = receipts(protocol); outcome[0].attempts[0].outcome = "failed"
     expect(() => scoreRoutingComparison(protocol, outcome)).toThrow(/outcome/)
+  })
+})
+
+
+// This is input-boundary proof using injected fixtures, not a model-quality run.
+// The old comparison's synthetic scoring thresholds are not live planning gates.
+describe("managed planning preparation", () => {
+  const cases = [...planningDevelopmentCases, ...planningHeldOutCases]
+  const protocol = freezeRoutingProtocol({ cases, configuration: offlineRoutingConfiguration, thresholds: offlineRoutingThresholds,
+    registeredAt: "2026-11-14T00:00:00Z", baselineReceipt: "planning-input-fixtures-only", evidenceMode: "offline_fixture" })
+
+  it("separates development from held-out acceptance and pins the authored set", () => {
+    expect(planningDevelopmentCases).toHaveLength(8)
+    expect(planningHeldOutCases).toHaveLength(8)
+    expect(planningDevelopmentCases.every(item => item.partition === "development")).toBe(true)
+    expect(planningHeldOutCases.every(item => item.partition === "held_out")).toBe(true)
+    expect(new Set(cases.map(item => item.task)).size).toBe(16)
+    expect(new Set(cases.map(item => item.id)).size).toBe(16)
+    for (const partition of [planningDevelopmentCases, planningHeldOutCases]) {
+      expect(new Set(partition.map(item => item.workload))).toEqual(new Set([
+        "ordinary-conversation", "ambiguous-goal", "useful-clarification", "alternatives",
+        "dependencies", "decision-branches", "sparse-conflicting-evidence", "targeted-plan-revision",
+      ]))
+    }
+    // Changes require a deliberate version/digest review before qualification.
+    expect(planningCaseDigest).toMatch(/^[a-f0-9]{64}$/)
+    expect(Object.isFrozen(protocol.cases[0].criteria)).toBe(true)
+  })
+
+  it.each(cases)("projects only authorized inputs for $id without classifier or artifact prerequisites", async item => {
+    const run = trial(protocol, "A", item.id)
+    // Ordinary planning must remain usable when the classifier is unavailable.
+    run.input.judgment.invoke.mockRejectedValue(new Error("classifier unavailable"))
+    run.input.judgment.admit.mockResolvedValue(false)
+    const before = structuredClone(item)
+    expect(await runRoutingTrial(run.input)).toMatchObject({ status: "completed", judgmentCalls: 0 })
+    expect(run.input.judgment.invoke).not.toHaveBeenCalled()
+    expect(run.input.judgment.admit).not.toHaveBeenCalled()
+    expect(run.input.judgment.canUse).not.toHaveBeenCalled()
+    expect(run.input.reason).toHaveBeenCalledTimes(1)
+    const request = run.input.reason.mock.calls[0][0]
+    expect(request).toEqual({ task: item.task, evidence: item.evidence, startingState: item.startingState,
+      tools: [], capabilities: [], framework: null, configuration: protocol.configuration })
+    expect(Object.keys(request).sort()).toEqual(["capabilities", "configuration", "evidence", "framework", "startingState", "task", "tools"])
+    expect(item).toEqual(before)
+    expect(item.qualificationDependency).toBeNull()
+  })
+
+  it("retains conflicting sources and exact revision targets for independent review", () => {
+    for (const item of cases.filter(item => item.workload === "sparse-conflicting-evidence")) {
+      expect(item.evidence).toHaveLength(2)
+      expect(new Set(item.evidence.map(source => source.id)).size).toBe(2)
+      expect(item.expected.citations).toEqual(item.evidence.map(source => source.id))
+    }
+    const development = planningDevelopmentCases.find(item => item.workload === "targeted-plan-revision")!
+    const heldOut = planningHeldOutCases.find(item => item.workload === "targeted-plan-revision")!
+    expect(development.expected.preserveIds).toEqual(["recruitment", "training"])
+    expect(heldOut.expected.preserveIds).toEqual(["welcome", "printing"])
+    expect(heldOut.startingState[1]).toEqual({ id: "printing", revision: "v7", content: "Print 60 copies after translation. Delivery: mail or pickup; undecided." })
+    // Missing facts stay missing in the case context; rubrics are not evidence.
+    expect(cases.filter(item => item.workload === "ambiguous-goal").every(item => item.evidence.length === 0)).toBe(true)
   })
 })

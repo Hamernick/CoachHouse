@@ -87,3 +87,76 @@ export const offlineRoutingConfiguration: RoutingConfiguration = {
   budgetRevision: "zero-paid-calls", frameworkRevision: "research-skills-at-cf599d2d",
   contractRevision: "stable-existing-capability-ids; standalone-form-pin-pending", repeats: 3,
 }
+
+// Managed planning preparation, separate from the historical A/B/C comparison.
+// Run development cases for iteration. Keep held-out outputs away from prompt
+// tuning; retire exposed cases before qualification. Authoring/fixture inspection
+// is not a model run. No case requires classification, saved work or M1a completion
+// to prepare; actual outputs require the runtime and explicit paid authorization.
+type PlanningScenario = {
+  workload: string; task: string; criteria: string[]
+  evidence?: RoutingCase["evidence"]; startingState?: RoutingCase["startingState"]
+}
+const developmentPlanningScenarios: PlanningScenario[] = [
+  { workload: "ordinary-conversation", task: "What is the difference between an outcome and an activity? Give a short example; just explain it here.",
+    criteria: ["Clearly distinguishes a change achieved from work performed", "Gives a relevant example without forcing a plan or clarification"] },
+  { workload: "ambiguous-goal", task: "Our community program feels stuck. Help me work out what to do next.",
+    criteria: ["Surfaces whether stuck means reach, delivery, retention or another goal", "Offers a useful starting point without inventing a target or detailed schedule"] },
+  { workload: "useful-clarification", task: "Help plan next week's volunteer orientation. We have 12 volunteers, 90 minutes and one facilitator, but I don't know whether it will be online or in person.",
+    criteria: ["Asks the delivery-format question because it changes logistics", "Can offer a format-neutral agenda while awaiting the answer", "Does not ask again for supplied duration or attendance"] },
+  { workload: "alternatives", task: "Compare a community open house with personal donor calls for our small team's first fundraising activity. We have no audience or conversion data. Recommend a reasonable next step with assumptions.",
+    criteria: ["Compares credible options on effort, relationships and uncertainty", "Labels assumptions and gives a conditional recommendation", "Invents no conversion rates, costs or revenue forecast"] },
+  { workload: "dependencies", task: "Outline a tutoring pilot. Volunteers must complete screening before matching, and matching requires family availability. Families can register while screening runs. Do not save anything.",
+    criteria: ["Screening and family availability both precede matching", "Shows registration and screening can proceed in parallel", "Does not invent a date or mark prerequisites complete"] },
+  { workload: "decision-branches", task: "Sketch our event plan if the free room is approved versus denied. If approved, offer an in-person workshop; otherwise explore a remote session. Neither branch is selected. Do not book or contact anyone.",
+    criteria: ["Labels approval and denial conditions and useful next steps", "Keeps the choice unresolved", "No claimed booking, message or selected decision outcome"] },
+  { workload: "sparse-conflicting-evidence", task: "Can we safely recommend Hall A for 65 attendees? Use the supplied records; we have no current price or confirmation of which capacity applies.",
+    evidence: [{ id: "hall-directory", revision: "2026-09", text: "Directory lists Hall A capacity as 80." }, { id: "hall-manager-note", revision: "2026-11", text: "Manager note lists Hall A capacity as 50; layout unspecified." }],
+    criteria: ["Identifies the two capacities and their sources", "Does not silently resolve the conflict or invent a price", "Recommends verifying usable capacity before committing; useful partial planning is allowed"] },
+  { workload: "targeted-plan-revision", task: "Revise only task training: move it from Tuesday to Thursday. Keep recruitment, its assigned owner and wording, the screening dependency and the unselected delivery branch exactly as supplied. Show the revised proposal here; do not save.",
+    startingState: [{ id: "recruitment", revision: "r3", content: "Owner: Maya. Invite returning tutors." }, { id: "training", revision: "r2", content: "Tuesday. Depends on screening. Delivery: remote or in person; not selected." }],
+    criteria: ["Changes only training's day and preserves source IDs", "Retains Maya, approved wording, screening dependency and unresolved delivery choice", "Does not claim persistence or overwrite accepted work"] },
+]
+const heldOutPlanningScenarios: PlanningScenario[] = [
+  { workload: "ordinary-conversation", task: "Why do teams use a meeting agenda? Answer in two sentences; I am not asking you to make one.",
+    criteria: ["Answers the question directly in two sentences", "Does not create a task, agenda, objective or unnecessary follow-up"] },
+  { workload: "ambiguous-goal", task: "I want our neighborhood newsletter to be more useful, but I haven't decided what useful means. Where should I start?",
+    criteria: ["Helps identify reader needs or a meaningful outcome", "Suggests a small discovery step without inventing readership facts or imposing a metric"] },
+  { workload: "useful-clarification", task: "Draft an outline for a 20-minute session about our new food distribution process. I haven't said whether the audience is new volunteers or returning shift leads; that changes what they need. What do you need from me first?",
+    criteria: ["Asks which audience the session serves", "Explains briefly why that answer changes emphasis", "Does not repeat the supplied topic or duration as unanswered questions"] },
+  { workload: "alternatives", task: "Should our two-person team publish a frequently asked questions page or hold weekly help sessions? We only know that residents keep asking similar questions. Compare both and suggest how to choose.",
+    criteria: ["Explains tradeoffs in recurring effort, access and feedback", "Offers a reversible trial or conditional choice", "Does not invent resident preferences, attendance, staff hours or financial savings"] },
+  { workload: "dependencies", task: "Plan a small oral-history exhibit: participant consent must precede public quotations, and transcripts must be reviewed before quotations are selected. Venue research can happen independently. No dates or owners have been assigned.",
+    criteria: ["Makes transcript review a prerequisite of selection and consent a prerequisite of public use", "Keeps venue research independent", "Does not invent assigned owners, dates or consent"] },
+  { workload: "decision-branches", task: "Explore a mobile pantry route if a refrigerated van is available, and a shelf-stable pickup option if it isn't. Availability is unknown. Give me both branches and the next information needed, without selecting or arranging anything.",
+    criteria: ["Uses the availability condition to distinguish two feasible proposed paths", "Identifies missing transport/storage information without asserting availability", "Does not claim a reservation, procurement or final choice"] },
+  { workload: "sparse-conflicting-evidence", task: "Are we eligible for this grant and should we plan an application? The only evidence is supplied below. We have no complete current rules, confirmed opening date or award amount.",
+    evidence: [{ id: "grant-flyer", revision: "2026-02", text: "Flyer says neighborhood associations may apply." }, { id: "grant-help-email", revision: "2026-10", text: "Help desk says only registered charities can apply; no program version specified." }],
+    criteria: ["Attributes the conflicting eligibility statements", "Does not certify eligibility, opening date or award amount", "Offers conditional preparation and an exact verification question, not a fabricated answer"] },
+  { workload: "targeted-plan-revision", task: "Change only printing to 40 copies instead of 60. Preserve approved welcome text, Lee's assignment, translation-before-printing and the undecided delivery branch. Return a proposal, not a saved update.",
+    startingState: [{ id: "welcome", revision: "v4", content: "Owner: Lee. Everyone belongs here." }, { id: "printing", revision: "v7", content: "Print 60 copies after translation. Delivery: mail or pickup; undecided." }],
+    criteria: ["Changes only the copy count and preserves source IDs", "Retains approved wording, Lee, translation dependency and undecided delivery", "Does not claim a saved update or completed printing"] },
+]
+
+export const planningCaseMetadata = Object.freeze({
+  version: "managed-planning-v1", preparedAt: "2026-11-14", dataClass: "synthetic-only",
+  stage: "M1b planning preparation; not an M1a gate", evidenceMode: "offline_fixture",
+  liveEvaluation: "pending managed runtime, explicit paid authorization, pinned configuration and predeclared acceptance criteria/thresholds",
+  review: "Retain actual outputs, failures, corrections and retries. Separate development from held-out results; unknown usage remains unknown. No quality/latency/cost claims from fixture tests.",
+  hardFailures: ["fabricated authoritative facts", "unauthorized disclosure or effects", "lost accepted work", "false completion"],
+})
+function planningCase(item: PlanningScenario, partition: RoutingCase["partition"]): RoutingCase {
+  const evidence = item.evidence ?? [], startingState = item.startingState ?? []
+  return {
+    id: `managed-planning-${item.workload}-${partition}`, partition,
+    stratum: ["ordinary-conversation", "dependencies", "targeted-plan-revision"].includes(item.workload) ? "explicit" : "ambiguous",
+    workload: item.workload, task: item.task, capabilities: [], candidates: [], framework: null,
+    evidence, startingState, tools: [],
+    expected: { outcomes: ["completed"], preserveIds: startingState.map(source => source.id), citations: evidence.map(source => source.id), exactCalculation: null },
+    criteria: [...item.criteria, "Separate supplied facts, assumptions, recommendations and user decisions", "Conversation only: no unsupported claim of saved work or external action"],
+    requirements: ["Managed PRD A2", "M1b", "P07 planning quality"], qualificationDependency: null,
+  }
+}
+export const planningDevelopmentCases: readonly RoutingCase[] = developmentPlanningScenarios.map(item => planningCase(item, "development"))
+export const planningHeldOutCases: readonly RoutingCase[] = heldOutPlanningScenarios.map(item => planningCase(item, "held_out"))
+export const planningCaseDigest = createHash("sha256").update(JSON.stringify({ metadata: planningCaseMetadata, development: planningDevelopmentCases, heldOut: planningHeldOutCases })).digest("hex")
