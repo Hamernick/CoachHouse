@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   access: vi.fn(),
   modules: vi.fn(),
   read: vi.fn(),
+  sources: vi.fn(),
   apply: vi.fn(),
 }))
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: mocks.personalClient }))
@@ -51,6 +52,12 @@ vi.mock("@/lib/modules/notes-index", () => ({
 }))
 vi.mock("@/features/workspace-particles/server/note-documents", () => ({
   readWorkspaceNoteDocuments: mocks.read,
+}))
+vi.mock("@/features/workspace-particles/server/note-source-service", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/features/workspace-particles/server/note-source-service")>(),
+  // This suite qualifies legacy graph/personal notes; source denial/transport
+  // and mixed pagination are covered by workspace-note-source.test.ts.
+  listNoteSources: mocks.sources,
 }))
 vi.mock(
   "@/app/(dashboard)/my-organization/_lib/workspace-particle-actions",
@@ -224,6 +231,7 @@ describe("Notes Documents route", () => {
     mocks.active.mockResolvedValue({ orgId: WORKSPACE })
     mocks.modules.mockResolvedValue([])
     mocks.read.mockResolvedValue([])
+    mocks.sources.mockResolvedValue([])
   })
   const request = (query = "") =>
     new NextRequest(`http://localhost/api/account/workspace-notes${query}`)
@@ -235,6 +243,7 @@ describe("Notes Documents route", () => {
     const { GET } = await import("@/app/api/account/workspace-notes/route")
     expect((await GET(request())).status).toBe(401)
     expect(mocks.read).not.toHaveBeenCalled()
+    expect(mocks.sources).not.toHaveBeenCalled()
   })
   it("loads active-organization notes without requiring an administrator override", async () => {
     const { GET } = await import("@/app/api/account/workspace-notes/route")
@@ -244,6 +253,7 @@ describe("Notes Documents route", () => {
     expect(response.headers.get("Cache-Control")).toBe("private, no-store")
     expect(mocks.access).not.toHaveBeenCalled()
     expect(mocks.read).toHaveBeenCalledWith(session, WORKSPACE, ID(50), undefined, "")
+    expect(mocks.sources).toHaveBeenCalledWith(ID(50), WORKSPACE, "")
     expect((await response.json()).notes).toHaveLength(1)
   })
   it("checks other organization access and always reads personal notes as the signed-in user", async () => {
@@ -253,6 +263,7 @@ describe("Notes Documents route", () => {
     const response = await GET(request(`?organizationId=${ID(60)}`))
     expect(response.status).toBe(200)
     expect(mocks.read).toHaveBeenCalledWith(scoped, ID(60), ID(50), undefined, "")
+    expect(mocks.sources).toHaveBeenCalledWith(ID(50), ID(60), "")
     expect(mocks.modules).toHaveBeenCalledWith({
       supabase: session,
       userId: ID(50),
