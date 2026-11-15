@@ -1,11 +1,11 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject, type Dispatch, type SetStateAction } from "react"
 import { useCanvasParticleSources } from "@/components/workspace/workspace-canvas-source-context"
 import { toast } from "@/lib/toast"
 import { notifyNotesChanged } from "@/lib/modules/notes-events"
-import { getParticleNotes } from "../lib/particle-notes"
-import { prepareFormParticleTransport, type ParticleTransportBatch } from "../lib/particle-command"
+import { getParticleNotes, NOTE_PLACEMENT_REMOVED_EVENT } from "../lib/particle-notes"
+import { prepareNoteParticleTransport, type ParticleTransportBatch } from "../lib/particle-command"
 import { particleCreationConflict } from "../lib/particle-event"
 import { useParticleResearch, type ResearchTransport } from "./use-particle-research"
 import { useParticleCalendarInvalidation } from "./use-particle-calendar-invalidation"
@@ -73,6 +73,10 @@ export function useParticleSession({
   const current = useRef(result)
   const deniedWorkspace = useRef<string | null>(null)
   const inFlight = useRef(false)
+  const mounted = useRef(false), currentTransport = useRef(transport), currentCanEdit = useRef(canEdit)
+  const nativeEpoch = useRef(0), priorTransport = useRef(transport)
+  currentTransport.current = transport; currentCanEdit.current = canEdit
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const retryBatch = useRef<ParticleBatch | null>(null)
   const retryTransport = useRef<ParticleTransportBatch | null>(null)
   const retryOptimistic = useRef(false)
@@ -81,6 +85,19 @@ export function useParticleSession({
     () => createParticleHistory(workspaceId),
     [workspaceId]
   )
+  useEffect(() => {
+    if (priorTransport.current === transport) return
+    priorTransport.current = transport
+    if (!retryTransport.current || !("notePlacement" in retryTransport.current)) return
+    nativeEpoch.current++
+    retryBatch.current = null; retryTransport.current = null; inFlight.current = false
+    setPending(false); setOptimistic(null); setError(null)
+    deniedWorkspace.current = null; setResult(initial); current.current = initial; select(null)
+  }, [transport, initial, select])
+  useEffect(() => {
+    if (canEdit || !retryTransport.current || !("notePlacement" in retryTransport.current)) return
+    nativeEpoch.current++; inFlight.current = false; setPending(false); setOptimistic(null)
+  }, [canEdit])
   const historyState = history.snapshot(result.ok ? result.value : null)
   current.current = result
   useEffect(() => {
@@ -110,8 +127,16 @@ export function useParticleSession({
       retryBatch.current = batch
       retryDirection.current = direction
       retryOptimistic.current = optimisticPlacement
+      let nativePlacement = false
+      const ticket = nativeEpoch.current
+      const currentScope = () => !nativePlacement || (mounted.current && ticket === nativeEpoch.current && currentTransport.current === transport && currentCanEdit.current)
       try {
-        if (optimisticPlacement && current.current.ok) {
+        const request = retryTransport.current?.id === batch.id ? { ok: true as const, value: retryTransport.current }
+          : prepareNoteParticleTransport(batch, current.current.ok ? current.current.value : null)
+        if (!request.ok) { retryBatch.current = null; setError(request.error); return null }
+        nativePlacement = "notePlacement" in request.value
+        retryTransport.current = request.value
+        if (optimisticPlacement && !nativePlacement && current.current.ok) {
           const projection = await applyParticleBatch(
             current.current.value,
             batch,
@@ -124,13 +149,14 @@ export function useParticleSession({
           }
           setOptimistic(projection.value.graph)
         }
-        const request = retryTransport.current?.id === batch.id ? { ok: true as const, value: retryTransport.current }
-          : prepareFormParticleTransport(batch, current.current.ok ? current.current.value : null)
-        if (!request.ok) { retryBatch.current = null; setError(request.error); return null }
-        retryTransport.current = request.value
         const committed = await transport(request.value)
+        if (!currentScope()) return null
         if (!committed.ok) {
-          if (committed.code !== "unavailable" && !("formPlacement" in request.value && retrying && committed.code === "scope")) retryBatch.current = null
+          if (committed.code !== "unavailable" && !("notePlacement" in request.value && committed.code === "scope") && !("formPlacement" in request.value && retrying && committed.code === "scope")) retryBatch.current = null
+          if (nativePlacement && committed.code === "scope") {
+            const denied = { ok: false as const, code: "scope" as const, error: committed.error }
+            deniedWorkspace.current = workspaceId; setResult(denied); current.current = denied; select(null)
+          }
           setError(committed.error)
           if (optimisticPlacement)
             toast.error("Placement was not saved", {
@@ -139,6 +165,9 @@ export function useParticleSession({
             })
           return null
         }
+        if ("notePlacement" in request.value && request.value.notePlacement.action === "unplace_note_source")
+          window.dispatchEvent(new CustomEvent(NOTE_PLACEMENT_REMOVED_EVENT, { detail: { organizationId: batch.workspaceId, placementId: request.value.notePlacement.placementId } }))
+        if (nativePlacement) deniedWorkspace.current = null
         history.committed(batch, committed.value, direction)
         setResult({ ok: true, value: committed.value.graph })
         current.current = { ok: true, value: committed.value.graph }
@@ -156,6 +185,7 @@ export function useParticleSession({
           toast.success("Placement saved", { id: noticeId })
         return committed.value
       } catch {
+        if (!currentScope()) return null
         setError("Save interrupted. Retry to confirm your changes.")
         if (optimisticPlacement)
           toast.error("Placement was not saved", {
@@ -164,12 +194,14 @@ export function useParticleSession({
           })
         return null
       } finally {
-        inFlight.current = false
-        setOptimistic(null)
-        setPending(false)
+        if (currentScope()) {
+          inFlight.current = false
+          setOptimistic(null)
+          setPending(false)
+        }
       }
     },
-    [canEdit, transport, history]
+    [canEdit, transport, history, select, workspaceId]
   )
 
   const travel = useCallback(
@@ -253,69 +285,7 @@ export function useParticleSession({
       ),
     [commit]
   )
-  const add = useCallback(
-    async (
-      type: ParticleType,
-      title: string,
-      position: ParticlePosition,
-      prepared?: Particle,
-      options: { inspect?: boolean; optimistic?: boolean; positionMode?: Particle["positionMode"] } = {}
-    ) => {
-      const snapshot = current.current
-      if (!snapshot.ok) return false
-      if (
-        prepared &&
-        (prepared.workspaceId !== workspaceId || prepared.type !== type)
-      )
-        return false
-      const existing = prepared && snapshot.value.particles.find((item) => item.id === prepared.id)
-      const retry = retryBatch.current
-      const conflict = particleCreationConflict(prepared, existing, retry)
-      if (conflict) {
-        setError(conflict)
-        return false
-      }
-      if (existing) return true
-      if (
-        prepared &&
-        retry?.operations.some(
-          (operation) =>
-            operation.kind === "put_particle" &&
-            operation.particle.id === prepared.id
-        )
-      ) {
-        const receipt = await send(
-          retry,
-          undefined,
-          options.optimistic !== false
-        )
-        if (receipt && options.inspect !== false) select(prepared.id)
-        return Boolean(receipt)
-      }
-      const particle = {
-        ...(prepared ??
-          createParticle(type, {
-            id: crypto.randomUUID(),
-            workspaceId,
-            title,
-            now: new Date().toISOString(),
-          })),
-        position,
-        positionMode: options.positionMode ?? "manual",
-      }
-      const operations: ParticleOperation[] = [
-        { kind: "put_particle", particle, expectedRevision: null },
-      ]
-      if (type === "objective" && snapshot.value.rootId === null)
-        operations.push({ kind: "set_root", id: particle.id, expectedId: null })
-      const applied = await commit(operations, {
-        optimistic: options.optimistic !== false,
-      })
-      if (applied && options.inspect !== false) select(particle.id)
-      return applied
-    },
-    [commit, workspaceId, select, send]
-  )
+  const add = useParticleAdd({ workspaceId, current, retryBatch, send, commit, select, setError })
   // A source save only refreshes its projection. It must never replay a queued
   // board mutation or discard the operation needed to reconcile that mutation.
   const refresh = useCallback(async () => {
@@ -400,3 +370,78 @@ export function useParticleSession({
 }
 
 export type ParticleSession = ReturnType<typeof useParticleSession>
+
+/** Keep placement creation and exact-operation retries together. */
+function useParticleAdd(input: {
+  workspaceId: string; current: RefObject<ParticleResult<ParticleGraph>>; retryBatch: RefObject<ParticleBatch | null>
+  send: (batch: ParticleBatch, direction?: ParticleHistoryDirection, optimistic?: boolean) => Promise<ParticleCommit | null>
+  commit: (operations: ParticleOperation[], options?: { optimistic?: boolean }) => Promise<boolean>
+  select: (id: string | null) => void; setError: Dispatch<SetStateAction<string | null>>
+}) {
+  const latest = useRef(input)
+  latest.current = input
+  return useCallback(
+    async (
+      type: ParticleType,
+      title: string,
+      position: ParticlePosition,
+      prepared?: Particle,
+      options: { inspect?: boolean; optimistic?: boolean; positionMode?: Particle["positionMode"] } = {}
+    ) => {
+      const { workspaceId, current, retryBatch, send, commit, select, setError } = latest.current
+      const snapshot = current.current
+      if (!snapshot.ok) return false
+      if (
+        prepared &&
+        (prepared.workspaceId !== workspaceId || prepared.type !== type)
+      )
+        return false
+      const existing = prepared && snapshot.value.particles.find((item) => item.id === prepared.id)
+      const retry = retryBatch.current
+      const conflict = particleCreationConflict(prepared, existing, retry)
+      if (conflict) {
+        setError(conflict)
+        return false
+      }
+      if (existing) return true
+      if (
+        prepared &&
+        retry?.operations.some(
+          (operation) =>
+            operation.kind === "put_particle" &&
+            operation.particle.id === prepared.id
+        )
+      ) {
+        const receipt = await send(
+          retry,
+          undefined,
+          options.optimistic !== false
+        )
+        if (receipt && options.inspect !== false) select(prepared.id)
+        return Boolean(receipt)
+      }
+      const particle = {
+        ...(prepared ??
+          createParticle(type, {
+            id: crypto.randomUUID(),
+            workspaceId,
+            title,
+            now: new Date().toISOString(),
+          })),
+        position,
+        positionMode: options.positionMode ?? "manual",
+      }
+      const operations: ParticleOperation[] = [
+        { kind: "put_particle", particle, expectedRevision: null },
+      ]
+      if (type === "objective" && snapshot.value.rootId === null)
+        operations.push({ kind: "set_root", id: particle.id, expectedId: null })
+      const applied = await commit(operations, {
+        optimistic: options.optimistic !== false,
+      })
+      if (applied && options.inspect !== false) select(particle.id)
+      return applied
+    },
+    []
+  )
+}

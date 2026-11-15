@@ -75,3 +75,24 @@ export function workspaceNoteDocuments(
     ]
   })
 }
+
+/** Reference-only placement. Current content and authority stay in the note writer. */
+export function organizationNotesParticle(input: {
+  workspaceId: string; id: string; now: string
+  source: import("./note-placement").NoteSourceReference; sourceRevision?: string
+}) {
+  if (input.source.organizationId !== input.workspaceId || input.source.noteId === input.id)
+    throw new Error("This note belongs to another source.")
+  const particle = createParticle("activity", { ...input, title: "Note" })
+  if (particle.type !== "activity") throw new Error("Invalid Notes Particle.")
+  return particleSchema.parse({ ...particle, size: "large", data: { ...particle.data,
+    widget: { kind: "notes", source: input.source, sourceRevision: input.sourceRevision } } })
+}
+export function organizationNoteDocument(particle: Particle): NoteDocument | null {
+  const source = getParticleNotes(particle)
+  if (source?.kind !== "organization_note" || source.organizationId !== particle.workspaceId) return null
+  return { id: `organization-note:${source.noteId}`, title: "Note", summary: "", updatedAt: particle.updatedAt,
+    source: { kind: "organization_note", organizationId: source.organizationId, noteId: source.noteId } }
+}
+
+export const NOTE_PLACEMENT_REMOVED_EVENT = "coach-house:note-placement-removed"

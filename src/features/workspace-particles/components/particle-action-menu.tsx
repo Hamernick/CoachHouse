@@ -40,6 +40,7 @@ export function ParticleActionMenu({
   const { particle, onAction, editable } = data
   const openingInspector = useRef(false)
   const disabled = !editable || !onAction
+  const independentNote = particle.type === "activity" && particle.data.widget?.kind === "notes" && particle.data.widget.source.kind === "organization_note"
   const Lock = particle.locked ? UnlockIcon : LockIcon
   const sizes = supportedParticleSizes(particle)
   const size = particle.size ?? ""
@@ -92,13 +93,13 @@ export function ParticleActionMenu({
         </DropdownMenuItem>
         <DropdownMenuItem
           className={ITEM}
-          disabled={disabled}
+          disabled={disabled || independentNote}
           onSelect={() => void onAction?.(particle.id, "duplicate")}
         >
           <CopyIcon aria-hidden />
           Duplicate
         </DropdownMenuItem>
-        <DropdownMenuItem className={ITEM} onSelect={() => {
+        <DropdownMenuItem className={ITEM} disabled={independentNote} onSelect={() => {
           openingInspector.current = true
           data.onOpen(particle.id, { view: "share" })
         }}>

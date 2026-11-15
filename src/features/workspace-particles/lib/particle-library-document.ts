@@ -11,7 +11,8 @@ import { imageFileEndpoint, readImageResponse } from "./particle-image"
 import type { Particle } from "../types"
 
 import { particleDocumentSourceSchema } from "./particle-widget-schema"
-import { moduleNotesParticle } from "./particle-notes"
+import { moduleNotesParticle, organizationNotesParticle } from "./particle-notes"
+import type { NoteSourceReference } from "./note-placement"
 const MIME_FORMATS: Readonly<Record<string, ParticleDocument["format"]>> = {
   "application/pdf": "pdf",
   "application/msword": "doc",
@@ -31,9 +32,10 @@ export type ParticleLibraryDocument = {
   title?: string
   mimeType: string
   size?: number
+  sourceRevision?: string
 } & (
   | { fileId: string; source?: never }
-  | { source: ParticleDocumentSource; fileId?: never }
+  | { source: ParticleDocumentSource | NoteSourceReference; fileId?: never }
 )
 
 export function createLibraryDocumentParticle(
@@ -43,6 +45,8 @@ export function createLibraryDocumentParticle(
   now: string,
   dimensions?: { width: number; height: number }
 ) {
+  if (document.source?.kind === "organization_note")
+    return organizationNotesParticle({ workspaceId, id, now, source: document.source, sourceRevision: document.sourceRevision })
   if (document.source?.kind === "workspace_note")
     throw new Error("Place the existing Notes Particle.")
   if (document.source?.kind === "module_note")

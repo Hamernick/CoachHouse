@@ -5,7 +5,7 @@ import { ParticleButton as Button, ParticleInput as Input, ParticleTextarea as T
 import { WorkspaceDataViewsPanel } from "@/features/workspace-data-views"
 import { OrganizationFormSourceSharing, OrganizationFormSourceEditor, useFormSourceAccess } from "@/features/organization-forms/client"
 import type { FormSourceReference } from "@/features/organization-forms"
-import { getParticleNotes, workspaceNoteDocuments } from "../lib/particle-notes"
+import { getParticleNotes, workspaceNoteDocuments, organizationNoteDocument } from "../lib/particle-notes"
 import { useEffect, useId, useMemo, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import { useWorkspaceEditorStatus } from "@/components/workspace/workspace-editor-status"
@@ -57,11 +57,12 @@ export function ParticleInspector(props: Parameters<typeof ParticleMetadataInspe
   </section>
   const note = getParticleNotes(props.particle)
   if (note) {
-    const initialNote = note.kind === "workspace" ? workspaceNoteDocuments([props.particle])[0] : {
+    const initialNote = note.kind === "organization_note" ? organizationNoteDocument(props.particle) : note.kind === "workspace" ? workspaceNoteDocuments([props.particle])[0] : {
       id: `note:${note.moduleId}`, title: props.particle.title, summary: "", updatedAt: props.particle.updatedAt,
       source: { kind: "module_note" as const, moduleId: note.moduleId },
     }
-    return <NotesEditor initialNote={initialNote} organizationId={props.particle.workspaceId} editable={props.editable} onClose={props.onClose} onDirtyChange={props.onDirtyChange} />
+    if (!initialNote) return null
+    return <NotesEditor key={initialNote.id} initialNote={initialNote} organizationId={props.particle.workspaceId} editable={props.editable} onClose={props.onClose} onDirtyChange={props.onDirtyChange} />
   }
   const source = particleFileEditingSource(props.particle)
   if (source) return <DocumentFileWindow key={`${source.organizationId}:${source.fileId}`} source={source} label={props.particle.title} onClose={props.onClose} onDirtyChange={props.onDirtyChange} />

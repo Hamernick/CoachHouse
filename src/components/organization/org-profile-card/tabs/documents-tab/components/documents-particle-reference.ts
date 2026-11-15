@@ -8,7 +8,9 @@ export function documentParticleReference(
   item: LibraryItem
 ): ParticleLibraryDocument | null {
   if (item.deleted || isEmptyDocumentSlot(item)) return null
-  if (item.note?.source.kind === "organization_note") return null
+  if (item.note?.source.kind === "organization_note") return {
+    title: item.name, name: item.name, mimeType: "text/markdown", source: { schemaVersion: 1, ...item.note.source },
+  }
   const title = item.name
   if (item.note)
     return {

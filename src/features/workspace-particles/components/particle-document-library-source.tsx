@@ -2,7 +2,7 @@
 
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
 
-import { useContext, useRef, useState, type ReactNode } from "react"
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import PlusIcon from "lucide-react/dist/esm/icons/plus"
 
 import { toast } from "@/lib/toast"
@@ -13,6 +13,9 @@ import {
   createLibraryDocumentParticle,
   type ParticleLibraryDocument,
 } from "../lib/particle-library-document"
+import { NOTE_PLACEMENT_REMOVED_EVENT } from "../lib/particle-notes"
+import { readNote } from "../lib/note-editor-client"
+import type { ParticleLibraryDragRequest } from "./particle-library-drag-context"
 import { particleSchema } from "../lib/particle-schema"
 
 export function ParticleDocumentLibrarySource({
@@ -30,12 +33,29 @@ export function ParticleDocumentLibrarySource({
   const root = useRef<HTMLDivElement>(null)
   const inFlight = useRef(false)
   const [adding, setAdding] = useState(false)
+  const [confirmed, setConfirmed] = useState(false)
+  const nativeNote = document?.source?.kind === "organization_note"
+  const retained = useRef<ParticleLibraryDragRequest | null>(null)
+  const mounted = useRef(false), latestController = useRef(controller)
+  latestController.current = controller
+  useEffect(() => {
+    mounted.current = true
+    const removed = (event: Event) => {
+      const request = retained.current
+      if (event instanceof CustomEvent && request?.kind === "preset" && event.detail?.placementId === request.particle.id && event.detail?.organizationId === request.particle.workspaceId) {
+        retained.current = null; setConfirmed(false)
+      }
+    }
+    window.addEventListener(NOTE_PLACEMENT_REMOVED_EVENT, removed)
+    return () => { mounted.current = false; window.removeEventListener(NOTE_PLACEMENT_REMOVED_EVENT, removed) }
+  }, [])
   const available = Boolean(
     controller?.workspaceId && controller.place && document && controller.enabled !== false
   )
   const getItem = () => {
     if (!document || !controller?.workspaceId)
       throw new Error("Document placement unavailable.")
+    if (document.source?.kind === "organization_note") throw new Error("Use Add to place this saved note.")
     if (document.source?.kind === "workspace_note")
       return {
         request: {
@@ -69,11 +89,26 @@ export function ParticleDocumentLibrarySource({
       preview: children,
     }
   }
+  const addNote = async () => {
+    if (!document || document.source?.kind !== "organization_note" || !controller?.workspaceId || !controller.place) return false
+    if (!retained.current) {
+      const source = document.source
+      const detail = await readNote({ id: `organization-note:${source.noteId}`, title: "Note", summary: "", updatedAt: "",
+        source: { kind: "organization_note", organizationId: source.organizationId, noteId: source.noteId } }, controller.workspaceId)
+      if (!mounted.current || latestController.current !== controller) return false
+      if (!detail.organizationSource?.canEdit) throw new Error("This note is read-only.")
+      retained.current = { kind: "preset", particle: createLibraryDocumentParticle(controller.workspaceId,
+        { ...document, sourceRevision: detail.organizationSource.revision }, crypto.randomUUID(), new Date().toISOString()) }
+    }
+    const applied = await controller.place(retained.current)
+    if (applied && mounted.current) setConfirmed(true)
+    return applied
+  }
   return (
     <ParticleLibraryDragSource
       ref={root}
       data-can-add-to-canvas={available || undefined}
-      disabled={disabled || adding || !available}
+      disabled={disabled || adding || !available || nativeNote}
       getItem={getItem}
       className="group/document-source relative min-w-0 data-[draggable=true]:cursor-grab"
     >
@@ -86,25 +121,26 @@ export function ParticleDocumentLibrarySource({
             "nodrag nopan bg-card text-card-foreground border-border/60 pointer-events-none absolute top-2 left-2 z-30 size-8 rounded-full border opacity-0 transition-opacity duration-100 group-hover/document-source:pointer-events-auto group-hover/document-source:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 motion-reduce:transition-none [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(pointer:coarse)]:size-11",
             layout === "list" && "top-1/2 right-24 left-auto -translate-y-1/2"
           )}
-          title="Add to canvas"
-          aria-label={`Add ${document?.title ?? document?.name} to canvas`}
-          disabled={disabled || adding}
+          title={confirmed ? "Added to canvas" : "Add to canvas"}
+          aria-label={`${confirmed ? "Added" : retained.current ? "Retry adding" : "Add"} ${document?.title ?? document?.name} to canvas`}
+          disabled={disabled || adding || confirmed}
           onClick={async () => {
             if (inFlight.current || !controller?.place) return
             inFlight.current = true
             setAdding(true)
             try {
-              if (!(await controller.place(getItem().request)))
+              if (!(await (nativeNote ? addNote() : controller.place(getItem().request))) && mounted.current)
                 toast.error(
                   "Document could not be added. Check the workspace message and retry."
                 )
             } catch {
+              if (!mounted.current) return
               toast.error(
                 "Document could not be added. Reload its library and try again."
               )
             } finally {
               inFlight.current = false
-              setAdding(false)
+              if (mounted.current) setAdding(false)
             }
           }}
         >

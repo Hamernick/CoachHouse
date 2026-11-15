@@ -31,6 +31,7 @@ export function ParticleWidgetFields({
   if (widget.kind === "form")
     return <OrganizationFormBuilder definition={widget.definition} disabled={disabled} onChange={definition => onChange({ ...particle, data: { ...particle.data, widget: { ...widget, definition } } })}/>
   if (widget.kind === "notes") {
+    if (widget.source.kind === "organization_note") return <p className="text-sm text-muted-foreground">Open this note to edit its saved content.</p>
     if (widget.source.kind === "module")
       return (
         <ParticleModuleNotesEditor

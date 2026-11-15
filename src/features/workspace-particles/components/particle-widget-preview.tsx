@@ -27,6 +27,8 @@ export function ParticleWidgetPreview({
   if (widget.kind === "form")
     return <ParticleFormPreview definition={widget.definition} expanded={expanded} />
   if (widget.kind === "notes") {
+    if (widget.source.kind === "organization_note") return <Button color="secondary" size="lg" variant="ghost"
+      onClick={() => onOpen()} aria-label="Open note" className="nodrag nopan nowheel h-auto min-h-32 w-full justify-start rounded-xl px-1 text-left">Open note</Button>
     if (widget.source.kind === "module")
       return (
         <ParticleModuleNotesEditor
