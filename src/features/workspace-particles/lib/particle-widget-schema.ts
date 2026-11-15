@@ -1,6 +1,8 @@
 import { calculateParticleExpression } from "./particle-calculation"
 import { formDefinitionSchema, formSourceReferenceSchema, formSourceRevisionSchema } from "@/features/organization-forms"
 import { z } from "zod"
+import { noteSourceReferenceSchema } from "./note-placement"
+import { noteSourceRevisionSchema } from "./note-source"
 
 const identifier = z
   .string()
@@ -49,6 +51,7 @@ export const particleWidgetSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("notes"),
     source: z.discriminatedUnion("kind", [
+      noteSourceReferenceSchema,
       z.strictObject({
         kind: z.literal("workspace"),
         content: z.string().max(20_000),
@@ -57,7 +60,8 @@ export const particleWidgetSchema = z.discriminatedUnion("kind", [
       }),
       z.strictObject({ kind: z.literal("module"), moduleId: identifier }),
     ]),
-  }),
+    sourceRevision: noteSourceRevisionSchema.optional(),
+  }).refine(value => value.source.kind === "organization_note" ? Boolean(value.sourceRevision) : value.sourceRevision === undefined, "Only an independent note reference has a source revision"),
   z.strictObject({ kind: z.literal("image_placeholder") }),
   z
     .strictObject({
