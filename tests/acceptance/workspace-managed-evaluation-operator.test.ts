@@ -364,6 +364,38 @@ describe("default-off fixed managed evaluation operator", () => {
     await writeFile(configPath, JSON.stringify({ ...config, mode: "create-diagnostic" }))
     await expect(runManagedEvaluationOperatorFromConfig(configPath)).rejects.toThrow("Separate paid execution approval required")
   })
+  it.each(["oldBridge", "oldCustody", "oldVersion", "dualContract", "missingContract", "oldMode"])(
+    "rejects incompatible documented concrete configuration before any file capability: %s", async invalid => {
+      const f = await documentedFixture(), configPath = join(directories.at(-1)!, "documented-config.json")
+      const config = { mode: "documented-create", paidApprovalPath: "/must-not-read/approval.json", scope: f.input.scope, tariff,
+        documentedContract: managedDocumentedCreateContract, receiptPath: f.input.receiptPath, credentialPath: "/must-not-read/provider.env",
+        bridge: { python: "/usr/local/bin/python3", path: "/must-not-read/bridge.py", custodyPath: "/must-not-read/custody.json",
+          sha256: "2814c0e6ad88292dcd76efbb23f4520c9b56f1a8eddf28d182e2f4149388b5c3",
+          custodySha256: "056df1921a655a0940a36c12e30c2c31d4db5f4aaa39f3b819469baae275c224" } }
+      if (invalid === "oldBridge") config.bridge.sha256 = "cd872a289f255adc2a13324b25a4713e98e9e14935af35e6f63f9280f67d8fb0"
+      if (invalid === "oldCustody") config.bridge.custodySha256 = "9771527ec5dfe1d291d555d1cb9c4f916d0c5fb922380125437088cd4b6303a3"
+      if (invalid === "oldVersion") Object.assign(config.scope, { configurationVersion: managedEvaluation.version })
+      if (invalid === "dualContract") Object.assign(config, { diagnosticContract: managedCreateDiagnosticContract })
+      if (invalid === "missingContract") Object.assign(config, { documentedContract: undefined })
+      if (invalid === "oldMode") config.mode = "execute"
+      await writeFile(configPath, JSON.stringify(config), { mode: 0o600 })
+      await expect(runManagedEvaluationOperatorFromConfig(configPath)).rejects.toThrow("Mode-specific bridge custody mismatch")
+      expect(f.commands).toHaveLength(0); expect(f.http).toHaveLength(0)
+    })
+  it("verifies documented preparation pins while missing approval prevents execution file access", async () => {
+    const f = await documentedFixture(), dir = directories.at(-1)!, configPath = join(dir, "documented-prepare.json")
+    const bridgePath = join(dir, "changed-bridge.py"), custodyPath = join(dir, "changed-custody.json")
+    await writeFile(bridgePath, "changed bridge", { mode: 0o600 }); await writeFile(custodyPath, "{}", { mode: 0o600 })
+    const config = { mode: "prepare", paidApprovalPath: null, documentedContract: managedDocumentedCreateContract, scope: f.input.scope,
+      tariff, receiptPath: f.input.receiptPath, credentialPath: "/must-not-read/provider.env", bridge: { python: "/usr/local/bin/python3",
+        path: bridgePath, custodyPath, sha256: "2814c0e6ad88292dcd76efbb23f4520c9b56f1a8eddf28d182e2f4149388b5c3",
+        custodySha256: "056df1921a655a0940a36c12e30c2c31d4db5f4aaa39f3b819469baae275c224" } }
+    await writeFile(configPath, JSON.stringify(config), { mode: 0o600 })
+    await expect(runManagedEvaluationOperatorFromConfig(configPath)).rejects.toThrow("Local bridge custody changed")
+    await writeFile(configPath, JSON.stringify({ ...config, mode: "documented-create" }))
+    await expect(runManagedEvaluationOperatorFromConfig(configPath)).rejects.toThrow("Separate paid execution approval required")
+    expect(f.commands).toHaveLength(0); expect(f.http).toHaveLength(0)
+  })
   it("prepares without ports, credentials, ledger or network", async () => {
     expect(await runManagedEvaluationOperator()).toEqual({ state: "prepared", dispatchAllowed: false, maximumExposureMicrodollars: null })
     const f = await fixture()
@@ -516,6 +548,9 @@ it.skipIf(!process.env.P02_MANAGED_OPERATOR_CONFIG)("explicitly configured M1a o
   expect(["prepared", "sequence_observed", "create_diagnostic_observed"]).toContain(result.state)
   if (result.state === "create_diagnostic_observed")
     expect(result).toMatchObject({ qualificationComplete: false, reconciliationRequired: true })
-  if (result.state === "prepared" && "diagnosticContract" in result)
+  if (result.state === "prepared" && ("diagnosticContract" in result || "documentedContract" in result))
     expect(result).toMatchObject({ dispatchAllowed: false, bridgeFilesVerified: true, databaseInspected: false })
+  if (result.state === "prepared" && "documentedContract" in result)
+    expect(result).toMatchObject({ documentedContract: managedDocumentedCreateContract, configurationHash: managedDocumentedCreate.configurationHash,
+      sessionSpendThreshold: "ABSENT", maximumExpense: "UNKNOWN", requestBytes: 832, credentialRead: false, providerIO: false })
 }, 420_000)

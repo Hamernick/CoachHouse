@@ -371,21 +371,28 @@ const fullEvaluationBridge = { sha256: "4f29fd23a937c77bf918dbd33d78ef0ba7b7e334
   custodySha256: "c6a2eb78ecaadbb4afacbf3ad3460cf79b7c976b32070e1cb73bdd36dd4ec69a" } as const
 const createDiagnosticBridge = { sha256: "cd872a289f255adc2a13324b25a4713e98e9e14935af35e6f63f9280f67d8fb0",
   custodySha256: "9771527ec5dfe1d291d555d1cb9c4f916d0c5fb922380125437088cd4b6303a3" } as const
+const documentedCreateBridge = { sha256: "2814c0e6ad88292dcd76efbb23f4520c9b56f1a8eddf28d182e2f4149388b5c3",
+  custodySha256: "056df1921a655a0940a36c12e30c2c31d4db5f4aaa39f3b819469baae275c224" } as const
 const operatorConfig = z.object({
-  mode: z.enum(["prepare", "execute", "create-diagnostic"]), paidApprovalPath: absolutePath.nullable(),
+  mode: z.enum(["prepare", "execute", "create-diagnostic", "documented-create"]), paidApprovalPath: absolutePath.nullable(),
   diagnosticContract: z.custom<typeof managedCreateDiagnosticContract>(matchesDiagnosticContract).optional(),
+  documentedContract: z.custom<typeof managedDocumentedCreateContract>(matchesDocumentedContract).optional(),
   scope: z.object({ organizationId: z.uuid(), actorId: z.uuid(), conversationId: z.uuid(), runId: z.uuid(),
-    configurationVersion: z.literal("m1a-synthetic-v1"), accessRevision: z.string().min(1) }),
+    configurationVersion: z.enum([managedEvaluation.version, managedDocumentedCreate.version]), accessRevision: z.string().min(1) }),
   tariff: z.object({ model: z.string(), version: z.string(), inputMicrodollarsPerMillion: z.number(),
     cachedMicrodollarsPerMillion: z.number(), outputMicrodollarsPerMillion: z.number(), microdollarsPerCredit: z.number() }).strict(),
   receiptPath: absolutePath, credentialPath: absolutePath,
   bridge: z.object({ python: z.literal("/usr/local/bin/python3"), path: absolutePath, custodyPath: absolutePath,
-    sha256: z.enum([fullEvaluationBridge.sha256, createDiagnosticBridge.sha256]),
-    custodySha256: z.enum([fullEvaluationBridge.custodySha256, createDiagnosticBridge.custodySha256]) }).strict(),
+    sha256: z.enum([fullEvaluationBridge.sha256, createDiagnosticBridge.sha256, documentedCreateBridge.sha256]),
+    custodySha256: z.enum([fullEvaluationBridge.custodySha256, createDiagnosticBridge.custodySha256, documentedCreateBridge.custodySha256]) }).strict(),
 }).strict().superRefine((config, ctx) => {
+  const documented = config.mode === "documented-create" || (config.mode === "prepare" && config.documentedContract !== undefined)
   const diagnostic = config.mode === "create-diagnostic" || (config.mode === "prepare" && config.diagnosticContract !== undefined)
-  const expected = diagnostic ? createDiagnosticBridge : fullEvaluationBridge
+  const expected = documented ? documentedCreateBridge : diagnostic ? createDiagnosticBridge : fullEvaluationBridge
   if (config.bridge.sha256 !== expected.sha256 || config.bridge.custodySha256 !== expected.custodySha256
+    || config.scope.configurationVersion !== (documented ? managedDocumentedCreate.version : managedEvaluation.version)
+    || (documented && (!config.documentedContract || config.diagnosticContract !== undefined))
+    || (!documented && config.documentedContract !== undefined)
     || (config.mode === "execute" && config.diagnosticContract !== undefined))
     ctx.addIssue({ code: "custom", path: ["bridge"], message: "Mode-specific bridge custody mismatch" })
 })
@@ -415,6 +422,12 @@ export async function runManagedEvaluationOperatorFromConfig(configPath?: string
   const config = operatorConfig.parse(JSON.parse(await privateText(configPath)))
   if (config.mode === "prepare") {
     const prepared = await runManagedEvaluationOperator()
+    if (config.documentedContract) {
+      await verifyBridgeFiles(config.bridge)
+      return { ...prepared, documentedContract: config.documentedContract, configurationHash: managedDocumentedCreate.configurationHash,
+        sessionSpendThreshold: "ABSENT" as const, maximumExpense: "UNKNOWN" as const, requestBytes: 832,
+        bridgeFilesVerified: true as const, databaseInspected: false as const, credentialRead: false as const, providerIO: false as const }
+    }
     if (!config.diagnosticContract) return prepared
     await verifyBridgeFiles(config.bridge)
     return { ...prepared, diagnosticContract: config.diagnosticContract, bridgeFilesVerified: true as const, databaseInspected: false as const }
@@ -455,7 +468,7 @@ export async function runManagedEvaluationOperatorFromConfig(configPath?: string
       if (!values.get("OPENAI_API_KEY") || !values.get("OPENAI_PROJECT_ID")) throw new Error("Designated application credential unavailable")
       return new OpenAI({ apiKey: values.get("OPENAI_API_KEY"), project: values.get("OPENAI_PROJECT_ID"),
         baseURL: "https://api.openai.com/v1", organization: null, maxRetries: 0, timeout: 15_000, logLevel: "off",
-        ...(config.mode === "create-diagnostic" ? { fetchOptions: { redirect: "error" as const } } : {}) })
+        ...((config.mode === "create-diagnostic" || config.mode === "documented-create") ? { fetchOptions: { redirect: "error" as const } } : {}) })
     },
   })
 }
