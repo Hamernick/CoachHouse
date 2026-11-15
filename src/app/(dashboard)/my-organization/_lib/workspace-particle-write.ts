@@ -1,6 +1,7 @@
 import { assertParticleSourceReferenceAccess, assertParticleAudienceMutation } from "@/features/workspace-particles/server"
 import "server-only"
-import { formParticleBatchSchema } from "@/features/workspace-particles"
+import { formParticleBatchSchema, noteParticleBatchSchema } from "@/features/workspace-particles"
+import { runNotePlacement, NoteSourceError } from "@/features/workspace-particles/server"
 import { runFormSource, FormIntakeError } from "@/features/organization-forms/server"
 import { readWorkspaceBoardForProjection } from "@/lib/organization/particle-board-read"
 import { selectWorkspaceState } from "@/features/workspace-management"
@@ -43,6 +44,10 @@ export async function writeWorkspaceParticleBatch(
     supabase: actor.supabase,
     userId: actor.user.id,
   })
+  if (input && typeof input === "object" && "notePlacement" in input) {
+    if (!canEdit) return { ok: false, code: "scope", error: "Workspace editing access required." }
+    return writeNotePlacement(input, actor, workspaceCanvasId)
+  }
   if (input && typeof input === "object" && "formPlacement" in input) {
     if (!canEdit) return { ok: false, code: "scope", error: "Workspace editing access required." }
     return writeFormPlacement(input, actor, workspaceCanvasId)
@@ -109,8 +114,10 @@ export async function writeWorkspaceParticleBatch(
     let current = readParticleGraph(result.boardState.particleGraph, actor.activeOrg.orgId)
     if (!current.ok) throw new ParticleMutationError(current.code, current.error)
     await assertParticleAudienceMutation(previousGraph, commit.graph, actor.user.id)
-    // Canonical form ACLs are enforced by SQL, independently of file audiences.
-    if (current.value.particles.some(item => item.type === "activity" && item.data.widget?.kind === "form" && item.data.widget.source)) {
+    // Canonical source ACLs are enforced by SQL, independently of file audiences.
+    if (current.value.particles.some(item => item.type === "activity" &&
+      ((item.data.widget?.kind === "form" && item.data.widget.source) ||
+        (item.data.widget?.kind === "notes" && item.data.widget.source.kind === "organization_note")))) {
       const projection = await readWorkspaceBoardForProjection(actor.supabase, actor.activeOrg.orgId, actor.user.id)
       if (projection.error || !projection.data) throw new ParticleMutationError("unavailable", "Unable to verify the saved workspace.")
       const state = selectWorkspaceState(projection.data.state, workspaceCanvasId)
@@ -130,6 +137,32 @@ export async function writeWorkspaceParticleBatch(
       code: "unavailable",
       error: "Unable to save Particles. Try again.",
     }
+  }
+}
+
+/** Replayed receipts confirm the original operation, not a historical graph. */
+async function writeNotePlacement(input: unknown, actor: Exclude<Awaited<ReturnType<typeof resolveActor>>, { error: string }>, workspaceCanvasId?: string): Promise<ParticleResult<ParticleCommit>> {
+  const parsed = noteParticleBatchSchema.safeParse(input)
+  if (!parsed.success) return { ok: false, code: "invalid", error: "Invalid note placement operation." }
+  if (parsed.data.workspaceId !== actor.activeOrg.orgId) return { ok: false, code: "scope", error: "Workspace changed." }
+  try {
+    await runNotePlacement(actor.user.id, { ...parsed.data.notePlacement, schemaVersion: 1,
+      organizationId: actor.activeOrg.orgId, canvasId: workspaceCanvasId ?? null })
+    const projection = await readWorkspaceBoardForProjection(actor.supabase, actor.activeOrg.orgId, actor.user.id)
+    if (projection.error || !projection.data) throw new Error("Unconfirmed projection")
+    const state = selectWorkspaceState(projection.data.state, workspaceCanvasId)
+    const current = readParticleGraph(state && typeof state === "object" && !Array.isArray(state) ? state.particleGraph : undefined, actor.activeOrg.orgId)
+    if (!current.ok) throw new Error("Unconfirmed graph")
+    const graph = await projectParticleGraphAudience(current.value, actor.user.id)
+    // Fail closed after awaited projection work if either authority was revoked.
+    await runNotePlacement(actor.user.id, { ...parsed.data.notePlacement, schemaVersion: 1,
+      organizationId: actor.activeOrg.orgId, canvasId: workspaceCanvasId ?? null })
+    await assertWorkspaceCanvasAccess({ supabase: actor.supabase, orgId: actor.activeOrg.orgId, userId: actor.user.id, workspaceCanvasId })
+    revalidatePath("/workspace"); revalidatePath("/my-organization"); revalidatePath("/organization/workspace")
+    return { ok: true, value: { graph, inverse: [], replayed: false } }
+  } catch (error) {
+    if (error instanceof NoteSourceError) return { ok: false, code: error.code, error: error.message }
+    return { ok: false, code: "unavailable", error: "Unable to confirm this placement. Retry the same request." }
   }
 }
 

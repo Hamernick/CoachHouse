@@ -81,4 +81,6 @@ export {
 } from "./person-placement"
 
 export { formParticleBatchSchema } from "./particle-command"
+export { noteParticleBatchSchema } from "./particle-command"
+export * from "./note-placement"
 export { workspaceFormSourceContract } from "./particle-capability-contract"
