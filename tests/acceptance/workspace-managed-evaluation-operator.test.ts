@@ -21,17 +21,26 @@ const dataBinding = { actorId: scope.actorId, organizationId: scope.organization
 const configurationHash = managedEvaluationPolicy(dataBinding, { binding: dataBinding, accessAllowed: true }, 0).configurationHash
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "content-type": "application/json", "x-request-id": "req_fixture" } })
 
-async function fixture() {
+const defaultScope = scope
+async function fixture(diagnostic = false, scope = diagnostic ? { ...defaultScope, runId: "55555555-5555-4555-8555-555555555555" } : defaultScope) {
   const directory = await mkdtemp(join(tmpdir(), "p02-operator-")); directories.push(directory)
-  const authorization = { mode: "synthetic_one_test_exception" as const, id: "approval-1", approvalReference: "separate-paid-approval-fixture",
+  const authorization = { mode: "synthetic_one_test_exception" as const, id: diagnostic ? "diagnostic-approval-1" : "approval-1", approvalReference: "separate-paid-approval-fixture",
     unknownExpenseAccepted: true as const, evaluationId: scope.runId, organizationId: scope.organizationId, actorId: scope.actorId,
     providerProjectId: "proj_offline_fixture", configurationHash, model: "gpt-6.1-sol" as const,
     scope: { conversationId: scope.conversationId, configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision },
     maximumExposureMicrodollars: null, boundEvidence: null, sessionSpendThresholdCents: 100 as const,
-    deadlineAt: Date.now() + 360_000, accountQualified: true, processingQualified: true, tariff }
-  const approval = { purpose: "execute_one_paid_synthetic_evaluation" as const, authorization, authorizationConsumed: false,
-    exposure: { activeEvaluations: 0, unresolvedOperations: 0, admittedAttempts: 0, outstandingMicrodollars: 0, cancelRequested: false },
-    tariffSources: managedEvaluationTariff.sources }
+    deadlineAt: Date.now() + 360_000, accountQualified: true, processingQualified: true, tariff,
+    ...(diagnostic ? { diagnostic: { purpose: "create_only" as const, retainedRunId: defaultScope.runId,
+      retainedAuthorizationId: "approval-1", retainedConfigurationHash: configurationHash, acceptedConcurrentUnknownExposure: true as const } } : {}) }
+  const approval = { purpose: diagnostic ? "execute_one_paid_synthetic_create_diagnostic" as const : "execute_one_paid_synthetic_evaluation" as const,
+    authorization, authorizationConsumed: false,
+    exposure: { activeEvaluations: diagnostic ? 1 : 0, unresolvedOperations: diagnostic ? 1 : 0, admittedAttempts: diagnostic ? 1 : 0,
+      outstandingMicrodollars: diagnostic ? null : 0, cancelRequested: false,
+      ...(diagnostic ? { retainedRun: { runId: defaultScope.runId, authorizationId: "approval-1", configurationHash,
+        organizationId: scope.organizationId, actorId: scope.actorId, providerProjectId: authorization.providerProjectId, model: tariff.model,
+        status: "reconciling" as const, providerCostState: "unconfirmed" as const, maximumExposureMicrodollars: null, settled: false as const,
+        memberChargeCredits: 0 as const, providerSessionId: null, diagnostic: false as const, diagnosticAlreadyReserved: false as const } } : {}) },
+    tariffSources: managedEvaluationTariff.sources, ...(diagnostic ? { diagnosticContract: managedCreateDiagnosticContract } : {}) }
   const commands: ManagedAccountingCommand[] = [], http: Array<{ method: string; url: string; body: unknown }> = []
   const attempts: Array<{ attemptId: string; kind: string; payloadHash: string; startedAt: string | null; turnId: string | null; outcome: string }> = []
   const observations: unknown[] = [], tickets = new Map<string, number>()
@@ -39,6 +48,7 @@ async function fixture() {
   let boundSession: string | null = null, active = 1, sequence = 0, access = true, admission = true
   let lostCreate = false, timestampMissing = false, unknownUsage = false, neverFinish = false, revokeAtFunction = false, revokeAtCreate = false
   let rejectedCreate = false, failedObservation = false
+  let metadataFailure = false, cancelFailure = false, ticketDenied = false, diagnosticExpired = false, mismatchedDiagnostic = false
   let streamController: ReadableStreamDefaultController<Uint8Array> | undefined
   const statuses = new Map<number, string>([[1, "waiting"]])
   const pending = { type: "function_call", turn_id: "turn_1", call_id: "call_1", name: "coach_house_synthetic_probe", arguments: { fixture: "m1a-fixed-probe-v1" } }
@@ -55,7 +65,8 @@ async function fixture() {
     if (command.action === "read" || command.action === "read_stop") {
       if (!access && command.action === "read") throw new Error("Revoked")
       return { binding: { ...scope, configurationHash, sessionId: boundSession }, admissionOpen: admission,
-        authorization: { ...authorization, deadlineAt: new Date(authorization.deadlineAt).toISOString() }, attempts }
+        authorization: { ...authorization, deadlineAt: new Date(authorization.deadlineAt).toISOString(),
+          ...(mismatchedDiagnostic ? { diagnostic: undefined } : {}) }, attempts }
     }
     if (command.action === "claim" || command.action === "cancel") {
       const id = command.attemptId!
@@ -69,7 +80,7 @@ async function fixture() {
     if (command.action === "bind") { boundSession = command.sessionId; if (command.turnId) attempts.find(a => a.attemptId === command.attemptId)!.turnId = command.turnId }
     if (command.action === "retrieve") {
       const n = (tickets.get(command.attemptId) ?? 0) + 1; tickets.set(command.attemptId, n)
-      return { retrieve: n <= 6, sequence: n }
+      return { retrieve: !ticketDenied && n <= ("scope" in command ? 2 : 6), sequence: n }
     }
     if (command.action === "observe") observations.push(command.observation)
     return { changed: true }
@@ -84,6 +95,7 @@ async function fixture() {
         if (rejectedCreate) return new Response(JSON.stringify({ error: { code: "forbidden", message: "private prompt sk-proj-secret",
           param: "private-param", details: "private-body" } }), { status: 403, headers: { "content-type": "application/json", "x-request-id": "req_denied_fixture" } })
         if (revokeAtCreate) { access = false; admission = false }
+        if (diagnosticExpired) authorization.deadlineAt = Date.now() - 1
         return json(session())
       }
       if (path.endsWith("/events") && method === "GET") return new Response(new ReadableStream<Uint8Array>({
@@ -99,7 +111,11 @@ async function fixture() {
           active++; statuses.set(active, "in_progress"); emit("agent.session.turn.created", active)
           if (active === 2 && !neverFinish) { statuses.set(2, "completed"); emit("agent.session.turn.completed", 2) }
         }
-        if (type === "agent.session.input.cancel") { statuses.set(active, "cancelled"); emit("agent.session.turn.cancelled", active) }
+        if (type === "agent.session.input.cancel") {
+          if (cancelFailure) return new Response(JSON.stringify({ error: { code: "internal_error", message: "private cancel error" } }),
+            { status: 500, headers: { "content-type": "application/json", "x-request-id": "req_cancel_unknown" } })
+          statuses.set(active, "cancelled"); emit("agent.session.turn.cancelled", active)
+        }
         return new Response(null, { status: 202 })
       }
       if (path.endsWith("/turns")) return json({ data: [...statuses.keys()].map(index => turn(index)), has_more: false })
@@ -110,9 +126,12 @@ async function fixture() {
       }
       if (path.endsWith("/items")) return json({ data: [...statuses.keys()].map(index => ({ id: `item_${index}`, type: "message", turn_id: `turn_${index}`,
         role: "assistant", status: "completed", content: [{ type: "output_text", text: "synthetic-ok" }] })), has_more: false })
+      if (metadataFailure) return new Response(JSON.stringify({ error: { code: "forbidden", message: "private metadata error" } }),
+        { status: 403, headers: { "content-type": "application/json", "x-request-id": "req_metadata_unknown" } })
       return json(session())
     } })
-  const input = { mode: "execute" as const, scope, tariff, receiptPath: join(directory, "evaluation.jsonl"),
+  const input = { mode: diagnostic ? "create-diagnostic" as const : "execute" as const, scope, tariff, receiptPath: join(directory, "evaluation.jsonl"),
+    ...(diagnostic ? { diagnosticContract: managedCreateDiagnosticContract } : {}),
     readPaidApproval: vi.fn(async () => approval), localLedger: { assertTarget: vi.fn(async () => {}), accounting }, loadClient: vi.fn(async () => client) }
   return { input, approval, http, commands, observations, tickets, attempts,
     lostCreate: () => { lostCreate = true }, revoke: () => { access = false; admission = false },
@@ -120,6 +139,9 @@ async function fixture() {
     revokeAtFunction: () => { revokeAtFunction = true },
     revokeAtCreate: () => { revokeAtCreate = true },
     rejectCreateAndFailObservation: () => { rejectedCreate = true; failedObservation = true },
+    failMetadata: () => { metadataFailure = true }, failCancel: () => { cancelFailure = true }, denyTicket: () => { ticketDenied = true },
+    expireAtCreate: () => { diagnosticExpired = true }, mismatchDiagnostic: () => { mismatchedDiagnostic = true },
+    alreadyIdle: () => { statuses.set(1, "completed") },
     receipt: async () => (await readFile(input.receiptPath, "utf8")).trim().split("\n").map(line => JSON.parse(line)) }
 }
 
@@ -145,11 +167,10 @@ describe("default-off fixed managed evaluation operator", () => {
       deletes: 0, retries: 0, requestTimeoutMs: 15_000, sessionSpendThresholdCents: 100, maximumExposureMicrodollars: null })
     expect(f.commands).toEqual([]); expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toEqual([])
   })
-  it("keeps create-only blocked even with a distinct approval until the unknown-liability ticket contract exists", async () => {
-    const f = await fixture()
-    await expect(runManagedEvaluationOperator({ ...f.input, mode: "create-diagnostic", diagnosticContract: managedCreateDiagnosticContract,
-      readPaidApproval: async () => ({ ...f.approval, purpose: "execute_one_paid_synthetic_create_diagnostic",
-        diagnosticContract: managedCreateDiagnosticContract }) })).rejects.toThrow("admission and metadata ticket contract unavailable")
+  it("rejects create-only approval without explicit retained-predecessor consent", async () => {
+    const f = await fixture(true)
+    delete f.approval.authorization.diagnostic
+    await expect(runManagedEvaluationOperator(f.input)).rejects.toThrow("diagnostic authorization mode mismatch")
     expect(f.commands).toEqual([]); expect(f.input.localLedger.assertTarget).not.toHaveBeenCalled()
     expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toEqual([])
     await expect(readFile(f.input.receiptPath)).rejects.toMatchObject({ code: "ENOENT" })
@@ -160,6 +181,60 @@ describe("default-off fixed managed evaluation operator", () => {
       readPaidApproval: async () => ({ ...f.approval, purpose: "execute_one_paid_synthetic_create_diagnostic",
         diagnosticContract: managedCreateDiagnosticContract }) })).rejects.toThrow("Separate paid execution approval required")
     expect(f.commands).toEqual([]); expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toEqual([])
+  })
+  it("runs one initial synthetic inference then only two ticketed state reads and one cancellation", async () => {
+    const f = await fixture(true), predecessor = structuredClone(f.approval.exposure.retainedRun)
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "create_diagnostic_observed",
+      sessionStopObserved: true, qualificationComplete: false, reconciliationRequired: true, diagnosticContract: managedCreateDiagnosticContract })
+    expect(f.http.map(r => [r.method, new URL(r.url).pathname])).toEqual([
+      ["POST", "/v1/agents/sessions"], ["GET", "/v1/agents/sessions/sess_1"],
+      ["POST", "/v1/agents/sessions/sess_1/events"], ["GET", "/v1/agents/sessions/sess_1"],
+    ])
+    expect(createHash("sha256").update(JSON.stringify(f.http[0].body)).digest("hex")).toBe(configurationHash)
+    expect(f.http[2].body).toEqual({ events: [{ type: "agent.session.input.cancel" }] })
+    expect(f.commands.filter(c => c.action === "retrieve")).toEqual([0, 1].map(slot => ({ action: "retrieve", scope: "session_metadata",
+      operationId: f.input.scope.runId, organizationId: scope.organizationId, actorId: scope.actorId,
+      attemptId: `${f.input.scope.runId}-turn-0`, sessionId: "sess_1", observationId: `${f.input.scope.runId}-session-metadata-${slot}` })))
+    expect(f.commands.every(c => c.operationId === f.input.scope.runId)).toBe(true)
+    expect(f.commands.some(c => c.action === "observe" || c.action === "function_result")).toBe(false)
+    expect(f.approval.exposure.retainedRun).toEqual(predecessor)
+    expect(f.approval.exposure.outstandingMicrodollars).toBeNull()
+    expect(await f.receipt()).toContainEqual({ phase: "diagnostic_create_accepted", httpStatus: 200, providerRequestId: "req_fixture" })
+    await expect(runManagedEvaluationOperator(f.input)).rejects.toThrow()
+    expect(f.http).toHaveLength(4)
+  })
+  it("does not cancel an already idle diagnostic session and still withholds qualification", async () => {
+    const f = await fixture(true); f.alreadyIdle()
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ sessionStopObserved: true, qualificationComplete: false })
+    expect(f.http.map(r => r.method)).toEqual(["POST", "GET"])
+    expect(f.commands.filter(c => c.action === "retrieve")).toHaveLength(1)
+  })
+  it.each(["lostCreate", "rejectCreateAndFailObservation"] as const)("never reads or cancels a diagnostic without a known session: %s", async failure => {
+    const f = await fixture(true); f[failure]()
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "reconciliation_required", sessionId: null })
+    expect(f.http).toHaveLength(1)
+    expect(f.commands.some(c => c.action === "retrieve" || c.action === "cancel")).toBe(false)
+    expect(JSON.stringify(await f.receipt())).not.toMatch(/private prompt|private-param|private-body|sk-proj-secret|private accounting failure/)
+  })
+  it.each(["failMetadata", "failCancel"] as const)("retains unknown diagnostic outcomes without retries: %s", async failure => {
+    const f = await fixture(true); f[failure]()
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ sessionStopObserved: false, reconciliationRequired: true })
+    expect(f.http).toHaveLength(4)
+    expect(f.http.filter(r => r.method === "POST" && r.url.endsWith("/events"))).toHaveLength(1)
+    expect(f.commands.filter(c => c.action === "retrieve")).toHaveLength(2)
+    expect(JSON.stringify(await f.receipt())).not.toMatch(/private metadata error|private cancel error/)
+  })
+  it.each(["denyTicket", "revokeAtCreate", "expireAtCreate"] as const)("cancels only its saved session while withholding forbidden reads: %s", async block => {
+    const f = await fixture(true); f[block]()
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ sessionId: "sess_1", sessionStopObserved: false, reconciliationRequired: true })
+    expect(f.http.map(r => r.method)).toEqual(["POST", "POST"])
+    expect(f.http[1].url).toBe("https://api.openai.com/v1/agents/sessions/sess_1/events")
+    expect(f.http[1].body).toEqual({ events: [{ type: "agent.session.input.cancel" }] })
+  })
+  it("rejects diagnostic trusted-policy mismatch before loading credentials", async () => {
+    const f = await fixture(true); f.mismatchDiagnostic()
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "reconciliation_required", sessionId: null })
+    expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toEqual([])
   })
   it("keeps the concrete entry blocked with absent paid approval, before bridge or credential file reads", async () => {
     const f = await fixture(), path = join(directories.at(-1)!, "operator-config.json")

@@ -64,19 +64,34 @@ function fixture() {
 }
 
 describe("official managed session adapter (offline HTTP fixtures)", () => {
-  it("reads only bounded session metadata under stop authority after content revocation", async () => {
-    const f = fixture(); f.bind(); f.deny()
+  it("reports only accepted create transport metadata after durable binding", async () => {
+    const f = fixture(), accepted = vi.fn(async (value: { httpStatus: number; providerRequestId: string | null }) => {
+      expect(f.boundary.bind).toHaveBeenCalledOnce(); expect(f.boundary.observe).toHaveBeenCalledOnce()
+      expect(value).toEqual({ httpStatus: 200, providerRequestId: "req_fixture" })
+    })
+    expect((await f.adapter.start(scope, "create-metadata", accepted)).id).toBe("sess_1")
+    expect(accepted).toHaveBeenCalledOnce(); expect(f.calls).toHaveLength(1)
+  })
+  it("retains accepted identity if its private diagnostic receipt fails", async () => {
+    const f = fixture()
+    await expect(f.adapter.start(scope, "create-metadata", async () => { throw new Error("private receipt failure") }))
+      .rejects.toMatchObject({ failure: { providerRequestId: "req_fixture" } })
+    expect(f.boundary.observe).toHaveBeenLastCalledWith(scope, expect.objectContaining({ sessionId: "sess_1", requestId: "req_fixture", state: "unknown" }))
+    expect(f.calls).toHaveLength(1)
+  })
+  it("reads only bounded session metadata under current read authority", async () => {
+    const f = fixture(); f.bind()
     f.respond(() => json({ ...session(), metadata: { private: "private-metadata" }, error: { message: "private-error" },
       required_actions: [{ ...pending, arguments: { secret: "private-arguments" } }] }))
     expect(await f.adapter.readSessionState(scope)).toEqual({ sessionId: "sess_1", status: "requires_action", requiredActionCount: 1,
       httpStatus: 200, providerRequestId: "req_fixture" })
     expect(f.calls.map(c => [c.method, c.url])).toEqual([["GET", "https://api.openai.com/v1/agents/sessions/sess_1"]])
-    expect(f.boundary.authorize).toHaveBeenNthCalledWith(1, scope, "usage")
-    expect(f.boundary.authorize).toHaveBeenNthCalledWith(2, scope, "usage")
-    expect(f.boundary.readDataAuthority).not.toHaveBeenCalled()
+    expect(f.boundary.authorize).toHaveBeenNthCalledWith(1, scope, "read")
+    expect(f.boundary.authorize).toHaveBeenNthCalledWith(2, scope, "read")
+    expect(f.boundary.readDataAuthority).toHaveBeenCalledTimes(2)
     expect(f.boundary.executeFunction).not.toHaveBeenCalled()
   })
-  it("withholds metadata if stop authority is revoked before or after its single GET", async () => {
+  it("withholds metadata if read authority is revoked before or after its single GET", async () => {
     const f = fixture(); f.bind()
     vi.mocked(f.boundary.authorize).mockRejectedValueOnce(new Error("Denied"))
     await expect(f.adapter.readSessionState(scope)).rejects.toThrow()

@@ -79,7 +79,8 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
     }
   }
   return {
-    async start(scope: ManagedSessionScope, operationId: string) {
+    async start(scope: ManagedSessionScope, operationId: string,
+      onAccepted?: (transport: { httpStatus: number; providerRequestId: string | null }) => Promise<void>) {
       id(operationId)
       await boundary.authorize(scope, "start")
       await dataAccess(scope, null)
@@ -89,10 +90,11 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
       await dataAccess(scope, null)
       let observation: ManagedProviderObservation = { operationId, sessionId: null, requestId: null, state: "unknown" }
       try {
-        const { data, request_id } = await api.create(request, options).withResponse()
+        const { data, request_id, response } = await api.create(request, options).withResponse()
         observation = { operationId, sessionId: data.id, requestId: request_id, state: "accepted" }
         await boundary.bind(scope, { ...observation, sessionId: data.id })
         await boundary.observe(scope, observation)
+        await onAccepted?.({ httpStatus: response.status, providerRequestId: safeRequestId(request_id) })
         await boundary.authorize(scope, "read")
         await dataAccess(scope, data.id)
         return data
@@ -137,16 +139,17 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
       await dispatch(scope, operationId, saved.sessionId, () => api.events.create(saved.sessionId, request, options).withResponse())
     },
     /** One metadata GET; caller must durably claim its bounded diagnostic read.
-     * Stop authority survives ordinary content-access revocation. Never fetch history. */
+     * Current read authority is required; cancellation has separate stop authority. */
     async readSessionState(scope: ManagedSessionScope) {
-      const saved = await binding(scope, "usage")
+      const saved = await binding(scope, "read")
       let requestId: string | null = null
       try {
         const { data, response, request_id } = await api.retrieve(saved.sessionId, options).withResponse()
         requestId = safeRequestId(request_id)
         if (data.id !== saved.sessionId || !["idle", "in_progress", "requires_action", "failed"].includes(data.status)
           || !Array.isArray(data.required_actions)) throw new Error("Managed session metadata mismatch")
-        await boundary.authorize(scope, "usage")
+        await boundary.authorize(scope, "read")
+        await dataAccess(scope, saved.sessionId)
         return { sessionId: saved.sessionId, status: data.status, requiredActionCount: data.required_actions.length,
           httpStatus: response.status, providerRequestId: requestId }
       } catch (error) { throw new ManagedSessionFailure("Managed session metadata requires reconciliation", error, requestId) }

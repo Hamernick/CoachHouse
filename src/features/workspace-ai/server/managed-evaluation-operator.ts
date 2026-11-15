@@ -70,9 +70,57 @@ function fixedIds(runId: string, index: number) {
     observationIds: Array.from({ length: 6 }, (_, n) => `${runId}-usage-${index}-${n}`) }
 }
 
+type DiagnosticBudget = { started: boolean; cancellationAttempted: boolean }
+const safeFailure = (error: unknown) => error instanceof ManagedSessionFailure ? error.failure
+  : new ManagedSessionFailure("Managed diagnostic requires reconciliation", error).failure
+const sessionStopped = (state: Awaited<ReturnType<Harness["readSessionState"]>> | null) =>
+  state !== null && ["idle", "failed"].includes(state.status) && state.requiredActionCount === 0
+
+/** Fixed cleanup observations after one create, never an inference loop. An idle
+ * session is not terminal-root proof, settled cost, deletion, or M1a completion. */
+async function finishCreateDiagnostic(input: { harness: Harness; scope: ManagedSessionScope; sessionId: string;
+  deadlineAt: number; budget: DiagnosticBudget; receipt: Awaited<ReturnType<typeof openReceipt>> }) {
+  const { harness, scope, receipt, budget } = input
+  budget.started = true
+  async function read(slot: 0 | 1) {
+    if (Date.now() >= input.deadlineAt) {
+      await receipt.save({ phase: "diagnostic_metadata_skipped", slot, reason: "deadline_expired" })
+      return null
+    }
+    const observationId = `${scope.runId}-session-metadata-${slot}`
+    await receipt.save({ phase: "diagnostic_metadata_planned", slot, observationId, sessionId: input.sessionId })
+    try {
+      const metadata = await harness.readSessionState(fixedIds(scope.runId, 0).attemptId, observationId)
+      await receipt.save({ phase: "diagnostic_metadata_observed", slot, ...metadata })
+      return metadata
+    } catch (error) {
+      await receipt.save({ phase: "diagnostic_metadata_unknown", slot, failure: safeFailure(error) })
+      return null
+    }
+  }
+  let state = await read(0)
+  if (!sessionStopped(state)) {
+    const cancelId = fixedIds(scope.runId, 0).cancelId
+    await receipt.save({ phase: "diagnostic_cancel_planned", cancelId, sessionId: input.sessionId })
+    budget.cancellationAttempted = true
+    try {
+      await harness.cancel(scope, cancelId)
+      await receipt.save({ phase: "diagnostic_cancel_submitted", sessionId: input.sessionId })
+    } catch (error) {
+      await receipt.save({ phase: "diagnostic_cancel_unknown", sessionId: input.sessionId, failure: safeFailure(error) })
+    }
+    state = await read(1)
+  }
+  const result = { state: "create_diagnostic_observed" as const, sessionId: input.sessionId,
+    sessionStopObserved: sessionStopped(state), reconciliationRequired: true as const, qualificationComplete: false as const,
+    diagnosticContract: managedCreateDiagnosticContract, cleanup: "separate_approval_and_terminal_root_proof_required" as const }
+  await receipt.save({ phase: "create_diagnostic_observed", ...result })
+  return result
+}
+
 /** No package CLI, route, environment switch, credential read or DB action by default.
- * Full M1a has exactly three prescribed turns. Create-only remains blocked until
- * separately allocated admission and session-metadata tickets preserve the unknown predecessor. */
+ * Full M1a has exactly three prescribed turns. Create-only requires its distinct
+ * approval plus SQL admission and session-metadata tickets preserving the unknown predecessor. */
 export async function runManagedEvaluationOperator(input?: OperatorInput) {
   if (!input || (input.mode !== "execute" && input.mode !== "create-diagnostic"))
     return { state: "prepared" as const, dispatchAllowed: false, maximumExposureMicrodollars: null }
@@ -83,16 +131,17 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
     throw new Error("Separate paid execution approval required")
   if (diagnostic && (!matchesDiagnosticContract(input.diagnosticContract) || !matchesDiagnosticContract(approval.diagnosticContract)))
     throw new Error("Exact create diagnostic limits must be separately approved")
-  if (diagnostic) throw new Error("Create diagnostic admission and metadata ticket contract unavailable")
   const scope = input.scope
   const binding = { actorId: scope.actorId, organizationId: scope.organizationId, conversationId: scope.conversationId,
     configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision, providerSessionId: null }
   const configurationHash = managedEvaluationPolicy(binding, { binding, accessAllowed: true }, Date.now()).configurationHash
   const authz = approval.authorization
+  if (diagnostic !== (authz.diagnostic?.purpose === "create_only")) throw new Error("Managed diagnostic authorization mode mismatch")
   const decision = evaluateManagedExceptionAdmission({ authorization: authz, authorizationConsumed: approval.authorizationConsumed,
     exposure: approval.exposure, now: Date.now(), binding: { evaluationId: scope.runId, actorId: scope.actorId,
       organizationId: scope.organizationId, providerProjectId: authz.providerProjectId, configurationHash, tariff: input.tariff,
-      scope: { conversationId: scope.conversationId, configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision } } })
+      scope: { conversationId: scope.conversationId, configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision },
+      ...(diagnostic ? { diagnostic: authz.diagnostic } : {}) } })
   if (!decision.allowed || (["model", "version", "inputMicrodollarsPerMillion", "cachedMicrodollarsPerMillion", "outputMicrodollarsPerMillion", "microdollarsPerCredit"] as const)
     .some(key => input.tariff[key] !== managedEvaluationTariff[key])
     || JSON.stringify(approval.tariffSources) !== JSON.stringify(managedEvaluationTariff.sources)) throw new Error("Managed execution preflight denied")
@@ -101,6 +150,7 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
   const ledgerInput = { scope, configurationHash, tariff: input.tariff }
   const ledger = createManagedEvaluationLedger(ledgerInput, accounting)
   let harness: Harness | undefined, sessionId: string | undefined, currentIndex = 0
+  const diagnosticBudget: DiagnosticBudget = { started: false, cancellationAttempted: false }
   let stream: Stream | undefined
   let pendingObserver: ReturnType<typeof observeManagedQualificationTurn> | undefined
   const stop = new AbortController()
@@ -116,7 +166,9 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
     const actual = authority.authorization
     if (!authority.admissionOpen || authority.binding.sessionId !== null || !authority.attempts || authority.attempts.length !== 0
       || !actual || actual.mode !== authz.mode || actual.id !== authz.id || actual.approvalReference !== authz.approvalReference
-      || actual.providerProjectId !== authz.providerProjectId || Date.parse(actual.deadlineAt) !== authz.deadlineAt)
+        || actual.providerProjectId !== authz.providerProjectId || Date.parse(actual.deadlineAt) !== authz.deadlineAt
+        || (authz.diagnostic ? !actual.diagnostic || Object.entries(authz.diagnostic).some(([key, value]) =>
+          actual.diagnostic?.[key as keyof typeof actual.diagnostic] !== value) : actual.diagnostic !== undefined))
       throw new Error("Authoritative one-shot binding unavailable")
     if (signal.aborted || Date.now() >= authz.deadlineAt) throw new Error("Managed operator stopped")
     // No credentials are touched before the separate approval AND atomic DB reservation.
@@ -130,8 +182,11 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
     }
     checkDeadline()
     await receipt.save({ phase: "create_planned", attemptId: fixedIds(scope.runId, 0).attemptId })
-    sessionId = (await harness.start(scope, fixedIds(scope.runId, 0).attemptId)).id
+    sessionId = (await harness.start(scope, fixedIds(scope.runId, 0).attemptId, diagnostic
+      ? transport => receipt.save({ phase: "diagnostic_create_accepted", ...transport }) : undefined)).id
     await receipt.save({ phase: "session_bound", sessionId })
+    if (diagnostic) return await finishCreateDiagnostic({ harness, scope, sessionId, receipt,
+      deadlineAt: authz.deadlineAt, budget: diagnosticBudget })
     const seenTurns = new Set<string>()
     const proofs: Array<{ turnId: string; status: string; valueMatched: boolean }> = []
 
@@ -247,7 +302,14 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
     if (harness && !sessionId) {
       try { sessionId = (await harness.readMetadata()).binding.sessionId ?? undefined } catch { /* Unbound stays unknown. */ }
     }
-    if (harness && sessionId) {
+    if (diagnostic && harness && sessionId && !diagnosticBudget.started) {
+      try {
+        await receipt.save({ phase: "diagnostic_create_unknown", sessionId, failure: safeFailure(error) })
+        return await finishCreateDiagnostic({ harness, scope, sessionId, receipt, deadlineAt: authz.deadlineAt, budget: diagnosticBudget })
+      } catch (stopError) { error = stopError } // Still allow one saved-ID cancellation after a receipt failure.
+    }
+    if (harness && sessionId && (!diagnostic || !diagnosticBudget.cancellationAttempted)) {
+      if (diagnostic) diagnosticBudget.cancellationAttempted = true
       try { await harness.cancel(scope, fixedIds(scope.runId, currentIndex).cancelId) } catch { /* Unknown stays unknown. */ }
     }
     await receipt.save({ phase: "reconciliation_required", sessionId: sessionId ?? null, maximumExposureMicrodollars: null,
@@ -345,7 +407,8 @@ export async function runManagedEvaluationOperatorFromConfig(configPath?: string
       }
       if (!values.get("OPENAI_API_KEY") || !values.get("OPENAI_PROJECT_ID")) throw new Error("Designated application credential unavailable")
       return new OpenAI({ apiKey: values.get("OPENAI_API_KEY"), project: values.get("OPENAI_PROJECT_ID"),
-        baseURL: "https://api.openai.com/v1", organization: null, maxRetries: 0, timeout: 15_000, logLevel: "off" })
+        baseURL: "https://api.openai.com/v1", organization: null, maxRetries: 0, timeout: 15_000, logLevel: "off",
+        ...(config.mode === "create-diagnostic" ? { fetchOptions: { redirect: "error" as const } } : {}) })
     },
   })
 }

@@ -1,7 +1,7 @@
 import "server-only"
 import { z } from "zod"
 import type OpenAI from "openai"
-import { managedAiAccounting, type ManagedAccountingCommand, type ManagedUsageObservation } from "@/features/ai-credits/accounting"
+import { managedAiAccounting, type ManagedAccountingCommand, type ManagedUsageObservation, type ManagedEvaluationException } from "@/features/ai-credits/accounting"
 import type { AiRateCard } from "@/features/ai-credits"
 import type { ManagedApplicationBoundary, ManagedCleanupApproval, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
 import { executeManagedSyntheticProbe, type ManagedDataBinding } from "./managed-data-boundary"
@@ -11,8 +11,10 @@ const storedBinding = z.object({
   runId: z.uuid(), actorId: z.uuid(), organizationId: z.uuid(), conversationId: z.uuid(),
   configurationVersion: z.string(), accessRevision: z.string(), configurationHash: z.string(), sessionId: z.string().nullable(),
 })
+const diagnosticProfile = z.object({ purpose: z.literal("create_only"), retainedRunId: z.string().min(1),
+  retainedAuthorizationId: z.string().min(1), retainedConfigurationHash: z.string().min(1), acceptedConcurrentUnknownExposure: z.literal(true) }).strict()
 const authorization = z.object({ mode: z.string(), id: z.string(), approvalReference: z.string().nullable(),
-  providerProjectId: z.string().nullable(), deadlineAt: z.string() })
+  providerProjectId: z.string().nullable(), deadlineAt: z.string(), diagnostic: diagnosticProfile.optional() })
 const readback = z.object({ binding: storedBinding, admissionOpen: z.boolean().optional(), authorization: authorization.optional(),
   attempts: z.array(z.object({ attemptId: z.string(), kind: z.string(), payloadHash: z.string(), startedAt: z.string().nullable(),
     turnId: z.string().nullable(), outcome: z.string() })).optional() })
@@ -51,7 +53,7 @@ type ManagedHarnessInput = {
   client: OpenAI
   accounting?: ManagedAccountingPort
   /** Used only by the separately approved local operator. */
-  exception?: { id: string; approvalReference: string; providerProjectId: string; deadlineAt: number }
+  exception?: Pick<ManagedEvaluationException, "id" | "approvalReference" | "providerProjectId" | "deadlineAt" | "diagnostic">
   authorizeCleanup?: (scope: ManagedSessionScope, approval: ManagedCleanupApproval) => Promise<void>
 }
 
@@ -68,6 +70,7 @@ export function createManagedEvaluationHarness(input: ManagedHarnessInput) {
       const expected = input.exception, actual = result.authorization
       if (!actual || actual.mode !== "synthetic_one_test_exception" || actual.id !== expected.id || actual.approvalReference !== expected.approvalReference
         || actual.providerProjectId !== expected.providerProjectId || Date.parse(actual.deadlineAt) !== expected.deadlineAt
+        || JSON.stringify(actual.diagnostic) !== JSON.stringify(expected.diagnostic ? diagnosticProfile.parse(expected.diagnostic) : undefined)
         || input.client.project !== actual.providerProjectId || input.client.baseURL !== "https://api.openai.com/v1")
         throw new Error("Managed provider project or exception binding mismatch")
     }
@@ -130,10 +133,22 @@ export function createManagedEvaluationHarness(input: ManagedHarnessInput) {
     listRootTurns: adapter.listRootTurns,
     cleanup: adapter.cleanup,
     readMetadata: () => read(true),
-    async start(scope: ManagedSessionScope, attemptId: string) {
+    /** SQL grants one of two nonrefundable session-metadata tickets. These are
+     * never usage observations and do not require a fabricated root turn. */
+    async readSessionState(attemptId: string, observationId: string) {
+      const current = await read()
+      if (!current.binding.sessionId || current.authorization?.diagnostic?.purpose !== "create_only")
+        throw new Error("Managed create diagnostic binding unavailable")
+      const ticket = z.object({ retrieve: z.boolean(), sequence: z.number().int().positive().max(2).optional() }).parse(
+        await accounting({ ...common, action: "retrieve", scope: "session_metadata", attemptId,
+          sessionId: current.binding.sessionId, observationId }))
+      if (!ticket.retrieve || ticket.sequence === undefined) throw new Error("Managed diagnostic metadata ticket unavailable")
+      return adapter.readSessionState(input.scope)
+    },
+    async start(scope: ManagedSessionScope, attemptId: string, onAccepted?: Parameters<typeof adapter.start>[2]) {
       if (JSON.stringify(scope) !== JSON.stringify(input.scope)) throw new Error("Managed harness scope mismatch")
       await ledger.reserve()
-      return adapter.start(scope, attemptId)
+      return adapter.start(scope, attemptId, onAccepted)
     },
     async bindTurn(attemptId: string, turnId: string) {
       const { binding } = await read(true)
