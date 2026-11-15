@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest"
 import OpenAI from "openai"
+import { createHash } from "node:crypto"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
 import { createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
-import { managedEvaluation, managedEvaluationInput, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationSequence } from "../../src/features/workspace-ai/server/managed-evaluation"
+import { managedDocumentedCreate, managedEvaluation, managedEvaluationInput, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationSequence } from "../../src/features/workspace-ai/server/managed-evaluation"
 import { executeManagedSyntheticProbe, type ManagedDataBinding } from "../../src/features/workspace-ai/server/managed-data-boundary"
 import { isManagedTurnEvent, type ManagedApplicationBoundary, type ManagedFunctionResult, type ManagedSessionBinding, type ManagedSessionScope } from "../../src/features/workspace-ai/managed-types"
 
@@ -21,7 +22,8 @@ const usage = { input_tokens: 10, input_tokens_details: { cached_tokens: 0 }, ou
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "x-request-id": "req_fixture" } })
 type RecordedRequest = { url: string; method: string; body: Record<string, unknown> | null; headers: Headers }
 
-function fixture() {
+const defaultScope = scope
+function fixture(scope: ManagedSessionScope = defaultScope) {
   let saved: ManagedSessionBinding | null = null
   let allowed = true
   const calls: RecordedRequest[] = []
@@ -64,6 +66,28 @@ function fixture() {
 }
 
 describe("official managed session adapter (offline HTTP fixtures)", () => {
+  it("serializes the separately versioned documented create without altering the original request", async () => {
+    const next = { ...scope, configurationVersion: managedDocumentedCreate.version }, f = fixture(next)
+    await f.adapter.start(next, "documented-start")
+    expect(createHash("sha256").update(JSON.stringify(f.calls[0].body)).digest("hex")).toBe(managedDocumentedCreate.configurationHash)
+    expect(f.calls[0].headers.get("openai-beta")).toBe("agents=v1")
+    expect(f.calls[0].body).not.toHaveProperty("spend_control")
+    const old = fixture(), b = old.dataBinding()
+    expect(createHash("sha256").update(JSON.stringify(managedEvaluationRequest(b, { binding: b, accessAllowed: true }))).digest("hex"))
+      .toBe("125903867dc0193b3d8cae63df593e0b469b67f978aea474c57359674c2556b8")
+    expect(() => managedEvaluationInput({ ...b, configurationVersion: next.configurationVersion },
+      { binding: { ...b, configurationVersion: next.configurationVersion }, accessAllowed: true }, "same-session-follow-up")).toThrow()
+  })
+  it("denies every unapproved documented operation before HTTP or function dispatch", async () => {
+    const next = { ...scope, configurationVersion: managedDocumentedCreate.version }, f = fixture(next); f.bind()
+    const actions = [() => f.adapter.subscribe(next), () => f.adapter.continue(next, "follow", "same-session-follow-up"),
+      () => f.adapter.answerFunction(next, "function", { turn_id: "turn_1", call_id: "call_1" }),
+      () => f.adapter.retrieve(next), () => f.adapter.retrieveTurn(next, "turn_1"), () => f.adapter.listRootTurns(next),
+      () => f.adapter.cleanup(next, { purpose: "delete_saved_synthetic_session", approvalReference: "not-sufficient", runId: next.runId, sessionId: "sess_1" }),
+      () => f.adapter.retrieveTurn(scope, "turn_1")]
+    for (const action of actions) await expect(action()).rejects.toThrow()
+    expect(f.calls).toHaveLength(0); expect(f.boundary.executeFunction).not.toHaveBeenCalled()
+  })
   it("reports only accepted create transport metadata after durable binding", async () => {
     const f = fixture(), accepted = vi.fn(async (value: { httpStatus: number; providerRequestId: string | null }) => {
       expect(f.boundary.bind).toHaveBeenCalledOnce(); expect(f.boundary.observe).toHaveBeenCalledOnce()

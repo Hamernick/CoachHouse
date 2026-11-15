@@ -1,10 +1,11 @@
 import "server-only"
 import { z } from "zod"
 import type OpenAI from "openai"
-import { managedAiAccounting, type ManagedAccountingCommand, type ManagedUsageObservation, type ManagedEvaluationException } from "@/features/ai-credits/accounting"
+import { managedAiAccounting, type ManagedAccountingCommand, type ManagedUsageObservation, type ManagedEvaluationException, type ManagedDocumentedCreateAuthorization } from "@/features/ai-credits/accounting"
 import type { AiRateCard } from "@/features/ai-credits"
 import type { ManagedApplicationBoundary, ManagedCleanupApproval, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
 import { executeManagedSyntheticProbe, type ManagedDataBinding } from "./managed-data-boundary"
+import { managedDocumentedCreate, managedEvaluation } from "./managed-evaluation"
 import { createManagedSessionAdapter } from "./managed-session"
 
 const storedBinding = z.object({
@@ -13,8 +14,30 @@ const storedBinding = z.object({
 })
 const diagnosticProfile = z.object({ purpose: z.literal("create_only"), retainedRunId: z.string().min(1),
   retainedAuthorizationId: z.string().min(1), retainedConfigurationHash: z.string().min(1), acceptedConcurrentUnknownExposure: z.literal(true) }).strict()
-const authorization = z.object({ mode: z.string(), id: z.string(), approvalReference: z.string().nullable(),
-  providerProjectId: z.string().nullable(), deadlineAt: z.string(), diagnostic: diagnosticProfile.optional() })
+const retainedReference = z.object({ runId: z.string().min(1), authorizationId: z.string().min(1), configurationHash: z.string().min(1) }).strict()
+const retainedPair = z.object({ original: retainedReference, diagnostic: retainedReference, acceptedAggregateUnknownExposure: z.literal(true) }).strict()
+const authorizationBase = z.object({ id: z.string(), approvalReference: z.string().nullable(),
+  providerProjectId: z.string().nullable(), deadlineAt: z.string() })
+const authorization = z.discriminatedUnion("mode", [
+  authorizationBase.extend({ mode: z.literal("synthetic_one_test_exception"), diagnostic: diagnosticProfile.optional() }),
+  authorizationBase.extend({ mode: z.literal("synthetic_documented_create_once"), sessionSpendThresholdCents: z.null(),
+    absentSessionThresholdAccepted: z.literal(true), retainedPair, diagnostic: z.never().optional() }),
+])
+type ExpectedAuthorization = Pick<ManagedEvaluationException, "id" | "approvalReference" | "providerProjectId" | "deadlineAt" | "diagnostic">
+  | Pick<ManagedDocumentedCreateAuthorization, "mode" | "id" | "approvalReference" | "providerProjectId" | "deadlineAt" | "sessionSpendThresholdCents" | "absentSessionThresholdAccepted" | "retainedPair">
+
+/** Compare the authoritative projection before credentials and on every operation. */
+export function matchesManagedEvaluationAuthorization(actual: z.infer<typeof authorization> | undefined, expected: ExpectedAuthorization) {
+  if (!actual || actual.id !== expected.id || actual.approvalReference !== expected.approvalReference
+    || actual.providerProjectId !== expected.providerProjectId || Date.parse(actual.deadlineAt) !== expected.deadlineAt) return false
+  if ("mode" in expected && expected.mode === "synthetic_documented_create_once") {
+    return actual.mode === expected.mode && actual.sessionSpendThresholdCents === null && expected.sessionSpendThresholdCents === null
+      && actual.absentSessionThresholdAccepted === true && expected.absentSessionThresholdAccepted === true
+      && JSON.stringify(actual.retainedPair) === JSON.stringify(retainedPair.parse(expected.retainedPair))
+  }
+  return actual.mode === "synthetic_one_test_exception"
+    && JSON.stringify(actual.diagnostic) === JSON.stringify("diagnostic" in expected && expected.diagnostic ? diagnosticProfile.parse(expected.diagnostic) : undefined)
+}
 const readback = z.object({ binding: storedBinding, admissionOpen: z.boolean().optional(), authorization: authorization.optional(),
   attempts: z.array(z.object({ attemptId: z.string(), kind: z.string(), payloadHash: z.string(), startedAt: z.string().nullable(),
     turnId: z.string().nullable(), outcome: z.string() })).optional() })
@@ -53,7 +76,7 @@ type ManagedHarnessInput = {
   client: OpenAI
   accounting?: ManagedAccountingPort
   /** Used only by the separately approved local operator. */
-  exception?: Pick<ManagedEvaluationException, "id" | "approvalReference" | "providerProjectId" | "deadlineAt" | "diagnostic">
+  exception?: ExpectedAuthorization
   authorizeCleanup?: (scope: ManagedSessionScope, approval: ManagedCleanupApproval) => Promise<void>
 }
 
@@ -68,12 +91,15 @@ export function createManagedEvaluationHarness(input: ManagedHarnessInput) {
     const result = await ledger.read(metadataOnly)
     if (input.exception) {
       const expected = input.exception, actual = result.authorization
-      if (!actual || actual.mode !== "synthetic_one_test_exception" || actual.id !== expected.id || actual.approvalReference !== expected.approvalReference
-        || actual.providerProjectId !== expected.providerProjectId || Date.parse(actual.deadlineAt) !== expected.deadlineAt
-        || JSON.stringify(actual.diagnostic) !== JSON.stringify(expected.diagnostic ? diagnosticProfile.parse(expected.diagnostic) : undefined)
-        || input.client.project !== actual.providerProjectId || input.client.baseURL !== "https://api.openai.com/v1")
+      if (!matchesManagedEvaluationAuthorization(actual, expected)
+        || input.client.project !== actual?.providerProjectId || input.client.baseURL !== "https://api.openai.com/v1")
         throw new Error("Managed provider project or exception binding mismatch")
     }
+    const documented = result.authorization?.mode === "synthetic_documented_create_once"
+    if (documented && (!input.exception || !("mode" in input.exception) || input.exception.mode !== "synthetic_documented_create_once"))
+      throw new Error("Documented create requires its exact operator authorization")
+    if (input.scope.configurationVersion !== (documented ? managedDocumentedCreate.version : managedEvaluation.version))
+      throw new Error("Managed authorization configuration mismatch")
     return result
   }
   const dataBinding = (binding: z.infer<typeof storedBinding>): ManagedDataBinding => ({
@@ -137,7 +163,7 @@ export function createManagedEvaluationHarness(input: ManagedHarnessInput) {
      * never usage observations and do not require a fabricated root turn. */
     async readSessionState(attemptId: string, observationId: string) {
       const current = await read()
-      if (!current.binding.sessionId || current.authorization?.diagnostic?.purpose !== "create_only")
+      if (!current.binding.sessionId || !(current.authorization?.mode === "synthetic_documented_create_once" || current.authorization?.diagnostic?.purpose === "create_only"))
         throw new Error("Managed create diagnostic binding unavailable")
       const ticket = z.object({ retrieve: z.boolean(), sequence: z.number().int().positive().max(2).optional() }).parse(
         await accounting({ ...common, action: "retrieve", scope: "session_metadata", attemptId,

@@ -3,7 +3,7 @@ import OpenAI from "openai"
 import { createHash } from "node:crypto"
 import type { ManagedApplicationBoundary, ManagedCleanupApproval, ManagedFunctionCall, ManagedProviderObservation, ManagedSessionBinding, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
 import { assertManagedSyntheticAccess, executeManagedSyntheticProbe, type ManagedDataBinding } from "./managed-data-boundary"
-import { managedEvaluation, managedEvaluationInput, managedEvaluationRequest } from "./managed-evaluation"
+import { managedDocumentedCreate, managedEvaluation, managedEvaluationInput, managedEvaluationRequest } from "./managed-evaluation"
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
 const turnStatuses = new Set(["queued", "in_progress", "waiting", "completed", "failed", "cancelled"])
@@ -55,8 +55,11 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
     configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision, providerSessionId: sessionId,
   })
   async function dataAccess(scope: ManagedSessionScope, sessionId: string | null) {
-    if (scope.configurationVersion !== managedEvaluation.version) throw new Error("Managed configuration changed")
+    if (scope.configurationVersion !== managedEvaluation.version && scope.configurationVersion !== managedDocumentedCreate.version) throw new Error("Managed configuration changed")
     return assertManagedSyntheticAccess(dataBinding(scope, sessionId), await boundary.readDataAuthority(scope))
+  }
+  function requireFullEvaluation(scope: ManagedSessionScope) {
+    if (scope.configurationVersion !== managedEvaluation.version) throw new Error("Documented create permits only start, metadata and cancellation")
   }
   async function admit(scope: ManagedSessionScope, operation: Parameters<ManagedApplicationBoundary["admit"]>[1]) {
     const decision = await boundary.admit(scope, operation)
@@ -66,6 +69,8 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
     await boundary.authorize(scope, purpose)
     const metadataOnly = purpose === "cancel" || purpose === "usage"
     const saved = await boundary.readBinding(scope, metadataOnly ? purpose : "read")
+    if (saved.configurationVersion === managedDocumentedCreate.version && ["continue", "function", "usage"].includes(purpose))
+      throw new Error("Documented create permits only start, metadata and cancellation")
     const keys: (keyof ManagedSessionScope)[] = metadataOnly
       ? ["actorId", "organizationId", "conversationId", "runId"]
       : Object.keys(scope) as (keyof ManagedSessionScope)[]
@@ -120,6 +125,7 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
       }
     },
     async subscribe(scope: ManagedSessionScope) {
+      requireFullEvaluation(scope)
       const saved = await binding(scope, "read")
       const events = await api.events.stream(saved.sessionId, options)
       try { await boundary.authorize(scope, "read"); await dataAccess(scope, saved.sessionId) } catch (error) { events.controller.abort(); throw error }
@@ -142,6 +148,7 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
      * serializes turns; active-turn steering is not silently substituted.
      */
     async continue(scope: ManagedSessionScope, operationId: string, fixtureId: "same-session-follow-up" | "cancellation") {
+      requireFullEvaluation(scope)
       id(operationId)
       const saved = await binding(scope, "continue")
       const text = managedEvaluationInput(dataBinding(scope, saved.sessionId), await boundary.readDataAuthority(scope), fixtureId)
@@ -172,6 +179,7 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
      * Subscribe/buffer first when composing this into live UI recovery.
      */
     async retrieve(scope: ManagedSessionScope, after?: string) {
+      requireFullEvaluation(scope)
       const saved = await binding(scope, "read")
       const session = await api.retrieve(saved.sessionId, options)
       if (session.id !== saved.sessionId) throw new Error("Managed session response mismatch")
@@ -185,6 +193,7 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
       return { session, items: items.data, hasMore: items.has_more, lastId }
     },
     async retrieveTurn(scope: ManagedSessionScope, turnId: string): Promise<ManagedUsageSnapshot & { status: string }> {
+      requireFullEvaluation(scope)
       const saved = await binding(scope, "usage")
       const turn = await api.turns.retrieve(id(turnId), { session_id: saved.sessionId }, options)
       if (turn.session_id !== saved.sessionId || turn.id !== turnId || turn.subagent_id !== null) throw new Error("Managed turn response mismatch")
@@ -203,6 +212,7 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
     },
     /** One bounded metadata page. Overflow/children fail closed; no auto-pagination. */
     async listRootTurns(scope: ManagedSessionScope) {
+      requireFullEvaluation(scope)
       const saved = await binding(scope, "usage")
       const page = await api.turns.list(saved.sessionId, { limit: 4, order: "asc" }, options)
       if (page.has_more || page.data.length > 3 || page.data.some(turn => turn.session_id !== saved.sessionId || turn.subagent_id !== null || !turnStatuses.has(turn.status)))
@@ -213,6 +223,7 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
     /** Separate exact-session approval; neither cancellation nor expiry grants it.
      * Public removal is not physical erasure, settlement or proof of zero cost. */
     async cleanup(scope: ManagedSessionScope, approval: ManagedCleanupApproval) {
+      requireFullEvaluation(scope)
       const saved = await binding(scope, "usage")
       if (!boundary.authorizeCleanup || approval.purpose !== "delete_saved_synthetic_session" || !approval.approvalReference.trim()
         || approval.runId !== scope.runId || approval.sessionId !== saved.sessionId) throw new Error("Separate saved-session cleanup approval required")
@@ -236,6 +247,7 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
     },
     /** Recover pending calls from current required_actions, never historical items. */
     async answerFunction(scope: ManagedSessionScope, operationId: string, reference: Pick<ManagedFunctionCall, "turn_id" | "call_id">) {
+      requireFullEvaluation(scope)
       id(operationId)
       const saved: ManagedSessionBinding = await binding(scope, "function")
       const session = await api.retrieve(saved.sessionId, options)

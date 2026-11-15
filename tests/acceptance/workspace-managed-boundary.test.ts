@@ -62,6 +62,24 @@ function nativeDatabase() {
 }
 
 describe("managed durable application boundary", () => {
+  it.each(["valid", "missingThreshold", "missingAbsence", "missingPair", "aggregateDenied", "extraPredecessor"])(
+    "validates documented readback controls without dropping them: %s", async variant => {
+      const pair = { original: { runId: "old", authorizationId: "old-approval", configurationHash: "old-hash" },
+        diagnostic: { runId: "diagnostic", authorizationId: "diagnostic-approval", configurationHash: "old-hash" },
+        acceptedAggregateUnknownExposure: true }
+      const authorization: Record<string, unknown> = { mode: "synthetic_documented_create_once", id: "new", approvalReference: "paid",
+        providerProjectId: "proj_fixture", deadlineAt: "2026-11-15T00:00:00Z", sessionSpendThresholdCents: null,
+        absentSessionThresholdAccepted: true, retainedPair: pair }
+      if (variant === "missingThreshold") delete authorization.sessionSpendThresholdCents
+      if (variant === "missingAbsence") delete authorization.absentSessionThresholdAccepted
+      if (variant === "missingPair") delete authorization.retainedPair
+      if (variant === "aggregateDenied") pair.acceptedAggregateUnknownExposure = false
+      if (variant === "extraPredecessor") Object.assign(pair, { third: pair.original })
+      const accounting = vi.fn(async () => ({ binding: { ...scope, configurationHash: "hash", sessionId: null }, authorization }))
+      const ledger = createManagedEvaluationLedger({ scope, configurationHash: "hash", tariff }, accounting)
+      if (variant === "valid") expect(await ledger.read(true)).toMatchObject({ authorization })
+      else await expect(ledger.read(true)).rejects.toThrow()
+    })
   it("reads injected local metadata without losing original timestamps or falling back to ambient RPC", async () => {
     const original = "2026-11-14T00:00:00.123456+00:00"
     const accounting = vi.fn(async () => ({ binding: { ...scope, configurationHash: "hash", sessionId: "sess_1" }, admissionOpen: false,

@@ -8,11 +8,11 @@ import { dirname, isAbsolute } from "node:path"
 import { fileURLToPath } from "node:url"
 import { z } from "zod"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
-import { evaluateManagedExceptionAdmission, type ManagedEvaluationException, type ManagedExposureSnapshot } from "@/features/ai-credits/accounting"
+import { evaluateDocumentedCreateAdmission, evaluateManagedExceptionAdmission, type ManagedDocumentedCreateAuthorization, type ManagedDocumentedCreateExposure, type ManagedEvaluationException, type ManagedExposureSnapshot } from "@/features/ai-credits/accounting"
 import type { AiRateCard } from "@/features/ai-credits"
 import type { ManagedCleanupApproval, ManagedSessionScope } from "../managed-types"
-import { createManagedEvaluationHarness, createManagedEvaluationLedger, type ManagedAccountingPort } from "./managed-boundary"
-import { managedEvaluation, managedEvaluationPolicy, managedEvaluationTariff } from "./managed-evaluation"
+import { createManagedEvaluationHarness, createManagedEvaluationLedger, type ManagedAccountingPort, matchesManagedEvaluationAuthorization } from "./managed-boundary"
+import { managedDocumentedCreate, managedEvaluation, managedEvaluationPolicy, managedEvaluationTariff } from "./managed-evaluation"
 import { executeManagedSyntheticProbe } from "./managed-data-boundary"
 import { observeManagedQualificationTurn } from "./managed-qualification"
 import { ManagedSessionFailure } from "./managed-session"
@@ -23,11 +23,17 @@ export const managedCreateDiagnosticContract = Object.freeze({ version: "create-
   maximumCreates: 1, maximumSessionGets: 2, maximumCancels: 1, additionalUserInputs: 0, functionOutputs: 0,
   turnOrHistoryRequests: 0, deletes: 0, retries: 0, requestTimeoutMs: 15_000, sessionSpendThresholdCents: 100,
   maximumExposureMicrodollars: null })
+export const managedDocumentedCreateContract = Object.freeze({ ...managedCreateDiagnosticContract,
+  version: "documented-create-v1", sessionSpendThresholdCents: null })
+function matchesDocumentedContract(value: unknown): value is typeof managedDocumentedCreateContract {
+  return typeof value === "object" && value !== null && Object.keys(value).length === Object.keys(managedDocumentedCreateContract).length
+    && Object.entries(managedDocumentedCreateContract).every(([key, expected]) => (value as Record<string, unknown>)[key] === expected)
+}
 function matchesDiagnosticContract(value: unknown): value is typeof managedCreateDiagnosticContract {
   return typeof value === "object" && value !== null && Object.keys(value).length === Object.keys(managedCreateDiagnosticContract).length
     && Object.entries(managedCreateDiagnosticContract).every(([key, expected]) => (value as Record<string, unknown>)[key] === expected)
 }
-type Approval = {
+type LegacyApproval = {
   purpose: "execute_one_paid_synthetic_evaluation" | "execute_one_paid_synthetic_create_diagnostic"
   authorization: ManagedEvaluationException
   authorizationConsumed: boolean
@@ -35,9 +41,19 @@ type Approval = {
   tariffSources: readonly string[]
   diagnosticContract?: typeof managedCreateDiagnosticContract
 }
+type DocumentedApproval = {
+  purpose: "execute_one_paid_synthetic_documented_create"
+  authorization: ManagedDocumentedCreateAuthorization
+  authorizationConsumed: boolean
+  exposure: ManagedDocumentedCreateExposure
+  tariffSources: readonly string[]
+  documentedContract: typeof managedDocumentedCreateContract
+}
+type Approval = LegacyApproval | DocumentedApproval
 type OperatorInput = {
-  mode?: "prepare" | "execute" | "create-diagnostic"
+  mode?: "prepare" | "execute" | "create-diagnostic" | "documented-create"
   diagnosticContract?: typeof managedCreateDiagnosticContract
+  documentedContract?: typeof managedDocumentedCreateContract
   scope: ManagedSessionScope
   tariff: AiRateCard
   /** Existing private directory. Exclusive, fsynced receipt prevents restart replay. */
@@ -79,7 +95,7 @@ const sessionStopped = (state: Awaited<ReturnType<Harness["readSessionState"]>> 
 /** Fixed cleanup observations after one create, never an inference loop. An idle
  * session is not terminal-root proof, settled cost, deletion, or M1a completion. */
 async function finishCreateDiagnostic(input: { harness: Harness; scope: ManagedSessionScope; sessionId: string;
-  deadlineAt: number; budget: DiagnosticBudget; receipt: Awaited<ReturnType<typeof openReceipt>> }) {
+  deadlineAt: number; documented: boolean; budget: DiagnosticBudget; receipt: Awaited<ReturnType<typeof openReceipt>> }) {
   const { harness, scope, receipt, budget } = input
   budget.started = true
   async function read(slot: 0 | 1) {
@@ -113,7 +129,7 @@ async function finishCreateDiagnostic(input: { harness: Harness; scope: ManagedS
   }
   const result = { state: "create_diagnostic_observed" as const, sessionId: input.sessionId,
     sessionStopObserved: sessionStopped(state), reconciliationRequired: true as const, qualificationComplete: false as const,
-    diagnosticContract: managedCreateDiagnosticContract, cleanup: "separate_approval_and_terminal_root_proof_required" as const }
+    ...(input.documented ? { documentedContract: managedDocumentedCreateContract } : { diagnosticContract: managedCreateDiagnosticContract }), cleanup: "separate_approval_and_terminal_root_proof_required" as const }
   await receipt.save({ phase: "create_diagnostic_observed", ...result })
   return result
 }
@@ -122,26 +138,38 @@ async function finishCreateDiagnostic(input: { harness: Harness; scope: ManagedS
  * Full M1a has exactly three prescribed turns. Create-only requires its distinct
  * approval plus SQL admission and session-metadata tickets preserving the unknown predecessor. */
 export async function runManagedEvaluationOperator(input?: OperatorInput) {
-  if (!input || (input.mode !== "execute" && input.mode !== "create-diagnostic"))
+  if (!input || (input.mode !== "execute" && input.mode !== "create-diagnostic" && input.mode !== "documented-create"))
     return { state: "prepared" as const, dispatchAllowed: false, maximumExposureMicrodollars: null }
-  const diagnostic = input.mode === "create-diagnostic"
+  const documented = input.mode === "documented-create"
+  const diagnostic = documented || input.mode === "create-diagnostic"
   if (input.signal?.aborted) throw new Error("Managed operator stopped")
   const approval = await input.readPaidApproval()
-  if (!approval || approval.purpose !== (diagnostic ? "execute_one_paid_synthetic_create_diagnostic" : "execute_one_paid_synthetic_evaluation"))
+  if (!approval || approval.purpose !== (documented ? "execute_one_paid_synthetic_documented_create"
+    : diagnostic ? "execute_one_paid_synthetic_create_diagnostic" : "execute_one_paid_synthetic_evaluation"))
     throw new Error("Separate paid execution approval required")
-  if (diagnostic && (!matchesDiagnosticContract(input.diagnosticContract) || !matchesDiagnosticContract(approval.diagnosticContract)))
+  if (documented ? !matchesDocumentedContract(input.documentedContract)
+    || approval.purpose !== "execute_one_paid_synthetic_documented_create" || !matchesDocumentedContract(approval.documentedContract)
+    : diagnostic && (!matchesDiagnosticContract(input.diagnosticContract)
+      || approval.purpose === "execute_one_paid_synthetic_documented_create" || !matchesDiagnosticContract(approval.diagnosticContract)))
     throw new Error("Exact create diagnostic limits must be separately approved")
   const scope = input.scope
+  if (scope.configurationVersion !== (documented ? managedDocumentedCreate.version : managedEvaluation.version))
+    throw new Error("Managed operator configuration mismatch")
   const binding = { actorId: scope.actorId, organizationId: scope.organizationId, conversationId: scope.conversationId,
     configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision, providerSessionId: null }
   const configurationHash = managedEvaluationPolicy(binding, { binding, accessAllowed: true }, Date.now()).configurationHash
   const authz = approval.authorization
-  if (diagnostic !== (authz.diagnostic?.purpose === "create_only")) throw new Error("Managed diagnostic authorization mode mismatch")
-  const decision = evaluateManagedExceptionAdmission({ authorization: authz, authorizationConsumed: approval.authorizationConsumed,
-    exposure: approval.exposure, now: Date.now(), binding: { evaluationId: scope.runId, actorId: scope.actorId,
-      organizationId: scope.organizationId, providerProjectId: authz.providerProjectId, configurationHash, tariff: input.tariff,
-      scope: { conversationId: scope.conversationId, configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision },
-      ...(diagnostic ? { diagnostic: authz.diagnostic } : {}) } })
+  const exceptionBinding = { evaluationId: scope.runId, actorId: scope.actorId, organizationId: scope.organizationId,
+    providerProjectId: authz.providerProjectId, configurationHash, tariff: input.tariff,
+    scope: { conversationId: scope.conversationId, configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision } }
+  if (documented && configurationHash !== managedDocumentedCreate.configurationHash) throw new Error("Managed documented request changed")
+  if (!documented && (authz.mode !== "synthetic_one_test_exception" || diagnostic !== (authz.diagnostic?.purpose === "create_only")))
+    throw new Error("Managed diagnostic authorization mode mismatch")
+  const decision = approval.purpose === "execute_one_paid_synthetic_documented_create"
+    ? evaluateDocumentedCreateAdmission({ authorization: approval.authorization, authorizationConsumed: approval.authorizationConsumed,
+      exposure: approval.exposure, now: Date.now(), binding: { ...exceptionBinding, retainedPair: approval.authorization.retainedPair } })
+    : evaluateManagedExceptionAdmission({ authorization: approval.authorization, authorizationConsumed: approval.authorizationConsumed,
+      exposure: approval.exposure, now: Date.now(), binding: { ...exceptionBinding, ...(diagnostic ? { diagnostic: approval.authorization.diagnostic } : {}) } })
   if (!decision.allowed || (["model", "version", "inputMicrodollarsPerMillion", "cachedMicrodollarsPerMillion", "outputMicrodollarsPerMillion", "microdollarsPerCredit"] as const)
     .some(key => input.tariff[key] !== managedEvaluationTariff[key])
     || JSON.stringify(approval.tariffSources) !== JSON.stringify(managedEvaluationTariff.sources)) throw new Error("Managed execution preflight denied")
@@ -159,21 +187,20 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
   try {
     await receipt.save({ phase: "reservation_planned", runId: scope.runId, configurationHash, approvalReference: authz.approvalReference,
       authorizationId: authz.id, deadlineAt: authz.deadlineAt, maximumExposureMicrodollars: null,
+      ...(documented ? { sessionSpendThresholdCents: null, sessionSpendThreshold: "ABSENT", maximumExpense: "UNKNOWN",
+        documentedContract: managedDocumentedCreateContract } : {}),
       tariff: input.tariff, tariffSources: approval.tariffSources, estimateCompleteness: "excludes_unobservable_cache_write_charges",
       ids: [0, 1, 2].map(index => fixedIds(scope.runId, index)), functionId: `${scope.runId}-function` })
     await ledger.reserve()
     const authority = await ledger.read()
     const actual = authority.authorization
     if (!authority.admissionOpen || authority.binding.sessionId !== null || !authority.attempts || authority.attempts.length !== 0
-      || !actual || actual.mode !== authz.mode || actual.id !== authz.id || actual.approvalReference !== authz.approvalReference
-        || actual.providerProjectId !== authz.providerProjectId || Date.parse(actual.deadlineAt) !== authz.deadlineAt
-        || (authz.diagnostic ? !actual.diagnostic || Object.entries(authz.diagnostic).some(([key, value]) =>
-          actual.diagnostic?.[key as keyof typeof actual.diagnostic] !== value) : actual.diagnostic !== undefined))
+      || !matchesManagedEvaluationAuthorization(actual, authz))
       throw new Error("Authoritative one-shot binding unavailable")
     if (signal.aborted || Date.now() >= authz.deadlineAt) throw new Error("Managed operator stopped")
     // No credentials are touched before the separate approval AND atomic DB reservation.
     const client = await input.loadClient()
-    if (client.project !== actual.providerProjectId || client.baseURL !== "https://api.openai.com/v1")
+    if (client.project !== actual?.providerProjectId || client.baseURL !== "https://api.openai.com/v1")
       throw new Error("Actual provider project mismatch")
     harness = createManagedEvaluationHarness({ ...ledgerInput, accounting, client, exception: authz })
     const admittedHarness = harness
@@ -186,7 +213,7 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
       ? transport => receipt.save({ phase: "diagnostic_create_accepted", ...transport }) : undefined)).id
     await receipt.save({ phase: "session_bound", sessionId })
     if (diagnostic) return await finishCreateDiagnostic({ harness, scope, sessionId, receipt,
-      deadlineAt: authz.deadlineAt, budget: diagnosticBudget })
+      deadlineAt: authz.deadlineAt, documented, budget: diagnosticBudget })
     const seenTurns = new Set<string>()
     const proofs: Array<{ turnId: string; status: string; valueMatched: boolean }> = []
 
@@ -305,7 +332,7 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
     if (diagnostic && harness && sessionId && !diagnosticBudget.started) {
       try {
         await receipt.save({ phase: "diagnostic_create_unknown", sessionId, failure: safeFailure(error) })
-        return await finishCreateDiagnostic({ harness, scope, sessionId, receipt, deadlineAt: authz.deadlineAt, budget: diagnosticBudget })
+        return await finishCreateDiagnostic({ harness, scope, sessionId, receipt, deadlineAt: authz.deadlineAt, documented, budget: diagnosticBudget })
       } catch (stopError) { error = stopError } // Still allow one saved-ID cancellation after a receipt failure.
     }
     if (harness && sessionId && (!diagnostic || !diagnosticBudget.cancellationAttempted)) {

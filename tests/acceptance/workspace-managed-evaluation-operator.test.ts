@@ -4,9 +4,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createHash } from "node:crypto"
 import OpenAI from "openai"
-import type { ManagedAccountingCommand } from "../../src/features/ai-credits/accounting"
-import { runManagedEvaluationOperator, runManagedEvaluationOperatorFromConfig, cleanupManagedEvaluation, managedCreateDiagnosticContract } from "../../src/features/workspace-ai/server/managed-evaluation-operator"
-import { managedEvaluation, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationTariff } from "../../src/features/workspace-ai/server/managed-evaluation"
+import type { ManagedDocumentedCreateAuthorization, ManagedDocumentedCreateExposure, ManagedAccountingCommand } from "../../src/features/ai-credits/accounting"
+import { runManagedEvaluationOperator, runManagedEvaluationOperatorFromConfig, cleanupManagedEvaluation, managedDocumentedCreateContract, managedCreateDiagnosticContract } from "../../src/features/workspace-ai/server/managed-evaluation-operator"
+import { managedDocumentedCreate, managedEvaluation, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationTariff } from "../../src/features/workspace-ai/server/managed-evaluation"
 
 vi.mock("server-only", () => ({}))
 const directories: string[] = []
@@ -147,12 +147,101 @@ async function fixture(diagnostic = false, scope = diagnostic ? { ...defaultScop
     receipt: async () => (await readFile(input.receiptPath, "utf8")).trim().split("\n").map(line => JSON.parse(line)) }
 }
 
+async function documentedFixture() {
+  const f = await fixture(true)
+  const nextScope = { ...f.input.scope, runId: "66666666-6666-4666-8666-666666666666", configurationVersion: managedDocumentedCreate.version }
+  const original = f.approval.exposure.retainedRun!
+  const { diagnostic: _oldDiagnostic, ...common } = f.approval.authorization
+  const authorization: ManagedDocumentedCreateAuthorization = { ...common, mode: "synthetic_documented_create_once",
+    id: "documented-approval-1", evaluationId: nextScope.runId, configurationHash: managedDocumentedCreate.configurationHash,
+    scope: { ...common.scope, configurationVersion: nextScope.configurationVersion }, sessionSpendThresholdCents: null,
+    absentSessionThresholdAccepted: true, retainedPair: {
+      original: { runId: original.runId, authorizationId: original.authorizationId, configurationHash },
+      diagnostic: { runId: f.input.scope.runId, authorizationId: common.id, configurationHash }, acceptedAggregateUnknownExposure: true,
+    } }
+  const { diagnostic: _isDiagnostic, diagnosticAlreadyReserved: _reserved, ...previous } = original
+  const predecessor = { ...previous, mode: "synthetic_one_test_exception" as const, admittedStarts: 1 as const,
+    functionCalls: 0 as const, observedHighWaterMicrodollars: 0 }
+  const exposure: ManagedDocumentedCreateExposure = { outstandingMicrodollars: null, activeEvaluations: 2,
+    unresolvedOperations: 2, admittedAttempts: 2, cancelRequested: false, documentedCreateAlreadyReserved: false,
+    original: predecessor, diagnostic: { ...predecessor, runId: f.input.scope.runId, authorizationId: common.id, diagnostic: _oldDiagnostic! } }
+  const approval = { purpose: "execute_one_paid_synthetic_documented_create" as const, authorization, exposure,
+    authorizationConsumed: false, tariffSources: managedEvaluationTariff.sources, documentedContract: managedDocumentedCreateContract }
+  const authoritative = { ...authorization, retainedPair: structuredClone(authorization.retainedPair) }
+  const accounting = async (command: ManagedAccountingCommand) => {
+    const result = await f.input.localLedger.accounting(command)
+    if (command.action === "read" || command.action === "read_stop") return { ...result,
+      binding: { ...nextScope, configurationHash: managedDocumentedCreate.configurationHash, sessionId: result.binding!.sessionId },
+      authorization: { ...authoritative, deadlineAt: new Date(authorization.deadlineAt).toISOString() } }
+    return result
+  }
+  return { ...f, approval, authoritative, input: { ...f.input, mode: "documented-create" as const, scope: nextScope,
+    documentedContract: managedDocumentedCreateContract, readPaidApproval: vi.fn(async () => approval),
+    localLedger: { ...f.input.localLedger, accounting } } }
+}
+
 async function finishObservation(f: Awaited<ReturnType<typeof fixture>>, index: number) {
   await vi.waitFor(() => expect(f.tickets.get(`${scope.runId}-turn-${index}`)).toBe(1))
   await vi.advanceTimersByTimeAsync(16_001)
 }
 
 describe("default-off fixed managed evaluation operator", () => {
+  it("uses the documented request only with its separate approval and bounded create-only sequence", async () => {
+    const f = await documentedFixture()
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "create_diagnostic_observed", qualificationComplete: false,
+      reconciliationRequired: true, documentedContract: { sessionSpendThresholdCents: null } })
+    expect(f.http).toHaveLength(4)
+    expect(f.http.filter(x => x.method === "GET").every(x => x.url.endsWith("/sessions/sess_1"))).toBe(true)
+    expect(createHash("sha256").update(JSON.stringify(f.http[0].body)).digest("hex")).toBe(managedDocumentedCreate.configurationHash)
+    expect(f.http[0].body).not.toHaveProperty("spend_control")
+    expect(f.commands.filter(c => c.action === "claim").map(c => c.kind)).toEqual(["start"])
+    expect(f.commands.some(c => c.action === "function_result" || c.action === "observe")).toBe(false)
+    expect((await f.receipt())[0]).toMatchObject({ sessionSpendThreshold: "ABSENT", maximumExpense: "UNKNOWN" })
+  })
+  it.each(["oldApproval", "oldMode", "missingLimits", "changedLimits"])("rejects incompatible documented approval: %s", async invalid => {
+    const f = await documentedFixture()
+    if (invalid === "oldApproval") Object.assign(f.approval, { purpose: "execute_one_paid_synthetic_create_diagnostic" })
+    if (invalid === "oldMode") Object.assign(f.input, { mode: "create-diagnostic" })
+    if (invalid === "missingLimits") Object.assign(f.input, { documentedContract: undefined })
+    if (invalid === "changedLimits") Object.assign(f.approval, { documentedContract: { ...managedDocumentedCreateContract, maximumCreates: 2 } })
+    await expect(runManagedEvaluationOperator(f.input)).rejects.toThrow()
+    expect(f.commands).toHaveLength(0); expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toHaveLength(0)
+  })
+  it("preserves documented stop authority after revocation without exposing content", async () => {
+    const f = await documentedFixture(); f.revokeAtCreate()
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "create_diagnostic_observed", qualificationComplete: false })
+    expect(f.http).toHaveLength(2)
+    expect(f.http.every(x => x.method === "POST")).toBe(true)
+    expect(f.commands.some(c => c.action === "cancel")).toBe(true)
+    expect(f.commands.some(c => c.action === "retrieve" || c.action === "function_result" || c.action === "observe")).toBe(false)
+  })
+  it.each(["absentConsent", "aggregateConsent", "hash", "threshold", "consumed", "thirdLiability", "successor", "oldVersion"])(
+    "denies documented create before ledger or credentials: %s", async invalid => {
+      const f = await documentedFixture(), a = f.approval.authorization
+      if (invalid === "absentConsent") Object.assign(a, { absentSessionThresholdAccepted: false })
+      if (invalid === "aggregateConsent") Object.assign(a.retainedPair, { acceptedAggregateUnknownExposure: false })
+      if (invalid === "hash") a.configurationHash = configurationHash
+      if (invalid === "threshold") Object.assign(a, { sessionSpendThresholdCents: 100 })
+      if (invalid === "consumed") f.approval.authorizationConsumed = true
+      if (invalid === "thirdLiability") f.approval.exposure.unresolvedOperations = 3
+      if (invalid === "successor") f.approval.exposure.documentedCreateAlreadyReserved = true
+      if (invalid === "oldVersion") Object.assign(f.input.scope, { configurationVersion: managedEvaluation.version })
+      await expect(runManagedEvaluationOperator(f.input)).rejects.toThrow()
+      expect(f.commands).toHaveLength(0); expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toHaveLength(0)
+    })
+  it.each(["pair", "threshold", "mode"])("rejects altered authoritative documented contract before credentials: %s", async invalid => {
+    const f = await documentedFixture()
+    if (invalid === "pair") f.authoritative.retainedPair.diagnostic.runId = "77777777-7777-4777-8777-777777777777"
+    if (invalid === "threshold") Object.assign(f.authoritative, { sessionSpendThresholdCents: 100 })
+    if (invalid === "mode") Object.assign(f.authoritative, { mode: "synthetic_one_test_exception" })
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "reconciliation_required" })
+    expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toHaveLength(0)
+  })
+  it.each(["lostCreate", "rejectCreateAndFailObservation"] as const)("never retries an uncertain documented create: %s", async failure => {
+    const f = await documentedFixture(); f[failure]()
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "reconciliation_required" })
+    expect(f.http).toHaveLength(1)
+  })
   it("rejects full M1a approval for create-only before any ledger, credential or HTTP work", async () => {
     const f = await fixture()
     await expect(runManagedEvaluationOperator({ ...f.input, mode: "create-diagnostic", diagnosticContract: managedCreateDiagnosticContract }))

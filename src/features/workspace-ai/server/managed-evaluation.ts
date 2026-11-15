@@ -25,6 +25,12 @@ export const managedEvaluation = {
   usageObservationSeconds: [0, 1, 2, 4, 8, 16],
 } as const
 
+/** Separate documented request; omitting a threshold is not a finite spend grant. */
+export const managedDocumentedCreate = Object.freeze({
+  version: "m1a-documented-create-v1", configurationHash: "03a7ad9ea9899ebe50b83d3bf91631fda5fed61d3fb44aceaba7cbe7252eba40",
+  sessionSpendThresholdCents: null, maximumExposureMicrodollars: null, dispatchAllowed: false,
+})
+
 /** P10-reviewed standard pricing. Cache-write charges are not separately observable
  * in this projection; this remains an incomplete provisional estimate. */
 export const managedEvaluationTariff = {
@@ -37,6 +43,10 @@ export const managedEvaluationTariff = {
 
 export function managedEvaluationInput(binding: ManagedDataBinding, authority: ManagedDataAuthority,
   fixtureId: "function-roundtrip" | "same-session-follow-up" | "cancellation") {
+  if (binding.configurationVersion !== managedEvaluation.version && binding.configurationVersion !== managedDocumentedCreate.version)
+    throw new Error("Managed configuration changed")
+  if (binding.configurationVersion === managedDocumentedCreate.version && fixtureId !== "function-roundtrip")
+    throw new Error("Documented create does not authorize continuation")
   return prepareManagedSyntheticTurn({ binding, fixtureId, configuration: {
     boundaryVersion: MANAGED_SYNTHETIC_BOUNDARY_VERSION, dataClass: "synthetic", environment: "none", functionNames: [MANAGED_SYNTHETIC_FUNCTION_NAME],
   } }, authority).input
@@ -59,7 +69,7 @@ export function managedEvaluationRequest(binding: ManagedDataBinding, authority:
     input: managedEvaluationInput(binding, authority, "function-roundtrip"),
     review: "none",
     vault_ids: [],
-    spend_control: { limit: managedEvaluation.proposedSessionLimitCents },
+    ...(binding.configurationVersion === managedDocumentedCreate.version ? {} : { spend_control: { limit: managedEvaluation.proposedSessionLimitCents } }),
     stream: false,
   }
 }
