@@ -48,6 +48,7 @@ async function fixture(diagnostic = false, scope = diagnostic ? { ...defaultScop
   let boundSession: string | null = null, active = 1, sequence = 0, access = true, admission = true
   let lostCreate = false, timestampMissing = false, unknownUsage = false, neverFinish = false, revokeAtFunction = false, revokeAtCreate = false
   let rejectedCreate = false, failedObservation = false
+  let rejectedParameter: unknown = "private-param", rejectedCode = "forbidden", rejectedStatus = 403
   let metadataFailure = false, cancelFailure = false, ticketDenied = false, diagnosticExpired = false, mismatchedDiagnostic = false
   let streamController: ReadableStreamDefaultController<Uint8Array> | undefined
   const statuses = new Map<number, string>([[1, "waiting"]])
@@ -92,8 +93,8 @@ async function fixture(diagnostic = false, scope = diagnostic ? { ...defaultScop
       http.push({ method, url: String(url), body })
       if (path.endsWith("/sessions") && method === "POST") {
         if (lostCreate) throw new Error("Lost create")
-        if (rejectedCreate) return new Response(JSON.stringify({ error: { code: "forbidden", message: "private prompt sk-proj-secret",
-          param: "private-param", details: "private-body" } }), { status: 403, headers: { "content-type": "application/json", "x-request-id": "req_denied_fixture" } })
+        if (rejectedCreate) return new Response(JSON.stringify({ error: { code: rejectedCode, message: "private prompt sk-proj-secret",
+          param: rejectedParameter, details: "private-body" } }), { status: rejectedStatus, headers: { "content-type": "application/json", "x-request-id": "req_denied_fixture" } })
         if (revokeAtCreate) { access = false; admission = false }
         if (diagnosticExpired) authorization.deadlineAt = Date.now() - 1
         return json(session())
@@ -139,6 +140,7 @@ async function fixture(diagnostic = false, scope = diagnostic ? { ...defaultScop
     revokeAtFunction: () => { revokeAtFunction = true },
     revokeAtCreate: () => { revokeAtCreate = true },
     rejectCreateAndFailObservation: () => { rejectedCreate = true; failedObservation = true },
+    rejectCreateWithParameter: (parameter: unknown) => { rejectedCreate = true; rejectedCode = "unknown_parameter"; rejectedStatus = 400; rejectedParameter = parameter },
     failMetadata: () => { metadataFailure = true }, failCancel: () => { cancelFailure = true }, denyTicket: () => { ticketDenied = true },
     expireAtCreate: () => { diagnosticExpired = true }, mismatchDiagnostic: () => { mismatchedDiagnostic = true },
     alreadyIdle: () => { statuses.set(1, "completed") },
@@ -331,6 +333,19 @@ describe("default-off fixed managed evaluation operator", () => {
     await expect(runManagedEvaluationOperator(f.input)).rejects.toThrow()
     expect(f.http).toHaveLength(1)
   })
+  it.each([["spend_control", "spend_control"], ["spend_control.limit", "spend_control.limit"],
+    ["spend_control sk-proj-secret", null], ["agent.unrecognized", null]])(
+    "persists only allowlisted provider parameter names without changing the paid request: %s", async (parameter, expected) => {
+      const f = await fixture(true); f.rejectCreateWithParameter(parameter)
+      expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "reconciliation_required", sessionId: null })
+      const rows = await f.receipt()
+      expect(rows.at(-1)).toMatchObject({ failure: { httpStatus: 400, providerRequestId: "req_denied_fixture",
+        providerErrorCode: "unknown_parameter", providerErrorParameter: expected } })
+      expect(JSON.stringify(rows)).not.toMatch(/private prompt|private-body|sk-proj-secret|agent.unrecognized/)
+      expect(f.http).toHaveLength(1)
+      expect(createHash("sha256").update(JSON.stringify(f.http[0].body)).digest("hex")).toBe(configurationHash)
+      expect(f.commands.some(c => c.action === "retrieve" || c.action === "cancel")).toBe(false)
+    })
   it("stops on missing original timestamps and preserves stop-only cancellation", async () => {
     const f = await fixture(); f.missingTimestamp()
     expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "reconciliation_required" })

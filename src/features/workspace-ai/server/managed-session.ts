@@ -13,18 +13,32 @@ const id = (value: string) => {
 }
 const safeRequestId = (value: unknown) => typeof value === "string" && value.length <= 200
   && /^(?:req_[A-Za-z0-9_-]+|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(value) ? value : null
+// Only literal paths present in the fixed synthetic create request. Never parse
+// messages, normalize provider strings, or retain parameter values/unknown paths.
+const createErrorParameters = ["agent", "agent.model", "agent.instructions", "agent.service_tier",
+  "agent.reasoning", "agent.reasoning.effort", "agent.text", "agent.text.verbosity", "agent.multi_agent", "agent.multi_agent.enabled",
+  "agent.compaction", "agent.compaction.async", "agent.tools", "agent.tools[0]", "agent.tools[0].type", "agent.tools[0].name",
+  "agent.tools[0].description", "agent.tools[0].parameters", "agent.tools[0].parameters.type", "agent.tools[0].parameters.properties",
+  "agent.tools[0].parameters.properties.fixture", "agent.tools[0].parameters.properties.fixture.type", "agent.tools[0].parameters.properties.fixture.enum",
+  "agent.tools[0].parameters.required", "agent.tools[0].parameters.additionalProperties", "environment", "environment.type",
+  "input", "review", "vault_ids", "spend_control", "spend_control.limit", "stream"] as const
+type CreateErrorParameter = typeof createErrorParameters[number]
+const createErrorParameterSet: ReadonlySet<string> = new Set(createErrorParameters)
 
-/** Fixed caller message plus three bounded scalars. Deliberately no raw cause. */
+/** Fixed caller message and bounded scalar metadata. Deliberately no raw cause. */
 export class ManagedSessionFailure extends Error {
-  readonly failure: Readonly<{ httpStatus: number | null; providerRequestId: string | null; providerErrorCode: string | null }>
+  readonly failure: Readonly<{ httpStatus: number | null; providerRequestId: string | null; providerErrorCode: string | null;
+    providerErrorParameter: CreateErrorParameter | null }>
   constructor(message: string, error: unknown, knownRequestId: string | null = null) {
     super(message)
     const provider = error instanceof OpenAI.APIError ? error : null
     const code = provider?.code
+    const parameter = provider?.param
     this.failure = Object.freeze({
       httpStatus: typeof provider?.status === "number" && Number.isInteger(provider.status) && provider.status >= 100 && provider.status <= 599 ? provider.status : null,
       providerRequestId: safeRequestId(knownRequestId) ?? safeRequestId(provider?.requestID),
       providerErrorCode: typeof code === "string" && /^[a-z][a-z0-9_]{0,79}$/i.test(code) && !/^sk_/i.test(code) ? code : null,
+      providerErrorParameter: typeof parameter === "string" && createErrorParameterSet.has(parameter) ? parameter as CreateErrorParameter : null,
     })
     Object.freeze(this)
   }

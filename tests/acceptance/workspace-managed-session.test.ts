@@ -159,12 +159,34 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
     vi.mocked(f.boundary.observe).mockRejectedValue(new Error("private database failure"))
     const error = await f.adapter.start(scope, "start-1").catch(error => error)
     expect(error).toBeInstanceOf(ManagedSessionFailure)
-    expect(error.failure).toEqual({ httpStatus: 404, providerRequestId: "req_fixture", providerErrorCode: "model_not_found" })
+    expect(error.failure).toEqual({ httpStatus: 404, providerRequestId: "req_fixture", providerErrorCode: "model_not_found", providerErrorParameter: null })
     expect(Object.isFrozen(error)).toBe(true); expect(Object.isFrozen(error.failure)).toBe(true)
     expect(JSON.stringify(error)).not.toMatch(/private|sk-proj|headers|payload|param/)
     expect(error.cause).toBeUndefined()
     expect(f.boundary.observe).toHaveBeenLastCalledWith(scope, expect.objectContaining({ state: "unknown", requestId: "req_fixture" }))
     expect(f.calls).toHaveLength(1)
+  })
+  it.each(["spend_control", "spend_control.limit", "agent.compaction.async", "agent.tools[0].parameters"])(
+    "retains only a recognized literal create parameter path: %s", parameter => {
+      const provider = new OpenAI.APIError(400, { code: "unknown_parameter", param: parameter }, "private-body", new Headers())
+      const error = new ManagedSessionFailure("Managed start requires reconciliation", provider)
+      expect(error.failure.providerErrorParameter).toBe(parameter)
+      expect(Object.isFrozen(error.failure)).toBe(true)
+      expect(error.cause).toBeUndefined(); expect(JSON.stringify(error)).not.toContain("private-body")
+    })
+  it.each(["spend_control ", "Spend_Control", "body.spend_control", "spend_control:100", "sk-proj-secret",
+    "agent.tools[0].parameters.properties.private_value", ["spend_control"], { name: "spend_control" }, 123, null, undefined])(
+    "rejects unknown, normalized, secret-like and non-string parameter names %#", parameter => {
+      const provider = new OpenAI.APIError(400, { code: "unknown_parameter", param: parameter }, "private-body", new Headers())
+      const error = new ManagedSessionFailure("Managed start requires reconciliation", provider)
+      expect(error.failure.providerErrorParameter).toBeNull()
+      expect(JSON.stringify(error)).not.toMatch(/private-body|private_value|sk-proj-secret/)
+    })
+  it("does not infer a parameter from a raw provider message", () => {
+    const provider = new OpenAI.APIError(400, { code: "unknown_parameter", param: null }, "Unknown parameter: spend_control; private-body", new Headers())
+    const error = new ManagedSessionFailure("Managed start requires reconciliation", provider)
+    expect(error.failure.providerErrorParameter).toBeNull()
+    expect(JSON.stringify(error)).not.toMatch(/spend_control|private-body/)
   })
   it.each([
     [99, "sk-proj-private", "sk_private"],
@@ -177,23 +199,23 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
     const provider = new OpenAI.APIError(status as number, { code }, "private-body", new Headers())
     Object.defineProperty(provider, "requestID", { value: requestId })
     const error = new ManagedSessionFailure("Managed submission requires reconciliation", provider)
-    expect(error.failure).toEqual({ httpStatus: null, providerRequestId: null, providerErrorCode: null })
+    expect(error.failure).toEqual({ httpStatus: null, providerRequestId: null, providerErrorCode: null, providerErrorParameter: null })
     expect(JSON.stringify(error)).not.toContain("private")
   })
   it("uses APIError.requestID and keeps arbitrary non-SDK errors entirely unknown", () => {
     const requestId = "f5867027-8697-445e-8c7d-0a052dbc8d37"
     const provider = new OpenAI.APIError(403, { code: "forbidden" }, "private", new Headers({ "x-request-id": requestId }))
     expect(new ManagedSessionFailure("Managed submission requires reconciliation", provider).failure)
-      .toEqual({ httpStatus: 403, providerRequestId: requestId, providerErrorCode: "forbidden" })
-    expect(new ManagedSessionFailure("Managed submission requires reconciliation", { status: 403, requestID: requestId, code: "forbidden", message: "private" }).failure)
-      .toEqual({ httpStatus: null, providerRequestId: null, providerErrorCode: null })
+      .toEqual({ httpStatus: 403, providerRequestId: requestId, providerErrorCode: "forbidden", providerErrorParameter: null })
+    expect(new ManagedSessionFailure("Managed submission requires reconciliation", { status: 403, requestID: requestId, code: "forbidden", param: "spend_control", message: "private" }).failure)
+      .toEqual({ httpStatus: null, providerRequestId: null, providerErrorCode: null, providerErrorParameter: null })
   })
   it("preserves accepted create correlation when local binding and observation both fail", async () => {
     const f = fixture()
     vi.mocked(f.boundary.bind).mockRejectedValue(new Error("private binding failure"))
     vi.mocked(f.boundary.observe).mockRejectedValue(new Error("private observation failure"))
     const error = await f.adapter.start(scope, "start-1").catch(error => error)
-    expect(error.failure).toEqual({ httpStatus: null, providerRequestId: "req_fixture", providerErrorCode: null })
+    expect(error.failure).toEqual({ httpStatus: null, providerRequestId: "req_fixture", providerErrorCode: null, providerErrorParameter: null })
     expect(f.boundary.observe).toHaveBeenLastCalledWith(scope, expect.objectContaining({ sessionId: "sess_1", requestId: "req_fixture", state: "unknown" }))
     expect(f.calls).toHaveLength(1)
   })
@@ -202,7 +224,7 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
     f.respond(() => json({ error: { code: "rate_limit_exceeded", message: "private" } }, 429))
     vi.mocked(f.boundary.observe).mockRejectedValue(new Error("private persistence"))
     const error = await f.adapter.continue(scope, "message-2", "same-session-follow-up").catch(error => error)
-    expect(error.failure).toEqual({ httpStatus: 429, providerRequestId: "req_fixture", providerErrorCode: "rate_limit_exceeded" })
+    expect(error.failure).toEqual({ httpStatus: 429, providerRequestId: "req_fixture", providerErrorCode: "rate_limit_exceeded", providerErrorParameter: null })
     expect(f.boundary.observe).toHaveBeenLastCalledWith(scope, expect.objectContaining({ sessionId: "sess_1", requestId: "req_fixture", state: "unknown" }))
     expect(f.calls).toHaveLength(1)
   })
