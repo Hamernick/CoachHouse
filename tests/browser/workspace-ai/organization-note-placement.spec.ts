@@ -65,7 +65,11 @@ async function setup(page: Page, persistent = false) {
       } else {
         if (!placement || placement.particle.revision !== command.expectedPlacementRevision) return failure("conflict", "Placement changed. Refresh the canvas.")
         if (command.action === "unplace_note_source") placements.delete(command.placementId)
-        else placement.particle = { ...placement.particle, ...command.layout, revision: placement.particle.revision + 1 }
+        else {
+          const particle = placement.particle
+          if (particle.type !== "activity") throw new Error("Expected note activity")
+          placement.particle = { ...particle, ...command.layout, revision: particle.revision + 1 }
+        }
       }
       state.writes++; state.revision++; receipts.set(key, serialized)
     }
