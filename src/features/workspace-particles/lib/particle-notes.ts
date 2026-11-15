@@ -3,6 +3,7 @@ import { z } from "zod"
 import type { Particle } from "../types"
 import { createParticle } from "./particle-registry"
 import { particleSchema } from "./particle-schema"
+import { noteSourceSchema } from "./note-source"
 
 export { NOTES_CHANGED_EVENT } from "@/lib/modules/notes-events"
 export const noteDocumentSchema = z.object({
@@ -11,6 +12,7 @@ export const noteDocumentSchema = z.object({
   summary: z.string(),
   updatedAt: z.string(),
   source: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("organization_note"), ...noteSourceSchema.pick({ organizationId: true, noteId: true }).shape }),
     z.strictObject({ kind: z.literal("workspace_note"), id: z.uuid() }),
     z.strictObject({
       kind: z.literal("module_note"),
