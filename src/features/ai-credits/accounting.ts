@@ -16,3 +16,6 @@ export type { ManagedEvaluationPolicy, ManagedExposureSnapshot, ManagedAdmission
 export { managedAiAccounting } from "./server/accounting"
 export type { ManagedAccountingCommand } from "./managed-types"
 export type { ManagedEvaluationException, ManagedExceptionBinding, ManagedExceptionDecision } from "./managed-types"
+
+export { evaluateDocumentedCreateAdmission } from "./server/managed-accounting"
+export type { ManagedDocumentedCreateAuthorization, ManagedDocumentedCreateBinding, ManagedDocumentedCreateExposure } from "./managed-types"

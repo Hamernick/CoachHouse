@@ -73,6 +73,36 @@ export type ManagedExceptionDecision =
   | { allowed: true; authorizationId: string; maximumExposureMicrodollars: null }
   | { allowed: false; reason: string }
 
+/** Separate approval for one documented create with no session spending threshold.
+ * The two old liabilities stay unknown; this never authorizes another successor. */
+export type ManagedDocumentedCreateAuthorization = Omit<ManagedEvaluationException,
+  "mode" | "sessionSpendThresholdCents" | "diagnostic"> & {
+  mode: "synthetic_documented_create_once"
+  sessionSpendThresholdCents: null
+  absentSessionThresholdAccepted: true
+  retainedPair: {
+    original: { runId: string; authorizationId: string; configurationHash: string }
+    diagnostic: { runId: string; authorizationId: string; configurationHash: string }
+    acceptedAggregateUnknownExposure: true
+  }
+}
+export type ManagedDocumentedCreateBinding = Pick<ManagedDocumentedCreateAuthorization,
+  "evaluationId" | "organizationId" | "actorId" | "providerProjectId" | "configurationHash" | "scope" | "tariff" | "retainedPair">
+
+type ManagedDocumentedCreatePredecessor = Omit<NonNullable<ManagedExposureSnapshot["retainedRun"]>,
+  "diagnostic" | "diagnosticAlreadyReserved"> & {
+  mode: "synthetic_one_test_exception"
+  admittedStarts: 1
+  functionCalls: 0
+  /** HTTP rejection or absent usage never settles provider expense. */
+  observedHighWaterMicrodollars: number
+}
+export type ManagedDocumentedCreateExposure = Omit<ManagedExposureSnapshot, "retainedRun"> & {
+  documentedCreateAlreadyReserved: boolean
+  original: ManagedDocumentedCreatePredecessor & { diagnostic?: never }
+  diagnostic: ManagedDocumentedCreatePredecessor & { diagnostic: NonNullable<ManagedEvaluationException["diagnostic"]> }
+}
+
 export type ManagedTurnUsage = {
   inputTokens: number | null
   cachedInputTokens: number | null

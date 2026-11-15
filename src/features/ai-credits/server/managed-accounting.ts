@@ -5,6 +5,7 @@ import type {
   ManagedAdmissionDecision, ManagedEvaluationPolicy, ManagedExposureSnapshot,
   ManagedUsageObservation, ManagedUsageProjection,
   ManagedEvaluationException, ManagedExceptionBinding, ManagedExceptionDecision,
+  ManagedDocumentedCreateAuthorization, ManagedDocumentedCreateBinding, ManagedDocumentedCreateExposure,
 } from "../managed-types"
 
 /** Proposed containment, NOT authorization or a proven maximum provider cost. */
@@ -136,6 +137,81 @@ export function evaluateManagedExceptionAdmission(input: {
     natural(exposure.outstandingMicrodollars)
     if (exposure.activeEvaluations !== 0 || exposure.unresolvedOperations !== 0 || exposure.admittedAttempts !== 0)
       return deny("exception_requires_clear_ledger")
+    return { allowed: true, authorizationId: authz.id, maximumExposureMicrodollars: null }
+  } catch {
+    return deny("invalid_accounting_input")
+  }
+}
+
+/** Preflight only. SQL independently consumes the new approval under its lock.
+ * No amount, timeout or successful HTTP response releases the retained pair. */
+export function evaluateDocumentedCreateAdmission(input: {
+  authorization: ManagedDocumentedCreateAuthorization | null
+  binding: ManagedDocumentedCreateBinding
+  authorizationConsumed: boolean
+  exposure: ManagedDocumentedCreateExposure
+  now: number
+}): ManagedExceptionDecision {
+  const deny = (reason: string): ManagedExceptionDecision => ({ allowed: false, reason })
+  try {
+    const { authorization: authz, binding, exposure, now } = input
+    if (!authz || authz.mode !== "synthetic_documented_create_once" || authz.unknownExpenseAccepted !== true
+      || authz.absentSessionThresholdAccepted !== true || authz.sessionSpendThresholdCents !== null
+      || "diagnostic" in authz || "diagnostic" in binding) return deny("documented_create_not_authorized")
+    const pair = authz.retainedPair
+    if (!pair || pair.acceptedAggregateUnknownExposure !== true || Object.keys(pair).length !== 3
+      || !binding.retainedPair || Object.keys(binding.retainedPair).length !== 3
+      || binding.retainedPair.acceptedAggregateUnknownExposure !== true) return deny("documented_create_pair_conflict")
+    for (const role of ["original", "diagnostic"] as const) {
+      const ref = pair[role], actual = exposure[role], bound = binding.retainedPair[role]
+      if (!ref || !bound || Object.keys(ref).length !== 3 || Object.keys(bound).length !== 3 || !actual)
+        return deny("documented_create_pair_conflict")
+      for (const key of ["runId", "authorizationId", "configurationHash"] as const) {
+        identity(ref[key])
+        if (ref[key] !== bound[key] || ref[key] !== actual[key]) return deny("documented_create_pair_conflict")
+      }
+      if (actual.runId === authz.evaluationId || actual.authorizationId === authz.id
+        || actual.mode !== "synthetic_one_test_exception" || actual.organizationId !== authz.organizationId
+        || actual.actorId !== authz.actorId || actual.providerProjectId !== authz.providerProjectId || actual.model !== authz.model
+        || actual.status !== "reconciling" || actual.providerCostState !== "unconfirmed" || actual.maximumExposureMicrodollars !== null
+        || actual.settled !== false || actual.memberChargeCredits !== 0 || actual.providerSessionId !== null
+        || actual.admittedStarts !== 1 || actual.functionCalls !== 0) return deny("documented_create_predecessor_conflict")
+      natural(actual.observedHighWaterMicrodollars)
+    }
+    if (pair.original.runId === pair.diagnostic.runId || pair.original.authorizationId === pair.diagnostic.authorizationId
+      || exposure.original.diagnostic !== undefined) return deny("documented_create_pair_conflict")
+    const diagnostic = exposure.diagnostic.diagnostic
+    if (!diagnostic || Object.keys(diagnostic).length !== 5 || diagnostic.purpose !== "create_only"
+      || diagnostic.acceptedConcurrentUnknownExposure !== true || diagnostic.retainedRunId !== pair.original.runId
+      || diagnostic.retainedAuthorizationId !== pair.original.authorizationId
+      || diagnostic.retainedConfigurationHash !== pair.original.configurationHash) return deny("documented_create_pair_conflict")
+    if (exposure.documentedCreateAlreadyReserved !== false || exposure.outstandingMicrodollars !== null
+      || exposure.activeEvaluations !== 2 || exposure.unresolvedOperations !== 2 || exposure.admittedAttempts !== 2)
+      return deny("documented_create_requires_exact_unconsumed_pair")
+    identity(authz.id); identity(authz.approvalReference)
+    for (const key of ["evaluationId", "organizationId", "actorId", "providerProjectId", "configurationHash"] as const) {
+      identity(authz[key]); identity(binding[key])
+      if (authz[key] !== binding[key]) return deny("exception_identity_conflict")
+    }
+    for (const key of ["conversationId", "configurationVersion", "accessRevision"] as const) {
+      identity(authz.scope[key]); identity(binding.scope[key])
+      if (authz.scope[key] !== binding.scope[key]) return deny("exception_identity_conflict")
+    }
+    if (authz.model !== MANAGED_EVALUATION_CONTAINMENT.model || authz.maximumExposureMicrodollars !== null
+      || authz.boundEvidence !== null) return deny("exception_configuration_conflict")
+    const tariffFields = ["version", "model", "inputMicrodollarsPerMillion", "cachedMicrodollarsPerMillion",
+      "outputMicrodollarsPerMillion", "microdollarsPerCredit"] as const
+    for (const tariff of [authz.tariff, binding.tariff]) {
+      identity(tariff.version)
+      if (tariff.model !== authz.model || Object.keys(tariff).length !== tariffFields.length
+        || tariffFields.some(key => tariff[key] !== authz.tariff[key])) return deny("exception_tariff_conflict")
+      priceAiUsage({ input: 0, cachedInput: 0, output: 0 }, tariff)
+    }
+    if (authz.accountQualified !== true || authz.processingQualified !== true) return deny("preflight_unqualified")
+    natural(now); natural(authz.deadlineAt)
+    if (now >= authz.deadlineAt || authz.deadlineAt - now > MANAGED_EVALUATION_CONTAINMENT.evaluationDeadlineMs
+      || exposure.cancelRequested) return deny("admission_closed")
+    if (input.authorizationConsumed !== false) return deny("exception_consumed")
     return { allowed: true, authorizationId: authz.id, maximumExposureMicrodollars: null }
   } catch {
     return deny("invalid_accounting_input")
