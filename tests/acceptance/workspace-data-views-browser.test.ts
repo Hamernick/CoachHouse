@@ -9,12 +9,214 @@ import { dataViewCommandSchema } from "@/features/workspace-data-views/lib/schem
 import { createClosureDatabaseHarness, databaseUrl } from "./organization-closure-database-helpers"
 import { exportNativeTableCsv } from "@/features/workspace-data-views/server/table-export"
 import type { TableAnalysisSnapshot } from "@/features/workspace-data-views/lib/table-analysis"
+import type { DataViewCommand, DataViewPage } from "@/features/workspace-data-views/lib/schema"
 
 const exportSession = vi.hoisted(() => ({ user: vi.fn(), rpc: vi.fn() }))
 vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: async () => ({ auth: { getUser: exportSession.user }, rpc: exportSession.rpc }) }))
 
 const db = createClosureDatabaseHarness(spawn)
 const id = (value: number) => `10000000-0000-4000-8000-${String(value).padStart(12, "0")}`
+
+// Real picker/editor/controller with synthetic auth and domain replies. No DB or provider access.
+describe("native saved views controlled browser", () => {
+  let server: ViteDevServer, browser: Browser, origin: string
+  let commands: DataViewCommand[], rows: DataViewPage["rows"], count: number, denied: boolean, wrongActor: boolean, canEdit: boolean
+  let directoryHold: Promise<void> | null, mutationHold: Promise<void> | null
+  let releaseDirectory: (() => void) | null, releaseMutation: (() => void) | null
+  let receipts: Set<string>
+  const config = { columns: ["name", "score"], filter: { column: "name", value: "Ada" }, sort: { column: "score", direction: "desc" as const } }
+  beforeEach(() => {
+    commands = []; count = 2; denied = false; wrongActor = false; canEdit = true
+    directoryHold = null; mutationHold = null; releaseDirectory = null; releaseMutation = null; receipts = new Set()
+    rows = [{ id: id(4001), revision: "7", values: { name: "Ada current", score: 9 } }]
+  })
+  beforeAll(async () => {
+    await mkdir(".tmp/p04-native/browser", { recursive: true })
+    server = await createServer({ configFile: false, root: process.cwd(), cacheDir: path.resolve(".tmp/p04-native/vite-cache"),
+      define: { "process.env": "{}" }, optimizeDeps: { entries: ["tests/acceptance/fixtures/workspace-data-views-browser.tsx"] },
+      resolve: { alias: { "@": path.resolve("src") } }, esbuild: { jsx: "automatic" },
+      server: { host: "127.0.0.1", port: 0, watch: null }, plugins: [{ name: "native-directory-controlled", enforce: "pre", transform(_code, module) {
+        if (module.endsWith("/lib/supabase/client.ts")) return `
+          window.fixtureActor='${id(1)}';
+          export function createSupabaseBrowserClient(){return {auth:{
+            getUser:async()=>({data:{user:window.fixtureActor?{id:window.fixtureActor}:null},error:null}),
+            onAuthStateChange(callback){const listener=event=>{window.fixtureActor=event.detail;callback('USER_UPDATED',event.detail?{user:{id:event.detail}}:null)};
+              window.addEventListener('fixture-auth',listener);return {data:{subscription:{unsubscribe(){window.removeEventListener('fixture-auth',listener)}}}}}
+          }}};`
+        if (module.endsWith("/workspace-data-views/source-actions.ts")) return `
+          export const runDataViewCommand=async input=>(await fetch('/native-command',{method:'POST',headers:{'content-type':'application/json','x-fixture-actor':window.fixtureActor||''},body:JSON.stringify(input)})).json();
+          export const exportNativeTableCsv=async()=>({ok:false,code:'unavailable',error:'Outside this fixture.'});`
+        if (module.endsWith("/fixtures/workspace-data-views-browser.tsx")) return `
+          import React from 'react';import {createRoot} from 'react-dom/client';
+          import {NativeSavedViews} from '@/features/workspace-data-views';
+          import {WorkspaceEditorStatusProvider} from '@/components/workspace/workspace-editor-status';import '@/app/globals.css';
+          function Fixture(){const [org,setOrg]=React.useState('${id(10)}'),[hidden,setHidden]=React.useState(false);
+            return <WorkspaceEditorStatusProvider><main style={{maxWidth:900,padding:16}}>
+              <button onClick={()=>setHidden(!hidden)}>Toggle library</button>
+              <button onClick={()=>setOrg('${id(11)}')}>Switch organization</button>
+              <button onClick={()=>window.dispatchEvent(new CustomEvent('fixture-auth',{detail:'${id(2)}'}))}>Switch account</button>
+              <button onClick={()=>window.dispatchEvent(new CustomEvent('fixture-auth',{detail:null}))}>Sign out</button>
+              <div hidden={hidden} inert={hidden}><NativeSavedViews organizationId={org}/></div>
+            </main></WorkspaceEditorStatusProvider>};createRoot(document.getElementById('root')).render(<Fixture/>);`
+      }, configureServer(instance) {
+        instance.middlewares.use(async (request, response, next) => {
+          if (request.url === "/") { response.setHeader("Content-Type", "text/html"); response.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/tests/acceptance/fixtures/workspace-data-views-browser.tsx"></script></body></html>'); return }
+          if (request.url !== "/native-command" || request.method !== "POST") return next()
+          let body = ""; for await (const chunk of request) body += chunk
+          const command = dataViewCommandSchema.parse(JSON.parse(body)); commands.push(command)
+          const actorId = String(request.headers["x-fixture-actor"])
+          let result: unknown
+          if (command.action === "native_table_views") {
+            const views = Array.from({ length: count }, (_, index) => ({ viewId: id(2001 + index), tableId: id(3001),
+              name: `Saved ${command.organizationId === id(11) ? "B" : actorId === id(2) ? "account B" : "A"} ${index + 1}`,
+              tableName: "Existing people table", viewRevision: 3, source: "table" }))
+              .filter(view => !command.cursor || view.viewId > command.cursor)
+            result = denied ? { ok: false, code: "denied", error: "Access changed." } : { ok: true, data: {
+              organizationId: command.organizationId, actorId: wrongActor ? id(99) : actorId,
+              views: views.slice(0, 50), nextCursor: views.length > 50 ? views[49].viewId : null } }
+            if (directoryHold && command.organizationId === id(10) && actorId === id(1)) await directoryHold
+          } else if (command.action === "read") {
+            result = { ok: true, data: { view: { id: command.viewId, tableId: id(3001), revision: 3, source: "table", name: "Current saved view", config },
+              columns: [{ key: "name", label: "Name", type: "text", options: [], writable: true }, { key: "score", label: "Score", type: "number", options: [], writable: true }],
+              rows: rows.filter(row => String(row.values.name).includes("Ada")), total: rows.filter(row => String(row.values.name).includes("Ada")).length,
+              page: 0, canEdit, provenance: null } }
+          } else if (command.action === "edit_cell") {
+            rows = rows.map(row => row.id === command.rowId ? { ...row, revision: "8", values: { ...row.values, [command.column]: command.value } } : row)
+            result = { ok: true, data: {} }
+          } else if (command.action === "add_row") {
+            if (!receipts.has(command.requestId)) { receipts.add(command.requestId); rows.push({ id: id(4099), revision: "1", values: {} }) }
+            const waiting = mutationHold
+            if (waiting) await waiting
+            result = waiting ? { ok: false, code: "unavailable", error: "Result unknown; retry the same request." } : { ok: true, data: {} }
+          } else result = { ok: false, code: "invalid", error: "Unexpected operation in existing-view fixture." }
+          response.setHeader("Content-Type", "application/json"); response.end(JSON.stringify(result))
+        })
+      } }],
+    })
+    await server.listen(); origin = `http://127.0.0.1:${(server.httpServer!.address() as AddressInfo).port}`
+    console.info(`P04 native saved views PID ${process.pid}, origin ${origin}, cwd ${process.cwd()}`)
+    browser = await chromium.launch({ headless: true })
+  }, 30000)
+  afterAll(async () => { releaseDirectory?.(); releaseMutation?.(); await browser?.close(); await server?.close() })
+  async function open(wait = true) {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 850 } })
+    await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
+    await page.goto(origin, { waitUntil: "domcontentloaded" })
+    if (wait) await page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true }).waitFor()
+    return page
+  }
+  it("reopens an orphaned existing view with current rows, saved filter/sort and exact edit identities", async () => {
+    const page = await open()
+    await page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true }).click()
+    await page.getByRole("button", { name: "Edit Name: Ada current", exact: true }).click()
+    await page.getByRole("textbox", { name: "Name", exact: true }).fill("Ada corrected")
+    expect(await page.getByRole("button", { name: "All saved tables", exact: true }).isDisabled()).toBe(true)
+    expect(await page.getByRole("button", { name: "Refresh saved tables", exact: true }).isDisabled()).toBe(true)
+    await page.getByRole("button", { name: "Toggle library", exact: true }).click()
+    await page.getByRole("button", { name: "Toggle library", exact: true }).click()
+    expect(await page.getByRole("textbox", { name: "Name", exact: true }).inputValue()).toBe("Ada corrected")
+    await page.getByRole("button", { name: "Save cell", exact: true }).click()
+    await page.getByRole("button", { name: "Edit Name: Ada corrected", exact: true }).waitFor()
+    await page.getByRole("button", { name: "All saved tables", exact: true }).click()
+    const saved = page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true })
+    expect(await saved.evaluate(element => element === document.activeElement)).toBe(true)
+    await page.keyboard.press("Enter")
+    await page.getByRole("button", { name: "Edit Name: Ada corrected", exact: true }).waitFor()
+    await page.getByRole("button", { name: "View settings", exact: true }).click()
+    expect(await page.getByRole("combobox", { name: "Sort column", exact: true }).inputValue()).toBe("score")
+    expect(await page.getByRole("combobox", { name: "Sort direction", exact: true }).inputValue()).toBe("desc")
+    expect(await page.getByRole("textbox", { name: "Filter contains", exact: true }).inputValue()).toBe("Ada")
+    expect(commands.filter(command => command.action === "edit_cell")).toEqual([expect.objectContaining({ organizationId: id(10), viewId: id(2001), rowId: id(4001), revision: "7", column: "name", value: "Ada corrected" })])
+    expect(commands.every(command => ["native_table_views", "read", "edit_cell"].includes(command.action))).toBe(true)
+    expect(commands.filter(command => command.action === "read").every(command => command.viewId === id(2001))).toBe(true)
+    await page.close()
+  })
+  it("retains pending/unknown add-row requests and retries exactly once without creating a duplicate", async () => {
+    mutationHold = new Promise(resolve => { releaseMutation = resolve })
+    const page = await open()
+    await page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true }).click()
+    await page.getByRole("button", { name: "Add empty row", exact: true }).click()
+    await vi.waitFor(() => expect(commands.filter(command => command.action === "add_row")).toHaveLength(1))
+    expect(await page.getByRole("button", { name: "All saved tables", exact: true }).isDisabled()).toBe(true)
+    releaseMutation!(); mutationHold = null
+    await page.getByRole("button", { name: "Retry the same request", exact: true }).waitFor()
+    expect(await page.getByRole("button", { name: "All saved tables", exact: true }).isDisabled()).toBe(true)
+    await page.getByRole("button", { name: "Toggle library", exact: true }).click()
+    await page.getByRole("button", { name: "Toggle library", exact: true }).click()
+    await page.getByRole("button", { name: "Retry the same request", exact: true }).click()
+    await vi.waitFor(async () => expect(await page.getByRole("button", { name: "All saved tables", exact: true }).isEnabled()).toBe(true))
+    const additions = commands.filter(command => command.action === "add_row")
+    expect(additions).toHaveLength(2); expect(additions[1]).toEqual(additions[0]); expect(receipts.size).toBe(1); expect(rows).toHaveLength(2)
+    await page.close()
+  })
+  it("pages every saved view without deduplicating shared tables and preserves keyboard/mobile access", async () => {
+    count = 51
+    const page = await open()
+    expect(await page.getByRole("button", { name: /Existing people table/ }).count()).toBe(50)
+    await page.getByRole("button", { name: "Next saved tables", exact: true }).click()
+    await page.getByRole("button", { name: "Saved A 51 Existing people table", exact: true }).waitFor()
+    expect(await page.getByRole("button", { name: "Next saved tables", exact: true }).isDisabled()).toBe(true)
+    expect(commands.filter(command => command.action === "native_table_views").at(-1)).toMatchObject({ cursor: id(2050) })
+    await page.getByRole("button", { name: "Previous saved tables", exact: true }).click()
+    await page.getByRole("button", { name: "Saved A 2 Existing people table", exact: true }).click()
+    await page.getByRole("button", { name: "Edit Name: Ada current", exact: true }).waitFor()
+    expect(commands.filter(command => command.action === "read").at(-1)).toMatchObject({ viewId: id(2002) })
+    await page.getByRole("button", { name: "All saved tables", exact: true }).click()
+    await page.setViewportSize({ width: 320, height: 900 })
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.evaluate(dark => { document.documentElement.classList.toggle("dark", dark); document.documentElement.dataset.theme = dark ? "dark" : "light"; document.documentElement.style.fontSize = "200%" }, scheme === "dark")
+      await page.screenshot({ path: `.tmp/p04-native/browser/${scheme}-mobile.png`, fullPage: false })
+      const overflow = await page.evaluate(() => [...document.querySelectorAll("body *")].filter(element => element.getBoundingClientRect().right > innerWidth).map(element => ({ tag: element.tagName, text: element.textContent?.slice(0, 90), right: element.getBoundingClientRect().right })))
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), JSON.stringify(overflow)).toBe(true)
+    }
+    await page.close()
+  })
+  it.each(["Switch organization", "Switch account"])("discards late directory replies after %s", async action => {
+    directoryHold = new Promise(resolve => { releaseDirectory = resolve })
+    const page = await open(false)
+    await vi.waitFor(() => expect(commands.some(command => command.action === "native_table_views")).toBe(true))
+    const oldReply = page.waitForResponse(response => response.url().endsWith("/native-command") && response.request().postDataJSON().organizationId === id(10) && response.request().headers()["x-fixture-actor"] === id(1))
+    await page.getByRole("button", { name: action, exact: true }).click()
+    const title = action === "Switch organization" ? "Saved B 1 Existing people table" : "Saved account B 1 Existing people table"
+    await page.getByRole("button", { name: title, exact: true }).waitFor()
+    releaseDirectory!(); await (await oldReply).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    expect(await page.getByRole("button", { name: /Saved A / }).count()).toBe(0)
+    await page.getByRole("button", { name: title, exact: true }).click()
+    await page.getByRole("button", { name: "Edit Name: Ada current", exact: true }).waitFor()
+    await page.getByRole("button", { name: "Sign out", exact: true }).click()
+    await page.getByRole("status").filter({ hasText: "Sign in to open saved tables." }).waitFor()
+    expect(await page.getByRole("button", { name: /Edit Name:/ }).count()).toBe(0)
+    await page.close()
+  })
+  it("rejects actor mismatch, recovers directory, and clears the editor on revocation", async () => {
+    wrongActor = true
+    const page = await open(false)
+    await page.getByRole("alert").filter({ hasText: "could not be confirmed" }).waitFor()
+    expect(await page.getByRole("button", { name: /Existing people table/ }).count()).toBe(0)
+    wrongActor = false
+    await page.getByRole("button", { name: "Refresh saved tables", exact: true }).click()
+    await page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true }).click()
+    await page.getByRole("button", { name: "Edit Name: Ada current", exact: true }).waitFor()
+    denied = true
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+    await page.getByRole("alert").filter({ hasText: "Access changed." }).waitFor()
+    expect(await page.getByRole("button", { name: /Edit Name:|Existing people table/ }).count()).toBe(0)
+    denied = false
+    await page.getByRole("button", { name: "Refresh saved tables", exact: true }).click()
+    await page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true }).waitFor()
+    await page.close()
+  })
+  it("retains the existing read-only permission boundary", async () => {
+    canEdit = false
+    const page = await open()
+    await page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true }).click()
+    await page.getByRole("cell", { name: "Ada current", exact: true }).waitFor()
+    expect(await page.getByRole("button", { name: /Edit Name:|Add empty row|View settings/ }).count()).toBe(0)
+    await page.close()
+  })
+})
 
 describe.skipIf(!databaseUrl)("saved views real browser and disposable SQL", () => {
   let server: ViteDevServer, browser: Browser, origin: string

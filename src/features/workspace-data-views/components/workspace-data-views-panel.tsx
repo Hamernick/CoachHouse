@@ -34,7 +34,7 @@ export function WorkspaceDataViewsPanel({ organizationId, viewId, expanded = tru
   const [dirty, setDirty] = useState<Record<string, boolean>>({})
   const hasDrafts = Object.values(dirty).some(Boolean)
   useWorkspaceEditorStatus({ label: "Data view", dirty: hasDrafts || Boolean(uncertain), pending, error: Boolean(error) })
-  useEffect(() => { onDirtyChange?.(hasDrafts || Boolean(uncertain)); return () => onDirtyChange?.(false) }, [hasDrafts, uncertain, onDirtyChange])
+  useEffect(() => { onDirtyChange?.(hasDrafts || sourcePending || Boolean(uncertain)); return () => onDirtyChange?.(false) }, [hasDrafts, sourcePending, uncertain, onDirtyChange])
   const markSettingsDirty = useCallback((value: boolean) => setDirty(current => ({ ...current, settings: value })), [])
   useEffect(() => {
     if (!hasDrafts && !uncertain) return
