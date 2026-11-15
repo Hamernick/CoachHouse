@@ -1,0 +1,401 @@
+-- Default OFF; no authorization, activation, provider call or ledger reset.
+-- A separately approved create-only diagnostic may retain ONE named unknown
+-- predecessor. Both maxima remain unknown; ordinary admission stays blocked.
+-- Only the existing RPC changes. Historical receipts, schema, helpers and ACLs
+-- remain intact. All new checks execute under the existing policy/run locks.
+begin;
+create or replace function public.managed_workspace_ai_accounting(p_action text,p_id uuid,p_org_id uuid,p_actor_id uuid,p_payload jsonb)
+ returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+ policy public.ai_credit_policy; run public.workspace_ai_runs; authz jsonb; state jsonb;
+ attempts jsonb; attempt jsonb; tickets jsonb; ticket jsonb; observation jsonb; snapshot jsonb; functions jsonb;
+ attempt_id text; observation_id text; session_id text; turn_id text; sequence_no integer;
+ bound bigint; budget bigint; subtotal bigint; previous_estimate bigint; estimate bigint; observation_bound bigint:=0; retained bigint:=0;
+ input_tokens bigint; cached_tokens bigint; output_tokens bigint; item jsonb; all_known boolean:=true;
+ changed boolean:=false; latest_sequence integer; current_outcome text; admission_open boolean; is_exception boolean;
+ diagnostic jsonb; predecessor public.workspace_ai_runs; is_diagnostic boolean:=false; prior_ok boolean:=false;
+begin
+ if p_id is null or p_org_id is null or p_actor_id is null or p_action is null
+   or p_payload is null or jsonb_typeof(p_payload)<>'object' or octet_length(p_payload::text)>12000 then
+   raise exception 'Invalid managed accounting request' using errcode='22023'; end if;
+ if auth.role() is distinct from 'service_role' or public.organization_activity_actor_id() is distinct from p_actor_id then
+   raise exception 'Managed accounting actor denied' using errcode='42501'; end if;
+ -- Stop/correlation/expense repair survive revocation but never disclose run
+ -- content. Root-usage tickets remain expense-only. Diagnostic session metadata
+ -- tickets below independently require current read authority and no root ID.
+ if p_action not in ('cancel','read_stop','bind','retrieve','observe','transport') then
+   if not public.can_use_workspace_ai(p_org_id,p_actor_id) then
+     raise exception 'Managed accounting access denied' using errcode='42501'; end if;
+   perform public.guard_uploaded_document_organization(p_org_id);
+ end if;
+ -- Same serialization point and lock order as wallet/service-spend accounting.
+ select * into policy from public.ai_credit_policy where id for update;
+ select * into run from public.workspace_ai_runs where id=p_id for update;
+ if found and (run.org_id<>p_org_id or run.actor_id<>p_actor_id or run.task<>'managed_evaluation') then
+   raise exception 'Managed operation identity conflict' using errcode='42501'; end if;
+ -- Only a separately approved exact predecessor may coexist with this profile.
+ -- The existing global policy lock serializes both rows; neither prior row nor
+ -- its liability is ever updated here. No caller-supplied override is accepted.
+ authz:=policy.managed_evaluation_authorization;
+ diagnostic:=case when run.id is null then authz->'diagnostic' else run.target->'diagnostic' end;
+ is_diagnostic:=case when run.id is null then coalesce(authz ? 'diagnostic',false) else run.target ? 'diagnostic' end;
+ if is_diagnostic then
+   if jsonb_typeof(diagnostic) is distinct from 'object' or diagnostic->>'purpose' is distinct from 'create_only'
+     or diagnostic->'acceptedConcurrentUnknownExposure' is distinct from 'true'::jsonb
+     or diagnostic-array['purpose','retainedRunId','retainedAuthorizationId','retainedConfigurationHash','acceptedConcurrentUnknownExposure']<>'{}'::jsonb
+     or nullif(trim(diagnostic->>'retainedRunId'),'') is null
+     or nullif(trim(diagnostic->>'retainedAuthorizationId'),'') is null
+     or nullif(trim(diagnostic->>'retainedConfigurationHash'),'') is null then
+     raise exception 'Diagnostic predecessor authorization invalid'; end if;
+   select * into predecessor from public.workspace_ai_runs where id::text=diagnostic->>'retainedRunId' for update;
+   prior_ok:=coalesce(predecessor.id<>p_id and predecessor.org_id=p_org_id and predecessor.actor_id=p_actor_id
+     and predecessor.task='managed_evaluation' and predecessor.target->>'mode'='synthetic_one_test_exception'
+     and not predecessor.target ? 'diagnostic'
+     and predecessor.target->>'authorizationId'=diagnostic->>'retainedAuthorizationId'
+     and predecessor.target->>'authorizationId'<>coalesce(run.target->>'authorizationId',authz->>'id')
+     and predecessor.request_hash=diagnostic->>'retainedConfigurationHash'
+     and predecessor.target->>'providerProjectId'=coalesce(run.target->>'providerProjectId',authz->>'providerProjectId')
+     and predecessor.tariff->>'model'='gpt-6.1-sol' and predecessor.status='reconciling'
+     and predecessor.provider_cost_state='unconfirmed' and predecessor.max_provider_microdollars is null
+     and predecessor.settled_at is null and predecessor.charged_credits is null and predecessor.max_credits=0
+     and predecessor.provider_response_id is null
+     and (select count(*) from jsonb_each(predecessor.usage->'managed'->'attempts'))=1
+     and not exists(select 1 from jsonb_each(predecessor.usage->'managed'->'attempts') e where e.value->>'kind' is distinct from 'start')
+     and not exists(select 1 from jsonb_each(predecessor.usage->'managed'->'functions'))
+     and not exists(select 1 from public.workspace_ai_runs r where r.id<>p_id
+       and r.target->'diagnostic'->>'retainedRunId'=predecessor.id::text)
+     and not exists(select 1 from public.workspace_ai_runs r where r.id<>p_id and r.id<>predecessor.id
+       and (r.settled_at is null or r.provider_cost_state='unconfirmed')),false);
+ end if;
+ if p_action='reserve' then
+   if not public.can_use_workspace_ai(p_org_id,p_actor_id) then raise exception 'AI access denied' using errcode='42501'; end if;
+   if run.id is not null then
+     if run.request_hash is distinct from p_payload->>'configurationHash' or run.tariff is distinct from p_payload->'tariff'
+       or run.target->'scope' is distinct from p_payload->'scope' then
+       raise exception 'Managed reservation identity conflict'; end if;
+     return jsonb_build_object('created',false,'dispatch',false,'run',to_jsonb(run));
+   end if;
+   authz:=policy.managed_evaluation_authorization;
+   is_exception:=coalesce(authz->>'mode'='synthetic_one_test_exception',false);
+   if authz is null or authz->>'configurationHash' is distinct from p_payload->>'configurationHash'
+     or authz->>'model' is distinct from 'gpt-6.1-sol'
+     or authz->'accountQualified' is distinct from 'true'::jsonb or authz->'processingQualified' is distinct from 'true'::jsonb
+     or nullif(trim(authz->>'id'),'') is null or authz->>'deadlineAt' is null
+     or (authz ? 'mode' and authz->>'mode' is distinct from 'proven_bound' and not is_exception) then
+     raise exception 'Managed evaluation not authorized or bounded'; end if;
+   if is_diagnostic and (not is_exception or not prior_ok) then raise exception 'Diagnostic predecessor conflict or backlog'; end if;
+   if is_exception then
+     if authz->'unknownExpenseAccepted' is distinct from 'true'::jsonb
+       or nullif(trim(authz->>'approvalReference'),'') is null or length(authz->>'approvalReference')>200
+       or authz->>'providerProjectId' is null or authz->>'providerProjectId' !~ '^proj_[A-Za-z0-9_-]{1,190}$'
+       or authz->>'evaluationId' is distinct from p_id::text or authz->>'organizationId' is distinct from p_org_id::text
+       or authz->>'actorId' is distinct from p_actor_id::text
+       or authz->'maximumExposureMicrodollars' is distinct from 'null'::jsonb
+       or authz->'boundEvidence' is distinct from 'null'::jsonb
+       or authz->'sessionSpendThresholdCents' is distinct from '100'::jsonb then
+       raise exception 'Managed exception identity or risk acceptance invalid'; end if;
+     if jsonb_typeof(authz->'tariff') is distinct from 'object' or authz->'tariff' is distinct from p_payload->'tariff' then
+       raise exception 'Managed exception tariff conflict'; end if;
+   elsif nullif(trim(authz->>'boundEvidence'),'') is null
+     or authz->>'maximumExposureMicrodollars' is null or authz->>'authorizedMicrodollars' is null then
+     raise exception 'Managed evaluation not authorized or bounded';
+   end if;
+   if jsonb_typeof(p_payload->'scope') is distinct from 'object' or authz->'scope' is distinct from p_payload->'scope'
+     or ((p_payload->'scope')-array['conversationId','configurationVersion','accessRevision'])<>'{}'::jsonb then
+     raise exception 'Managed scope identity conflict'; end if;
+   foreach attempt_id in array array['conversationId','configurationVersion','accessRevision'] loop
+     if nullif(trim(p_payload->'scope'->>attempt_id),'') is null or length(p_payload->'scope'->>attempt_id)>200 then
+       raise exception 'Invalid managed scope'; end if;
+   end loop;
+   if clock_timestamp()>=(authz->>'deadlineAt')::timestamptz
+     or (authz->>'deadlineAt')::timestamptz>clock_timestamp()+interval '360 seconds' then
+     raise exception 'Managed evaluation authorization exhausted'; end if;
+   if not policy.enabled or ((public.workspace_ai_provider_exposure(null) is null
+     or public.workspace_ai_provider_exposure(p_org_id) is null) and not (is_diagnostic and prior_ok)) then
+     raise exception 'Managed evaluation exposure exhausted'; end if;
+   if not is_exception then
+     bound:=(authz->>'maximumExposureMicrodollars')::bigint; budget:=(authz->>'authorizedMicrodollars')::bigint;
+     if bound<=0 or bound>2147483647 or budget<bound then raise exception 'Managed evaluation authorization exhausted'; end if;
+     if policy.org_daily_provider_microdollars is null or bound>policy.max_run_microdollars
+       or public.workspace_ai_provider_exposure(null)+bound>least(policy.daily_provider_microdollars,budget)
+       or public.workspace_ai_provider_exposure(p_org_id)+bound>policy.org_daily_provider_microdollars then
+       raise exception 'Managed evaluation exposure exhausted'; end if;
+   end if;
+   if exists(select 1 from public.workspace_ai_runs where (settled_at is null or provider_cost_state='unconfirmed')
+       and (not is_diagnostic or id<>predecessor.id))
+     or exists(select 1 from public.workspace_ai_runs where task='managed_evaluation' and target->>'authorizationId'=authz->>'id') then
+     raise exception 'Managed evaluation concurrency or reconciliation backlog'; end if;
+   if jsonb_typeof(p_payload->'tariff') is distinct from 'object'
+     or p_payload->'tariff'->>'model' is distinct from authz->>'model'
+     or nullif(trim(p_payload->'tariff'->>'version'),'') is null then raise exception 'Managed tariff identity conflict'; end if;
+   foreach attempt_id in array array['inputMicrodollarsPerMillion','cachedMicrodollarsPerMillion','outputMicrodollarsPerMillion'] loop
+     if jsonb_typeof(p_payload->'tariff'->attempt_id) is distinct from 'number'
+       or (p_payload->'tariff'->>attempt_id)::numeric<0
+       or (p_payload->'tariff'->>attempt_id)::numeric<>trunc((p_payload->'tariff'->>attempt_id)::numeric) then
+       raise exception 'Invalid managed tariff'; end if;
+   end loop;
+   insert into public.workspace_ai_runs(id,org_id,actor_id,request_hash,task,target,prompt,tariff,max_credits,
+     max_provider_microdollars,status,provider_microdollars,provider_cost_state,usage)
+   values(p_id,p_org_id,p_actor_id,p_payload->>'configurationHash','managed_evaluation',
+     jsonb_build_object('authorizationId',authz->>'id','deadlineAt',authz->>'deadlineAt','boundEvidence',authz->>'boundEvidence','scope',p_payload->'scope')
+       ||case when is_exception then jsonb_build_object('mode','synthetic_one_test_exception','evaluationId',p_id,'organizationId',p_org_id,'actorId',p_actor_id,
+         'approvalReference',authz->>'approvalReference','providerProjectId',authz->>'providerProjectId','maximumExposureMicrodollars',null,
+         'unknownExpenseAccepted',true,'sessionSpendThresholdCents',100) else '{}'::jsonb end
+       ||case when is_diagnostic then jsonb_build_object('diagnostic',diagnostic) else '{}'::jsonb end,
+     'Synthetic managed evaluation',p_payload->'tariff',0,bound,'reconciling',case when is_exception then 0 else bound end,'unconfirmed',
+     jsonb_build_object('managed',jsonb_build_object('attempts','{}'::jsonb,'functions','{}'::jsonb,'cancellations','{}'::jsonb,'tickets','{}'::jsonb,'nextSequence',0,
+       'estimatedMicrodollars',null,'memberChargeCredits',0,'retainedExposureMicrodollars',bound,'observedHighWaterMicrodollars',0))) returning * into run;
+   return jsonb_build_object('created',true,'dispatch',false,'run',to_jsonb(run));
+ end if;
+ if run.id is null then raise exception 'Managed operation not found'; end if;
+ authz:=policy.managed_evaluation_authorization;
+ is_exception:=coalesce(run.target->>'mode'='synthetic_one_test_exception',false);
+ admission_open:=coalesce(policy.enabled and public.can_use_workspace_ai(p_org_id,p_actor_id)
+   and authz->>'model'='gpt-6.1-sol' and run.tariff->>'model'='gpt-6.1-sol'
+   and run.cancel_requested_at is null and clock_timestamp()<(run.target->>'deadlineAt')::timestamptz
+   and clock_timestamp()<(authz->>'deadlineAt')::timestamptz
+   and authz->>'id'=run.target->>'authorizationId' and authz->>'configurationHash'=run.request_hash
+   and (authz->'diagnostic') is not distinct from (run.target->'diagnostic')
+   and authz->'scope'=run.target->'scope' and authz->'accountQualified'='true'::jsonb and authz->'processingQualified'='true'::jsonb
+   and case when is_exception then
+     authz->>'mode'='synthetic_one_test_exception' and authz->'unknownExpenseAccepted'='true'::jsonb
+     and authz->>'deadlineAt'=run.target->>'deadlineAt'
+     and authz->>'evaluationId'=run.id::text and authz->>'organizationId'=run.org_id::text and authz->>'actorId'=run.actor_id::text
+     and authz->>'approvalReference'=run.target->>'approvalReference' and authz->>'providerProjectId'=run.target->>'providerProjectId'
+     and authz->'maximumExposureMicrodollars'='null'::jsonb and authz->'boundEvidence'='null'::jsonb
+     and authz->'sessionSpendThresholdCents'='100'::jsonb and run.max_provider_microdollars is null
+     and authz->'tariff'=run.tariff
+     -- Observed cost closes admission at the threshold, never guarantees final cost.
+     and run.provider_microdollars<1000000
+     and (not is_diagnostic or (prior_ok and authz->'diagnostic'=diagnostic))
+     and not exists(select 1 from public.workspace_ai_runs r where r.id<>run.id
+       and (not is_diagnostic or r.id<>predecessor.id) and (r.settled_at is null or r.provider_cost_state='unconfirmed'))
+   else
+     (not authz ? 'mode' or authz->>'mode'='proven_bound')
+     and authz->>'maximumExposureMicrodollars'=run.max_provider_microdollars::text
+     and run.provider_microdollars<=run.max_provider_microdollars
+     and public.workspace_ai_provider_exposure(null) is not null and public.workspace_ai_provider_exposure(p_org_id) is not null
+     and public.workspace_ai_provider_exposure(null)<=least(policy.daily_provider_microdollars,(authz->>'authorizedMicrodollars')::bigint)
+     and public.workspace_ai_provider_exposure(p_org_id)<=policy.org_daily_provider_microdollars
+   end,false);
+ if p_action in ('read','read_stop') then
+   return jsonb_build_object('admissionOpen',admission_open,'binding',(run.target->'scope')||jsonb_build_object('runId',run.id,'actorId',run.actor_id,'organizationId',run.org_id,
+     'configurationHash',run.request_hash,'sessionId',run.provider_response_id),
+     'authorization',jsonb_build_object('mode',coalesce(run.target->>'mode','proven_bound'),'id',run.target->>'authorizationId',
+       'approvalReference',run.target->>'approvalReference','providerProjectId',run.target->>'providerProjectId','deadlineAt',run.target->>'deadlineAt')
+       ||case when is_diagnostic then jsonb_build_object('diagnostic',diagnostic) else '{}'::jsonb end,
+     'attempts',coalesce((select jsonb_agg(jsonb_build_object('attemptId',e.key,'kind',e.value->>'kind','payloadHash',e.value->>'payloadHash',
+       'startedAt',e.value->>'startedAt','turnId',e.value->>'turnId','outcome',e.value->>'outcome') order by e.key)
+       from jsonb_each(run.usage->'managed'->'attempts') e),'[]'::jsonb));
+ end if;
+ state:=run.usage->'managed'; attempts:=state->'attempts'; tickets:=state->'tickets'; functions:=state->'functions';
+ if p_action='cancel' then
+   attempt_id:=p_payload->>'attemptId';
+   if attempt_id is not null then
+     if is_diagnostic and run.provider_response_id is null then raise exception 'Diagnostic cancellation requires saved session'; end if;
+     if attempt_id !~ '^[a-zA-Z0-9_-]{1,100}$' or attempts ? attempt_id or functions ? attempt_id then raise exception 'Managed cancellation identity conflict'; end if;
+     if not (state->'cancellations' ? attempt_id) then
+       if (select count(*) from jsonb_object_keys(state->'cancellations'))>=case when is_diagnostic then 1 else 3 end then raise exception 'Managed cancellation observation limit'; end if;
+       state:=jsonb_set(state,array['cancellations',attempt_id],jsonb_build_object('kind','cancel'));
+       changed:=run.provider_response_id is not null;
+     end if;
+   end if;
+   update public.workspace_ai_runs set cancel_requested_at=coalesce(cancel_requested_at,clock_timestamp()),usage=jsonb_build_object('managed',state) where id=p_id;
+   return jsonb_build_object('dispatch',changed,'retainExposure',true);
+ end if;
+ attempt_id:=p_payload->>'attemptId';
+ if attempt_id is null or attempt_id !~ '^[a-zA-Z0-9_-]{1,100}$' then raise exception 'Invalid managed attempt identity'; end if;
+ attempt:=attempts->attempt_id;
+ if p_action='claim' then
+   if p_payload->>'kind' is null or p_payload->>'kind' not in ('start','continue','function')
+     or p_payload->>'payloadHash' is null or p_payload->>'payloadHash' !~ '^[a-f0-9]{64}$' then
+     raise exception 'Managed dispatch identity required'; end if;
+   if is_diagnostic and p_payload->>'kind'<>'start' then raise exception 'Diagnostic permits initial create only'; end if;
+   if attempt is not null or functions ? attempt_id then
+     item:=coalesce(attempt,functions->attempt_id);
+     if item->>'payloadHash' is distinct from p_payload->>'payloadHash' or item->>'kind' is distinct from p_payload->>'kind' then
+       raise exception 'Managed dispatch identity conflict'; end if;
+     if p_payload->>'kind'='function' and (item->>'sessionId' is distinct from p_payload->>'sessionId'
+       or item->>'turnId' is distinct from p_payload->>'turnId' or item->>'callId' is distinct from p_payload->>'callId') then
+       raise exception 'Managed function correlation conflict'; end if;
+     return jsonb_build_object('dispatch',false,'run',to_jsonb(run));
+   end if;
+   if not admission_open then raise exception 'Managed admission closed'; end if;
+   if p_payload->>'kind'='function' then
+     if (select count(*) from jsonb_object_keys(functions))>=3
+       or (select count(*) from jsonb_each(attempts) e where e.value->>'outcome'='running' and e.value->>'turnId' is not null)<>1
+       or run.provider_response_id is null then raise exception 'Managed function limit or active turn'; end if;
+     if p_payload->>'sessionId' is distinct from run.provider_response_id or nullif(p_payload->>'callId','') is null
+       or length(p_payload->>'callId')>200 or not exists(select 1 from jsonb_each(attempts) e where e.value->>'outcome'='running' and e.value->>'turnId'=p_payload->>'turnId')
+       or exists(select 1 from jsonb_each(functions) e where e.value->>'callId'=p_payload->>'callId' and e.value->>'turnId'=p_payload->>'turnId') then
+       raise exception 'Managed function correlation conflict'; end if;
+     state:=jsonb_set(state,array['functions',attempt_id],jsonb_build_object('kind','function','payloadHash',p_payload->>'payloadHash',
+       'sessionId',p_payload->>'sessionId','turnId',p_payload->>'turnId','callId',p_payload->>'callId'));
+     update public.workspace_ai_runs set usage=jsonb_build_object('managed',state) where id=p_id returning * into run;
+     return jsonb_build_object('dispatch',true,'run',to_jsonb(run));
+   end if;
+   if (select count(*) from jsonb_object_keys(attempts))>=case when is_diagnostic then 1 else 3 end
+     or exists(select 1 from jsonb_each(attempts) e where e.value->>'outcome' in ('running','failed','canceled')) then
+     raise exception 'Managed attempt limit or active turn'; end if;
+   if (p_payload->>'kind'='start' and attempts<>'{}'::jsonb)
+     or (p_payload->>'kind'='continue' and (attempts='{}'::jsonb or run.provider_response_id is null)) then
+     raise exception 'Managed session continuation required'; end if;
+   attempt:=jsonb_build_object('kind',p_payload->>'kind','payloadHash',p_payload->>'payloadHash','outcome','running','turnId',null,'sequence',0,'usage',null,'estimatedMicrodollars',null,'startedAt',clock_timestamp());
+   state:=jsonb_set(state,array['attempts',attempt_id],attempt);
+   state:=jsonb_set(state,array['estimatedMicrodollars'],'null'::jsonb);
+   update public.workspace_ai_runs set usage=jsonb_build_object('managed',state) where id=p_id returning * into run;
+   return jsonb_build_object('dispatch',true,'run',to_jsonb(run));
+ end if;
+ if p_action='transport' then
+   item:=coalesce(attempt,functions->attempt_id,state->'cancellations'->attempt_id);
+   if item is null or p_payload->>'state' is null or p_payload->>'state' not in ('accepted','unknown')
+     or (p_payload->>'sessionId' is not null and run.provider_response_id is distinct from p_payload->>'sessionId')
+     or length(coalesce(p_payload->>'requestId',''))>200 then raise exception 'Managed transport identity conflict'; end if;
+   item:=item||jsonb_build_object('transport',jsonb_build_object('state',p_payload->>'state','sessionId',run.provider_response_id,
+     'requestId',coalesce(p_payload->>'requestId',item->'transport'->>'requestId')));
+   state:=jsonb_set(state,array[case when attempt is not null then 'attempts' when functions ? attempt_id then 'functions' else 'cancellations' end,attempt_id],item);
+   update public.workspace_ai_runs set usage=jsonb_build_object('managed',state) where id=p_id;
+   return jsonb_build_object('dispatch',false,'retainExposure',true);
+ end if;
+ if p_action='function_result' then
+   if is_diagnostic then raise exception 'Diagnostic forbids function results'; end if;
+   if not admission_open then raise exception 'Managed admission closed'; end if;
+   item:=functions->attempt_id;
+   if item is null or item->>'sessionId' is distinct from p_payload->>'sessionId'
+     or item->>'turnId' is distinct from p_payload->>'turnId' or item->>'callId' is distinct from p_payload->>'callId'
+     or p_payload->>'output' is distinct from '{"fixture":"m1a-fixed-probe-v1","value":"synthetic-ok"}' then
+     raise exception 'Managed function result identity conflict'; end if;
+   if item ? 'output' and item->>'output' is distinct from p_payload->>'output' then raise exception 'Managed result replay conflict'; end if;
+   state:=jsonb_set(state,array['functions',attempt_id,'output'],p_payload->'output');
+   update public.workspace_ai_runs set usage=jsonb_build_object('managed',state) where id=p_id;
+   return jsonb_build_object('output',p_payload->>'output');
+ end if;
+ if attempt is null then raise exception 'Managed attempt not admitted'; end if;
+ session_id:=p_payload->>'sessionId'; turn_id:=p_payload->>'turnId';
+ if p_action='bind' then
+   if session_id is null or length(session_id) not between 1 and 200 or (turn_id is not null and length(turn_id) not between 1 and 200)
+     or (run.provider_response_id is not null and run.provider_response_id<>session_id)
+     or (attempt->>'turnId' is not null and turn_id is not null and attempt->>'turnId'<>turn_id)
+     or exists(select 1 from jsonb_each(attempts) e where e.key<>attempt_id and e.value->>'turnId'=turn_id) then
+     raise exception 'Managed provider correlation conflict'; end if;
+   if turn_id is not null then state:=jsonb_set(state,array['attempts',attempt_id,'turnId'],to_jsonb(turn_id)); end if;
+   update public.workspace_ai_runs set provider_response_id=session_id,usage=jsonb_build_object('managed',state) where id=p_id returning * into run;
+   return jsonb_build_object('dispatch',false);
+ end if;
+ -- Rootless session-state GET tickets are NOT token-usage evidence. They use
+ -- the same durable receipt map and never authorize a model/tool/history call.
+ if p_action='retrieve' and p_payload->>'scope'='session_metadata' then
+   if not is_diagnostic then raise exception 'Session metadata tickets require diagnostic authorization'; end if;
+   if not public.can_use_workspace_ai(p_org_id,p_actor_id) then raise exception 'Diagnostic metadata access denied' using errcode='42501'; end if;
+   perform public.guard_uploaded_document_organization(p_org_id);
+   if p_payload ? 'turnId' or attempt->>'kind' is distinct from 'start'
+     or session_id is null or run.provider_response_id is distinct from session_id then
+     raise exception 'Diagnostic metadata requires exact saved session without a root turn'; end if;
+   if clock_timestamp()>=(run.target->>'deadlineAt')::timestamptz then raise exception 'Diagnostic metadata window closed'; end if;
+   observation_id:=p_payload->>'observationId';
+   if observation_id is null or observation_id !~ '^[a-zA-Z0-9_-]{1,100}$' then raise exception 'Invalid managed observation identity'; end if;
+   ticket:=tickets->observation_id;
+   if ticket is not null then
+     if ticket->>'scope' is distinct from 'session_metadata' or ticket->>'attemptId' is distinct from attempt_id
+       or ticket->>'sessionId' is distinct from session_id then raise exception 'Diagnostic metadata ticket identity conflict'; end if;
+     return jsonb_build_object('retrieve',false,'sequence',ticket->'sequence','retainExposure',true);
+   end if;
+   if (select count(*) from jsonb_object_keys(tickets))>=2 then
+     return jsonb_build_object('retrieve',false,'reviewRequired',true,'retainExposure',true); end if;
+   sequence_no:=(state->>'nextSequence')::integer+1;
+   ticket:=jsonb_build_object('scope','session_metadata','attemptId',attempt_id,'sessionId',session_id,'sequence',sequence_no,'startedAt',clock_timestamp());
+   state:=jsonb_set(state,array['nextSequence'],to_jsonb(sequence_no));
+   state:=jsonb_set(state,array['tickets',observation_id],ticket);
+   update public.workspace_ai_runs set usage=jsonb_build_object('managed',state) where id=p_id;
+   return jsonb_build_object('retrieve',true,'sequence',sequence_no,'retainExposure',true);
+ end if;
+ if is_diagnostic then raise exception 'Diagnostic forbids root usage retrieval and metadata usage promotion'; end if;
+ if session_id is null or turn_id is null or run.provider_response_id is distinct from session_id or attempt->>'turnId' is distinct from turn_id then
+   raise exception 'Managed provider identity conflict'; end if;
+ observation_id:=p_payload->>'observationId';
+ if observation_id is null or observation_id !~ '^[a-zA-Z0-9_-]{1,100}$' then raise exception 'Invalid managed observation identity'; end if;
+ ticket:=tickets->observation_id;
+ if ticket is not null and ticket->>'attemptId'<>attempt_id then raise exception 'Managed retrieval identity conflict'; end if;
+ if p_action='retrieve' then
+   if ticket is null then
+     if (select count(*) from jsonb_each(tickets) e where e.value->>'attemptId'=attempt_id)>=6
+       or (attempt->>'retrievalStartedAt' is not null and clock_timestamp()>=(attempt->>'retrievalStartedAt')::timestamptz+interval '60 seconds') then
+       return jsonb_build_object('retrieve',false,'reviewRequired',true,'retainExposure',true);
+     end if;
+     sequence_no:=(state->>'nextSequence')::integer+1;
+     ticket:=jsonb_build_object('attemptId',attempt_id,'sequence',sequence_no,'startedAt',clock_timestamp());
+     state:=jsonb_set(state,array['nextSequence'],to_jsonb(sequence_no));
+     state:=jsonb_set(state,array['tickets',observation_id],ticket);
+     state:=jsonb_set(state,array['attempts',attempt_id,'retrievalStartedAt'],coalesce(attempt->'retrievalStartedAt',to_jsonb(clock_timestamp())));
+     update public.workspace_ai_runs set usage=jsonb_build_object('managed',state) where id=p_id;
+     return jsonb_build_object('retrieve',true,'sequence',sequence_no,'retainExposure',true);
+   end if;
+   return jsonb_build_object('retrieve',false,'sequence',ticket->'sequence','retainExposure',true);
+ end if;
+ if p_action<>'observe' or ticket is null then raise exception 'Managed observation lacks retrieval ticket'; end if;
+ observation:=p_payload->'observation';
+ if jsonb_typeof(observation) is distinct from 'object' or observation->>'provider' is distinct from 'openai'
+   or observation->>'scope' is distinct from 'root_turn' or observation->>'model' is distinct from run.tariff->>'model'
+   or observation->>'tariffVersion' is distinct from run.tariff->>'version'
+   or observation->>'outcome' is null or observation->>'outcome' not in ('running','succeeded','failed','canceled')
+   or observation->>'retrievedAt' is null then raise exception 'Managed observation identity conflict'; end if;
+ if (observation->>'retrievedAt')::timestamptz<(ticket->>'startedAt')::timestamptz
+   or (observation->>'retrievedAt')::timestamptz>clock_timestamp()+interval '1 minute' then raise exception 'Invalid managed retrieval time'; end if;
+ item:=observation->'usage';
+ if item is null then raise exception 'Managed usage must explicitly report unknown'; end if;
+ if item<>'null'::jsonb then
+   if jsonb_typeof(item)<>'object' then raise exception 'Invalid managed usage'; end if;
+   foreach current_outcome in array array['inputTokens','cachedInputTokens','outputTokens'] loop
+     if not item ? current_outcome or (item->current_outcome<>'null'::jsonb and
+       (jsonb_typeof(item->current_outcome)<>'number' or (item->>current_outcome)::numeric<0
+       or (item->>current_outcome)::numeric<>trunc((item->>current_outcome)::numeric))) then raise exception 'Invalid managed token count'; end if;
+   end loop;
+   input_tokens:=(item->>'inputTokens')::bigint; cached_tokens:=(item->>'cachedInputTokens')::bigint; output_tokens:=(item->>'outputTokens')::bigint;
+   if cached_tokens>input_tokens then raise exception 'Invalid managed cached usage'; end if;
+   observation_bound:=ceil(((coalesce(input_tokens,cached_tokens,0)-coalesce(cached_tokens,0))::numeric*(run.tariff->>'inputMicrodollarsPerMillion')::numeric
+     +coalesce(cached_tokens,0)::numeric*(run.tariff->>'cachedMicrodollarsPerMillion')::numeric
+     +coalesce(output_tokens,0)::numeric*(run.tariff->>'outputMicrodollarsPerMillion')::numeric)/1000000)::bigint;
+   if input_tokens is not null and cached_tokens is not null and output_tokens is not null then
+     estimate:=ceil(((input_tokens-cached_tokens)::numeric*(run.tariff->>'inputMicrodollarsPerMillion')::numeric
+       +cached_tokens::numeric*(run.tariff->>'cachedMicrodollarsPerMillion')::numeric
+       +output_tokens::numeric*(run.tariff->>'outputMicrodollarsPerMillion')::numeric)/1000000)::bigint;
+   end if;
+   item:=jsonb_build_object('inputTokens',input_tokens,'cachedInputTokens',cached_tokens,'outputTokens',output_tokens);
+ end if;
+ snapshot:=jsonb_build_object('provider','openai','scope','root_turn','model',observation->>'model','tariffVersion',observation->>'tariffVersion',
+   'retrievedAt',observation->>'retrievedAt','outcome',observation->>'outcome','usage',item);
+ if ticket ? 'observation' then
+   if ticket->'observation'<>snapshot then raise exception 'Managed observation replay conflict'; end if;
+   return jsonb_build_object('changed',false,'estimateDeltaMicrodollars',0,'retainExposure',true);
+ end if;
+ state:=jsonb_set(state,array['tickets',observation_id,'observation'],snapshot);
+ -- Even an older retrieval can reveal exposure above the reserved bound. It
+ -- cannot overwrite the current estimate, but its liability is not erased.
+ attempt:=attempt||jsonb_build_object('retainedExposureMicrodollars',greatest(coalesce((attempt->>'retainedExposureMicrodollars')::bigint,0),observation_bound));
+ state:=jsonb_set(state,array['attempts',attempt_id],attempt);
+ sequence_no:=(ticket->>'sequence')::integer; latest_sequence:=(attempt->>'sequence')::integer;
+ if sequence_no>latest_sequence then
+   if attempt->>'outcome'<>'running' and attempt->>'outcome'<>observation->>'outcome' then raise exception 'Managed terminal outcome conflict'; end if;
+   previous_estimate:=(state->>'estimatedMicrodollars')::bigint;
+   attempt:=attempt||jsonb_build_object('sequence',sequence_no,'usage',item,'outcome',observation->>'outcome','estimatedMicrodollars',estimate);
+   state:=jsonb_set(state,array['attempts',attempt_id],attempt); subtotal:=0;
+   for item in select value from jsonb_each(state->'attempts') loop
+     if item->>'estimatedMicrodollars' is null then all_known:=false;
+     else subtotal:=subtotal+(item->>'estimatedMicrodollars')::bigint; end if;
+   end loop;
+   state:=jsonb_set(state,array['estimatedMicrodollars'],case when all_known then to_jsonb(subtotal) else 'null'::jsonb end);
+   state:=jsonb_set(state,array['estimateDeltaMicrodollars'],case when all_known and previous_estimate is not null then to_jsonb(subtotal-previous_estimate) else 'null'::jsonb end);
+   changed:=true;
+ end if;
+ for item in select value from jsonb_each(state->'attempts') loop
+   retained:=retained+coalesce((item->>'retainedExposureMicrodollars')::bigint,0);
+ end loop;
+ state:=state||jsonb_build_object('observedHighWaterMicrodollars',greatest(coalesce((state->>'observedHighWaterMicrodollars')::bigint,0),retained),
+   'retainedExposureMicrodollars',case when run.max_provider_microdollars is null then null else greatest(run.provider_microdollars,retained,run.max_provider_microdollars) end);
+ update public.workspace_ai_runs set usage=jsonb_build_object('managed',state),
+   provider_microdollars=greatest(provider_microdollars,retained,max_provider_microdollars)
+ where id=p_id returning * into run;
+ if run.provider_microdollars>run.max_provider_microdollars then update public.ai_credit_policy set enabled=false where id; end if;
+ return jsonb_build_object('changed',changed,'estimateDeltaMicrodollars',case when changed then state->'estimateDeltaMicrodollars' else '0'::jsonb end,'retainExposure',true);
+end $$;
+commit;
