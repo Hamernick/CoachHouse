@@ -33,6 +33,7 @@ function Fixture() {
 }
 const org = "00000000-0000-4000-8000-000000000001"
 function PlacementFixture() {
+  const persistent = new URLSearchParams(location.search).has("persistent-library")
   const [actor, setActor] = useState("00000000-0000-4000-8000-000000000003")
   const [canvasId, setCanvasId] = useState<string | null>(null)
   return <NuqsAdapter><TooltipProvider><main className="mx-auto max-w-6xl p-4">
@@ -41,11 +42,11 @@ function PlacementFixture() {
       <Button onClick={() => setActor(value => value.endsWith("3") ? "00000000-0000-4000-8000-000000000009" : "00000000-0000-4000-8000-000000000003")}>Switch fixture actor</Button>
       <Button onClick={() => setCanvasId(value => value ? null : "00000000-0000-4000-8000-000000000008")}>Switch fixture canvas</Button>
     </div>
-    <PlacementSurface key={`${actor}:${canvasId}`} actor={actor} canvasId={canvasId} />
+    <PlacementSurface key={persistent ? "persistent" : `${actor}:${canvasId}`} actor={actor} canvasId={canvasId} persistent={persistent} />
     <Toaster />
   </main></TooltipProvider></NuqsAdapter>
 }
-function PlacementSurface({ actor, canvasId }: { actor: string; canvasId: string | null }) {
+function PlacementSurface({ actor, canvasId, persistent }: { actor: string; canvasId: string | null; persistent: boolean }) {
   const [stored, setStored] = useState(() => emptyParticleGraph(org))
   const [canvas, setCanvas] = useState<HTMLDivElement | null>(null)
   const dirty = useRef(false)
@@ -59,10 +60,10 @@ function PlacementSurface({ actor, canvasId }: { actor: string; canvasId: string
   }, [load])
   const actions = useParticleCardActions({ session, dirty, blocked: false, flush: async () => true })
   const selected = session.graph?.particles.find(particle => particle.id === session.selectedId && !particle.canvasHidden)
-  return <ParticleLibraryDragProvider canvas={canvas} workspaceId={org} enabled={session.editable}
+  return <ParticleLibraryDragProvider canvas={canvas} workspaceId={org} scopeKey={JSON.stringify([actor, org, canvasId])} enabled={session.editable}
     onPlace={(request, position) => request.kind === "preset" ? session.add(request.particle.type, request.particle.title, position, request.particle, { inspect: false }) : Promise.resolve(false)}>
     <div className="grid gap-6 md:grid-cols-2">
-      <DocumentsTab organizationId={org} userId={actor} documents={{}} policyEntries={[]} policyProgramOptions={[]} policyPeopleOptions={[]} roadmapSections={[]} editMode canEdit />
+      <DocumentsTab organizationId={org} userId={persistent ? "00000000-0000-4000-8000-000000000003" : actor} documents={{}} policyEntries={[]} policyProgramOptions={[]} policyPeopleOptions={[]} roadmapSections={[]} editMode canEdit />
       <div ref={setCanvas} aria-label="Note canvas" className="min-h-80 space-y-4 rounded-xl border p-6">
         <Button onClick={() => void session.refresh()}>Refresh canvas</Button>
         <Button disabled={!session.undoLabel} onClick={() => void session.travel("undo")}>Undo placement</Button>

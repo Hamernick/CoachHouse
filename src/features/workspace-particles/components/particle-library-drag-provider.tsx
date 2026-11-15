@@ -37,6 +37,7 @@ type Drag = {
 type ParticleLibraryDragProviderProps = {
   children: ReactNode
   canvas: HTMLElement | null
+  scopeKey?: string
   workspaceId?: string
   enabled?: boolean
   onPlace: (
@@ -49,14 +50,16 @@ export function ParticleLibraryDragProvider({
   canvas,
   onPlace,
   workspaceId,
+  scopeKey,
   enabled = true,
 }: ParticleLibraryDragProviderProps) {
   const [drag, setDrag] = useState<Drag | null>(null)
   const [message, setMessage] = useState("")
   const { registerDropTarget, find: findDropTarget, hover: hoverDropTarget, clearHover } = useParticleLibraryDropTargets()
   const current = useRef<Drag | null>(null)
-  const latest = useRef({ canvas, onPlace })
-  latest.current = { canvas, onPlace }
+  const scope = useMemo(() => scopeKey ? { key: scopeKey } : undefined, [scopeKey])
+  const latest = useRef({ canvas, onPlace, scope, enabled })
+  latest.current = { canvas, onPlace, scope, enabled }
   const mounted = useRef(true)
   const overlay = useRef<HTMLDivElement>(null)
   const x = useMotionValue(0),
@@ -337,19 +340,20 @@ export function ParticleLibraryDragProvider({
       drop,
       cancel,
       workspaceId,
+      scope,
       enabled,
       registerDropTarget,
       place: async (request: ParticleLibraryDragRequest) => {
-        const host = latest.current.canvas
-        if (!enabled || !host) return false
-        const rect = host.getBoundingClientRect()
-        return latest.current.onPlace(request, {
+        const target = latest.current
+        if (!mounted.current || !enabled || !target.enabled || !target.canvas || target.scope !== scope) return false
+        const rect = target.canvas.getBoundingClientRect()
+        return target.onPlace(request, {
           x: rect.left + rect.width / 2 - 200,
           y: rect.top + 80,
         })
       },
     }),
-    [begin, move, drop, cancel, workspaceId, enabled, registerDropTarget]
+    [begin, move, drop, cancel, workspaceId, scope, enabled, registerDropTarget]
   )
   return (
     <ParticleLibraryDragContext.Provider value={controller}>

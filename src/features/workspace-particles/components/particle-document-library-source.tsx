@@ -15,7 +15,7 @@ import {
 } from "../lib/particle-library-document"
 import { NOTE_PLACEMENT_REMOVED_EVENT } from "../lib/particle-notes"
 import { readNote } from "../lib/note-editor-client"
-import type { ParticleLibraryDragRequest } from "./particle-library-drag-context"
+import type { ParticleLibraryDragRequest, ParticleLibraryDragController } from "./particle-library-drag-context"
 import { particleSchema } from "../lib/particle-schema"
 
 export function ParticleDocumentLibrarySource({
@@ -35,13 +35,13 @@ export function ParticleDocumentLibrarySource({
   const [adding, setAdding] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
   const nativeNote = document?.source?.kind === "organization_note"
-  const retained = useRef<ParticleLibraryDragRequest | null>(null)
+  const retained = useRef<{ scope: NonNullable<ParticleLibraryDragController["scope"]>; request: ParticleLibraryDragRequest } | null>(null)
   const mounted = useRef(false), latestController = useRef(controller)
   latestController.current = controller
   useEffect(() => {
     mounted.current = true
     const removed = (event: Event) => {
-      const request = retained.current
+      const request = retained.current?.request
       if (event instanceof CustomEvent && request?.kind === "preset" && event.detail?.placementId === request.particle.id && event.detail?.organizationId === request.particle.workspaceId) {
         retained.current = null; setConfirmed(false)
       }
@@ -49,8 +49,13 @@ export function ParticleDocumentLibrarySource({
     window.addEventListener(NOTE_PLACEMENT_REMOVED_EVENT, removed)
     return () => { mounted.current = false; window.removeEventListener(NOTE_PLACEMENT_REMOVED_EVENT, removed) }
   }, [])
+  useEffect(() => {
+    if (!nativeNote) return
+    retained.current = null; inFlight.current = false
+    setConfirmed(false); setAdding(false)
+  }, [nativeNote, controller?.scope])
   const available = Boolean(
-    controller?.workspaceId && controller.place && document && controller.enabled !== false
+    controller?.workspaceId && controller.place && document && controller.enabled !== false && (!nativeNote || controller.scope)
   )
   const getItem = () => {
     if (!document || !controller?.workspaceId)
@@ -90,18 +95,22 @@ export function ParticleDocumentLibrarySource({
     }
   }
   const addNote = async () => {
-    if (!document || document.source?.kind !== "organization_note" || !controller?.workspaceId || !controller.place) return false
+    if (!document || document.source?.kind !== "organization_note" || !controller?.workspaceId || !controller.place || !controller.scope) return false
+    const scope = controller.scope
+    const active = () => mounted.current && latestController.current?.scope === scope
+    if (retained.current?.scope !== scope) retained.current = null
     if (!retained.current) {
       const source = document.source
       const detail = await readNote({ id: `organization-note:${source.noteId}`, title: "Note", summary: "", updatedAt: "",
         source: { kind: "organization_note", organizationId: source.organizationId, noteId: source.noteId } }, controller.workspaceId)
-      if (!mounted.current || latestController.current !== controller) return false
+      if (!active()) return false
       if (!detail.organizationSource?.canEdit) throw new Error("This note is read-only.")
-      retained.current = { kind: "preset", particle: createLibraryDocumentParticle(controller.workspaceId,
-        { ...document, sourceRevision: detail.organizationSource.revision }, crypto.randomUUID(), new Date().toISOString()) }
+      retained.current = { scope, request: { kind: "preset", particle: createLibraryDocumentParticle(controller.workspaceId,
+        { ...document, sourceRevision: detail.organizationSource.revision }, crypto.randomUUID(), new Date().toISOString()) } }
     }
-    const applied = await controller.place(retained.current)
-    if (applied && mounted.current) setConfirmed(true)
+    if (!active()) return false
+    const applied = await controller.place(retained.current.request)
+    if (applied && active()) setConfirmed(true)
     return applied
   }
   return (
@@ -126,21 +135,22 @@ export function ParticleDocumentLibrarySource({
           disabled={disabled || adding || confirmed}
           onClick={async () => {
             if (inFlight.current || !controller?.place) return
+            const scope = controller.scope
+            const active = () => mounted.current && (!nativeNote || latestController.current?.scope === scope)
             inFlight.current = true
             setAdding(true)
             try {
-              if (!(await (nativeNote ? addNote() : controller.place(getItem().request))) && mounted.current)
+              if (!(await (nativeNote ? addNote() : controller.place(getItem().request))) && active())
                 toast.error(
                   "Document could not be added. Check the workspace message and retry."
                 )
             } catch {
-              if (!mounted.current) return
+              if (!active()) return
               toast.error(
                 "Document could not be added. Reload its library and try again."
               )
             } finally {
-              inFlight.current = false
-              if (mounted.current) setAdding(false)
+              if (active()) { inFlight.current = false; setAdding(false) }
             }
           }}
         >

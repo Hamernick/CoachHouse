@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject, type Dispatch, type SetStateAction } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react"
 import { useCanvasParticleSources } from "@/components/workspace/workspace-canvas-source-context"
 import { toast } from "@/lib/toast"
 import { notifyNotesChanged } from "@/lib/modules/notes-events"
@@ -118,6 +118,10 @@ export function useParticleSession({
       optimisticPlacement = false
     ) => {
       if (inFlight.current || !canEdit) return null
+      const request = retryTransport.current?.id === batch.id ? { ok: true as const, value: retryTransport.current }
+        : prepareNoteParticleTransport(batch, current.current.ok ? current.current.value : null)
+      const nativePlacement = request.ok && "notePlacement" in request.value
+      if (nativePlacement && (!mounted.current || currentTransport.current !== transport || !currentCanEdit.current)) return null
       inFlight.current = true
       setPending(true)
       setError(null)
@@ -127,14 +131,10 @@ export function useParticleSession({
       retryBatch.current = batch
       retryDirection.current = direction
       retryOptimistic.current = optimisticPlacement
-      let nativePlacement = false
       const ticket = nativeEpoch.current
       const currentScope = () => !nativePlacement || (mounted.current && ticket === nativeEpoch.current && currentTransport.current === transport && currentCanEdit.current)
       try {
-        const request = retryTransport.current?.id === batch.id ? { ok: true as const, value: retryTransport.current }
-          : prepareNoteParticleTransport(batch, current.current.ok ? current.current.value : null)
         if (!request.ok) { retryBatch.current = null; setError(request.error); return null }
-        nativePlacement = "notePlacement" in request.value
         retryTransport.current = request.value
         if (optimisticPlacement && !nativePlacement && current.current.ok) {
           const projection = await applyParticleBatch(
@@ -285,7 +285,8 @@ export function useParticleSession({
       ),
     [commit]
   )
-  const add = useParticleAdd({ workspaceId, current, retryBatch, send, commit, select, setError })
+  const readCreationState = useCallback(() => ({ snapshot: current.current, retry: retryBatch.current }), [])
+  const add = useParticleAdd({ workspaceId, readState: readCreationState, send, commit, select, setError })
   // A source save only refreshes its projection. It must never replay a queued
   // board mutation or discard the operation needed to reconcile that mutation.
   const refresh = useCallback(async () => {
@@ -372,14 +373,12 @@ export function useParticleSession({
 export type ParticleSession = ReturnType<typeof useParticleSession>
 
 /** Keep placement creation and exact-operation retries together. */
-function useParticleAdd(input: {
-  workspaceId: string; current: RefObject<ParticleResult<ParticleGraph>>; retryBatch: RefObject<ParticleBatch | null>
+function useParticleAdd({ workspaceId, readState, send, commit, select, setError }: {
+  workspaceId: string; readState: () => { snapshot: ParticleResult<ParticleGraph>; retry: ParticleBatch | null }
   send: (batch: ParticleBatch, direction?: ParticleHistoryDirection, optimistic?: boolean) => Promise<ParticleCommit | null>
   commit: (operations: ParticleOperation[], options?: { optimistic?: boolean }) => Promise<boolean>
   select: (id: string | null) => void; setError: Dispatch<SetStateAction<string | null>>
 }) {
-  const latest = useRef(input)
-  latest.current = input
   return useCallback(
     async (
       type: ParticleType,
@@ -388,8 +387,7 @@ function useParticleAdd(input: {
       prepared?: Particle,
       options: { inspect?: boolean; optimistic?: boolean; positionMode?: Particle["positionMode"] } = {}
     ) => {
-      const { workspaceId, current, retryBatch, send, commit, select, setError } = latest.current
-      const snapshot = current.current
+      const { snapshot, retry } = readState()
       if (!snapshot.ok) return false
       if (
         prepared &&
@@ -397,7 +395,6 @@ function useParticleAdd(input: {
       )
         return false
       const existing = prepared && snapshot.value.particles.find((item) => item.id === prepared.id)
-      const retry = retryBatch.current
       const conflict = particleCreationConflict(prepared, existing, retry)
       if (conflict) {
         setError(conflict)
@@ -442,6 +439,6 @@ function useParticleAdd(input: {
       if (applied && options.inspect !== false) select(particle.id)
       return applied
     },
-    []
+    [commit, workspaceId, select, send, readState, setError]
   )
 }

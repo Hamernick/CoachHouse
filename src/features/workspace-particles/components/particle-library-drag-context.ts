@@ -32,6 +32,8 @@ export function particleLibraryDragId(request: ParticleLibraryDragRequest) {
 }
 export type ParticleLibraryDragController = {
   registerDropTarget?: (element: HTMLElement, handler: (item: ParticleLibraryDragItem) => Promise<boolean> | boolean) => () => void
+  /** Identity token changes at every actor/organization/canvas transition. */
+  scope?: { readonly key: string }
   workspaceId?: string
   enabled?: boolean
   place?: (request: ParticleLibraryDragRequest) => Promise<boolean>

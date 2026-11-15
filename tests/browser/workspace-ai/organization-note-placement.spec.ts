@@ -7,11 +7,11 @@ import type { Particle } from "../../../src/features/workspace-particles/types"
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 const org = id(1), noteId = id(2), token = (n: number) => n.toString(16).padStart(64, "0")
 
-async function setup(page: Page) {
+async function setup(page: Page, persistent = false) {
   await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort("blockedbyclient"))
   const source: NoteSource = { organizationId: org, noteId, revision: token(1), body: { content: "Garden plan", html: "<p>Garden plan</p>" }, updatedAt: "2026-11-15T12:00:00.000Z", canEdit: true }
   const state = { sourceRead: true, sourceEdit: true, canvasRead: true, canvasEdit: true, loseNext: false, changeBeforeAdd: false,
-    gate: null as Promise<void> | null, writes: 0, revision: 0, requests: [] as { actor: string; canvasId: string | null; batch: NoteParticleBatch }[] }
+    gate: null as Promise<void> | null, readGate: null as Promise<void> | null, reads: 0, writes: 0, revision: 0, requests: [] as { actor: string; canvasId: string | null; batch: NoteParticleBatch }[] }
   const placements = new Map<string, { canvasId: string | null; particle: Particle }>()
   const receipts = new Map<string, string>()
   const graph = (canvasId: string | null) => ({ ...emptyParticleGraph(org), revision: state.revision,
@@ -28,7 +28,12 @@ async function setup(page: Page) {
     const command = route.request().postDataJSON() as NoteSourceCommand
     const failure = () => route.fulfill({ json: { ok: false, code: "scope", error: "This note is no longer available.", retryable: false } })
     if (!state.sourceRead) return failure()
-    if (command.action === "read") return route.fulfill({ json: { ok: true, value: { ...source, canEdit: state.sourceEdit } } })
+    if (command.action === "read") {
+      state.reads++
+      const value = structuredClone({ ...source, canEdit: state.sourceEdit })
+      await state.readGate
+      return route.fulfill({ json: { ok: true, value } })
+    }
     if (command.action !== "save" || !state.sourceEdit) return failure()
     if (command.expectedRevision !== source.revision) return route.fulfill({ json: { ok: false, code: "conflict", error: "Note changed.", retryable: false } })
     source.body = command.body; source.revision = token(parseInt(source.revision, 16) + 1)
@@ -68,7 +73,7 @@ async function setup(page: Page) {
     await state.gate
     return route.fulfill({ json: { ok: true, value: { graph: graph(payload.canvasId), inverse: [], replayed: false } } })
   })
-  await page.goto("/organization-note.html?placement")
+  await page.goto(`/organization-note.html?placement${persistent ? "&persistent-library" : ""}`)
   const add = async () => {
     await page.getByRole("region", { name: "Documents", exact: true }).locator('[data-document-id^="organization-note:"]').hover()
     await page.getByRole("button", { name: /^(Add|Retry adding) .* to canvas$/ }).click()
@@ -178,4 +183,41 @@ test("stale source revision rejects Add without overwriting accepted content", a
   expect(source.body.content).toBe("Collaborator revision")
   await page.reload(); await add(); await expect(count).toHaveText("1")
   expect(state.writes).toBe(1)
+})
+
+for (const change of ["canvas", "actor"] as const) test(`delayed source read cannot dispatch after a mounted library changes ${change}`, async ({ page }) => {
+  const { state, add, count } = await setup(page, true)
+  const library = await page.getByRole("region", { name: "Documents", exact: true }).elementHandle()
+  let release = () => {}
+  state.readGate = new Promise<void>(resolve => { release = resolve })
+  await add(); await expect.poll(() => state.reads).toBe(1)
+  await page.getByRole("button", { name: `Switch fixture ${change}` }).click()
+  expect(await library!.evaluate(element => element.isConnected)).toBe(true)
+  const finished = page.waitForResponse(response => response.url().endsWith("/__fixture/organization-note"))
+  state.readGate = null; release(); await finished
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  await expect(page.getByRole("button", { name: "Add Garden plan to canvas", exact: true })).toBeEnabled()
+  expect(state.requests).toHaveLength(0)
+  await expect(count).toHaveText("0")
+  await add(); await expect(count).toHaveText("1")
+  expect(state.requests[0]).toMatchObject({ actor: change === "actor" ? id(9) : id(3), canvasId: change === "canvas" ? id(8) : null })
+  await page.getByRole("button", { name: `Switch fixture ${change}` }).click()
+  await expect(page.getByRole("button", { name: "Add Garden plan to canvas", exact: true })).toBeEnabled()
+})
+
+test("an uncertain Add stays bound to its original mounted-library scope", async ({ page }) => {
+  const { state, add, count } = await setup(page, true)
+  state.loseNext = true; await add()
+  await expect(page.getByRole("button", { name: "Retry placement", exact: true })).toBeVisible()
+  const original = state.requests[0]
+  const library = await page.getByRole("region", { name: "Documents", exact: true }).elementHandle()
+  await page.getByRole("button", { name: "Switch fixture canvas" }).click()
+  expect(await library!.evaluate(element => element.isConnected)).toBe(true)
+  await expect(page.getByRole("button", { name: "Add Garden plan to canvas", exact: true })).toBeEnabled()
+  await expect(page.getByRole("button", { name: "Retry placement", exact: true })).toHaveCount(0)
+  await add(); await expect(count).toHaveText("1")
+  expect(state.requests).toHaveLength(2)
+  expect(state.requests[1].canvasId).toBe(id(8))
+  expect(state.requests[1].batch.id).not.toBe(original.batch.id)
+  expect(state.requests[1].batch.notePlacement.placementId).not.toBe(original.batch.notePlacement.placementId)
 })

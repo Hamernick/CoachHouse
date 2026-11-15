@@ -10,11 +10,13 @@ export function WorkspaceParticleCanvasProviders({
   container,
   onPlaceParticle,
   workspaceId,
+  scopeKey,
   canPlaceParticles,
   ...props
 }: ComponentProps<typeof WorkspaceCanvasOverlayDrawerContainerProvider> & {
   onPlaceParticle: ComponentProps<typeof ParticleLibraryDragProvider>["onPlace"]
   workspaceId: string
+  scopeKey: string
   canPlaceParticles: boolean
 }) {
   return (
@@ -22,6 +24,7 @@ export function WorkspaceParticleCanvasProviders({
       canvas={container}
       onPlace={onPlaceParticle}
       workspaceId={workspaceId}
+      scopeKey={scopeKey}
       enabled={canPlaceParticles}
     >
       <WorkspaceCanvasOverlayDrawerContainerProvider

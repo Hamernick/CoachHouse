@@ -321,6 +321,7 @@ export function WorkspaceCanvasSurfaceV2View({
         <WorkspaceCanvasChatContext.Provider value={!tutorialActive && !presentationMode}>
         <WorkspaceParticleCanvasProviders
           workspaceId={uiPreferencesScope.orgId}
+          scopeKey={JSON.stringify([uiPreferencesScope.viewerId, uiPreferencesScope.orgId, uiPreferencesScope.workspaceCanvasId ?? null])}
           canPlaceParticles={
             allowEditing && !tutorialActive && particles.editable
           }
