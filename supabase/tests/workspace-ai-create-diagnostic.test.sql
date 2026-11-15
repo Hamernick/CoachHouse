@@ -37,6 +37,9 @@ select pg_temp.diagnostic_denied('reserve',(select value from diagnostic_payload
 reset role;
 -- Construct a synthetic unresolved predecessor through the existing ordinary
 -- exception path. This is not the real run444 and no request leaves the DB.
+-- Runs require a wallet FK. This empty disabled fixture is never funded/enabled.
+insert into public.ai_credit_wallets(org_id,enabled) values('00000000-0000-0000-0000-000000000001',false);
+create temporary table wallet_image as select to_jsonb(w) value from public.ai_credit_wallets w;
 update public.ai_credit_policy set enabled=true,managed_evaluation_authorization=jsonb_build_object(
  'mode','synthetic_one_test_exception','id','fixture-prior-approval','approvalReference','fixture-only',
  'unknownExpenseAccepted',true,'evaluationId','da100000-0000-4000-8000-000000000001',
@@ -186,7 +189,8 @@ select pg_temp.check_diagnostic(public.recover_workspace_ai_runs(null)=0,'legacy
 reset role;
 select pg_temp.check_diagnostic(public.workspace_ai_provider_exposure(null) is null,'aggregate remains unknown after stop and recovery');
 select pg_temp.check_diagnostic((select to_jsonb(r)=(select value from prior_image) from public.workspace_ai_runs r where id='da100000-0000-4000-8000-000000000001'),'predecessor entire row and high-water unchanged');
-select pg_temp.check_diagnostic((select count(*)=0 from public.ai_credit_wallets) and (select count(*)=0 from public.ai_credit_lots)
+select pg_temp.check_diagnostic((select count(*)=1 from public.ai_credit_wallets)
+ and (select to_jsonb(w)=(select value from wallet_image) from public.ai_credit_wallets w) and (select count(*)=0 from public.ai_credit_lots)
  and (select count(*)=0 from public.ai_credit_entries) and (select count(*)=0 from public.ai_credit_reservations),'no wallet mutation');
 select count(*) as diagnostic_assertions_passed from diagnostic_assertions;
 rollback;
