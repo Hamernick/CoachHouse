@@ -384,5 +384,7 @@ describe("default-off fixed managed evaluation operator", () => {
  * No default .env, native fixture, account mutation or cleanup is installed here. */
 it.skipIf(!process.env.P02_MANAGED_OPERATOR_CONFIG)("explicitly configured M1a operator entry", async () => {
   const result = await runManagedEvaluationOperatorFromConfig(process.env.P02_MANAGED_OPERATOR_CONFIG)
-  expect(["prepared", "sequence_observed"]).toContain(result.state)
+  expect(["prepared", "sequence_observed", "create_diagnostic_observed"]).toContain(result.state)
+  if (result.state === "create_diagnostic_observed")
+    expect(result).toMatchObject({ qualificationComplete: false, reconciliationRequired: true })
 }, 420_000)
