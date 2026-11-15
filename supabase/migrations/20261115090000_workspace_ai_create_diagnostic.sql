@@ -195,7 +195,7 @@ begin
      if is_diagnostic and run.provider_response_id is null then raise exception 'Diagnostic cancellation requires saved session'; end if;
      if attempt_id !~ '^[a-zA-Z0-9_-]{1,100}$' or attempts ? attempt_id or functions ? attempt_id then raise exception 'Managed cancellation identity conflict'; end if;
      if not (state->'cancellations' ? attempt_id) then
-       if (select count(*) from jsonb_object_keys(state->'cancellations'))>=case when is_diagnostic then 1 else 3 end then raise exception 'Managed cancellation observation limit'; end if;
+       if (select count(*) from jsonb_object_keys(state->'cancellations'))>=(case when is_diagnostic then 1 else 3 end) then raise exception 'Managed cancellation observation limit'; end if;
        state:=jsonb_set(state,array['cancellations',attempt_id],jsonb_build_object('kind','cancel'));
        changed:=run.provider_response_id is not null;
      end if;
@@ -234,7 +234,7 @@ begin
      update public.workspace_ai_runs set usage=jsonb_build_object('managed',state) where id=p_id returning * into run;
      return jsonb_build_object('dispatch',true,'run',to_jsonb(run));
    end if;
-   if (select count(*) from jsonb_object_keys(attempts))>=case when is_diagnostic then 1 else 3 end
+   if (select count(*) from jsonb_object_keys(attempts))>=(case when is_diagnostic then 1 else 3 end)
      or exists(select 1 from jsonb_each(attempts) e where e.value->>'outcome' in ('running','failed','canceled')) then
      raise exception 'Managed attempt limit or active turn'; end if;
    if (p_payload->>'kind'='start' and attempts<>'{}'::jsonb)
