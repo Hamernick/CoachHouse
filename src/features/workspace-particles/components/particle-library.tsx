@@ -25,6 +25,7 @@ import {
 } from "../lib/particle-library"
 import { OrganizationFormSourceEditor, sendFormCommand, type CreateFormDraft } from "@/features/organization-forms/client"
 import { formSourceDirectorySchema, parseFormSourceResult } from "@/features/organization-forms"
+import { NativeSavedViews } from "@/features/workspace-data-views"
 import { createParticle } from "../lib/particle-registry"
 import { canonicalFormWidget } from "../lib/particle-command"
 import type { Particle, ParticleType } from "../types"
@@ -182,6 +183,7 @@ export function ParticleLibrary({
     <div ref={viewport} hidden={editingPreset} inert={editingPreset} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${editingPreset ? "hidden" : ""}`}>
       {beforeLibrary}
       {workspaceId && onSaveForm && onAddPreset && <SavedFormLibrary key={workspaceId} workspaceId={workspaceId} particles={particles ?? []} disabled={!editable || pending} onAdd={onAddPreset} onSaved={onFormSaved} unconfirmed={unconfirmedPlacement} onReview={onPlacementReview} />}
+      {workspaceId && <div className="px-4 pb-3"><NativeSavedViews key={workspaceId} organizationId={workspaceId} /></div>}
     <section
       className="nodrag nopan nowheel flex min-h-0 flex-col gap-3 px-4 pt-1 pb-4"
       aria-label="Particles"
