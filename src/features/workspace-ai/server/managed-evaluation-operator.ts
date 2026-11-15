@@ -19,15 +19,25 @@ import { ManagedSessionFailure } from "./managed-session"
 
 type Harness = ReturnType<typeof createManagedEvaluationHarness>
 type Stream = Awaited<ReturnType<Harness["subscribe"]>>
+export const managedCreateDiagnosticContract = Object.freeze({ version: "create-diagnostic-v1", initialSyntheticInference: true,
+  maximumCreates: 1, maximumSessionGets: 2, maximumCancels: 1, additionalUserInputs: 0, functionOutputs: 0,
+  turnOrHistoryRequests: 0, deletes: 0, retries: 0, requestTimeoutMs: 15_000, sessionSpendThresholdCents: 100,
+  maximumExposureMicrodollars: null })
+function matchesDiagnosticContract(value: unknown): value is typeof managedCreateDiagnosticContract {
+  return typeof value === "object" && value !== null && Object.keys(value).length === Object.keys(managedCreateDiagnosticContract).length
+    && Object.entries(managedCreateDiagnosticContract).every(([key, expected]) => (value as Record<string, unknown>)[key] === expected)
+}
 type Approval = {
-  purpose: "execute_one_paid_synthetic_evaluation"
+  purpose: "execute_one_paid_synthetic_evaluation" | "execute_one_paid_synthetic_create_diagnostic"
   authorization: ManagedEvaluationException
   authorizationConsumed: boolean
   exposure: ManagedExposureSnapshot
   tariffSources: readonly string[]
+  diagnosticContract?: typeof managedCreateDiagnosticContract
 }
 type OperatorInput = {
-  mode?: "prepare" | "execute"
+  mode?: "prepare" | "execute" | "create-diagnostic"
+  diagnosticContract?: typeof managedCreateDiagnosticContract
   scope: ManagedSessionScope
   tariff: AiRateCard
   /** Existing private directory. Exclusive, fsynced receipt prevents restart replay. */
@@ -61,12 +71,19 @@ function fixedIds(runId: string, index: number) {
 }
 
 /** No package CLI, route, environment switch, credential read or DB action by default.
- * This finite evaluator has exactly three prescribed turns. It is not a runtime. */
+ * Full M1a has exactly three prescribed turns. Create-only remains blocked until
+ * separately allocated admission and session-metadata tickets preserve the unknown predecessor. */
 export async function runManagedEvaluationOperator(input?: OperatorInput) {
-  if (!input || input.mode !== "execute") return { state: "prepared" as const, dispatchAllowed: false, maximumExposureMicrodollars: null }
+  if (!input || (input.mode !== "execute" && input.mode !== "create-diagnostic"))
+    return { state: "prepared" as const, dispatchAllowed: false, maximumExposureMicrodollars: null }
+  const diagnostic = input.mode === "create-diagnostic"
   if (input.signal?.aborted) throw new Error("Managed operator stopped")
   const approval = await input.readPaidApproval()
-  if (!approval || approval.purpose !== "execute_one_paid_synthetic_evaluation") throw new Error("Separate paid execution approval required")
+  if (!approval || approval.purpose !== (diagnostic ? "execute_one_paid_synthetic_create_diagnostic" : "execute_one_paid_synthetic_evaluation"))
+    throw new Error("Separate paid execution approval required")
+  if (diagnostic && (!matchesDiagnosticContract(input.diagnosticContract) || !matchesDiagnosticContract(approval.diagnosticContract)))
+    throw new Error("Exact create diagnostic limits must be separately approved")
+  if (diagnostic) throw new Error("Create diagnostic admission and metadata ticket contract unavailable")
   const scope = input.scope
   const binding = { actorId: scope.actorId, organizationId: scope.organizationId, conversationId: scope.conversationId,
     configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision, providerSessionId: null }
@@ -262,7 +279,8 @@ export async function cleanupManagedEvaluation(input: {
 
 const absolutePath = z.string().refine(isAbsolute)
 const operatorConfig = z.object({
-  mode: z.enum(["prepare", "execute"]), paidApprovalPath: absolutePath.nullable(),
+  mode: z.enum(["prepare", "execute", "create-diagnostic"]), paidApprovalPath: absolutePath.nullable(),
+  diagnosticContract: z.custom<typeof managedCreateDiagnosticContract>(matchesDiagnosticContract).optional(),
   scope: z.object({ organizationId: z.uuid(), actorId: z.uuid(), conversationId: z.uuid(), runId: z.uuid(),
     configurationVersion: z.literal("m1a-synthetic-v1"), accessRevision: z.string().min(1) }),
   tariff: z.object({ model: z.string(), version: z.string(), inputMicrodollarsPerMillion: z.number(),

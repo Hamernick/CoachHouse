@@ -11,6 +11,8 @@ const id = (value: string) => {
   if (typeof value !== "string" || !value.trim() || value.length > 256) throw new Error("Invalid managed operation identity")
   return value
 }
+const safeRequestId = (value: unknown) => typeof value === "string" && value.length <= 200
+  && /^(?:req_[A-Za-z0-9_-]+|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(value) ? value : null
 
 /** Fixed caller message plus three bounded scalars. Deliberately no raw cause. */
 export class ManagedSessionFailure extends Error {
@@ -18,12 +20,10 @@ export class ManagedSessionFailure extends Error {
   constructor(message: string, error: unknown, knownRequestId: string | null = null) {
     super(message)
     const provider = error instanceof OpenAI.APIError ? error : null
-    const requestId = (value: unknown) => typeof value === "string" && value.length <= 200
-      && /^(?:req_[A-Za-z0-9_-]+|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(value) ? value : null
     const code = provider?.code
     this.failure = Object.freeze({
       httpStatus: typeof provider?.status === "number" && Number.isInteger(provider.status) && provider.status >= 100 && provider.status <= 599 ? provider.status : null,
-      providerRequestId: requestId(knownRequestId) ?? requestId(provider?.requestID),
+      providerRequestId: safeRequestId(knownRequestId) ?? safeRequestId(provider?.requestID),
       providerErrorCode: typeof code === "string" && /^[a-z][a-z0-9_]{0,79}$/i.test(code) && !/^sk_/i.test(code) ? code : null,
     })
     Object.freeze(this)
@@ -135,6 +135,21 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
       await boundary.authorize(scope, "continue")
       await dataAccess(scope, saved.sessionId)
       await dispatch(scope, operationId, saved.sessionId, () => api.events.create(saved.sessionId, request, options).withResponse())
+    },
+    /** One metadata GET; caller must durably claim its bounded diagnostic read.
+     * Stop authority survives ordinary content-access revocation. Never fetch history. */
+    async readSessionState(scope: ManagedSessionScope) {
+      const saved = await binding(scope, "usage")
+      let requestId: string | null = null
+      try {
+        const { data, response, request_id } = await api.retrieve(saved.sessionId, options).withResponse()
+        requestId = safeRequestId(request_id)
+        if (data.id !== saved.sessionId || !["idle", "in_progress", "requires_action", "failed"].includes(data.status)
+          || !Array.isArray(data.required_actions)) throw new Error("Managed session metadata mismatch")
+        await boundary.authorize(scope, "usage")
+        return { sessionId: saved.sessionId, status: data.status, requiredActionCount: data.required_actions.length,
+          httpStatus: response.status, providerRequestId: requestId }
+      } catch (error) { throw new ManagedSessionFailure("Managed session metadata requires reconciliation", error, requestId) }
     },
     /** Page, not a full-history claim. Keep cursors until hasMore is false.
      * Subscribe/buffer first when composing this into live UI recovery.

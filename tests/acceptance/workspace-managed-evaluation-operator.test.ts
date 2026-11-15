@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { createHash } from "node:crypto"
 import OpenAI from "openai"
 import type { ManagedAccountingCommand } from "../../src/features/ai-credits/accounting"
-import { runManagedEvaluationOperator, runManagedEvaluationOperatorFromConfig, cleanupManagedEvaluation } from "../../src/features/workspace-ai/server/managed-evaluation-operator"
+import { runManagedEvaluationOperator, runManagedEvaluationOperatorFromConfig, cleanupManagedEvaluation, managedCreateDiagnosticContract } from "../../src/features/workspace-ai/server/managed-evaluation-operator"
 import { managedEvaluation, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationTariff } from "../../src/features/workspace-ai/server/managed-evaluation"
 
 vi.mock("server-only", () => ({}))
@@ -129,6 +129,38 @@ async function finishObservation(f: Awaited<ReturnType<typeof fixture>>, index: 
 }
 
 describe("default-off fixed managed evaluation operator", () => {
+  it("rejects full M1a approval for create-only before any ledger, credential or HTTP work", async () => {
+    const f = await fixture()
+    await expect(runManagedEvaluationOperator({ ...f.input, mode: "create-diagnostic", diagnosticContract: managedCreateDiagnosticContract }))
+      .rejects.toThrow("Separate paid execution approval required")
+    expect(f.commands).toEqual([]); expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toEqual([])
+  })
+  it("requires the exact separately approved create-only limits, including initial paid inference", async () => {
+    const f = await fixture()
+    await expect(runManagedEvaluationOperator({ ...f.input, mode: "create-diagnostic", diagnosticContract: managedCreateDiagnosticContract,
+      readPaidApproval: async () => ({ ...f.approval, purpose: "execute_one_paid_synthetic_create_diagnostic" }) }))
+      .rejects.toThrow("Exact create diagnostic limits must be separately approved")
+    expect(managedCreateDiagnosticContract).toMatchObject({ initialSyntheticInference: true, maximumCreates: 1,
+      maximumSessionGets: 2, maximumCancels: 1, additionalUserInputs: 0, functionOutputs: 0, turnOrHistoryRequests: 0,
+      deletes: 0, retries: 0, requestTimeoutMs: 15_000, sessionSpendThresholdCents: 100, maximumExposureMicrodollars: null })
+    expect(f.commands).toEqual([]); expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toEqual([])
+  })
+  it("keeps create-only blocked even with a distinct approval until the unknown-liability ticket contract exists", async () => {
+    const f = await fixture()
+    await expect(runManagedEvaluationOperator({ ...f.input, mode: "create-diagnostic", diagnosticContract: managedCreateDiagnosticContract,
+      readPaidApproval: async () => ({ ...f.approval, purpose: "execute_one_paid_synthetic_create_diagnostic",
+        diagnosticContract: managedCreateDiagnosticContract }) })).rejects.toThrow("admission and metadata ticket contract unavailable")
+    expect(f.commands).toEqual([]); expect(f.input.localLedger.assertTarget).not.toHaveBeenCalled()
+    expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toEqual([])
+    await expect(readFile(f.input.receiptPath)).rejects.toMatchObject({ code: "ENOENT" })
+  })
+  it("does not accept create-only approval for the full M1a sequence", async () => {
+    const f = await fixture()
+    await expect(runManagedEvaluationOperator({ ...f.input,
+      readPaidApproval: async () => ({ ...f.approval, purpose: "execute_one_paid_synthetic_create_diagnostic",
+        diagnosticContract: managedCreateDiagnosticContract }) })).rejects.toThrow("Separate paid execution approval required")
+    expect(f.commands).toEqual([]); expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toEqual([])
+  })
   it("keeps the concrete entry blocked with absent paid approval, before bridge or credential file reads", async () => {
     const f = await fixture(), path = join(directories.at(-1)!, "operator-config.json")
     const config = { mode: "prepare", paidApprovalPath: null, scope, tariff, receiptPath: f.input.receiptPath,

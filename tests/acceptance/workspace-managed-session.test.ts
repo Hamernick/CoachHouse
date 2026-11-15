@@ -64,6 +64,42 @@ function fixture() {
 }
 
 describe("official managed session adapter (offline HTTP fixtures)", () => {
+  it("reads only bounded session metadata under stop authority after content revocation", async () => {
+    const f = fixture(); f.bind(); f.deny()
+    f.respond(() => json({ ...session(), metadata: { private: "private-metadata" }, error: { message: "private-error" },
+      required_actions: [{ ...pending, arguments: { secret: "private-arguments" } }] }))
+    expect(await f.adapter.readSessionState(scope)).toEqual({ sessionId: "sess_1", status: "requires_action", requiredActionCount: 1,
+      httpStatus: 200, providerRequestId: "req_fixture" })
+    expect(f.calls.map(c => [c.method, c.url])).toEqual([["GET", "https://api.openai.com/v1/agents/sessions/sess_1"]])
+    expect(f.boundary.authorize).toHaveBeenNthCalledWith(1, scope, "usage")
+    expect(f.boundary.authorize).toHaveBeenNthCalledWith(2, scope, "usage")
+    expect(f.boundary.readDataAuthority).not.toHaveBeenCalled()
+    expect(f.boundary.executeFunction).not.toHaveBeenCalled()
+  })
+  it("withholds metadata if stop authority is revoked before or after its single GET", async () => {
+    const f = fixture(); f.bind()
+    vi.mocked(f.boundary.authorize).mockRejectedValueOnce(new Error("Denied"))
+    await expect(f.adapter.readSessionState(scope)).rejects.toThrow()
+    expect(f.calls).toEqual([])
+    vi.mocked(f.boundary.authorize).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Denied after GET"))
+    await expect(f.adapter.readSessionState(scope)).rejects.toThrow("metadata requires reconciliation")
+    expect(f.calls).toHaveLength(1)
+  })
+  it.each([{ id: "other_session" }, { status: "private-invalid-status" }, { required_actions: null }])(
+    "rejects mismatched or malformed session metadata without leaking content %#", async patch => {
+      const f = fixture(); f.bind(); f.respond(() => json({ ...session(), ...patch }))
+      await expect(f.adapter.readSessionState(scope)).rejects.toMatchObject({ message: "Managed session metadata requires reconciliation",
+        failure: { httpStatus: null, providerRequestId: "req_fixture", providerErrorCode: null } })
+      expect(f.calls).toHaveLength(1)
+    })
+  it("sanitizes session metadata HTTP failures and never retries or returns raw bodies", async () => {
+    const f = fixture(); f.bind()
+    f.respond(() => new Response(JSON.stringify({ error: { code: "forbidden", message: "private-error sk-secret" } }),
+      { status: 403, headers: { "content-type": "application/json", "x-request-id": "req_metadata_denied" } }))
+    await expect(f.adapter.readSessionState(scope)).rejects.toMatchObject({ failure: {
+      httpStatus: 403, providerRequestId: "req_metadata_denied", providerErrorCode: "forbidden" } })
+    expect(f.calls).toHaveLength(1)
+  })
   it("constructs only the P01 synthetic payload and leaves real dispatch unqualified", () => {
     const f = fixture(); const b = f.dataBinding()
     const request = managedEvaluationRequest(b, { binding: b, accessAllowed: true })
