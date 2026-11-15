@@ -340,6 +340,10 @@ export async function cleanupManagedEvaluation(input: {
 }
 
 const absolutePath = z.string().refine(isAbsolute)
+const fullEvaluationBridge = { sha256: "4f29fd23a937c77bf918dbd33d78ef0ba7b7e334dbc6b3cfecb71c002345db1c",
+  custodySha256: "c6a2eb78ecaadbb4afacbf3ad3460cf79b7c976b32070e1cb73bdd36dd4ec69a" } as const
+const createDiagnosticBridge = { sha256: "cd872a289f255adc2a13324b25a4713e98e9e14935af35e6f63f9280f67d8fb0",
+  custodySha256: "9771527ec5dfe1d291d555d1cb9c4f916d0c5fb922380125437088cd4b6303a3" } as const
 const operatorConfig = z.object({
   mode: z.enum(["prepare", "execute", "create-diagnostic"]), paidApprovalPath: absolutePath.nullable(),
   diagnosticContract: z.custom<typeof managedCreateDiagnosticContract>(matchesDiagnosticContract).optional(),
@@ -349,9 +353,21 @@ const operatorConfig = z.object({
     cachedMicrodollarsPerMillion: z.number(), outputMicrodollarsPerMillion: z.number(), microdollarsPerCredit: z.number() }).strict(),
   receiptPath: absolutePath, credentialPath: absolutePath,
   bridge: z.object({ python: z.literal("/usr/local/bin/python3"), path: absolutePath, custodyPath: absolutePath,
-    sha256: z.literal("4f29fd23a937c77bf918dbd33d78ef0ba7b7e334dbc6b3cfecb71c002345db1c"),
-    custodySha256: z.literal("c6a2eb78ecaadbb4afacbf3ad3460cf79b7c976b32070e1cb73bdd36dd4ec69a") }).strict(),
-}).strict()
+    sha256: z.enum([fullEvaluationBridge.sha256, createDiagnosticBridge.sha256]),
+    custodySha256: z.enum([fullEvaluationBridge.custodySha256, createDiagnosticBridge.custodySha256]) }).strict(),
+}).strict().superRefine((config, ctx) => {
+  const diagnostic = config.mode === "create-diagnostic" || (config.mode === "prepare" && config.diagnosticContract !== undefined)
+  const expected = diagnostic ? createDiagnosticBridge : fullEvaluationBridge
+  if (config.bridge.sha256 !== expected.sha256 || config.bridge.custodySha256 !== expected.custodySha256
+    || (config.mode === "execute" && config.diagnosticContract !== undefined))
+    ctx.addIssue({ code: "custom", path: ["bridge"], message: "Mode-specific bridge custody mismatch" })
+})
+
+async function verifyBridgeFiles(bridge: z.infer<typeof operatorConfig>["bridge"]) {
+  const [source, custody] = await Promise.all([readFile(bridge.path), readFile(bridge.custodyPath)])
+  const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex")
+  if (digest(source) !== bridge.sha256 || digest(custody) !== bridge.custodySha256) throw new Error("Local bridge custody changed")
+}
 
 async function privateText(path: string) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
@@ -364,17 +380,21 @@ async function privateText(path: string) {
 }
 
 /** Concrete opt-in entry used only by the evaluation test. Never auto-load .env.
- * Preparation reads configuration only. Missing paid approval stops before bridge
- * files, credential files, subprocesses, database requests or provider requests. */
+ * Full M1a preparation reads configuration only; diagnostic preparation also checks
+ * its pinned bridge/custody files. Neither loads credentials or runs subprocesses.
+ * Execution with missing paid approval stops before bridge, DB or provider IO. */
 export async function runManagedEvaluationOperatorFromConfig(configPath?: string) {
   if (!configPath) return runManagedEvaluationOperator()
   const config = operatorConfig.parse(JSON.parse(await privateText(configPath)))
-  if (config.mode === "prepare") return runManagedEvaluationOperator()
+  if (config.mode === "prepare") {
+    const prepared = await runManagedEvaluationOperator()
+    if (!config.diagnosticContract) return prepared
+    await verifyBridgeFiles(config.bridge)
+    return { ...prepared, diagnosticContract: config.diagnosticContract, bridgeFilesVerified: true as const, databaseInspected: false as const }
+  }
   let initialTargetChecked = false
   const bridge = async (command: Parameters<ManagedAccountingPort>[0] | { action: "assert_target" }) => {
-    const source = await readFile(config.bridge.path), custody = await readFile(config.bridge.custodyPath)
-    const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex")
-    if (digest(source) !== config.bridge.sha256 || digest(custody) !== config.bridge.custodySha256) throw new Error("Local bridge custody changed")
+    await verifyBridgeFiles(config.bridge)
     return new Promise<unknown>((resolve, reject) => {
       const child = execFile(config.bridge.python, [config.bridge.path, "--receipt", config.bridge.custodyPath, "--execute"],
         { timeout: 20_000, maxBuffer: 1_048_576, encoding: "utf8", env: { PATH: "/usr/bin:/bin", LANG: "C", NODE_ENV: "test" } }, (error, stdout) => {

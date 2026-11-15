@@ -248,6 +248,31 @@ describe("default-off fixed managed evaluation operator", () => {
     await expect(runManagedEvaluationOperatorFromConfig(path)).rejects.toThrow("Separate paid execution approval required")
     expect(f.http).toHaveLength(0); expect(f.commands).toHaveLength(0)
   })
+  it.each([
+    ["create-diagnostic", true, false], ["prepare", true, false], ["execute", false, true], ["prepare", false, true],
+  ] as const)("rejects a bridge from the other execution mode before any approval or bridge read: %s/%s/%s", async (mode, diagnostic, newBridge) => {
+    const f = await fixture(), configPath = join(directories.at(-1)!, "mode-pins.json")
+    await writeFile(configPath, JSON.stringify({ mode, paidApprovalPath: "/must-not-read/approval.json", scope, tariff,
+      ...(diagnostic ? { diagnosticContract: managedCreateDiagnosticContract } : {}), receiptPath: f.input.receiptPath,
+      credentialPath: "/must-not-read/provider.env", bridge: { python: "/usr/local/bin/python3", path: "/must-not-read/bridge.py",
+        custodyPath: "/must-not-read/custody.json",
+        sha256: newBridge ? "cd872a289f255adc2a13324b25a4713e98e9e14935af35e6f63f9280f67d8fb0" : "4f29fd23a937c77bf918dbd33d78ef0ba7b7e334dbc6b3cfecb71c002345db1c",
+        custodySha256: newBridge ? "9771527ec5dfe1d291d555d1cb9c4f916d0c5fb922380125437088cd4b6303a3" : "c6a2eb78ecaadbb4afacbf3ad3460cf79b7c976b32070e1cb73bdd36dd4ec69a" } }), { mode: 0o600 })
+    await expect(runManagedEvaluationOperatorFromConfig(configPath)).rejects.toThrow("Mode-specific bridge custody mismatch")
+  })
+  it("verifies diagnostic preparation files but still requires paid approval before execution reads them", async () => {
+    const f = await fixture(), dir = directories.at(-1)!, configPath = join(dir, "diagnostic-pins.json")
+    const bridgePath = join(dir, "changed-bridge.py"), custodyPath = join(dir, "changed-custody.json")
+    await writeFile(bridgePath, "changed bridge", { mode: 0o600 }); await writeFile(custodyPath, "{}", { mode: 0o600 })
+    const config = { mode: "prepare", paidApprovalPath: null, diagnosticContract: managedCreateDiagnosticContract, scope, tariff,
+      receiptPath: f.input.receiptPath, credentialPath: "/must-not-read/provider.env", bridge: { python: "/usr/local/bin/python3",
+        path: bridgePath, custodyPath, sha256: "cd872a289f255adc2a13324b25a4713e98e9e14935af35e6f63f9280f67d8fb0",
+        custodySha256: "9771527ec5dfe1d291d555d1cb9c4f916d0c5fb922380125437088cd4b6303a3" } }
+    await writeFile(configPath, JSON.stringify(config), { mode: 0o600 })
+    await expect(runManagedEvaluationOperatorFromConfig(configPath)).rejects.toThrow("Local bridge custody changed")
+    await writeFile(configPath, JSON.stringify({ ...config, mode: "create-diagnostic" }))
+    await expect(runManagedEvaluationOperatorFromConfig(configPath)).rejects.toThrow("Separate paid execution approval required")
+  })
   it("prepares without ports, credentials, ledger or network", async () => {
     expect(await runManagedEvaluationOperator()).toEqual({ state: "prepared", dispatchAllowed: false, maximumExposureMicrodollars: null })
     const f = await fixture()
@@ -387,4 +412,6 @@ it.skipIf(!process.env.P02_MANAGED_OPERATOR_CONFIG)("explicitly configured M1a o
   expect(["prepared", "sequence_observed", "create_diagnostic_observed"]).toContain(result.state)
   if (result.state === "create_diagnostic_observed")
     expect(result).toMatchObject({ qualificationComplete: false, reconciliationRequired: true })
+  if (result.state === "prepared" && "diagnosticContract" in result)
+    expect(result).toMatchObject({ dispatchAllowed: false, bridgeFilesVerified: true, databaseInspected: false })
 }, 420_000)
