@@ -62,6 +62,31 @@ function nativeDatabase() {
 }
 
 describe("managed durable application boundary", () => {
+  it.each(["provenBound", "wrongException", "newModeSpoof", "unknownMode", "hybridControls"])(
+    "preserves ordinary finite-bound readback and rejects mode confusion: %s", async variant => {
+      const deadlineAt = Date.now() + 60_000
+      const authorization: Record<string, unknown> = { mode: "proven_bound", id: "finite-approval",
+        approvalReference: null, providerProjectId: null, deadlineAt: new Date(deadlineAt).toISOString() }
+      if (variant === "wrongException") Object.assign(authorization, { approvalReference: "paid", providerProjectId: "proj_fixture" })
+      if (variant === "newModeSpoof") authorization.mode = "synthetic_documented_create_once"
+      if (variant === "unknownMode") authorization.mode = "unrecognized_mode"
+      if (variant === "hybridControls") Object.assign(authorization, { sessionSpendThresholdCents: null, absentSessionThresholdAccepted: true })
+      const accounting = vi.fn(async () => ({ binding: { ...scope, configurationHash: "hash", sessionId: "sess_1" },
+        admissionOpen: true, authorization, attempts: [] }))
+      const fetch = vi.fn(async (url: RequestInfo | URL) => new Response(JSON.stringify(String(url).includes("/items")
+        ? { data: [], has_more: false } : { id: "sess_1", required_actions: [], status: "idle" }), { headers: { "content-type": "application/json" } }))
+      const harness = createManagedEvaluationHarness({ scope, configurationHash: "hash", tariff, accounting,
+        client: new OpenAI({ apiKey: "offline", project: "proj_fixture", maxRetries: 0, fetch }),
+        ...(variant === "wrongException" ? { exception: { id: "finite-approval", approvalReference: "paid", providerProjectId: "proj_fixture", deadlineAt } } : {}) })
+      if (variant === "provenBound") {
+        expect((await harness.readMetadata()).authorization).toMatchObject({ mode: "proven_bound", approvalReference: null, providerProjectId: null })
+        expect(await harness.retrieve(scope)).toMatchObject({ session: { id: "sess_1" }, items: [], hasMore: false })
+        expect(fetch).toHaveBeenCalledTimes(2)
+      } else {
+        await expect(harness.retrieve(scope)).rejects.toThrow()
+        expect(fetch).not.toHaveBeenCalled()
+      }
+    })
   it.each(["valid", "missingThreshold", "missingAbsence", "missingPair", "aggregateDenied", "extraPredecessor"])(
     "validates documented readback controls without dropping them: %s", async variant => {
       const pair = { original: { runId: "old", authorizationId: "old-approval", configurationHash: "old-hash" },

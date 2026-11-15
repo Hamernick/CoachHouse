@@ -18,8 +18,10 @@ const retainedReference = z.object({ runId: z.string().min(1), authorizationId: 
 const retainedPair = z.object({ original: retainedReference, diagnostic: retainedReference, acceptedAggregateUnknownExposure: z.literal(true) }).strict()
 const authorizationBase = z.object({ id: z.string(), approvalReference: z.string().nullable(),
   providerProjectId: z.string().nullable(), deadlineAt: z.string() })
+const legacyAuthorization = authorizationBase.extend({ absentSessionThresholdAccepted: z.never().optional(), retainedPair: z.never().optional() })
 const authorization = z.discriminatedUnion("mode", [
-  authorizationBase.extend({ mode: z.literal("synthetic_one_test_exception"), diagnostic: diagnosticProfile.optional() }),
+  legacyAuthorization.extend({ mode: z.literal("proven_bound"), diagnostic: z.never().optional() }),
+  legacyAuthorization.extend({ mode: z.literal("synthetic_one_test_exception"), diagnostic: diagnosticProfile.optional() }),
   authorizationBase.extend({ mode: z.literal("synthetic_documented_create_once"), sessionSpendThresholdCents: z.null(),
     absentSessionThresholdAccepted: z.literal(true), retainedPair, diagnostic: z.never().optional() }),
 ])
