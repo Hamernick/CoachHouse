@@ -33,8 +33,12 @@ export const noteSavePlacementCommandSchema = z.strictObject({
   ...address, action: z.literal("save_note_placement"), operationId: z.uuid(),
   expectedPlacementRevision: notePlacementRevisionSchema, layout: notePlacementLayoutSchema,
 })
+export const noteUnplaceCommandSchema = z.strictObject({
+  ...address, action: z.literal("unplace_note_source"), operationId: z.uuid(),
+  expectedPlacementRevision: notePlacementRevisionSchema,
+})
 export const notePlacementCommandSchema = z.discriminatedUnion("action", [
-  notePlaceCommandSchema, noteReadPlacementCommandSchema, noteSavePlacementCommandSchema,
+  notePlaceCommandSchema, noteReadPlacementCommandSchema, noteSavePlacementCommandSchema, noteUnplaceCommandSchema,
 ]).refine(command => command.placementId !== command.noteId, "Source and placement identities must differ")
 export const notePlacementSchema = z.strictObject({
   ...address, revision: notePlacementRevisionSchema, layout: notePlacementLayoutSchema,
@@ -44,18 +48,22 @@ export const notePlacementSchema = z.strictObject({
 export const notePlacementReceiptSchema = z.strictObject({
   ...address, operationId: z.uuid(), revision: notePlacementRevisionSchema,
 })
+export const noteUnplacementReceiptSchema = notePlacementReceiptSchema.extend({ removed: z.literal(true) })
 export type NoteSourceReference = z.infer<typeof noteSourceReferenceSchema>
 export type NotePlacement = z.infer<typeof notePlacementSchema>
 export type NotePlacementCommand = z.infer<typeof notePlacementCommandSchema>
 export type NotePlacementResult<A extends NotePlacementCommand["action"]> =
-  A extends "read_note_placement" ? NotePlacement : z.infer<typeof notePlacementReceiptSchema>
+  A extends "read_note_placement" ? NotePlacement : A extends "unplace_note_source"
+    ? z.infer<typeof noteUnplacementReceiptSchema> : z.infer<typeof notePlacementReceiptSchema>
 
 /** Same actor/action/full payload replays only after current authority succeeds.
- * Unknown responses retain the exact operation, IDs and payload. No unplace,
- * source deletion, copied body, audience or publication command is supported. */
+ * Unknown responses retain the exact operation, IDs and payload. Unplace only
+ * removes the placement; its source and receipts survive. No source deletion,
+ * copied body, audience or publication command is supported. */
 export function parseNotePlacementResult<C extends NotePlacementCommand>(command: C, input: unknown): NotePlacementResult<C["action"]> {
   const value = command.action === "read_note_placement"
-    ? notePlacementSchema.parse(input) : notePlacementReceiptSchema.parse(input)
+    ? notePlacementSchema.parse(input) : command.action === "unplace_note_source"
+      ? noteUnplacementReceiptSchema.parse(input) : notePlacementReceiptSchema.parse(input)
   if (value.organizationId !== command.organizationId || value.canvasId !== command.canvasId ||
     value.placementId !== command.placementId || value.noteId !== command.noteId ||
     ("operationId" in command && (!("operationId" in value) || value.operationId !== command.operationId)))

@@ -9,9 +9,16 @@ const receipt = { ...address, operationId: command.operationId, revision: 0 }
 describe("independent note placement boundary", () => {
   it("retains exact identity and rejects copied content, rights and deletion", () => {
     expect(notePlacementCommandSchema.parse(command)).toEqual(command)
-    for (const change of [{ body: { content: "copied" } }, { canEdit: true }, { action: "unplace_note_source" },
+    for (const change of [{ body: { content: "copied" } }, { canEdit: true }, { action: "delete_note_source" },
       { placementId: command.noteId }, { expectedSourceRevision: "old" }, { layout: { ...command.layout, width: 10 } }])
       expect(notePlacementCommandSchema.safeParse({ ...command, ...change }).success).toBe(false)
+  })
+  it("unlink confirms only placement removal with its exact CAS and operation", () => {
+    const unlink = { ...address, action: "unplace_note_source" as const, operationId: command.operationId, expectedPlacementRevision: 2 }
+    expect(notePlacementCommandSchema.parse(unlink)).toEqual(unlink)
+    expect(parseNotePlacementResult(unlink, { ...receipt, revision: 3, removed: true }).removed).toBe(true)
+    expect(() => parseNotePlacementResult(unlink, receipt)).toThrow()
+    expect(notePlacementCommandSchema.safeParse({ ...unlink, deleteSource: true }).success).toBe(false)
   })
   it("accepts only the exact placement receipt, including explicit default canvas", () => {
     expect(parseNotePlacementResult(command, receipt)).toEqual(receipt)
