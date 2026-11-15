@@ -21,8 +21,31 @@ export const dataViewConfigSchema = z.strictObject({
 })
 const target = { organizationId: z.uuid(), viewId: z.uuid() }
 const mutation = { ...target, requestId: z.uuid() }
+const nativeDirectoryId = z.uuid().toLowerCase()
+export const nativeTableViewDirectoryCommandSchema = z.strictObject({
+  action: z.literal("native_table_views"),
+  organizationId: nativeDirectoryId,
+  cursor: nativeDirectoryId.nullable().default(null),
+})
+export const nativeTableViewDirectorySchema = z.strictObject({
+  organizationId: nativeDirectoryId,
+  actorId: nativeDirectoryId,
+  views: z.array(z.strictObject({
+    viewId: nativeDirectoryId,
+    tableId: nativeDirectoryId,
+    name: z.string().min(1).max(100),
+    tableName: z.string().min(1).max(100),
+    viewRevision: z.int().positive().max(2_147_483_647),
+    source: z.literal("table"),
+  })).max(50),
+  nextCursor: nativeDirectoryId.nullable(),
+}).refine(page => page.views.every((view, index) => index === 0 || page.views[index - 1].viewId < view.viewId),
+  "Saved views must have unique identities in stable order.")
+  .refine(page => page.nextCursor === null || (page.views.length === 50 && page.nextCursor === page.views.at(-1)?.viewId),
+    "A continuation cursor must identify the last view of a full page.")
+export type NativeTableViewDirectory = z.infer<typeof nativeTableViewDirectorySchema>
 export const dataViewCommandSchema = z.discriminatedUnion("action", [
-  responseViewEditCommandSchema, responseViewDirectoryCommandSchema,
+  responseViewEditCommandSchema, responseViewDirectoryCommandSchema, nativeTableViewDirectoryCommandSchema,
   z.strictObject({ ...target, action: z.literal("read"), page: z.number().int().min(0).max(400).default(0), sourceRevision: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
   z.strictObject({ ...target, action: z.literal("sources") }),
   z.strictObject({ ...mutation, action: z.literal("create_view"), name: z.string().trim().min(1).max(100),
