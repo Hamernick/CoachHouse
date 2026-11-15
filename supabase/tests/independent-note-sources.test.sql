@@ -55,8 +55,8 @@ do $$ declare actor integer; result jsonb; begin
  foreach actor in array array[3,5,6,8,10] loop
   perform set_config('request.headers',jsonb_build_object('x-coach-house-actor-id',public.fixture_note_id(actor))::text,true);
   result:=public.organization_note_source_command(public.fixture_note_id(actor),jsonb_build_object('action','read','organizationId',public.fixture_note_id(1),'noteId',(select value#>>'{source,noteId}' from note_results where key='saved')));
-  perform public.fixture_note_assert(result#>>'{body,content}'='Staff saved' and (result->>'canEdit')::boolean=(actor in(3,8)),'current read/edit capability actor '||actor);
-  if actor not in(3,8) then
+  perform public.fixture_note_assert(result#>>'{body,content}'='Staff saved' and (result->>'canEdit')::boolean=(actor in(3,8,10)),'current read/edit capability actor '||actor);
+  if actor not in(3,8,10) then
    perform public.fixture_note_error(format('select public.organization_note_source_command(%L,%L)',public.fixture_note_id(actor),jsonb_build_object('action','create','organizationId',public.fixture_note_id(1),'operationId',public.fixture_note_id(200+actor),'body',jsonb_build_object('content','Denied'))),'42501','read-only actor write denied '||actor);
   end if;
  end loop;
@@ -65,6 +65,20 @@ do $$ declare actor integer; result jsonb; begin
   perform public.fixture_note_error(format('select public.organization_note_source_command(%L,%L)',public.fixture_note_id(actor),jsonb_build_object('action','list','organizationId',public.fixture_note_id(1))),'42501','other-org or profile-admin shortcut denied '||actor);
  end loop;
 end $$;
+select set_config('request.headers',jsonb_build_object('x-coach-house-actor-id',public.fixture_note_id(10))::text,true);
+insert into note_results values('membership-owner-created',public.organization_note_source_command(public.fixture_note_id(10),jsonb_build_object(
+ 'action','create','organizationId',public.fixture_note_id(1),'operationId',public.fixture_note_id(401),
+ 'body',jsonb_build_object('content','Membership owner note'))));
+select public.fixture_note_assert(value#>>'{source,body,content}'='Membership owner note' and value#>>'{source,canEdit}'='true','membership-owner creates independent note') from note_results where key='membership-owner-created';
+insert into note_results select 'membership-owner-saved',public.organization_note_source_command(public.fixture_note_id(10),jsonb_build_object(
+ 'action','save','organizationId',public.fixture_note_id(1),'noteId',value#>>'{source,noteId}','expectedRevision',value#>>'{source,revision}',
+ 'operationId',public.fixture_note_id(402),'body',jsonb_build_object('content','Membership owner saved'))) from note_results where key='membership-owner-created';
+select public.fixture_note_assert(value#>>'{source,body,content}'='Membership owner saved' and value#>>'{source,revision}'<>(select value#>>'{source,revision}' from note_results where key='membership-owner-created'),'membership-owner saves with source CAS') from note_results where key='membership-owner-saved';
+reset role;
+delete from public.organization_memberships where org_id=public.fixture_note_id(1) and member_id=public.fixture_note_id(10);
+set local role service_role;
+select public.fixture_note_error(format('select public.organization_note_source_command(%L,%L)',public.fixture_note_id(10),jsonb_build_object('action','read','organizationId',public.fixture_note_id(1),'noteId',value#>>'{source,noteId}')),'42501','revoked membership-owner read denied') from note_results where key='membership-owner-saved';
+select public.fixture_note_error(format('select public.organization_note_source_command(%L,%L)',public.fixture_note_id(10),jsonb_build_object('action','save','organizationId',public.fixture_note_id(1),'noteId',value#>>'{source,noteId}','expectedRevision',value#>>'{source,revision}','operationId',public.fixture_note_id(403),'body',jsonb_build_object('content','Revoked owner edit'))),'42501','revoked membership-owner save denied') from note_results where key='membership-owner-saved';
 reset role;
 delete from public.organization_memberships where org_id=public.fixture_note_id(1) and member_id=public.fixture_note_id(4);
 set local role service_role;
@@ -75,9 +89,9 @@ do $$ declare i integer; first jsonb; second jsonb; begin
  for i in 1..55 loop
   perform public.organization_note_source_command(public.fixture_note_id(1),jsonb_build_object('action','create','organizationId',public.fixture_note_id(1),'operationId',public.fixture_note_id(1000+i),'body',jsonb_build_object('content','Directory item '||i)));
  end loop;
- first:=public.organization_note_source_command(public.fixture_note_id(1),jsonb_build_object('action','list','organizationId',public.fixture_note_id(1)));
- second:=public.organization_note_source_command(public.fixture_note_id(1),jsonb_build_object('action','list','organizationId',public.fixture_note_id(1),'after',first->>'next'));
- perform public.fixture_note_assert(jsonb_array_length(first->'notes')=50 and jsonb_array_length(second->'notes')=6 and second->'next'='null'::jsonb,'directory 56 sources complete across pages');
+ first:=public.organization_note_source_command(public.fixture_note_id(1),jsonb_build_object('action','list','organizationId',public.fixture_note_id(1),'query','Directory item '));
+ second:=public.organization_note_source_command(public.fixture_note_id(1),jsonb_build_object('action','list','organizationId',public.fixture_note_id(1),'query','Directory item ','after',first->>'next'));
+ perform public.fixture_note_assert(jsonb_array_length(first->'notes')=50 and jsonb_array_length(second->'notes')=5 and second->'next'='null'::jsonb,'directory 55 matching sources complete across pages');
  perform public.fixture_note_assert(not exists(select 1 from jsonb_array_elements(first->'notes') a join jsonb_array_elements(second->'notes') b on a->>'noteId'=b->>'noteId'),'directory no duplicate sources');
  perform public.fixture_note_assert(jsonb_array_length(public.organization_note_source_command(public.fixture_note_id(1),jsonb_build_object('action','list','organizationId',public.fixture_note_id(1),'query','Staff saved'))->'notes')=1,'directory query searches canonical content');
 end $$;
