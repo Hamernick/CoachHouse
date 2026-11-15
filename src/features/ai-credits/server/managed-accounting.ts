@@ -1,11 +1,13 @@
 import "server-only"
 import { priceAiUsage } from "../lib"
+import { MANAGED_DOCUMENTED_QUALIFICATION_LIMITS } from "../managed-types"
 import type { AiRateCard } from "../types"
 import type {
   ManagedAdmissionDecision, ManagedEvaluationPolicy, ManagedExposureSnapshot,
   ManagedUsageObservation, ManagedUsageProjection,
   ManagedEvaluationException, ManagedExceptionBinding, ManagedExceptionDecision,
   ManagedDocumentedCreateAuthorization, ManagedDocumentedCreateBinding, ManagedDocumentedCreateExposure,
+  ManagedDocumentedQualificationAuthorization, ManagedDocumentedQualificationBinding, ManagedDocumentedQualificationExposure,
 } from "../managed-types"
 
 /** Proposed containment, NOT authorization or a proven maximum provider cost. */
@@ -218,14 +220,108 @@ export function evaluateDocumentedCreateAdmission(input: {
   }
 }
 
+/** Fixed full M1a preflight; SQL consumes it under the existing admission lock. */
+export function evaluateDocumentedQualificationAdmission(input: {
+  authorization: ManagedDocumentedQualificationAuthorization | null
+  binding: ManagedDocumentedQualificationBinding
+  authorizationConsumed: boolean
+  exposure: ManagedDocumentedQualificationExposure
+  now: number
+}): ManagedExceptionDecision {
+  const deny = (reason: string): ManagedExceptionDecision => ({ allowed: false, reason })
+  try {
+    const { authorization: authz, binding, exposure, now } = input
+    if (!authz || authz.mode !== "synthetic_documented_qualification_once" || authz.unknownExpenseAccepted !== true
+      || authz.absentSessionThresholdAccepted !== true || authz.sessionSpendThresholdCents !== null
+      || "diagnostic" in authz || "diagnostic" in binding || "retainedPair" in authz || "retainedPair" in binding) return deny("documented_qualification_not_authorized")
+    for (const limits of [authz.limits, binding.limits]) {
+      if (!limits || Object.keys(limits).length !== Object.keys(MANAGED_DOCUMENTED_QUALIFICATION_LIMITS).length
+        || Object.entries(MANAGED_DOCUMENTED_QUALIFICATION_LIMITS).some(([key, value]) => limits[key as keyof typeof limits] !== value))
+        return deny("qualification_limits_conflict")
+    }
+    const pair = authz.retainedRuns
+    if (!pair || pair.acceptedAggregateUnknownExposure !== true || Object.keys(pair).length !== 5
+      || pair.acceptedPotentialConcurrentExpense !== true
+      || !binding.retainedRuns || Object.keys(binding.retainedRuns).length !== 5
+      || binding.retainedRuns.acceptedPotentialConcurrentExpense !== true
+      || binding.retainedRuns.acceptedAggregateUnknownExposure !== true) return deny("documented_qualification_pair_conflict")
+    for (const role of ["original", "diagnostic", "documentedCreate"] as const) {
+      const ref = pair[role], actual = exposure[role], bound = binding.retainedRuns[role]
+      if (!ref || !bound || Object.keys(ref).length !== (role === "documentedCreate" ? 4 : 3) || Object.keys(bound).length !== (role === "documentedCreate" ? 4 : 3) || !actual)
+        return deny("documented_qualification_pair_conflict")
+      for (const key of ["runId", "authorizationId", "configurationHash"] as const) {
+        identity(ref[key])
+        if (ref[key] !== bound[key] || ref[key] !== actual[key]) return deny("documented_qualification_pair_conflict")
+      }
+      if (actual.runId === authz.evaluationId || actual.authorizationId === authz.id
+        || actual.mode !== (role === "documentedCreate" ? "synthetic_documented_create_once" : "synthetic_one_test_exception") || actual.organizationId !== authz.organizationId
+        || actual.actorId !== authz.actorId || actual.providerProjectId !== authz.providerProjectId || actual.model !== authz.model
+        || actual.status !== "reconciling" || actual.providerCostState !== "unconfirmed" || actual.maximumExposureMicrodollars !== null
+        || actual.settled !== false || actual.memberChargeCredits !== 0 || (role !== "documentedCreate" && actual.providerSessionId !== null)
+        || actual.admittedStarts !== 1 || actual.functionCalls !== 0) return deny("documented_qualification_predecessor_conflict")
+      natural(actual.observedHighWaterMicrodollars)
+    }
+    if (new Set([pair.original.runId, pair.diagnostic.runId, pair.documentedCreate.runId]).size !== 3
+      || new Set([pair.original.authorizationId, pair.diagnostic.authorizationId, pair.documentedCreate.authorizationId]).size !== 3
+      || exposure.original.diagnostic !== undefined) return deny("documented_qualification_pair_conflict")
+    const diagnostic = exposure.diagnostic.diagnostic
+    if (!diagnostic || Object.keys(diagnostic).length !== 5 || diagnostic.purpose !== "create_only"
+      || diagnostic.acceptedConcurrentUnknownExposure !== true || diagnostic.retainedRunId !== pair.original.runId
+      || diagnostic.retainedAuthorizationId !== pair.original.authorizationId
+      || diagnostic.retainedConfigurationHash !== pair.original.configurationHash) return deny("documented_qualification_pair_conflict")
+    identity(pair.documentedCreate.providerSessionId)
+    if (pair.documentedCreate.providerSessionId !== binding.retainedRuns.documentedCreate.providerSessionId
+      || pair.documentedCreate.providerSessionId !== exposure.documentedCreate.providerSessionId
+      || exposure.documentedCreate.cancelRequested !== true) return deny("documented_qualification_predecessor_conflict")
+    const priorPair = exposure.documentedCreate.retainedPair
+    if (!priorPair || Object.keys(priorPair).length !== 3 || priorPair.acceptedAggregateUnknownExposure !== true)
+      return deny("documented_qualification_pair_conflict")
+    for (const role of ["original", "diagnostic"] as const) {
+      if (!priorPair[role] || Object.keys(priorPair[role]).length !== 3
+        || (["runId", "authorizationId", "configurationHash"] as const).some(key => priorPair[role][key] !== pair[role][key]))
+        return deny("documented_qualification_pair_conflict")
+    }
+    if (exposure.qualificationAlreadyReserved !== false || exposure.outstandingMicrodollars !== null
+      || exposure.activeEvaluations !== 3 || exposure.unresolvedOperations !== 3 || exposure.admittedAttempts !== 3)
+      return deny("documented_qualification_requires_exact_unconsumed_triple")
+    identity(authz.id); identity(authz.approvalReference)
+    for (const key of ["evaluationId", "organizationId", "actorId", "providerProjectId", "configurationHash"] as const) {
+      identity(authz[key]); identity(binding[key])
+      if (authz[key] !== binding[key]) return deny("exception_identity_conflict")
+    }
+    for (const key of ["conversationId", "configurationVersion", "accessRevision"] as const) {
+      identity(authz.scope[key]); identity(binding.scope[key])
+      if (authz.scope[key] !== binding.scope[key]) return deny("exception_identity_conflict")
+    }
+    if (authz.model !== MANAGED_EVALUATION_CONTAINMENT.model || authz.maximumExposureMicrodollars !== null
+      || authz.boundEvidence !== null) return deny("exception_configuration_conflict")
+    const tariffFields = ["version", "model", "inputMicrodollarsPerMillion", "cachedMicrodollarsPerMillion",
+      "outputMicrodollarsPerMillion", "microdollarsPerCredit"] as const
+    for (const tariff of [authz.tariff, binding.tariff]) {
+      identity(tariff.version)
+      if (tariff.model !== authz.model || Object.keys(tariff).length !== tariffFields.length
+        || tariffFields.some(key => tariff[key] !== authz.tariff[key])) return deny("exception_tariff_conflict")
+      priceAiUsage({ input: 0, cachedInput: 0, output: 0 }, tariff)
+    }
+    if (authz.accountQualified !== true || authz.processingQualified !== true) return deny("preflight_unqualified")
+    natural(now); natural(authz.deadlineAt)
+    if (now >= authz.deadlineAt || authz.deadlineAt - now > MANAGED_EVALUATION_CONTAINMENT.evaluationDeadlineMs
+      || exposure.cancelRequested) return deny("admission_closed")
+    if (input.authorizationConsumed !== false) return deny("exception_consumed")
+    return { allowed: true, authorizationId: authz.id, maximumExposureMicrodollars: null }
+  } catch {
+    return deny("invalid_accounting_input")
+  }
+}
+
 export function createManagedUsageProjection(input: {
   operationId: string; sessionId: string; model: string; tariff: AiRateCard
 } & ({ reservedMicrodollars: number; exposureMode?: "proven_bound" }
-  | { reservedMicrodollars: null; exposureMode: "synthetic_one_test_exception" })
+  | { reservedMicrodollars: null; exposureMode: "synthetic_one_test_exception" | "synthetic_documented_qualification_once" })
 ): ManagedUsageProjection {
   identity(input.operationId); identity(input.sessionId); identity(input.model); identity(input.tariff.version)
   if (input.model !== input.tariff.model || (input.reservedMicrodollars === null
-    ? input.exposureMode !== "synthetic_one_test_exception" : natural(input.reservedMicrodollars) === 0))
+    ? !["synthetic_one_test_exception", "synthetic_documented_qualification_once"].includes(input.exposureMode ?? "") : natural(input.reservedMicrodollars) === 0))
     throw new Error("Invalid managed reservation")
   // Validate the entire tariff, without inventing an observation of zero usage.
   priceAiUsage({ input: 0, cachedInput: 0, output: 0 }, input.tariff)

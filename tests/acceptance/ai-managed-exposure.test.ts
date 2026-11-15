@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
-import { evaluateManagedAdmission, evaluateManagedExceptionAdmission, evaluateDocumentedCreateAdmission, MANAGED_EVALUATION_CONTAINMENT, managedUsageRetrievalDue } from "@/features/ai-credits/server/managed-accounting"
-import type { ManagedDocumentedCreateAuthorization, ManagedDocumentedCreateExposure, ManagedEvaluationPolicy, ManagedEvaluationException, ManagedExposureSnapshot } from "@/features/ai-credits/managed-types"
+import { evaluateManagedAdmission, evaluateManagedExceptionAdmission, evaluateDocumentedCreateAdmission, evaluateDocumentedQualificationAdmission, createManagedUsageProjection, reconcileManagedUsage, MANAGED_EVALUATION_CONTAINMENT, managedUsageRetrievalDue } from "@/features/ai-credits/server/managed-accounting"
+import { MANAGED_DOCUMENTED_QUALIFICATION_LIMITS } from "@/features/ai-credits/managed-types"
+import type { ManagedDocumentedQualificationAuthorization, ManagedDocumentedQualificationExposure, ManagedDocumentedCreateAuthorization, ManagedDocumentedCreateExposure, ManagedEvaluationPolicy, ManagedEvaluationException, ManagedExposureSnapshot } from "@/features/ai-credits/managed-types"
 import { managedAiAccounting } from "@/features/ai-credits/server/accounting"
 
 const rpc = vi.hoisted(() => vi.fn())
@@ -317,5 +318,131 @@ describe("documented create once with two retained unknown liabilities", () => {
       rpc.mockResolvedValueOnce({ data: { authorization: { ...authorization, ...patch } }, error: null })
       await expect(read()).rejects.toThrow()
     }
+  })
+})
+
+
+describe("one fresh complete documented qualification with three retained liabilities", () => {
+  const originalInput = () => {
+    const retainedPair: ManagedDocumentedCreateAuthorization["retainedPair"] = {
+      original: { runId: "original", authorizationId: "original-approval", configurationHash: "old-hash" },
+      diagnostic: { runId: "diagnostic", authorizationId: "diagnostic-approval", configurationHash: "old-hash" },
+      acceptedAggregateUnknownExposure: true,
+    }
+    const authorization: ManagedDocumentedCreateAuthorization = {
+      mode: "synthetic_documented_create_once", id: "new-approval", approvalReference: "separately-reviewed",
+      evaluationId: "new-run", organizationId: "org", actorId: "actor", providerProjectId: "proj_fixture",
+      configurationHash: "new-hash", model: "gpt-6.1-sol", scope: { conversationId: "c", configurationVersion: "v1", accessRevision: "a1" },
+      tariff: { version: "fixture", model: "gpt-6.1-sol", inputMicrodollarsPerMillion: 2, cachedMicrodollarsPerMillion: 1,
+        outputMicrodollarsPerMillion: 10, microdollarsPerCredit: 2000 },
+      maximumExposureMicrodollars: null, boundEvidence: null, unknownExpenseAccepted: true,
+      sessionSpendThresholdCents: null, absentSessionThresholdAccepted: true, retainedPair,
+      deadlineAt: 360000, accountQualified: true, processingQualified: true,
+    }
+    const common = { mode: "synthetic_one_test_exception" as const, organizationId: "org", actorId: "actor", providerProjectId: "proj_fixture",
+      model: "gpt-6.1-sol", status: "reconciling" as const, providerCostState: "unconfirmed" as const,
+      maximumExposureMicrodollars: null, settled: false as const, memberChargeCredits: 0 as const, providerSessionId: null,
+      admittedStarts: 1 as const, functionCalls: 0 as const, observedHighWaterMicrodollars: 500 }
+    const exposure: ManagedDocumentedCreateExposure = {
+      outstandingMicrodollars: null, activeEvaluations: 2, unresolvedOperations: 2, admittedAttempts: 2,
+      cancelRequested: false, documentedCreateAlreadyReserved: false,
+      original: { ...common, ...retainedPair.original },
+      diagnostic: { ...common, ...retainedPair.diagnostic, diagnostic: { purpose: "create_only",
+        retainedRunId: "original", retainedAuthorizationId: "original-approval", retainedConfigurationHash: "old-hash", acceptedConcurrentUnknownExposure: true } },
+    }
+    return { authorization, binding: { ...authorization, retainedPair: structuredClone(retainedPair) }, exposure, authorizationConsumed: false, now: 0 }
+  }
+  const input = () => {
+    const previous = originalInput(), pair = previous.authorization.retainedPair
+    const retainedRuns: ManagedDocumentedQualificationAuthorization["retainedRuns"] = {
+      original: pair.original, diagnostic: pair.diagnostic,
+      documentedCreate: { runId: "documented", authorizationId: "documented-approval", configurationHash: "documented-hash", providerSessionId: "saved-session" },
+      acceptedAggregateUnknownExposure: true, acceptedPotentialConcurrentExpense: true,
+    }
+    const { retainedPair: _pair, ...base } = previous.authorization
+    const authorization: ManagedDocumentedQualificationAuthorization = { ...base, mode: "synthetic_documented_qualification_once",
+      id: "qualification-approval", evaluationId: "qualification-run", retainedRuns, limits: MANAGED_DOCUMENTED_QUALIFICATION_LIMITS }
+    const { documentedCreateAlreadyReserved: _reserved, ...exposureBase } = previous.exposure
+    const exposure: ManagedDocumentedQualificationExposure = { ...exposureBase, activeEvaluations: 3, unresolvedOperations: 3, admittedAttempts: 3,
+      qualificationAlreadyReserved: false, documentedCreate: { ...previous.exposure.original, ...retainedRuns.documentedCreate,
+        mode: "synthetic_documented_create_once", cancelRequested: true, retainedPair: pair } }
+    return { authorization, binding: { ...authorization, retainedRuns: structuredClone(retainedRuns), limits: { ...authorization.limits } },
+      exposure, authorizationConsumed: false, now: 0 }
+  }
+  it("accepts exact mixed-hash predecessors without modifying, settling or downgrading them", () => {
+    const request = input(), before = JSON.stringify(request)
+    expect(evaluateDocumentedQualificationAdmission(request)).toEqual({ allowed: true, authorizationId: "qualification-approval", maximumExposureMicrodollars: null })
+    expect(JSON.stringify(request)).toBe(before)
+    expect(evaluateDocumentedCreateAdmission(request as unknown as Parameters<typeof evaluateDocumentedCreateAdmission>[0]).allowed).toBe(false)
+    expect(evaluateManagedExceptionAdmission(request as unknown as Parameters<typeof evaluateManagedExceptionAdmission>[0]).allowed).toBe(false)
+    expect(evaluateManagedAdmission(policy, request.exposure, 0).allowed).toBe(false)
+  })
+  it.each([
+    { absentSessionThresholdAccepted: false }, { sessionSpendThresholdCents: 100 }, { unknownExpenseAccepted: false },
+    { maximumExposureMicrodollars: 0 }, { boundEvidence: "estimate" }, { accountQualified: false }, { processingQualified: false },
+    { mode: "synthetic_documented_create_once" }, { model: "gpt-6-astra" }, { approvalReference: "" }, { retainedRuns: null },
+    { id: "documented-approval" }, { evaluationId: "documented" }, { retainedPair: {} }, { diagnostic: {} }, { deadlineAt: 360001 },
+  ])("denies reused/changed approval or absent risk acceptance %j", patch => {
+    const request = input(); Object.assign(request.authorization, patch)
+    expect(evaluateDocumentedQualificationAdmission(request).allowed).toBe(false)
+  })
+  it("requires exact literal ceilings and both aggregate/concurrent-expense acceptances", () => {
+    for (const key of Object.keys(MANAGED_DOCUMENTED_QUALIFICATION_LIMITS)) {
+      for (const side of ["authorization", "binding"] as const) {
+        const request = input(); request[side].limits = { ...request[side].limits, [key]: 999 }
+        expect(evaluateDocumentedQualificationAdmission(request).allowed).toBe(false)
+      }
+    }
+    for (const key of ["acceptedAggregateUnknownExposure", "acceptedPotentialConcurrentExpense"]) {
+      const request = input(); Object.assign(request.authorization.retainedRuns, { [key]: false })
+      expect(evaluateDocumentedQualificationAdmission(request).allowed).toBe(false)
+    }
+  })
+  it.each([
+    { runId: "wrong" }, { authorizationId: "wrong" }, { configurationHash: "old-hash" }, { providerSessionId: null },
+    { cancelRequested: false }, { mode: "synthetic_documented_qualification_once" }, { retainedPair: null }, { settled: true },
+    { maximumExposureMicrodollars: 0 }, { providerCostState: "measured" }, { memberChargeCredits: 1 }, { functionCalls: 1 },
+    { admittedStarts: 2 }, { organizationId: "wrong" }, { actorId: "wrong" }, { observedHighWaterMicrodollars: -1 },
+  ])("rejects changed third liability, unknown session or a qualification chain %j", patch => {
+    const request = input(); Object.assign(request.exposure.documentedCreate, patch)
+    expect(evaluateDocumentedQualificationAdmission(request).allowed).toBe(false)
+  })
+  it.each([
+    { outstandingMicrodollars: 0 }, { activeEvaluations: 2 }, { unresolvedOperations: 4 }, { admittedAttempts: 4 },
+    { qualificationAlreadyReserved: true }, { cancelRequested: true },
+  ])("denies reused exception or any unlisted liability %j", patch => {
+    const request = input(); Object.assign(request.exposure, patch)
+    expect(evaluateDocumentedQualificationAdmission(request).allowed).toBe(false)
+  })
+  it("denies incorrect pair linkage, session binding, tariff, scope and consumed approval", () => {
+    for (const mutate of [
+      (r: ReturnType<typeof input>) => { r.exposure.documentedCreate.retainedPair = { ...r.exposure.documentedCreate.retainedPair,
+        original: { ...r.exposure.documentedCreate.retainedPair.original, configurationHash: "wrong" } } },
+      (r: ReturnType<typeof input>) => { r.binding.retainedRuns.documentedCreate.providerSessionId = "wrong" },
+      (r: ReturnType<typeof input>) => { r.binding.tariff = { ...r.binding.tariff, outputMicrodollarsPerMillion: 900 } },
+      (r: ReturnType<typeof input>) => { r.binding.scope = { ...r.binding.scope, accessRevision: "changed" } },
+      (r: ReturnType<typeof input>) => { r.authorizationConsumed = true },
+    ]) { const request = input(); mutate(request); expect(evaluateDocumentedQualificationAdmission(request).allowed).toBe(false) }
+  })
+  it("validates full readback and keeps new fields out of old approvals", async () => {
+    const request = input(), authorization = { mode: request.authorization.mode, id: request.authorization.id, approvalReference: "approval",
+      providerProjectId: "proj_fixture", deadlineAt: "2026-11-15T12:00:00Z", sessionSpendThresholdCents: null,
+      absentSessionThresholdAccepted: true, retainedRuns: request.authorization.retainedRuns, limits: request.authorization.limits }
+    const read = () => managedAiAccounting({ action: "read", operationId: "qualification", organizationId: "org", actorId: "actor" })
+    rpc.mockResolvedValueOnce({ data: { authorization }, error: null })
+    expect((await read()).authorization).toEqual(authorization)
+    for (const patch of [{ limits: undefined }, { retainedRuns: undefined }, { absentSessionThresholdAccepted: undefined },
+      { mode: "synthetic_documented_create_once" }, { retainedPair: {} }, { sessionSpendThresholdCents: 100 }]) {
+      rpc.mockResolvedValueOnce({ data: { authorization: { ...authorization, ...patch } }, error: null }); await expect(read()).rejects.toThrow()
+    }
+  })
+  it("uses existing provisional accounting without converting missing usage into zero expense", () => {
+    const request = input(), projection = createManagedUsageProjection({ operationId: "qualification", sessionId: "fresh-session",
+      model: "gpt-6.1-sol", tariff: request.authorization.tariff, reservedMicrodollars: null, exposureMode: "synthetic_documented_qualification_once" })
+    const observed = reconcileManagedUsage(projection, { operationId: "qualification", sessionId: "fresh-session", turnId: "root",
+      provider: "openai", model: "gpt-6.1-sol", tariffVersion: request.authorization.tariff.version, sequence: 1,
+      retrievedAt: "2026-11-15T12:00:00Z", scope: "root_turn", outcome: "failed", usage: null })
+    expect(observed.projection).toMatchObject({ estimatedMicrodollars: null, retainedExposureMicrodollars: null, memberChargeCredits: 0,
+      providerCostState: "unconfirmed" })
   })
 })

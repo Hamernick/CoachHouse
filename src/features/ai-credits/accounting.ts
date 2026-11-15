@@ -19,3 +19,7 @@ export type { ManagedEvaluationException, ManagedExceptionBinding, ManagedExcept
 
 export { evaluateDocumentedCreateAdmission } from "./server/managed-accounting"
 export type { ManagedDocumentedCreateAuthorization, ManagedDocumentedCreateBinding, ManagedDocumentedCreateExposure } from "./managed-types"
+
+export { evaluateDocumentedQualificationAdmission } from "./server/managed-accounting"
+export { MANAGED_DOCUMENTED_QUALIFICATION_LIMITS } from "./managed-types"
+export type { ManagedDocumentedQualificationAuthorization, ManagedDocumentedQualificationBinding, ManagedDocumentedQualificationExposure } from "./managed-types"

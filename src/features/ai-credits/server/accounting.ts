@@ -28,7 +28,7 @@ export async function managedAiAccounting(command: ManagedAccountingCommand) {
     retainExposure: z.boolean().optional(), run: z.record(z.string(), z.unknown()).optional(),
     admissionOpen: z.boolean().optional(),
     authorization: z.object({
-      mode: z.enum(["proven_bound", "synthetic_one_test_exception", "synthetic_documented_create_once"]), id: z.string().min(1),
+      mode: z.enum(["proven_bound", "synthetic_one_test_exception", "synthetic_documented_create_once", "synthetic_documented_qualification_once"]), id: z.string().min(1),
       approvalReference: z.string().min(1).max(200).nullable(), providerProjectId: z.string().min(1).max(200).nullable(),
       deadlineAt: z.string().refine(value => Number.isFinite(Date.parse(value))),
       sessionSpendThresholdCents: z.null().optional(),
@@ -38,18 +38,40 @@ export async function managedAiAccounting(command: ManagedAccountingCommand) {
         diagnostic: z.object({ runId: z.string().min(1).max(200), authorizationId: z.string().min(1).max(200), configurationHash: z.string().min(1).max(200) }).strict(),
         acceptedAggregateUnknownExposure: z.literal(true),
       }).strict().optional(),
+      retainedRuns: z.object({
+        original: z.object({ runId: z.string().min(1).max(200), authorizationId: z.string().min(1).max(200), configurationHash: z.string().min(1).max(200) }).strict(),
+        diagnostic: z.object({ runId: z.string().min(1).max(200), authorizationId: z.string().min(1).max(200), configurationHash: z.string().min(1).max(200) }).strict(),
+        documentedCreate: z.object({ runId: z.string().min(1).max(200), authorizationId: z.string().min(1).max(200), configurationHash: z.string().min(1).max(200), providerSessionId: z.string().min(1).max(200) }).strict(),
+        acceptedAggregateUnknownExposure: z.literal(true), acceptedPotentialConcurrentExpense: z.literal(true),
+      }).strict().optional(),
+      limits: z.object({ maximumCreates: z.literal(1), maximumUserInputs: z.literal(2), maximumFunctionOutputs: z.literal(1), maximumCancels: z.literal(1),
+        maximumEventStreams: z.literal(4), maximumRootLists: z.literal(3), maximumSessionGets: z.literal(6), maximumHistoryGets: z.literal(5),
+        maximumUsageGetsPerTurn: z.literal(6), maximumHttpRequests: z.literal(41), maximumAdmittedTurns: z.literal(3), maximumDeletes: z.literal(0), maximumPaginationRequests: z.literal(0),
+        requestTimeoutMs: z.literal(15000), turnDeadlineMs: z.literal(120000), evaluationDeadlineMs: z.literal(360000), retries: z.literal(0),
+      }).strict().optional(),
       diagnostic: z.object({ purpose: z.literal("create_only"), retainedRunId: z.string().min(1).max(200),
         retainedAuthorizationId: z.string().min(1).max(200), retainedConfigurationHash: z.string().min(1).max(200),
         acceptedConcurrentUnknownExposure: z.literal(true) }).strict().optional(),
     }).refine(value => value.mode === "proven_bound" || (value.approvalReference !== null && value.providerProjectId !== null))
-      .refine(value => value.mode === "synthetic_documented_create_once"
-        ? value.sessionSpendThresholdCents === null && value.absentSessionThresholdAccepted === true
-          && value.retainedPair !== undefined && value.diagnostic === undefined
-          && value.retainedPair.original.runId !== value.retainedPair.diagnostic.runId
-          && value.retainedPair.original.authorizationId !== value.retainedPair.diagnostic.authorizationId
-          && value.retainedPair.original.authorizationId !== value.id && value.retainedPair.diagnostic.authorizationId !== value.id
-        : value.retainedPair === undefined && value.absentSessionThresholdAccepted === undefined
-          && value.sessionSpendThresholdCents === undefined).optional(),
+      .refine(value => {
+        if (value.mode === "synthetic_documented_qualification_once") {
+          const runs = value.retainedRuns
+          if (value.sessionSpendThresholdCents !== null || value.absentSessionThresholdAccepted !== true
+            || !runs || !value.limits || value.retainedPair !== undefined || value.diagnostic !== undefined) return false
+          const refs = [runs.original, runs.diagnostic, runs.documentedCreate]
+          return new Set(refs.map(ref => ref.runId)).size === 3 && new Set(refs.map(ref => ref.authorizationId)).size === 3
+            && refs.every(ref => ref.authorizationId !== value.id)
+        }
+        if (value.retainedRuns !== undefined || value.limits !== undefined) return false
+        return value.mode === "synthetic_documented_create_once"
+          ? value.sessionSpendThresholdCents === null && value.absentSessionThresholdAccepted === true
+            && value.retainedPair !== undefined && value.diagnostic === undefined
+            && value.retainedPair.original.runId !== value.retainedPair.diagnostic.runId
+            && value.retainedPair.original.authorizationId !== value.retainedPair.diagnostic.authorizationId
+            && value.retainedPair.original.authorizationId !== value.id && value.retainedPair.diagnostic.authorizationId !== value.id
+          : value.retainedPair === undefined && value.absentSessionThresholdAccepted === undefined
+            && value.sessionSpendThresholdCents === undefined
+      }).optional(),
     attempts: z.array(z.object({
       attemptId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/), kind: z.enum(["start", "continue"]),
       payloadHash: z.string().regex(/^[a-f0-9]{64}$/),

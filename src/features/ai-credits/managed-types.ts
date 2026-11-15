@@ -103,6 +103,38 @@ export type ManagedDocumentedCreateExposure = Omit<ManagedExposureSnapshot, "ret
   diagnostic: ManagedDocumentedCreatePredecessor & { diagnostic: NonNullable<ManagedEvaluationException["diagnostic"]> }
 }
 
+/** Application request ceilings, never a maximum provider expense. */
+export const MANAGED_DOCUMENTED_QUALIFICATION_LIMITS = Object.freeze({
+  maximumCreates: 1, maximumUserInputs: 2, maximumFunctionOutputs: 1, maximumCancels: 1,
+  maximumEventStreams: 4, maximumRootLists: 3, maximumSessionGets: 6, maximumHistoryGets: 5,
+  maximumUsageGetsPerTurn: 6, maximumHttpRequests: 41, maximumAdmittedTurns: 3, maximumDeletes: 0, maximumPaginationRequests: 0,
+  requestTimeoutMs: 15_000, turnDeadlineMs: 120_000, evaluationDeadlineMs: 360_000, retries: 0,
+} as const)
+
+/** One fresh full qualification. No reopening or upgrading consumed approvals. */
+export type ManagedDocumentedQualificationAuthorization = Omit<ManagedDocumentedCreateAuthorization, "mode" | "retainedPair"> & {
+  mode: "synthetic_documented_qualification_once"
+  limits: typeof MANAGED_DOCUMENTED_QUALIFICATION_LIMITS
+  retainedRuns: {
+    original: ManagedDocumentedCreateAuthorization["retainedPair"]["original"]
+    diagnostic: ManagedDocumentedCreateAuthorization["retainedPair"]["diagnostic"]
+    documentedCreate: ManagedDocumentedCreateAuthorization["retainedPair"]["original"] & { providerSessionId: string }
+    acceptedAggregateUnknownExposure: true
+    acceptedPotentialConcurrentExpense: true
+  }
+}
+export type ManagedDocumentedQualificationBinding = Pick<ManagedDocumentedQualificationAuthorization,
+  "evaluationId" | "organizationId" | "actorId" | "providerProjectId" | "configurationHash" | "scope" | "tariff" | "retainedRuns" | "limits">
+export type ManagedDocumentedQualificationExposure = Omit<ManagedDocumentedCreateExposure, "documentedCreateAlreadyReserved"> & {
+  qualificationAlreadyReserved: boolean
+  documentedCreate: Omit<ManagedDocumentedCreatePredecessor, "mode" | "providerSessionId"> & {
+    mode: "synthetic_documented_create_once"
+    providerSessionId: string
+    cancelRequested: true
+    retainedPair: ManagedDocumentedCreateAuthorization["retainedPair"]
+  }
+}
+
 export type ManagedTurnUsage = {
   inputTokens: number | null
   cachedInputTokens: number | null
@@ -155,6 +187,7 @@ export type ManagedAccountingCommand = {
 } & (
   | { action: "reserve"; configurationHash: string; tariff: AiRateCard; scope: { conversationId: string; configurationVersion: string; accessRevision: string } }
   | { action: "read" | "read_stop" }
+  | { action: "read_claim"; kind: "events" | "root_list" | "session" | "history"; sessionId: string; observationId: string }
   | { action: "claim"; attemptId: string; kind: "start" | "continue"; payloadHash: string }
   | { action: "claim"; attemptId: string; kind: "function"; payloadHash: string; sessionId: string; turnId: string; callId: string }
   | { action: "bind"; attemptId: string; sessionId: string; turnId?: string }
