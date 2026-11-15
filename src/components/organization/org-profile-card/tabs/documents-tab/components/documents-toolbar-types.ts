@@ -18,6 +18,8 @@ export type DocumentsToolbarProps = {
   editMode: boolean
   driveConnected: boolean
   drivePending: boolean
+  creatingNote?: boolean
+  onCreateNote?: () => Promise<void>
   onSearchQueryChange: (value: string) => void
   onTabChange: (tab: DocumentsLibraryTab) => void
   onViewModeChange: (viewMode: DocumentsViewMode) => void

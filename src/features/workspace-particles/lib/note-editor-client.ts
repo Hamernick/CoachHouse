@@ -1,6 +1,8 @@
 import { z } from "zod"
-import type { NoteContent } from "@/lib/modules/note-content"
+import { notePreview, type NoteContent } from "@/lib/modules/note-content"
 import { loadPersonalNote, writePersonalNote } from "../note-actions"
+import { executeNoteSourceAction } from "../note-source-actions"
+import { parseNoteCreateRecovery, parseNoteSourceResult, type NoteCreateRecovery, type NoteSource, type NoteSourceCommand } from "./note-source"
 import { getParticleNotes, type NoteDocument } from "./particle-notes"
 import { workspaceNoteDetailSchema, particleCommitSchema } from "./particle-capability-contract"
 import { bindParticleSource, particleRegistry } from "./particle-registry"
@@ -8,6 +10,43 @@ import type { Particle } from "../types"
 
 export class NoteSaveError extends Error {
   constructor(message: string, public retryable: boolean) { super(message) }
+}
+export class NoteAccessError extends NoteSaveError {
+  constructor(message = "This note is no longer available.") { super(message, false) }
+}
+class CreatedNoteRecovery extends Error {
+  constructor(readonly recovery: NoteCreateRecovery) { super("Read the created note's current version.") }
+}
+
+async function sourceCommand<C extends NoteSourceCommand>(command: C) {
+  try {
+    const reply = await executeNoteSourceAction(command)
+    if (!reply.ok) {
+      if (command.action === "create" && reply.code === "conflict" && reply.recovery) {
+        throw new CreatedNoteRecovery(parseNoteCreateRecovery(command, reply.recovery))
+      }
+      if (reply.code === "scope") throw new NoteAccessError(reply.error)
+      throw new NoteSaveError(reply.error, reply.retryable)
+    }
+    return parseNoteSourceResult(command, reply.value)
+  } catch (error) {
+    if (error instanceof NoteSaveError || error instanceof CreatedNoteRecovery) throw error
+    throw new NoteSaveError("Unable to confirm this note request. Retry to confirm it.", true)
+  }
+}
+
+export async function createOrganizationNote(organizationId: string, operationId: string): Promise<NoteDocument> {
+  let source: NoteSource
+  try {
+    source = (await sourceCommand({ action: "create", organizationId, operationId, body: { content: "" } })).source
+  } catch (error) {
+    if (!(error instanceof CreatedNoteRecovery)) throw error
+    // The original receipt proves only creation. A fresh authorized read owns
+    // the current body/revision; never replay the empty create as an edit.
+    source = await sourceCommand({ action: "read", organizationId, noteId: error.recovery.noteId })
+  }
+  return { id: `organization-note:${source.noteId}`, ...notePreview(source.body.content), updatedAt: source.updatedAt,
+    source: { kind: "organization_note", organizationId: source.organizationId, noteId: source.noteId } }
 }
 
 export type NoteDetail = {
@@ -17,6 +56,7 @@ export type NoteDetail = {
   lesson?: { title: string; href: string; moduleId: string } | null
   particle?: Particle
   revision?: number
+  organizationSource?: NoteSource
 }
 const saveSchema = z.object({ ok: z.literal(true), value: particleCommitSchema })
 function workspaceDetail(particle: Particle, revision: number): NoteDetail {
@@ -26,6 +66,11 @@ function workspaceDetail(particle: Particle, revision: number): NoteDetail {
     updatedAt: note.contentEditedAt ?? particle.updatedAt, particle, revision, version: null }
 }
 export async function readNote(note: NoteDocument, organizationId: string, signal?: AbortSignal): Promise<NoteDetail> {
+  if (note.source.kind === "organization_note") {
+    if (note.source.organizationId !== organizationId) throw new NoteAccessError()
+    const source = await sourceCommand({ action: "read", organizationId, noteId: note.source.noteId })
+    return { body: source.body, updatedAt: source.updatedAt, version: source.revision, organizationSource: source }
+  }
   if (note.source.kind === "module_note") {
     const result = await loadPersonalNote(note.source.moduleId)
     if ("error" in result) throw new Error(result.error)
@@ -39,6 +84,15 @@ export async function readNote(note: NoteDocument, organizationId: string, signa
   return workspaceDetail(detail.particle, detail.revision)
 }
 export async function writeNote(note: NoteDocument, detail: NoteDetail, body: NoteContent | null, editId: string): Promise<NoteDetail | null> {
+  if (note.source.kind === "organization_note") {
+    if (!body) throw new NoteSaveError("Deleting this note is not available.", false)
+    const previous = detail.organizationSource
+    if (!previous || previous.organizationId !== note.source.organizationId || previous.noteId !== note.source.noteId) throw new NoteAccessError()
+    if (!previous.canEdit) throw new NoteSaveError("This note is read-only.", false)
+    const { source } = await sourceCommand({ action: "save", organizationId: previous.organizationId, noteId: previous.noteId,
+      expectedRevision: previous.revision, operationId: editId, body: { content: body.content, ...(body.html !== undefined ? { html: body.html } : {}) } })
+    return { body: source.body, updatedAt: source.updatedAt, version: source.revision, organizationSource: source }
+  }
   if (note.source.kind === "module_note") {
     const result = await writePersonalNote({ moduleId: note.source.moduleId, version: detail.version, body, editId })
     if ("error" in result) {

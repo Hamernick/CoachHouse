@@ -71,6 +71,8 @@ export function DocumentsToolbar(props: DocumentsToolbarProps) {
               editMode={props.editMode}
               driveConnected={props.driveConnected}
               drivePending={props.drivePending}
+              creatingNote={props.creatingNote}
+              onCreateNote={props.onCreateNote}
               onUploadFiles={props.onUploadFiles}
               onGoogleDrive={props.onGoogleDrive}
             />

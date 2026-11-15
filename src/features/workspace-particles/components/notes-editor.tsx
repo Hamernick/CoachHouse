@@ -68,13 +68,19 @@ export function NotesEditor({ initialNote, organizationId, editable, onClose, on
       ? pages.notes.map((note) => note.id === selected.id ? { ...note, ...notePreview(editor.draft.content), updatedAt: editor.detail!.updatedAt ?? note.updatedAt } : note)
       : [{ ...selected, ...notePreview(editor.draft.content), updatedAt: editor.detail.updatedAt ?? selected.updatedAt }, ...pages.notes],
   } : pages
+  if (editor.accessDenied) return <section aria-label="Notes editor" className={cn("nodrag nopan nowheel", styles.root)}>
+    <ParticleEditorHeader title="Notes" actions={<Button color="secondary" uniform variant="ghost" size="lg" className={PARTICLE_EDITOR_HEADER_ACTION} aria-label="Close notes" onClick={onClose}><XIcon aria-hidden /></Button>} />
+    <div role="alert" className="flex flex-col gap-3 p-5"><p>{editor.error}</p>
+      <Button color="secondary" variant="ghost" size="md" onClick={() => void editor.reload()}>Retry</Button>
+    </div>
+  </section>
   return <section aria-label="Notes editor" className={cn("nodrag nopan nowheel", styles.root)}>
     <ParticleEditorHeader title="Notes" actions={<Button color="secondary" uniform variant="ghost" size="lg" className={PARTICLE_EDITOR_HEADER_ACTION} aria-label="Close notes" disabled={navigating} onClick={() => void navigate(onClose)}><XIcon aria-hidden /></Button>} />
     <div className={styles.toolbar}>
       <Button color="secondary" uniform variant="ghost" size="lg" className={cn(PARTICLE_EDITOR_HEADER_ACTION, styles.back)} aria-label="Back to notes" onClick={() => void navigate(() => setShowDetail(false))}><ArrowLeftIcon aria-hidden /></Button>
       <Input size="2xl" type="search" aria-label="Search notes" placeholder="Search notes…" value={query} onChange={(event) => { setQuery(event.target.value); setShowDetail(false) }} className={cn("h-9 rounded-full bg-muted/40 shadow-none md:h-8", styles.search)} />
       <div id={toolbarId} className={styles.formatting} />
-      <Button color="secondary" uniform variant="ghost" size="lg" className={PARTICLE_EDITOR_HEADER_ACTION} aria-label="Delete note" data-note-edit-control disabled={!editor.detail || !editor.canEdit || editor.pending || navigating} onClick={(event) => { returnFocusRef.current = event.currentTarget; setConfirmation("delete") }}><TrashIcon aria-hidden /></Button>
+      {selected?.source.kind !== "organization_note" && <Button color="secondary" uniform variant="ghost" size="lg" className={PARTICLE_EDITOR_HEADER_ACTION} aria-label="Delete note" data-note-edit-control disabled={!editor.detail || !editor.canEdit || editor.pending || navigating} onClick={(event) => { returnFocusRef.current = event.currentTarget; setConfirmation("delete") }}><TrashIcon aria-hidden /></Button>}
     </div>
     <div className={styles.layout} data-detail={showDetail && Boolean(selected)}>
       <aside className={styles.list}>

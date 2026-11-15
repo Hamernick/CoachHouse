@@ -4,7 +4,8 @@ import { useCallback, useEffect, useId, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { NOTES_CHANGED_EVENT, notifyNotesChanged } from "@/lib/modules/notes-events"
 import { sameNoteContent, type NoteContent } from "@/lib/modules/note-content"
-import { NoteSaveError, readNote, writeNote, type NoteDetail } from "../lib/note-editor-client"
+import { subscribeWorkspaceAccessChanged } from "@/lib/workspace/access-events"
+import { NoteAccessError, NoteSaveError, readNote, writeNote, type NoteDetail } from "../lib/note-editor-client"
 import type { NoteDocument } from "../lib/particle-notes"
 
 type Attempt = { detail: NoteDetail; body: NoteContent; id: string }
@@ -14,6 +15,7 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
   const [detail, setDetail] = useState<NoteDetail | null>(null)
   const [draft, setDraft] = useState<NoteContent>({ content: "" })
   const [error, setError] = useState<string | null>(null)
+  const [accessDenied, setAccessDenied] = useState(false)
   const [pending, setPending] = useState(false)
   const [generation, setGeneration] = useState(0)
   const [initialBody, setInitialBody] = useState<NoteContent>({ content: "" })
@@ -24,7 +26,14 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
   const session = useRef(0)
   const mounted = useRef(true)
   const dirty = Boolean(detail && !sameNoteContent(draft, detail.body))
-  const canEdit = Boolean(note && (note.source.kind === "module_note" || editable))
+  const canEdit = Boolean(note && !accessDenied && (note.source.kind === "module_note" || editable) &&
+    (note.source.kind !== "organization_note" || detail?.organizationSource?.canEdit))
+  const revoke = useCallback((message: string) => {
+    epoch.current++; session.current++; flight.current = null; attempt.current = null
+    current.current = { detail: null, draft: { content: "" } }
+    setDetail(null); setDraft({ content: "" }); setInitialBody({ content: "" })
+    setGeneration(value => value + 1); setPending(false); setAccessDenied(true); setError(message)
+  }, [])
   const update = useCallback((body: NoteContent) => {
     current.current.draft = body
     setDraft(body)
@@ -48,6 +57,17 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
       if (!mounted.current || ticket !== epoch.current) return
       if (quiet) {
         const snapshot = current.current
+        if (note.source.kind === "organization_note" && snapshot.detail?.organizationSource && next.organizationSource &&
+          (flight.current || !sameNoteContent(snapshot.draft, snapshot.detail.body))) {
+          // Recheck authority without rebasing unsaved prose onto another edit's
+          // revision. A lost write reply keeps its exact operation for recovery.
+          if (!next.organizationSource.canEdit && snapshot.detail.organizationSource.canEdit) {
+            session.current++; flight.current = null; setPending(false)
+          }
+          const updated = { ...snapshot.detail, organizationSource: { ...snapshot.detail.organizationSource, canEdit: next.organizationSource.canEdit } }
+          current.current.detail = updated; setDetail(updated)
+          return
+        }
         if (flight.current || !snapshot.detail || !sameNoteContent(snapshot.draft, snapshot.detail.body)) return
         if (sameNoteContent(snapshot.detail.body, next.body)) {
           current.current.detail = next
@@ -56,12 +76,15 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
         }
       }
       current.current = { detail: next, draft: next.body }
+      setAccessDenied(false)
       setDetail(next); setDraft(next.body); setInitialBody(next.body)
       setGeneration((value) => value + 1)
     } catch (failure) {
-      if (!quiet && mounted.current && ticket === epoch.current) setError(failure instanceof Error ? failure.message : "Unable to load this note.")
+      if (!mounted.current || ticket !== epoch.current) return
+      if (note.source.kind === "organization_note" && failure instanceof NoteAccessError) revoke(failure.message)
+      else if (!quiet) setError(failure instanceof Error ? failure.message : "Unable to load this note.")
     }
-  }, [note, organizationId])
+  }, [note, organizationId, revoke])
   const invalidate = useCallback(() => { epoch.current++; session.current++ }, [])
   useEffect(() => {
     mounted.current = true
@@ -84,6 +107,7 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
         for (let pass = 0; pass < 2; pass++) {
           const snapshot = current.current
           if (!snapshot.detail || sameNoteContent(snapshot.draft, snapshot.detail.body)) break
+          if (note.source.kind === "organization_note" && !snapshot.detail.organizationSource?.canEdit) return false
           const request = attempt.current ?? { detail: snapshot.detail, body: snapshot.draft, id: crypto.randomUUID() }
           attempt.current = request
           const next = await writeNote(note, request.detail, request.body, request.id)
@@ -102,6 +126,7 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
         return Boolean(current.current.detail && sameNoteContent(current.current.draft, current.current.detail.body))
       } catch (failure) {
         if (!isCurrent()) return false
+        if (note.source.kind === "organization_note" && failure instanceof NoteAccessError) { revoke(failure.message); return false }
         if (failure instanceof NoteSaveError && !failure.retryable) attempt.current = null
         setError(failure instanceof Error ? failure.message : "Note not saved. Your draft is still here.")
         return false
@@ -110,7 +135,7 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
     const request = run()
     flight.current = request
     try { return await request } finally { if (flight.current === request) flight.current = null }
-  }, [note, canEdit, router, origin])
+  }, [note, canEdit, router, origin, revoke])
   useEffect(() => {
     if (!dirty || error || !canEdit || pending) return
     const timer = setTimeout(() => void save(), 650)
@@ -127,12 +152,13 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
       if (event instanceof CustomEvent && (event.detail?.origin === origin ||
         (event.detail?.moduleId && (note?.source.kind !== "module_note" || event.detail.moduleId !== note.source.moduleId)))) return
       const snapshot = current.current
-      if (!flight.current && snapshot.detail && sameNoteContent(snapshot.draft, snapshot.detail.body)) void reload(true)
+      if (note?.source.kind === "organization_note" || (!flight.current && snapshot.detail && sameNoteContent(snapshot.draft, snapshot.detail.body))) void reload(true)
     }
     window.addEventListener(NOTES_CHANGED_EVENT, refresh)
     window.addEventListener("focus", refresh)
-    return () => { window.removeEventListener(NOTES_CHANGED_EVENT, refresh); window.removeEventListener("focus", refresh) }
-  }, [note, origin, reload])
+    const unsubscribe = note?.source.kind === "organization_note" ? subscribeWorkspaceAccessChanged(organizationId, () => void reload(true)) : undefined
+    return () => { unsubscribe?.(); window.removeEventListener(NOTES_CHANGED_EVENT, refresh); window.removeEventListener("focus", refresh) }
+  }, [note, organizationId, origin, reload])
   const remove = async () => {
     const ticket = session.current
     const isCurrent = () => mounted.current && ticket === session.current
@@ -156,5 +182,5 @@ export function useNoteEditor(note: NoteDocument | null, organizationId: string,
       return false
     } finally { if (isCurrent()) setPending(false) }
   }
-  return { detail, draft, initialBody, generation, dirty, pending, error, canEdit, update, reload, save, remove }
+  return { detail, draft, initialBody, generation, dirty, pending, error, accessDenied, canEdit, update, reload, save, remove }
 }

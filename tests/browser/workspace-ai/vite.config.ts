@@ -55,6 +55,8 @@ export default defineConfig({
       if (source === "../research-source-actions" && importer?.includes("workspace-ai/")) return "\0fixture-research-source-actions"
       if (source === "../source-actions" && importer?.includes("workspace-data-views/")) return "\0fixture-data-view-actions"
       if (source === "../note-actions" && importer?.includes("workspace-sharing/")) return "\0fixture-note-actions"
+      if (source.endsWith("/note-source-actions") && importer?.includes("workspace-particles/")) return "\0fixture-organization-note-actions"
+      if (source === "../note-actions" && importer?.includes("workspace-particles/")) return "\0fixture-personal-note-actions"
       if (source === "../directory-actions" && importer?.includes("workspace-sharing/")) return resolve(__dirname, "sharing-actions.ts")
       if (source === "../access-actions" && importer?.includes("workspace-sharing/")) return resolve(__dirname, "guest-actions.ts")
       if ((source === "../server/actions" || source === "../actions") && importer?.includes("workspace-sharing/")) return resolve(__dirname, "sharing-actions.ts")
@@ -67,6 +69,8 @@ export default defineConfig({
       if (id === "\0fixture-research-source-actions") return 'export async function readWorkspaceResearchSourceEffects(){throw new Error("Source receipt outside this controlled fixture")} export async function applyWorkspaceResearchSourceEffects(){throw new Error("Source effects outside this controlled fixture")}'
       if (id === "\0fixture-data-view-actions") return 'export async function runDataViewCommand(){throw new Error("Data view command outside this controlled fixture")}'
       if (id === "\0fixture-note-actions") return 'export async function workspacePageNoteAction(){throw new Error("Note operation outside this controlled fixture")}'
+      if (id === "\0fixture-organization-note-actions") return 'export async function executeNoteSourceAction(command){const response=await fetch("/__fixture/organization-note",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(command)});return response.json()}'
+      if (id === "\0fixture-personal-note-actions") return 'export async function loadPersonalNote(){throw new Error("Personal note outside this controlled fixture")} export async function writePersonalNote(){throw new Error("Personal note outside this controlled fixture")}'
     } },
     fixtureServer(),
   ],

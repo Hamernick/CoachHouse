@@ -17,6 +17,7 @@ import {
   IconPhoto,
   IconPresentation,
   IconUpload,
+  IconLoader2,
 } from "@tabler/icons-react"
 
 import { Button } from "@/components/ui/button"
@@ -34,7 +35,6 @@ const NATIVE_CREATION_ITEMS = [
     href: "https://docs.google.com/drawings/create",
     icon: IconPhoto,
   },
-  { label: "Note", href: "https://keep.google.com/", icon: IconNote },
   { label: "Document", href: "https://docs.new", icon: IconFileDescription },
   {
     label: "Spreadsheet",
@@ -59,6 +59,8 @@ type Props = {
   editMode: boolean
   driveConnected: boolean
   drivePending: boolean
+  creatingNote?: boolean
+  onCreateNote?: () => Promise<void>
   onUploadFiles: (files: File[]) => Promise<void>
   onGoogleDrive: () => void
 }
@@ -69,6 +71,8 @@ export function DocumentsNewMenu({
   editMode,
   driveConnected,
   drivePending,
+  creatingNote = false,
+  onCreateNote,
   onUploadFiles,
   onGoogleDrive,
 }: Props) {
@@ -96,6 +100,7 @@ export function DocumentsNewMenu({
         <DropdownMenuTrigger asChild>
           <Button
             type="button"
+            data-create-note-trigger
             className={cn(
               "rounded-full shadow-none",
               inWindowHeader
@@ -111,6 +116,11 @@ export function DocumentsNewMenu({
           align="end"
           className="w-[min(16rem,calc(100vw-2rem))] rounded-xl p-1.5 shadow-xl dark:border-white/10 dark:bg-[#303030]"
         >
+          {onCreateNote && <DropdownMenuItem disabled={creatingNote} aria-busy={creatingNote}
+            className="min-h-11 rounded-lg text-base sm:min-h-9 sm:text-sm" onSelect={() => void onCreateNote()}>
+            {creatingNote ? <IconLoader2 aria-hidden className="size-4 animate-spin motion-reduce:animate-none" /> : <IconNote aria-hidden className="size-4" />}
+            Note
+          </DropdownMenuItem>}
           {NATIVE_CREATION_ITEMS.map(({ label, href, icon: Icon }) => (
             <DropdownMenuItem
               key={label}
