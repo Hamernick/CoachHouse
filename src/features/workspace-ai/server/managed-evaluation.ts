@@ -31,6 +31,9 @@ export const managedDocumentedCreate = Object.freeze({
   sessionSpendThresholdCents: null, maximumExposureMicrodollars: null, dispatchAllowed: false,
 })
 
+export const managedDocumentedQualification = Object.freeze({ ...managedDocumentedCreate, version: "m1a-documented-qualification-v1" })
+export const isManagedFullEvaluation = (version: string) => version === managedEvaluation.version || version === managedDocumentedQualification.version
+
 /** P10-reviewed standard pricing. Cache-write charges are not separately observable
  * in this projection; this remains an incomplete provisional estimate. */
 export const managedEvaluationTariff = {
@@ -43,7 +46,7 @@ export const managedEvaluationTariff = {
 
 export function managedEvaluationInput(binding: ManagedDataBinding, authority: ManagedDataAuthority,
   fixtureId: "function-roundtrip" | "same-session-follow-up" | "cancellation") {
-  if (binding.configurationVersion !== managedEvaluation.version && binding.configurationVersion !== managedDocumentedCreate.version)
+  if (!isManagedFullEvaluation(binding.configurationVersion) && binding.configurationVersion !== managedDocumentedCreate.version)
     throw new Error("Managed configuration changed")
   if (binding.configurationVersion === managedDocumentedCreate.version && fixtureId !== "function-roundtrip")
     throw new Error("Documented create does not authorize continuation")
@@ -69,7 +72,7 @@ export function managedEvaluationRequest(binding: ManagedDataBinding, authority:
     input: managedEvaluationInput(binding, authority, "function-roundtrip"),
     review: "none",
     vault_ids: [],
-    ...(binding.configurationVersion === managedDocumentedCreate.version ? {} : { spend_control: { limit: managedEvaluation.proposedSessionLimitCents } }),
+    ...(binding.configurationVersion === managedEvaluation.version ? { spend_control: { limit: managedEvaluation.proposedSessionLimitCents } } : {}),
     stream: false,
   }
 }

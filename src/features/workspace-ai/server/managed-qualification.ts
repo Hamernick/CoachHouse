@@ -2,7 +2,7 @@ import "server-only"
 import type { ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
 import { isManagedTurnEvent } from "../managed-types"
 import type { createManagedEvaluationHarness } from "./managed-boundary"
-import { managedEvaluation } from "./managed-evaluation"
+import { isManagedFullEvaluation, managedEvaluation } from "./managed-evaluation"
 
 type Harness = Pick<ReturnType<typeof createManagedEvaluationHarness>, "subscribe" | "cancel" | "observeUsage">
 type Trigger = "terminal_event" | "deadline" | "transport_unavailable" | "operator_stop"
@@ -90,7 +90,7 @@ export async function observeManagedQualificationTurn(input: Input) {
   const started = timestamp(input.turnStartedAt, wallStart)
   const originalObservation = input.observationStartedAt === undefined ? undefined : timestamp(input.observationStartedAt, wallStart)
   const identity = /^[a-zA-Z0-9_-]{1,100}$/
-  if (input.scope.configurationVersion !== managedEvaluation.version || typeof input.attemptId !== "string" || !identity.test(input.attemptId)
+  if (!isManagedFullEvaluation(input.scope.configurationVersion) || typeof input.attemptId !== "string" || !identity.test(input.attemptId)
     || typeof input.cancelId !== "string" || !identity.test(input.cancelId) || input.attemptId === input.cancelId
     || !Array.isArray(input.observationIds) || input.observationIds.length !== 6
     || input.observationIds.some(id => typeof id !== "string" || !identity.test(id)) || new Set(input.observationIds).size !== 6

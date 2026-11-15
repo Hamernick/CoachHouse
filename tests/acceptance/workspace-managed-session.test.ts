@@ -3,7 +3,7 @@ import OpenAI from "openai"
 import { createHash } from "node:crypto"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
 import { createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
-import { managedDocumentedCreate, managedEvaluation, managedEvaluationInput, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationSequence } from "../../src/features/workspace-ai/server/managed-evaluation"
+import { managedDocumentedQualification, managedDocumentedCreate, managedEvaluation, managedEvaluationInput, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationSequence } from "../../src/features/workspace-ai/server/managed-evaluation"
 import { executeManagedSyntheticProbe, type ManagedDataBinding } from "../../src/features/workspace-ai/server/managed-data-boundary"
 import { isManagedTurnEvent, type ManagedApplicationBoundary, type ManagedFunctionResult, type ManagedSessionBinding, type ManagedSessionScope } from "../../src/features/workspace-ai/managed-types"
 
@@ -66,6 +66,14 @@ function fixture(scope: ManagedSessionScope = defaultScope) {
 }
 
 describe("official managed session adapter (offline HTTP fixtures)", () => {
+  it("uses the same documented wire for full qualification and forbids deletion", async () => {
+    const next = { ...scope, configurationVersion: managedDocumentedQualification.version }, f = fixture(next)
+    await f.adapter.start(next, "qualification-start")
+    expect(createHash("sha256").update(JSON.stringify(f.calls[0].body)).digest("hex")).toBe(managedDocumentedQualification.configurationHash)
+    expect(f.calls[0].body).not.toHaveProperty("spend_control")
+    await expect(f.adapter.cleanup(next, { purpose: "delete_saved_synthetic_session", approvalReference: "other", runId: next.runId, sessionId: "sess_1" })).rejects.toThrow("does not authorize deletion")
+    expect(f.calls).toHaveLength(1)
+  })
   it("serializes the separately versioned documented create without altering the original request", async () => {
     const next = { ...scope, configurationVersion: managedDocumentedCreate.version }, f = fixture(next)
     await f.adapter.start(next, "documented-start")

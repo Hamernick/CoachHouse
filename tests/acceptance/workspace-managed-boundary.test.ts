@@ -1,10 +1,11 @@
+import { MANAGED_DOCUMENTED_QUALIFICATION_LIMITS, type ManagedDocumentedQualificationAuthorization, type ManagedAccountingCommand } from "../../src/features/ai-credits/accounting"
 import { spawn } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import OpenAI from "openai"
-import { createManagedEvaluationHarness, createManagedEvaluationLedger, managedUsageObservation } from "../../src/features/workspace-ai/server/managed-boundary"
-import { managedEvaluation, managedEvaluationPolicy } from "../../src/features/workspace-ai/server/managed-evaluation"
+import { createManagedQualificationTransport, createManagedEvaluationHarness, createManagedEvaluationLedger, managedUsageObservation } from "../../src/features/workspace-ai/server/managed-boundary"
+import { managedDocumentedQualification, managedEvaluationRequest, managedEvaluation, managedEvaluationPolicy } from "../../src/features/workspace-ai/server/managed-evaluation"
 import type { ManagedSessionScope } from "../../src/features/workspace-ai/managed-types"
 
 vi.mock("server-only", () => ({}))
@@ -61,7 +62,65 @@ function nativeDatabase() {
   } }
 }
 
+function qualificationTransportFixture() {
+  const next = { ...scope, configurationVersion: managedDocumentedQualification.version }
+  const reference = { runId: "prior", authorizationId: "prior-auth", configurationHash: "prior-hash" }
+  const authorization: ManagedDocumentedQualificationAuthorization = { mode: "synthetic_documented_qualification_once", id: "approval",
+    approvalReference: "paid", providerProjectId: "proj_fixture", deadlineAt: Date.now() + 360000, evaluationId: next.runId,
+    organizationId: next.organizationId, actorId: next.actorId, configurationHash: managedDocumentedQualification.configurationHash,
+    model: "gpt-6.1-sol", tariff, scope: { conversationId: next.conversationId, configurationVersion: next.configurationVersion, accessRevision: next.accessRevision },
+    unknownExpenseAccepted: true, absentSessionThresholdAccepted: true, sessionSpendThresholdCents: null, maximumExposureMicrodollars: null,
+    boundEvidence: null, accountQualified: true, processingQualified: true, limits: MANAGED_DOCUMENTED_QUALIFICATION_LIMITS,
+    retainedRuns: { original: reference, diagnostic: { ...reference, runId: "diagnostic", authorizationId: "diagnostic-auth" },
+      documentedCreate: { ...reference, runId: "documented", authorizationId: "documented-auth", providerSessionId: "sess_previous" },
+      acceptedAggregateUnknownExposure: true, acceptedPotentialConcurrentExpense: true } }
+  let sessionId: string | null = null, admissionOpen = true, ticketAllowed = true
+  const accounting = vi.fn(async (command: ManagedAccountingCommand) => command.action === "read_claim"
+    ? { retrieve: ticketAllowed, sequence: 1 } : { binding: { ...next, configurationHash: authorization.configurationHash, sessionId },
+      authorization: { ...authorization, deadlineAt: new Date(authorization.deadlineAt).toISOString() }, admissionOpen, attempts: [] })
+  const guard = createManagedQualificationTransport({ scope: next, configurationHash: authorization.configurationHash, tariff, authorization, accounting })
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response("{}", { headers: { "content-type": "application/json" } }))
+  const guarded = guard.wrapFetch(fetch)
+  const send = (suffix: string, method = "GET", body?: unknown) => guarded(`https://api.openai.com/v1/agents/sessions${suffix}`, {
+    method, headers: { "openai-project": authorization.providerProjectId, "openai-beta": "agents=v1" }, ...(body ? { body: JSON.stringify(body) } : {}),
+  })
+  const binding = { actorId: next.actorId, organizationId: next.organizationId, conversationId: next.conversationId,
+    configurationVersion: next.configurationVersion, accessRevision: next.accessRevision, providerSessionId: null }
+  return { guard, fetch, send, accounting, authorization, request: managedEvaluationRequest(binding, { binding, accessAllowed: true }),
+    bind: () => { sessionId = "sess_1" }, closeAdmission: () => { admissionOpen = false }, denyTicket: () => { ticketAllowed = false } }
+}
+
 describe("managed durable application boundary", () => {
+  it("enforces all41 qualification HTTP slots with durable reads and a reserved stop", async () => {
+    const f = qualificationTransportFixture()
+    await f.send("", "POST", f.request); f.bind()
+    for (const type of ["agent.session.input.message", "agent.session.input.message", "agent.session.input.tool_result"])
+      await f.send("/sess_1/events", "POST", { events: [{ type }] })
+    for (const [route, count] of [["/events", 4], ["/turns?limit=4&order=asc", 3], ["", 6], ["/items?limit=100&order=asc", 5]] as const)
+      for (let i = 0; i < count; i++) await f.send(`/sess_1${route}`)
+    for (let turn = 0; turn < 3; turn++) for (let i = 0; i < 6; i++) await f.send(`/sess_1/turns/turn_${turn}`)
+    expect(f.guard.counts().total).toBe(40)
+    await expect(f.send("/sess_1")).rejects.toThrow("ceiling")
+    expect(f.accounting.mock.calls.filter(([c]) => c.action === "read_claim")).toHaveLength(18)
+    f.closeAdmission(); f.authorization.deadlineAt = Date.now() - 1
+    await f.send("/sess_1/events", "POST", { events: [{ type: "agent.session.input.cancel" }] })
+    expect(f.fetch).toHaveBeenCalledTimes(41)
+    expect(f.fetch.mock.calls.every(([, options]) => options?.redirect === "error")).toBe(true)
+    await expect(f.send("/sess_1/events", "POST", { events: [{ type: "agent.session.input.cancel" }] })).rejects.toThrow("ceiling")
+  })
+  it.each(["/other_session", "/sess_1/items?limit=100&order=asc&after=cursor", "/sess_1/turns?limit=100", "/sess_1/unknown"])(
+    "rejects qualification foreign routes and pagination before HTTP: %s", async route => {
+      const f = qualificationTransportFixture(); f.bind()
+      await expect(f.send(route)).rejects.toThrow()
+      expect(f.fetch).not.toHaveBeenCalled(); expect(f.accounting.mock.calls.some(([c]) => c.action === "read_claim")).toBe(false)
+    })
+  it("denies qualification deletes and retains a consumed read slot when SQL denies its ticket", async () => {
+    const f = qualificationTransportFixture(); f.bind()
+    await expect(f.send("/sess_1", "DELETE")).rejects.toThrow()
+    f.denyTicket()
+    await expect(f.send("/sess_1")).rejects.toThrow("ticket denied")
+    expect(f.guard.counts().session).toBe(1); expect(f.fetch).not.toHaveBeenCalled()
+  })
   it.each(["provenBound", "wrongException", "newModeSpoof", "unknownMode", "hybridControls"])(
     "preserves ordinary finite-bound readback and rejects mode confusion: %s", async variant => {
       const deadlineAt = Date.now() + 60_000

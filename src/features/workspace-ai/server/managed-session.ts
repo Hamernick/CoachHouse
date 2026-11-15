@@ -3,7 +3,7 @@ import OpenAI from "openai"
 import { createHash } from "node:crypto"
 import type { ManagedApplicationBoundary, ManagedCleanupApproval, ManagedFunctionCall, ManagedProviderObservation, ManagedSessionBinding, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
 import { assertManagedSyntheticAccess, executeManagedSyntheticProbe, type ManagedDataBinding } from "./managed-data-boundary"
-import { managedDocumentedCreate, managedEvaluation, managedEvaluationInput, managedEvaluationRequest } from "./managed-evaluation"
+import { isManagedFullEvaluation, managedDocumentedQualification, managedDocumentedCreate, managedEvaluationInput, managedEvaluationRequest } from "./managed-evaluation"
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
 const turnStatuses = new Set(["queued", "in_progress", "waiting", "completed", "failed", "cancelled"])
@@ -55,11 +55,11 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
     configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision, providerSessionId: sessionId,
   })
   async function dataAccess(scope: ManagedSessionScope, sessionId: string | null) {
-    if (scope.configurationVersion !== managedEvaluation.version && scope.configurationVersion !== managedDocumentedCreate.version) throw new Error("Managed configuration changed")
+    if (!isManagedFullEvaluation(scope.configurationVersion) && scope.configurationVersion !== managedDocumentedCreate.version) throw new Error("Managed configuration changed")
     return assertManagedSyntheticAccess(dataBinding(scope, sessionId), await boundary.readDataAuthority(scope))
   }
   function requireFullEvaluation(scope: ManagedSessionScope) {
-    if (scope.configurationVersion !== managedEvaluation.version) throw new Error("Documented create permits only start, metadata and cancellation")
+    if (!isManagedFullEvaluation(scope.configurationVersion)) throw new Error("Documented create permits only start, metadata and cancellation")
   }
   async function admit(scope: ManagedSessionScope, operation: Parameters<ManagedApplicationBoundary["admit"]>[1]) {
     const decision = await boundary.admit(scope, operation)
@@ -224,6 +224,7 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
      * Public removal is not physical erasure, settlement or proof of zero cost. */
     async cleanup(scope: ManagedSessionScope, approval: ManagedCleanupApproval) {
       requireFullEvaluation(scope)
+      if (scope.configurationVersion === managedDocumentedQualification.version) throw new Error("Qualification does not authorize deletion")
       const saved = await binding(scope, "usage")
       if (!boundary.authorizeCleanup || approval.purpose !== "delete_saved_synthetic_session" || !approval.approvalReference.trim()
         || approval.runId !== scope.runId || approval.sessionId !== saved.sessionId) throw new Error("Separate saved-session cleanup approval required")

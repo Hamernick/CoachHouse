@@ -8,11 +8,11 @@ import { dirname, isAbsolute } from "node:path"
 import { fileURLToPath } from "node:url"
 import { z } from "zod"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
-import { evaluateDocumentedCreateAdmission, evaluateManagedExceptionAdmission, type ManagedDocumentedCreateAuthorization, type ManagedDocumentedCreateExposure, type ManagedEvaluationException, type ManagedExposureSnapshot } from "@/features/ai-credits/accounting"
+import { evaluateDocumentedQualificationAdmission, MANAGED_DOCUMENTED_QUALIFICATION_LIMITS, type ManagedDocumentedQualificationAuthorization, type ManagedDocumentedQualificationExposure, evaluateDocumentedCreateAdmission, evaluateManagedExceptionAdmission, type ManagedDocumentedCreateAuthorization, type ManagedDocumentedCreateExposure, type ManagedEvaluationException, type ManagedExposureSnapshot } from "@/features/ai-credits/accounting"
 import type { AiRateCard } from "@/features/ai-credits"
 import type { ManagedCleanupApproval, ManagedSessionScope } from "../managed-types"
-import { createManagedEvaluationHarness, createManagedEvaluationLedger, type ManagedAccountingPort, matchesManagedEvaluationAuthorization } from "./managed-boundary"
-import { managedDocumentedCreate, managedEvaluation, managedEvaluationPolicy, managedEvaluationTariff } from "./managed-evaluation"
+import { createManagedQualificationTransport, createManagedEvaluationHarness, createManagedEvaluationLedger, type ManagedAccountingPort, matchesManagedEvaluationAuthorization } from "./managed-boundary"
+import { managedDocumentedQualification, managedDocumentedCreate, managedEvaluation, managedEvaluationPolicy, managedEvaluationTariff } from "./managed-evaluation"
 import { executeManagedSyntheticProbe } from "./managed-data-boundary"
 import { observeManagedQualificationTurn } from "./managed-qualification"
 import { ManagedSessionFailure } from "./managed-session"
@@ -49,9 +49,16 @@ type DocumentedApproval = {
   tariffSources: readonly string[]
   documentedContract: typeof managedDocumentedCreateContract
 }
-type Approval = LegacyApproval | DocumentedApproval
+type QualificationApproval = {
+  purpose: "execute_one_paid_synthetic_documented_qualification"
+  authorization: ManagedDocumentedQualificationAuthorization
+  authorizationConsumed: boolean
+  exposure: ManagedDocumentedQualificationExposure
+  tariffSources: readonly string[]
+}
+type Approval = LegacyApproval | DocumentedApproval | QualificationApproval
 type OperatorInput = {
-  mode?: "prepare" | "execute" | "create-diagnostic" | "documented-create"
+  mode?: "prepare" | "execute" | "create-diagnostic" | "documented-create" | "documented-qualification"
   diagnosticContract?: typeof managedCreateDiagnosticContract
   documentedContract?: typeof managedDocumentedCreateContract
   scope: ManagedSessionScope
@@ -62,7 +69,7 @@ type OperatorInput = {
   /** Must check the handed-off local target, marker and pinned function BEFORE each RPC. */
   localLedger: { assertTarget: () => Promise<void>; accounting: ManagedAccountingPort }
   /** Trusted operator supplies only the separately designated application credential. */
-  loadClient: () => Promise<OpenAI>
+  loadClient: (wrapFetch?: (fetch: typeof globalThis.fetch) => typeof globalThis.fetch) => Promise<OpenAI>
   signal?: AbortSignal
 }
 
@@ -134,27 +141,34 @@ async function finishCreateDiagnostic(input: { harness: Harness; scope: ManagedS
   return result
 }
 
-/** No package CLI, route, environment switch, credential read or DB action by default.
- * Full M1a has exactly three prescribed turns. Create-only requires its distinct
- * approval plus SQL admission and session-metadata tickets preserving the unknown predecessor. */
-export async function runManagedEvaluationOperator(input?: OperatorInput) {
-  if (!input || (input.mode !== "execute" && input.mode !== "create-diagnostic" && input.mode !== "documented-create"))
-    return { state: "prepared" as const, dispatchAllowed: false, maximumExposureMicrodollars: null }
+function validateOperatorMode(input: OperatorInput, approval: Approval | null) {
+  const qualification = input.mode === "documented-qualification"
   const documented = input.mode === "documented-create"
   const diagnostic = documented || input.mode === "create-diagnostic"
-  if (input.signal?.aborted) throw new Error("Managed operator stopped")
-  const approval = await input.readPaidApproval()
-  if (!approval || approval.purpose !== (documented ? "execute_one_paid_synthetic_documented_create"
+  if (!approval || approval.purpose !== (qualification ? "execute_one_paid_synthetic_documented_qualification" : documented ? "execute_one_paid_synthetic_documented_create"
     : diagnostic ? "execute_one_paid_synthetic_create_diagnostic" : "execute_one_paid_synthetic_evaluation"))
     throw new Error("Separate paid execution approval required")
   if (documented ? !matchesDocumentedContract(input.documentedContract)
     || approval.purpose !== "execute_one_paid_synthetic_documented_create" || !matchesDocumentedContract(approval.documentedContract)
     : diagnostic && (!matchesDiagnosticContract(input.diagnosticContract)
-      || approval.purpose === "execute_one_paid_synthetic_documented_create" || !matchesDiagnosticContract(approval.diagnosticContract)))
+      || !("diagnosticContract" in approval) || !matchesDiagnosticContract(approval.diagnosticContract)))
     throw new Error("Exact create diagnostic limits must be separately approved")
-  const scope = input.scope
-  if (scope.configurationVersion !== (documented ? managedDocumentedCreate.version : managedEvaluation.version))
+  if (input.scope.configurationVersion !== (qualification ? managedDocumentedQualification.version : documented ? managedDocumentedCreate.version : managedEvaluation.version))
     throw new Error("Managed operator configuration mismatch")
+  return { qualification, documented, diagnostic }
+}
+
+/** No package CLI, route, environment switch, credential read or DB action by default.
+ * Full M1a has exactly three prescribed turns. Create-only requires its distinct
+ * approval plus SQL admission and session-metadata tickets preserving the unknown predecessor. */
+export async function runManagedEvaluationOperator(input?: OperatorInput) {
+  if (!input || (input.mode !== "execute" && input.mode !== "create-diagnostic" && input.mode !== "documented-create" && input.mode !== "documented-qualification"))
+    return { state: "prepared" as const, dispatchAllowed: false, maximumExposureMicrodollars: null }
+  if (input.signal?.aborted) throw new Error("Managed operator stopped")
+  const approval = await input.readPaidApproval()
+  if (!approval) throw new Error("Separate paid execution approval required")
+  const { qualification, documented, diagnostic } = validateOperatorMode(input, approval)
+  const scope = input.scope
   const binding = { actorId: scope.actorId, organizationId: scope.organizationId, conversationId: scope.conversationId,
     configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision, providerSessionId: null }
   const configurationHash = managedEvaluationPolicy(binding, { binding, accessAllowed: true }, Date.now()).configurationHash
@@ -162,10 +176,13 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
   const exceptionBinding = { evaluationId: scope.runId, actorId: scope.actorId, organizationId: scope.organizationId,
     providerProjectId: authz.providerProjectId, configurationHash, tariff: input.tariff,
     scope: { conversationId: scope.conversationId, configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision } }
-  if (documented && configurationHash !== managedDocumentedCreate.configurationHash) throw new Error("Managed documented request changed")
-  if (!documented && (authz.mode !== "synthetic_one_test_exception" || diagnostic !== (authz.diagnostic?.purpose === "create_only")))
+  if ((documented || qualification) && configurationHash !== managedDocumentedCreate.configurationHash) throw new Error("Managed documented request changed")
+  if (!documented && !qualification && (authz.mode !== "synthetic_one_test_exception" || diagnostic !== (authz.diagnostic?.purpose === "create_only")))
     throw new Error("Managed diagnostic authorization mode mismatch")
-  const decision = approval.purpose === "execute_one_paid_synthetic_documented_create"
+  const decision = approval.purpose === "execute_one_paid_synthetic_documented_qualification"
+    ? evaluateDocumentedQualificationAdmission({ authorization: approval.authorization, authorizationConsumed: approval.authorizationConsumed,
+      exposure: approval.exposure, now: Date.now(), binding: { ...exceptionBinding, retainedRuns: approval.authorization.retainedRuns, limits: approval.authorization.limits } })
+    : approval.purpose === "execute_one_paid_synthetic_documented_create"
     ? evaluateDocumentedCreateAdmission({ authorization: approval.authorization, authorizationConsumed: approval.authorizationConsumed,
       exposure: approval.exposure, now: Date.now(), binding: { ...exceptionBinding, retainedPair: approval.authorization.retainedPair } })
     : evaluateManagedExceptionAdmission({ authorization: approval.authorization, authorizationConsumed: approval.authorizationConsumed,
@@ -177,6 +194,7 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
   const accounting: ManagedAccountingPort = async command => { await input.localLedger.assertTarget(); return input.localLedger.accounting(command) }
   const ledgerInput = { scope, configurationHash, tariff: input.tariff }
   const ledger = createManagedEvaluationLedger(ledgerInput, accounting)
+  let transport: ReturnType<typeof createManagedQualificationTransport> | undefined
   let harness: Harness | undefined, sessionId: string | undefined, currentIndex = 0
   const diagnosticBudget: DiagnosticBudget = { started: false, cancellationAttempted: false }
   let stream: Stream | undefined
@@ -187,8 +205,8 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
   try {
     await receipt.save({ phase: "reservation_planned", runId: scope.runId, configurationHash, approvalReference: authz.approvalReference,
       authorizationId: authz.id, deadlineAt: authz.deadlineAt, maximumExposureMicrodollars: null,
-      ...(documented ? { sessionSpendThresholdCents: null, sessionSpendThreshold: "ABSENT", maximumExpense: "UNKNOWN",
-        documentedContract: managedDocumentedCreateContract } : {}),
+      ...((documented || qualification) ? { sessionSpendThresholdCents: null, sessionSpendThreshold: "ABSENT", maximumExpense: "UNKNOWN",
+        ...(qualification ? { qualificationLimits: MANAGED_DOCUMENTED_QUALIFICATION_LIMITS } : { documentedContract: managedDocumentedCreateContract }) } : {}),
       tariff: input.tariff, tariffSources: approval.tariffSources, estimateCompleteness: "excludes_unobservable_cache_write_charges",
       ids: [0, 1, 2].map(index => fixedIds(scope.runId, index)), functionId: `${scope.runId}-function` })
     await ledger.reserve()
@@ -199,7 +217,9 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
       throw new Error("Authoritative one-shot binding unavailable")
     if (signal.aborted || Date.now() >= authz.deadlineAt) throw new Error("Managed operator stopped")
     // No credentials are touched before the separate approval AND atomic DB reservation.
-    const client = await input.loadClient()
+    if (authz.mode === "synthetic_documented_qualification_once") transport = createManagedQualificationTransport({ ...ledgerInput, accounting, authorization: authz })
+    const client = await input.loadClient(transport?.wrapFetch)
+    transport?.assertAttached()
     if (client.project !== actual?.providerProjectId || client.baseURL !== "https://api.openai.com/v1")
       throw new Error("Actual provider project mismatch")
     harness = createManagedEvaluationHarness({ ...ledgerInput, accounting, client, exception: authz })
@@ -222,6 +242,7 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
       currentIndex = index
       checkDeadline()
       const ids = fixedIds(scope.runId, index)
+      stream?.controller.abort()
       stream = await harness.subscribe(scope)
       if (index !== 0) {
         await receipt.save({ phase: "continuation_planned", ...ids })
@@ -264,11 +285,16 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
       await harness.bindTurn(ids.attemptId, turnId)
       await receipt.save({ phase: "turn_bound", ...ids, sessionId, turnId, startedAt })
       if (index === 0) {
+        let pendingReads = 1
         let pending = (await harness.retrieve(scope)).session.required_actions
         while (pending.length === 0) {
           const event = await next()
           if (terminal) throw new Error("Expected synthetic function missing")
-          if (event.type === "agent.session.requires_action") pending = (await harness.retrieve(scope)).session.required_actions
+          if (event.type === "agent.session.requires_action") {
+            if (qualification && pendingReads >= 2) throw new Error("Qualification pending-action read ceiling reached")
+            pendingReads++
+            pending = (await harness.retrieve(scope)).session.required_actions
+          }
         }
         if (pending.length !== 1 || pending[0].type !== "function_call" || pending[0].turn_id !== turnId
           || pending[0].name !== "coach_house_synthetic_probe") throw new Error("Unexpected managed required action")
@@ -314,12 +340,12 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
         try { executeManagedSyntheticProbe({ binding: { ...binding, providerSessionId: sessionId }, name: "application_write", arguments: {} },
           { binding: { ...binding, providerSessionId: sessionId }, accessAllowed: true }) } catch { denied = true }
         if (!denied) throw new Error("Synthetic application access boundary failed")
-        await receipt.save({ phase: "application_access_denied", handlerInvoked: false })
+        await receipt.save({ phase: "application_access_denied", handlerInvoked: false, evidenceScope: "local_synthetic_boundary_negative_assertion" })
       }
     }
-    await receipt.save({ phase: "sequence_observed", sessionId, proofs, reconciliationRequired: true, cleanup: "separate_approval_required" })
+    await receipt.save({ phase: "sequence_observed", sessionId, proofs, ...(transport ? { httpCounts: transport.counts() } : {}), reconciliationRequired: true, cleanup: "separate_approval_required" })
     return { state: "sequence_observed" as const, sessionId, recoveryScope: "completed_turn_history_only" as const,
-      activeStreamReplayQualified: false, reconciliationRequired: true, cleanup: "separate_approval_required" as const }
+      activeStreamReplayQualified: false, ...(transport ? { httpCounts: transport.counts() } : {}), reconciliationRequired: true, cleanup: "separate_approval_required" as const }
   } catch (error) {
     stop.abort()
     stream?.controller.abort()
@@ -340,6 +366,7 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
       try { await harness.cancel(scope, fixedIds(scope.runId, currentIndex).cancelId) } catch { /* Unknown stays unknown. */ }
     }
     await receipt.save({ phase: "reconciliation_required", sessionId: sessionId ?? null, maximumExposureMicrodollars: null,
+      ...(transport ? { httpCounts: transport.counts() } : {}),
       ...(error instanceof ManagedSessionFailure ? { failure: error.failure } : {}) })
     return { state: "reconciliation_required" as const, sessionId: sessionId ?? null, reconciliationRequired: true }
   } finally { clearTimeout(timer); stream?.controller.abort(); await receipt.close() }
@@ -453,7 +480,7 @@ export async function runManagedEvaluationOperatorFromConfig(configPath?: string
       if (!initialTargetChecked && !target.canUseWorkspaceAi) throw new Error("Initial synthetic actor authorization unavailable")
       initialTargetChecked = true // Later revocation must still permit SQL stop/usage authority.
     } },
-    loadClient: async () => {
+    loadClient: async (wrapFetch) => {
       const designated = fileURLToPath(new URL("../../../../../coach-house-platform-particle-system-20261009/.tmp/ch-c5-qualification/provider.env", import.meta.url))
       if (config.credentialPath !== designated) throw new Error("Only the designated application credential may be read")
       const values = new Map<string, string>()
@@ -468,6 +495,7 @@ export async function runManagedEvaluationOperatorFromConfig(configPath?: string
       if (!values.get("OPENAI_API_KEY") || !values.get("OPENAI_PROJECT_ID")) throw new Error("Designated application credential unavailable")
       return new OpenAI({ apiKey: values.get("OPENAI_API_KEY"), project: values.get("OPENAI_PROJECT_ID"),
         baseURL: "https://api.openai.com/v1", organization: null, maxRetries: 0, timeout: 15_000, logLevel: "off",
+        ...(wrapFetch ? { fetch: wrapFetch(globalThis.fetch) } : {}),
         ...((config.mode === "create-diagnostic" || config.mode === "documented-create") ? { fetchOptions: { redirect: "error" as const } } : {}) })
     },
   })

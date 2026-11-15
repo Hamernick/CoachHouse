@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
 import { observeManagedQualificationTurn } from "../../src/features/workspace-ai/server/managed-qualification"
-import { managedEvaluation } from "../../src/features/workspace-ai/server/managed-evaluation"
+import { managedDocumentedQualification, managedEvaluation } from "../../src/features/workspace-ai/server/managed-evaluation"
 
 vi.mock("server-only", () => ({}))
 type Input = Parameters<typeof observeManagedQualificationTurn>[0]
@@ -49,6 +49,14 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Da
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers() })
 
 describe("bounded M1a qualification observer", () => {
+  it("observes the separately versioned full qualification without weakening root or usage checks", async () => {
+    const f = fixture(); f.input = { ...f.input, scope: { ...scope, configurationVersion: managedDocumentedQualification.version } }
+    const task = observeManagedQualificationTurn(f.input); f.emit()
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(await task).toMatchObject({ trigger: "terminal_event", terminalStatus: "completed", observationEnd: "limit", reconciliationRequired: true })
+    expect(f.observeUsage).toHaveBeenCalledTimes(6); expect(f.cancel).not.toHaveBeenCalled()
+    expect(f.stream.controller.signal.aborted).toBe(true)
+  })
   it("cancels once at the original120s deadline and performs six serial delayed observations", async () => {
     const f = fixture(), observedAt: number[] = []
     f.observeUsage.mockImplementation(async () => { observedAt.push(Date.now() - epoch); return { retrieved: true, snapshot: f.snapshot() } })

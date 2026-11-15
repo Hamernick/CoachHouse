@@ -4,9 +4,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createHash } from "node:crypto"
 import OpenAI from "openai"
-import type { ManagedDocumentedCreateAuthorization, ManagedDocumentedCreateExposure, ManagedAccountingCommand } from "../../src/features/ai-credits/accounting"
+import { MANAGED_DOCUMENTED_QUALIFICATION_LIMITS, type ManagedDocumentedQualificationAuthorization, type ManagedDocumentedQualificationExposure, type ManagedDocumentedCreateAuthorization, type ManagedDocumentedCreateExposure, type ManagedAccountingCommand } from "../../src/features/ai-credits/accounting"
 import { runManagedEvaluationOperator, runManagedEvaluationOperatorFromConfig, cleanupManagedEvaluation, managedDocumentedCreateContract, managedCreateDiagnosticContract } from "../../src/features/workspace-ai/server/managed-evaluation-operator"
-import { managedDocumentedCreate, managedEvaluation, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationTariff } from "../../src/features/workspace-ai/server/managed-evaluation"
+import { managedDocumentedQualification, managedDocumentedCreate, managedEvaluation, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationTariff } from "../../src/features/workspace-ai/server/managed-evaluation"
 
 vi.mock("server-only", () => ({}))
 const directories: string[] = []
@@ -43,11 +43,13 @@ async function fixture(diagnostic = false, scope = diagnostic ? { ...defaultScop
     tariffSources: managedEvaluationTariff.sources, ...(diagnostic ? { diagnosticContract: managedCreateDiagnosticContract } : {}) }
   const commands: ManagedAccountingCommand[] = [], http: Array<{ method: string; url: string; body: unknown }> = []
   const attempts: Array<{ attemptId: string; kind: string; payloadHash: string; startedAt: string | null; turnId: string | null; outcome: string }> = []
+  const streamSignals: AbortSignal[] = []
+  const readClaims = new Map<string, number>()
   const observations: unknown[] = [], tickets = new Map<string, number>()
   const claims = new Set<string>()
   let boundSession: string | null = null, active = 1, sequence = 0, access = true, admission = true
   let lostCreate = false, timestampMissing = false, unknownUsage = false, neverFinish = false, revokeAtFunction = false, revokeAtCreate = false
-  let rejectedCreate = false, failedObservation = false
+  let rejectedCreate = false, failedObservation = false, missingPending = false
   let rejectedParameter: unknown = "private-param", rejectedCode = "forbidden", rejectedStatus = 403
   let metadataFailure = false, cancelFailure = false, ticketDenied = false, diagnosticExpired = false, mismatchedDiagnostic = false
   let streamController: ReadableStreamDefaultController<Uint8Array> | undefined
@@ -56,7 +58,7 @@ async function fixture(diagnostic = false, scope = diagnostic ? { ...defaultScop
   const turn = (index: number, usage: unknown = null) => ({ id: `turn_${index}`, session_id: "sess_1", object: "agent.session.turn",
     subagent_id: null, status: statuses.get(index), usage, created_at: 0, started_at: 0, completed_at: 1, error: null, agent_id: "agent_fixture" })
   const session = () => ({ id: "sess_1", object: "agent.session", status: statuses.get(active) === "waiting" ? "requires_action" : statuses.get(active) === "in_progress" ? "in_progress" : "idle",
-    required_actions: statuses.get(1) === "waiting" ? [pending] : [], agent: {}, environment: { type: "none" }, vault_ids: [], error: null, usage: null, metadata: {}, created_at: 0, last_active_at: 0 })
+    required_actions: statuses.get(1) === "waiting" && !missingPending ? [pending] : [], agent: {}, environment: { type: "none" }, vault_ids: [], error: null, usage: null, metadata: {}, created_at: 0, last_active_at: 0 })
   const emit = (type: string, index: number) => streamController?.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type,
     session_id: "sess_1", turn_id: `turn_${index}`, turn: turn(index), event_id: `event_${sequence++}` })}\n\n`))
   const accounting = vi.fn(async (command: ManagedAccountingCommand) => {
@@ -79,6 +81,10 @@ async function fixture(diagnostic = false, scope = diagnostic ? { ...defaultScop
       return { dispatch: true }
     }
     if (command.action === "bind") { boundSession = command.sessionId; if (command.turnId) attempts.find(a => a.attemptId === command.attemptId)!.turnId = command.turnId }
+    if (command.action === "read_claim") {
+      const n = (readClaims.get(command.kind) ?? 0) + 1; readClaims.set(command.kind, n)
+      return { retrieve: !ticketDenied, sequence: n }
+    }
     if (command.action === "retrieve") {
       const n = (tickets.get(command.attemptId) ?? 0) + 1; tickets.set(command.attemptId, n)
       return { retrieve: !ticketDenied && n <= ("scope" in command ? 2 : 6), sequence: n }
@@ -86,8 +92,7 @@ async function fixture(diagnostic = false, scope = diagnostic ? { ...defaultScop
     if (command.action === "observe") observations.push(command.observation)
     return { changed: true }
   })
-  const client = new OpenAI({ apiKey: "offline-fixture-key", project: authorization.providerProjectId, maxRetries: 0,
-    fetch: async (url, options) => {
+  const fixtureFetch: typeof globalThis.fetch = async (url, options) => {
       const method = options?.method ?? "GET", path = new URL(String(url)).pathname
       const body = options?.body ? JSON.parse(String(options.body)) : null
       http.push({ method, url: String(url), body })
@@ -99,8 +104,9 @@ async function fixture(diagnostic = false, scope = diagnostic ? { ...defaultScop
         if (diagnosticExpired) authorization.deadlineAt = Date.now() - 1
         return json(session())
       }
+      if (path.endsWith("/events") && method === "GET" && options?.signal) streamSignals.push(options.signal)
       if (path.endsWith("/events") && method === "GET") return new Response(new ReadableStream<Uint8Array>({
-        start(controller) { streamController = controller },
+        start(controller) { streamController = controller; if (missingPending) { emit("agent.session.requires_action", 1); emit("agent.session.requires_action", 1) } },
       }), { headers: { "content-type": "text/event-stream" } })
       if (path.endsWith("/events") && method === "POST") {
         const type = body.events[0].type
@@ -130,13 +136,14 @@ async function fixture(diagnostic = false, scope = diagnostic ? { ...defaultScop
       if (metadataFailure) return new Response(JSON.stringify({ error: { code: "forbidden", message: "private metadata error" } }),
         { status: 403, headers: { "content-type": "application/json", "x-request-id": "req_metadata_unknown" } })
       return json(session())
-    } })
+    }
+  const client = new OpenAI({ apiKey: "offline-fixture-key", project: authorization.providerProjectId, maxRetries: 0, fetch: fixtureFetch })
   const input = { mode: diagnostic ? "create-diagnostic" as const : "execute" as const, scope, tariff, receiptPath: join(directory, "evaluation.jsonl"),
     ...(diagnostic ? { diagnosticContract: managedCreateDiagnosticContract } : {}),
-    readPaidApproval: vi.fn(async () => approval), localLedger: { assertTarget: vi.fn(async () => {}), accounting }, loadClient: vi.fn(async () => client) }
-  return { input, approval, http, commands, observations, tickets, attempts,
+    readPaidApproval: vi.fn(async () => approval), localLedger: { assertTarget: vi.fn(async () => {}), accounting }, loadClient: vi.fn(async (wrapFetch?: (fetch: typeof globalThis.fetch) => typeof globalThis.fetch) => wrapFetch ? client.withOptions({ fetch: wrapFetch(fixtureFetch) }) : client) }
+  return { input, approval, http, commands, observations, tickets, attempts, streamSignals, readClaims,
     lostCreate: () => { lostCreate = true }, revoke: () => { access = false; admission = false },
-    missingTimestamp: () => { timestampMissing = true }, unknownUsage: () => { unknownUsage = true }, neverFinish: () => { neverFinish = true },
+    missingPending: () => { missingPending = true }, missingTimestamp: () => { timestampMissing = true }, unknownUsage: () => { unknownUsage = true }, neverFinish: () => { neverFinish = true },
     revokeAtFunction: () => { revokeAtFunction = true },
     revokeAtCreate: () => { revokeAtCreate = true },
     rejectCreateAndFailObservation: () => { rejectedCreate = true; failedObservation = true },
@@ -180,12 +187,90 @@ async function documentedFixture() {
     localLedger: { ...f.input.localLedger, accounting } } }
 }
 
-async function finishObservation(f: Awaited<ReturnType<typeof fixture>>, index: number) {
-  await vi.waitFor(() => expect(f.tickets.get(`${scope.runId}-turn-${index}`)).toBe(1))
+async function qualificationFixture() {
+  const f = await documentedFixture(), previous = f.approval.authorization
+  const nextScope = { ...f.input.scope, runId: "77777777-7777-4777-8777-777777777777", configurationVersion: managedDocumentedQualification.version }
+  const { retainedPair, ...common } = previous
+  const authorization: ManagedDocumentedQualificationAuthorization = { ...common, mode: "synthetic_documented_qualification_once",
+    id: "qualification-approval-1", evaluationId: nextScope.runId, scope: { ...common.scope, configurationVersion: nextScope.configurationVersion },
+    limits: MANAGED_DOCUMENTED_QUALIFICATION_LIMITS, retainedRuns: { original: retainedPair.original, diagnostic: retainedPair.diagnostic,
+      documentedCreate: { runId: previous.evaluationId, authorizationId: previous.id, configurationHash: previous.configurationHash, providerSessionId: "sess_previous" },
+      acceptedAggregateUnknownExposure: true, acceptedPotentialConcurrentExpense: true } }
+  const { documentedCreateAlreadyReserved: _used, ...priorExposure } = f.approval.exposure
+  const exposure: ManagedDocumentedQualificationExposure = { ...priorExposure, activeEvaluations: 3, unresolvedOperations: 3, admittedAttempts: 3,
+    qualificationAlreadyReserved: false, documentedCreate: { ...priorExposure.original, mode: "synthetic_documented_create_once",
+      runId: previous.evaluationId, authorizationId: previous.id, configurationHash: previous.configurationHash,
+      providerSessionId: "sess_previous", cancelRequested: true, retainedPair } }
+  const approval = { purpose: "execute_one_paid_synthetic_documented_qualification" as const, authorization, authorizationConsumed: false,
+    exposure, tariffSources: managedEvaluationTariff.sources }
+  const authoritative = { ...authorization, retainedRuns: structuredClone(authorization.retainedRuns) }
+  const accounting = async (command: ManagedAccountingCommand) => {
+    const result = await f.input.localLedger.accounting(command)
+    if (command.action === "read" || command.action === "read_stop") return { ...result,
+      binding: { ...nextScope, configurationHash: managedDocumentedQualification.configurationHash, sessionId: result.binding!.sessionId },
+      authorization: { ...authoritative, deadlineAt: new Date(authorization.deadlineAt).toISOString() } }
+    return result
+  }
+  return { ...f, approval, authoritative, input: { ...f.input, mode: "documented-qualification" as const, scope: nextScope,
+    readPaidApproval: vi.fn(async () => approval), localLedger: { ...f.input.localLedger, accounting } } }
+}
+
+async function finishObservation(f: { input: { scope: { runId: string } }; tickets: Map<string, number> }, index: number) {
+  await vi.waitFor(() => expect(f.tickets.get(`${f.input.scope.runId}-turn-${index}`)).toBe(1))
   await vi.advanceTimersByTimeAsync(16_001)
 }
 
 describe("default-off fixed managed evaluation operator", () => {
+  it("runs complete documented qualification through durable read tickets and the HTTP guard", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "performance"] })
+    const f = await qualificationFixture(), running = runManagedEvaluationOperator(f.input)
+    await finishObservation(f, 0); await finishObservation(f, 1); await finishObservation(f, 2)
+    expect(await running).toMatchObject({ state: "sequence_observed", activeStreamReplayQualified: false,
+      httpCounts: { create: 1, input: 2, function: 1, cancel: 1, events: 4, root_list: 3, session: 5, history: 4, usage: 18, total: 39 } })
+    expect(f.http).toHaveLength(39)
+    expect(createHash("sha256").update(JSON.stringify(f.http[0].body)).digest("hex")).toBe(managedDocumentedQualification.configurationHash)
+    expect(f.commands.filter(c => c.action === "read_claim")).toHaveLength(16)
+    expect(f.commands.filter(c => c.action === "retrieve")).toHaveLength(18)
+    expect(f.streamSignals).toHaveLength(4); expect(f.streamSignals.every(signal => signal.aborted)).toBe(true)
+    expect((await f.receipt()).find(r => r.phase === "application_access_denied")).toMatchObject({ evidenceScope: "local_synthetic_boundary_negative_assertion" })
+  })
+  it.each(["consent", "limits", "priorSession", "priorCount", "consumed"])("denies qualification before ledger/client: %s", async invalid => {
+    const f = await qualificationFixture()
+    if (invalid === "consent") Object.assign(f.approval.authorization.retainedRuns, { acceptedPotentialConcurrentExpense: false })
+    if (invalid === "limits") Object.assign(f.approval.authorization, { limits: { ...MANAGED_DOCUMENTED_QUALIFICATION_LIMITS, maximumHttpRequests: 42 } })
+    if (invalid === "priorSession") f.approval.exposure.documentedCreate.providerSessionId = "other"
+    if (invalid === "priorCount") f.approval.exposure.unresolvedOperations = 2
+    if (invalid === "consumed") f.approval.authorizationConsumed = true
+    await expect(runManagedEvaluationOperator(f.input)).rejects.toThrow()
+    expect(f.commands).toHaveLength(0); expect(f.input.loadClient).not.toHaveBeenCalled()
+  })
+  it("caps pending-action retrieval at two pairs before cancelling", async () => {
+    const f = await qualificationFixture(); f.missingPending()
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "reconciliation_required" })
+    expect(f.readClaims.get("session")).toBe(2); expect(f.readClaims.get("history")).toBe(2)
+    expect(f.commands.some(c => c.action === "function_result")).toBe(false)
+    expect(f.http.filter(r => r.method === "POST")).toHaveLength(2)
+    expect(f.commands.filter(c => c.action === "cancel")).toHaveLength(1)
+  })
+  it("requires the qualification fetch guard before any provider request", async () => {
+    const f = await qualificationFixture(), loader = f.input.loadClient
+    f.input.loadClient = vi.fn(async () => loader())
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "reconciliation_required" })
+    expect(f.http).toHaveLength(0)
+  })
+  it("denies a changed authoritative retained session before loading credentials", async () => {
+    const f = await qualificationFixture()
+    f.authoritative.retainedRuns.documentedCreate.providerSessionId = "different_session"
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "reconciliation_required" })
+    expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toHaveLength(0)
+  })
+  it("keeps qualification read tickets spent and uses only stop after ticket denial", async () => {
+    const f = await qualificationFixture(); f.denyTicket()
+    expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "reconciliation_required" })
+    expect(f.http.map(r => r.method)).toEqual(["POST", "POST"])
+    expect(f.commands.filter(c => c.action === "read_claim")).toHaveLength(1)
+    expect(f.commands.filter(c => c.action === "cancel")).toHaveLength(1)
+  })
   it("uses the documented request only with its separate approval and bounded create-only sequence", async () => {
     const f = await documentedFixture()
     expect(await runManagedEvaluationOperator(f.input)).toMatchObject({ state: "create_diagnostic_observed", qualificationComplete: false,
