@@ -7,6 +7,7 @@ import type { resolveActiveOrganization } from "@/lib/organization/active-org"
 import type { resolveOrganizationDocumentAccess } from "@/lib/organization/document-access"
 import { listUserModuleNotesIndex } from "@/lib/modules/notes-index"
 import { readWorkspaceNoteDocuments } from "./note-documents"
+import { listNoteSources, NoteSourceError } from "./note-source-service"
 import { particleBatchSchema } from "../lib/operation-schema"
 import { getParticleNotes, type NoteDocument } from "../lib/particle-notes"
 import type { ParticleBatch, ParticleCommit, ParticleResult } from "../types"
@@ -33,7 +34,7 @@ export async function handleNotesGet(request: NextRequest, accessResolvers: { re
         ? await accessResolvers.resolveOrganizationDocumentAccess(supabase, user.id, requested)
         : { ...active, supabase }
     if ("error" in access)
-      return NextResponse.json({ error: access.error }, { status: 403 })
+      return NextResponse.json({ error: access.error }, { status: "code" in access && access.code === "unavailable" ? 503 : 403 })
     const id = request.nextUrl.searchParams.get("id")
     if (id) {
       const detail = await readWorkspaceNoteDocuments(
@@ -49,9 +50,17 @@ export async function handleNotesGet(request: NextRequest, accessResolvers: { re
         : NextResponse.json({ error: "Note not found." }, { status: 404 })
     }
     const query = request.nextUrl.searchParams.get("q")?.trim().slice(0, 240) ?? ""
-    const [workspace, modules] = await Promise.all([
+    const [workspace, modules, sources] = await Promise.all([
       readWorkspaceNoteDocuments(access.supabase, access.orgId, user.id, undefined, query),
       listUserModuleNotesIndex({ supabase, userId: user.id, limit: null }),
+      listNoteSources(user.id, access.orgId, query).catch(error => {
+        // Scoped legacy support/coach access does not grant the new source domain.
+        // Keep its existing library available; never hide a transport failure.
+        const legacySupport = ("supportAccess" in access && access.supportAccess === true) ||
+          ("staffAccessLevel" in access && access.staffAccessLevel === "coach")
+        if (legacySupport && error instanceof NoteSourceError && error.code === "scope") return []
+        throw error
+      }),
     ])
     const personal: NoteDocument[] = modules.filter((note) => !query || note.content.toLocaleLowerCase().includes(query.toLocaleLowerCase())).map((note) => ({
       id: `note:${note.moduleId}`,
@@ -59,7 +68,11 @@ export async function handleNotesGet(request: NextRequest, accessResolvers: { re
       updatedAt: note.updatedAt,
       source: { kind: "module_note", moduleId: note.moduleId },
     }))
-    const notes = [...(Array.isArray(workspace) ? workspace : []), ...personal]
+    const independent: NoteDocument[] = sources.map(note => ({
+      id: `organization-note:${note.noteId}`, title: note.title, summary: note.summary, updatedAt: note.updatedAt,
+      source: { kind: "organization_note", organizationId: note.organizationId, noteId: note.noteId },
+    }))
+    const notes = [...(Array.isArray(workspace) ? workspace : []), ...personal, ...independent]
     const limit = request.nextUrl.searchParams.get("limit")
     let result
     try {
@@ -71,10 +84,10 @@ export async function handleNotesGet(request: NextRequest, accessResolvers: { re
       result,
       { headers: { "Cache-Control": "private, no-store" } }
     )
-  } catch {
+  } catch (error) {
     return NextResponse.json(
       { error: "Unable to load notes. Try again." },
-      { status: 500 }
+      { status: error instanceof NoteSourceError ? error.code === "scope" ? 403 : 503 : 500 }
     )
   }
 }

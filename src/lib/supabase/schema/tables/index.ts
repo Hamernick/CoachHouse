@@ -3,6 +3,7 @@ import type { OrganizationFormsTable, OrganizationFormVersionsTable, Organizatio
 import type { DocumentCollaborationRoomsTable, DocumentCollaborationUpdatesTable, DocumentFileVersionsTable, DocumentVersionOperationsTable } from "./document_collaboration"
 import type { CoachingCreditGrantsTable } from "./coaching_credit_grants"
 import type { OrganizationDocumentFilesTable } from "./organization_document_files"
+import type { OrganizationNotesTable, OrganizationNoteOperationsTable } from "./organization_notes"
 import type { GoogleCalendarConnectionsTable, GoogleCalendarOauthIntentsTable } from "./google_calendar_connections"
 import type { OrganizationsTable } from "./organizations"
 import type { PublicHandleReservationsTable } from "./public_handle_reservations"
@@ -403,6 +404,8 @@ export type PublicTables = {
   document_collaboration_rooms: DocumentCollaborationRoomsTable
   document_collaboration_updates: DocumentCollaborationUpdatesTable
   organization_document_files: OrganizationDocumentFilesTable
+  organization_notes: OrganizationNotesTable
+  organization_note_operations: OrganizationNoteOperationsTable
   google_calendar_oauth_intents: GoogleCalendarOauthIntentsTable
   google_calendar_connections: GoogleCalendarConnectionsTable
   google_drive_connections: GoogleDriveConnectionsTable

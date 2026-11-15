@@ -3,6 +3,7 @@ import type { Json } from "./json"
 import type { OrganizationWorkspaceObjectiveGroupsTable } from "./tables/organization_workspace_objective_groups"
 
 export type WorkspaceFunctions = {
+  organization_note_source_command: { Args: { p_actor_id: string; p_command: Json }; Returns: Json }
   export_workspace_table_snapshot: { Args: { p_org: string; p_view: string; p_table: string; p_view_revision: number }; Returns: Json }
   reorder_opportunity_feed: { Args: { p_org_id: string; p_previous: string[]; p_ordered: string[] }; Returns: Json }
   project_folder_access_review: { Args: { p_project_id: string; p_folder_id: string; p_actor_id: string; p_expected_revision?: number; p_members?: Json; p_workspace_changes?: Json }; Returns: Json }
