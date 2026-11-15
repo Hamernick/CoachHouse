@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { noteSourceCommandSchema, parseNoteSourceResult } from "@/features/workspace-particles/lib/note-source"
+import { noteSourceCommandSchema, parseNoteSourceResult, parseNoteCreateRecovery } from "@/features/workspace-particles/lib/note-source"
 
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), admin: vi.fn(), user: vi.fn(), board: vi.fn(), modules: vi.fn() }))
 vi.mock("server-only", () => ({}))
@@ -45,6 +45,34 @@ describe("independent note source service (controlled transport; native roles se
     for (const receipt of [{ ...result.receipt, operationId: id(999) }, { ...result.receipt, revision: "b".repeat(64) }, { ...result.receipt, noteId: id(22) }])
       expect(() => parseNoteSourceResult(command, { ...result, receipt })).toThrow()
     expect(() => parseNoteSourceResult({ action: "read", organizationId: org, noteId: id(22) }, source)).toThrow()
+    expect(() => parseNoteSourceResult(command, { ...result, replayed: true, receipt: { ...result.receipt, revision: "b".repeat(64) } })).toThrow()
+  })
+  it("returns only validated create-conflict recovery, then reads the current source separately", async () => {
+    const recovery = { kind: "created_note", organizationId: org, noteId, operationId, originalRevision: revision }
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: "40001", details: JSON.stringify(recovery) } })
+      .mockResolvedValueOnce({ data: { ...source, revision: "b".repeat(64), body: { content: "Later saved body" } }, error: null })
+    const response = await executeNoteSourceAction(command)
+    expect(response).toMatchObject({ ok: false, code: "conflict", retryable: false, recovery })
+    expect(response).not.toHaveProperty("value")
+    expect(parseNoteCreateRecovery(command, recovery)).toEqual(recovery)
+    const read = await executeNoteSourceAction({ action: "read", organizationId: org, noteId })
+    expect(read).toMatchObject({ ok: true, value: { body: { content: "Later saved body" }, revision: "b".repeat(64) } })
+    expect(mocks.rpc).toHaveBeenCalledTimes(2)
+  })
+  it("rejects unbound recovery details and never passes raw database details through", async () => {
+    const recovery = { kind: "created_note", organizationId: org, noteId, operationId, originalRevision: revision }
+    for (const value of [{ ...recovery, organizationId: id(2) }, { ...recovery, operationId: id(101) }, { ...recovery, body: "injected" }, "raw internal detail"]) {
+      expect(() => parseNoteCreateRecovery(command, value)).toThrow()
+      mocks.rpc.mockResolvedValue({ data: null, error: { code: "40001", details: typeof value === "string" ? value : JSON.stringify(value) } })
+      expect(await executeNoteSourceAction(command)).toEqual({ ok: false, code: "conflict", retryable: false, error: "This note changed. Review the saved note before trying again." })
+    }
+    const save = { action: "save" as const, organizationId: org, noteId, operationId, expectedRevision: revision, body: { content: "Saved" } }
+    expect(() => parseNoteCreateRecovery(save, recovery)).toThrow()
+    mocks.rpc.mockResolvedValue({ data: null, error: { code: "40001", details: JSON.stringify(recovery) } })
+    expect(await executeNoteSourceAction(save)).not.toHaveProperty("recovery")
+    mocks.rpc.mockResolvedValue({ data: null, error: { code: "42501", details: JSON.stringify(recovery) } })
+    expect(await executeNoteSourceAction(command)).toMatchObject({ ok: false, code: "scope" })
+    expect(await executeNoteSourceAction(command)).not.toHaveProperty("recovery")
   })
   it("sanitizes before the writer and preserves canonical rich content", async () => {
     const body = { content: "ignored", html: '<p><strong>Saved</strong><script>bad()</script></p>' }

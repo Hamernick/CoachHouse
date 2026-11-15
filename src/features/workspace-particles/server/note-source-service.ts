@@ -2,10 +2,10 @@ import "server-only"
 import { ZodError } from "zod"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { sanitizeNoteContent } from "@/lib/modules/note-content-server"
-import { noteSourceCommandSchema, parseNoteSourceResult, type NoteSourceCommand, type NoteSourceResult } from "../lib/note-source"
+import { noteSourceCommandSchema, parseNoteSourceResult, parseNoteCreateRecovery, type NoteCreateRecovery, type NoteSourceCommand, type NoteSourceResult } from "../lib/note-source"
 
 export class NoteSourceError extends Error {
-  constructor(public code: "invalid" | "scope" | "conflict" | "unavailable", message: string, public retryable = false) { super(message) }
+  constructor(public code: "invalid" | "scope" | "conflict" | "unavailable", message: string, public retryable = false, public recovery?: NoteCreateRecovery) { super(message) }
 }
 
 /** Actor comes only from a verified session; the RPC binds it to trusted headers. */
@@ -24,6 +24,11 @@ export async function runNoteSource<C extends NoteSourceCommand>(actorId: string
     const { data, error } = await client.rpc("organization_note_source_command", { p_actor_id: actorId, p_command: parsed })
     if (error) {
       if (error.code === "42501") throw new NoteSourceError("scope", "This note is unavailable or your access changed.")
+      if (error.code === "40001" && parsed.action === "create" && error.details) {
+        let recovery: NoteCreateRecovery | undefined
+        try { recovery = parseNoteCreateRecovery(parsed, JSON.parse(error.details)) } catch { /* Never expose unverified database details. */ }
+        if (recovery) throw new NoteSourceError("conflict", "This note was created and later changed. Open the saved note.", false, recovery)
+      }
       if (["40001", "23505", "PT409", "55P03"].includes(error.code))
         throw new NoteSourceError("conflict", "This note changed. Review the saved note before trying again.")
       if (error.code === "22023") throw new NoteSourceError("invalid", "Check this note and try again.")

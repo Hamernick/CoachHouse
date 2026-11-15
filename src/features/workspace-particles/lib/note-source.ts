@@ -24,6 +24,10 @@ export const noteSourceWriteResultSchema = z.strictObject({
   source: noteSourceSchema, receipt: noteSourceReceiptSchema, replayed: z.boolean(),
 }).refine(({ source, receipt }) => source.organizationId === receipt.organizationId &&
   source.noteId === receipt.noteId && source.revision === receipt.revision, "Unconfirmed note receipt")
+export const noteCreateRecoverySchema = z.strictObject({
+  kind: z.literal("created_note"), ...address, operationId: z.uuid(), originalRevision: noteSourceRevisionSchema,
+})
+export type NoteCreateRecovery = z.infer<typeof noteCreateRecoverySchema>
 export const noteSourceCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("create"), organizationId: z.uuid(), operationId: z.uuid(), body: noteSourceBodySchema }),
   z.strictObject({ action: z.literal("read"), ...address }),
@@ -39,7 +43,15 @@ export type NoteSourceResult<A extends NoteSourceCommand["action"]> =
   A extends "list" ? NoteSourceDirectory : A extends "read" ? NoteSource : NoteSourceWriteResult
 export type NoteSourceActionReply<A extends NoteSourceCommand["action"]> =
   { ok: true; value: NoteSourceResult<A> } |
-  { ok: false; error: string; code: "invalid" | "scope" | "conflict" | "unavailable"; retryable: boolean }
+  { ok: false; error: string; code: "invalid" | "scope" | "conflict" | "unavailable"; retryable: boolean; recovery?: NoteCreateRecovery }
+
+/** Recovery confirms the original creation identity, never a current body. */
+export function parseNoteCreateRecovery(command: NoteSourceCommand, input: unknown): NoteCreateRecovery {
+  const recovery = noteCreateRecoverySchema.parse(input)
+  if (command.action !== "create" || recovery.organizationId !== command.organizationId || recovery.operationId !== command.operationId)
+    throw new Error("Unconfirmed note creation recovery")
+  return recovery
+}
 
 /** Validate both shape and requested identity before any consumer accepts a save. */
 export function parseNoteSourceResult<C extends NoteSourceCommand>(command: C, input: unknown): NoteSourceResult<C["action"]> {

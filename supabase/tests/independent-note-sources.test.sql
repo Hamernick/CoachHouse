@@ -9,9 +9,10 @@ create function public.fixture_note_assert(ok boolean,label text) returns void l
 begin if ok is distinct from true then raise exception 'FAILED %',label; end if;
  raise notice 'Note proof [%]: %',current_user,label; end $$;
 create function public.fixture_note_error(command text,expected text,label text) returns void language plpgsql as $$
-declare caught text;
+declare caught text; detail text;
 begin
- begin execute command; exception when others then caught:=sqlstate; end;
+ begin execute command; exception when others then caught:=sqlstate; get stacked diagnostics detail=pg_exception_detail; end;
+ if expected='42501' and coalesce(detail,'') like '%created_note%' then raise exception 'Denied recovery leaked source identity'; end if;
  perform public.fixture_note_assert(caught=expected,label||' SQLSTATE '||coalesce(caught,'none'));
 end $$;
 create temporary table note_results(key text primary key,value jsonb);
@@ -50,7 +51,15 @@ insert into note_results select 'saved',public.organization_note_source_command(
 select public.fixture_note_assert((select value#>>'{source,revision}' from note_results where key='saved')<>(select value#>>'{source,revision}' from note_results where key='created'),'staff edit changes own source revision');
 select public.fixture_note_error(format('select public.organization_note_source_command(%L,%L)',public.fixture_note_id(4),jsonb_build_object('action','save','organizationId',public.fixture_note_id(1),'noteId',value#>>'{source,noteId}','expectedRevision',value#>>'{source,revision}','operationId',public.fixture_note_id(102),'body',jsonb_build_object('content','stale'))),'40001','stale save denied') from note_results where key='created';
 select set_config('request.headers',jsonb_build_object('x-coach-house-actor-id',public.fixture_note_id(1))::text,true);
-select public.fixture_note_error(format('select public.organization_note_source_command(%L,%L)',public.fixture_note_id(1),jsonb_build_object('action','create','organizationId',public.fixture_note_id(1),'operationId',public.fixture_note_id(100),'body',jsonb_build_object('content','Independent note','html','<p><strong>Independent</strong> note</p>'))),'40001','old replay after edit conflicts');
+do $$ declare detail text; caught text; begin
+ begin perform public.organization_note_source_command(public.fixture_note_id(1),jsonb_build_object('action','create','organizationId',public.fixture_note_id(1),'operationId',public.fixture_note_id(100),'body',jsonb_build_object('content','Independent note','html','<p><strong>Independent</strong> note</p>')));
+ exception when others then caught:=sqlstate; get stacked diagnostics detail=pg_exception_detail; end;
+ perform public.fixture_note_assert(caught='40001','changed create returns conflict');
+ insert into note_results values('create-recovery',detail::jsonb);
+end $$;
+select public.fixture_note_assert(value=jsonb_build_object('kind','created_note','organizationId',public.fixture_note_id(1),'noteId',(select value#>>'{source,noteId}' from note_results where key='created'),'operationId',public.fixture_note_id(100),'originalRevision',(select value#>>'{source,revision}' from note_results where key='created')),'create conflict confirms only original identity and revision') from note_results where key='create-recovery';
+insert into note_results select 'create-recovered-current',public.organization_note_source_command(public.fixture_note_id(1),jsonb_build_object('action','read','organizationId',value->>'organizationId','noteId',value->>'noteId')) from note_results where key='create-recovery';
+select public.fixture_note_assert(value=(select value->'source' from note_results where key='saved'),'fresh recovery read preserves later saved body and revision') from note_results where key='create-recovered-current';
 do $$ declare actor integer; result jsonb; begin
  foreach actor in array array[3,5,6,8,10] loop
   perform set_config('request.headers',jsonb_build_object('x-coach-house-actor-id',public.fixture_note_id(actor))::text,true);
@@ -74,9 +83,14 @@ insert into note_results select 'membership-owner-saved',public.organization_not
  'action','save','organizationId',public.fixture_note_id(1),'noteId',value#>>'{source,noteId}','expectedRevision',value#>>'{source,revision}',
  'operationId',public.fixture_note_id(402),'body',jsonb_build_object('content','Membership owner saved'))) from note_results where key='membership-owner-created';
 select public.fixture_note_assert(value#>>'{source,body,content}'='Membership owner saved' and value#>>'{source,revision}'<>(select value#>>'{source,revision}' from note_results where key='membership-owner-created'),'membership-owner saves with source CAS') from note_results where key='membership-owner-saved';
+insert into note_results select 'membership-owner-later',public.organization_note_source_command(public.fixture_note_id(10),jsonb_build_object(
+ 'action','save','organizationId',public.fixture_note_id(1),'noteId',value#>>'{source,noteId}','expectedRevision',value#>>'{source,revision}',
+ 'operationId',public.fixture_note_id(404),'body',jsonb_build_object('content','Later owner edit'))) from note_results where key='membership-owner-saved';
+select public.fixture_note_error(format('select public.organization_note_source_command(%L,%L)',public.fixture_note_id(10),jsonb_build_object('action','save','organizationId',public.fixture_note_id(1),'noteId',value#>>'{source,noteId}','expectedRevision',value#>>'{source,revision}','operationId',public.fixture_note_id(402),'body',jsonb_build_object('content','Membership owner saved'))),'40001','save replay after later edit still conflicts') from note_results where key='membership-owner-created';
 reset role;
 delete from public.organization_memberships where org_id=public.fixture_note_id(1) and member_id=public.fixture_note_id(10);
 set local role service_role;
+select public.fixture_note_error(format('select public.organization_note_source_command(%L,%L)',public.fixture_note_id(10),jsonb_build_object('action','create','organizationId',public.fixture_note_id(1),'operationId',public.fixture_note_id(401),'body',jsonb_build_object('content','Membership owner note'))),'42501','revoked membership-owner create reconciliation denied');
 select public.fixture_note_error(format('select public.organization_note_source_command(%L,%L)',public.fixture_note_id(10),jsonb_build_object('action','read','organizationId',public.fixture_note_id(1),'noteId',value#>>'{source,noteId}')),'42501','revoked membership-owner read denied') from note_results where key='membership-owner-saved';
 select public.fixture_note_error(format('select public.organization_note_source_command(%L,%L)',public.fixture_note_id(10),jsonb_build_object('action','save','organizationId',public.fixture_note_id(1),'noteId',value#>>'{source,noteId}','expectedRevision',value#>>'{source,revision}','operationId',public.fixture_note_id(403),'body',jsonb_build_object('content','Revoked owner edit'))),'42501','revoked membership-owner save denied') from note_results where key='membership-owner-saved';
 reset role;

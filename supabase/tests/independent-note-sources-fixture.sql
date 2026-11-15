@@ -19,6 +19,7 @@ $$;
 revoke all on function public.organization_activity_actor_id() from public,anon,authenticated,service_role;
 \ir ../migrations/20261114230000_independent_note_sources.sql
 \ir ../migrations/20261115100000_workspace_note_owner_access.sql
+\ir ../migrations/20261115103000_workspace_note_create_replay.sql
 set check_function_bodies=on;
 create function public.fixture_note_id(n integer) returns uuid language sql immutable as $$
  select ('e0200000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid;
