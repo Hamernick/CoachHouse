@@ -5,7 +5,7 @@ import { createSupabaseServerClient } from "@/lib/supabase/server"
 import { runResponseDataView } from "./response-source"
 import { runSheetDataView } from "./sheet-source"
 import type { Json } from "@/lib/supabase"
-import { dataViewCommandSchema, type DataViewResult } from "../lib/schema"
+import { dataViewCommandSchema, nativeTableViewDirectorySchema, type DataViewResult } from "../lib/schema"
 
 export async function runDataViewCommand(input: unknown): Promise<DataViewResult> {
   const parsed = dataViewCommandSchema.safeParse(input)
@@ -14,6 +14,24 @@ export async function runDataViewCommand(input: unknown): Promise<DataViewResult
   const client = await createSupabaseServerClient()
   const { data: auth, error: authError } = await client.auth.getUser()
   if (authError || !auth.user) return { ok: false, code: "denied", error: "Sign in to access this dataset." }
+  if (parsed.data.action === "native_table_views") {
+    const command = parsed.data
+    const { data, error } = await client.rpc("list_native_table_views", {
+      p_org: command.organizationId, p_after: command.cursor,
+    }).abortSignal(AbortSignal.timeout(10_000))
+    if (error) {
+      const code = error.code === "42501" ? "denied"
+        : ["40001", "55P03"].includes(error.code) ? "conflict" : "unavailable"
+      return { ok: false, code, error: "Saved table views are unavailable. Reload after access or source changes." }
+    }
+    const directory = nativeTableViewDirectorySchema.safeParse(data)
+    if (!directory.success || directory.data.organizationId !== command.organizationId
+      || directory.data.actorId !== auth.user.id.toLowerCase()
+      || directory.data.views.some(view => command.cursor !== null && view.viewId <= command.cursor)) {
+      return { ok: false, code: "unavailable", error: "Unable to verify the saved table directory. Reload to try again." }
+    }
+    return { ok: true, data: directory.data }
+  }
   // New RPC has a local typed boundary until generated Supabase types are refreshed.
   const rpc = client.rpc.bind(client) as unknown as (name: "workspace_data_view_command", args: { p_command: Json }) => { abortSignal: (signal: AbortSignal) => PromiseLike<PostgrestSingleResponse<Json>> }
     if (parsed.data.action === "create_view" && parsed.data.source.kind === "sheets") return await runSheetDataView(auth.user.id, parsed.data) ?? { ok: false, code: "denied", error: "Sheet source unavailable." }
