@@ -78,6 +78,56 @@ describe("explicit synthetic exception preflight (never dispatch permission)", (
   }
   const input = () => ({ authorization, binding: { ...authorization, scope: { ...authorization.scope }, tariff: { ...authorization.tariff } },
     authorizationConsumed: false, exposure: { ...exposure, outstandingMicrodollars: 0 }, now: 0 })
+  const diagnosticInput = () => {
+    const diagnostic: NonNullable<ManagedEvaluationException["diagnostic"]> = { purpose: "create_only", retainedRunId: "retained-run",
+      retainedAuthorizationId: "retained-approval", retainedConfigurationHash: "retained-config", acceptedConcurrentUnknownExposure: true }
+    const prior: NonNullable<ManagedExposureSnapshot["retainedRun"]> = { runId: diagnostic.retainedRunId,
+      authorizationId: diagnostic.retainedAuthorizationId, configurationHash: diagnostic.retainedConfigurationHash,
+      organizationId: authorization.organizationId, actorId: authorization.actorId, providerProjectId: authorization.providerProjectId,
+      model: authorization.model, status: "reconciling", providerCostState: "unconfirmed", maximumExposureMicrodollars: null,
+      settled: false, memberChargeCredits: 0, providerSessionId: null, diagnostic: false, diagnosticAlreadyReserved: false }
+    return { ...input(), authorization: { ...authorization, diagnostic }, binding: { ...input().binding, diagnostic: { ...diagnostic } },
+      exposure: { outstandingMicrodollars: null, activeEvaluations: 1, unresolvedOperations: 1, admittedAttempts: 1,
+        cancelRequested: false, retainedRun: prior } as ManagedExposureSnapshot }
+  }
+  it("permits only the named diagnostic preflight, preserving both unknown liability and the predecessor", () => {
+    const request = diagnosticInput(), before = JSON.stringify(request)
+    expect(evaluateManagedExceptionAdmission(request)).toEqual({ allowed: true, authorizationId: "one-test", maximumExposureMicrodollars: null })
+    expect(JSON.stringify(request)).toBe(before)
+    expect(evaluateManagedExceptionAdmission({ ...request, authorization }).allowed).toBe(false)
+    expect(evaluateManagedAdmission(policy, request.exposure, 0).allowed).toBe(false)
+  })
+  it.each([
+    { runId: "different" }, { authorizationId: "different" }, { configurationHash: "different" },
+    { organizationId: "different" }, { actorId: "different" }, { providerProjectId: "proj_other" }, { model: "gpt-6-astra" },
+    { status: "succeeded" }, { providerCostState: "measured" }, { maximumExposureMicrodollars: 0 },
+    { settled: true }, { memberChargeCredits: 1 }, { providerSessionId: "now-known" },
+    { diagnostic: true }, { diagnosticAlreadyReserved: true },
+  ])("rejects altered predecessor, chain or consumed diagnostic %j", patch => {
+    const request = diagnosticInput()
+    request.exposure.retainedRun = { ...request.exposure.retainedRun, ...patch } as NonNullable<ManagedExposureSnapshot["retainedRun"]>
+    expect(evaluateManagedExceptionAdmission(request).allowed).toBe(false)
+  })
+  it.each([
+    { outstandingMicrodollars: 0 }, { activeEvaluations: 0 }, { activeEvaluations: 2 },
+    { unresolvedOperations: 0 }, { unresolvedOperations: 2 }, { admittedAttempts: 0 }, { admittedAttempts: 2 },
+    { retainedRun: undefined }, { cancelRequested: true },
+  ])("cannot hide additional liability or override stopped admission %j", patch => {
+    const request = diagnosticInput()
+    expect(evaluateManagedExceptionAdmission({ ...request, exposure: { ...request.exposure, ...patch } }).allowed).toBe(false)
+  })
+  it("requires separate matching explicit acceptance, a fresh identity and an unused approval", () => {
+    const request = diagnosticInput()
+    expect(evaluateManagedExceptionAdmission({ ...request, binding: { ...request.binding, diagnostic: undefined } }).allowed).toBe(false)
+    expect(evaluateManagedExceptionAdmission({ ...request, authorizationConsumed: true }).allowed).toBe(false)
+    for (const patch of [{ evaluationId: "retained-run" }, { id: "retained-approval" }]) {
+      const authz = { ...request.authorization, ...patch }
+      expect(evaluateManagedExceptionAdmission({ ...request, authorization: authz, binding: { ...request.binding, ...patch } }).allowed).toBe(false)
+    }
+    const diagnostic = { ...request.authorization.diagnostic, acceptedConcurrentUnknownExposure: false } as unknown as NonNullable<ManagedEvaluationException["diagnostic"]>
+    expect(evaluateManagedExceptionAdmission({ ...request, authorization: { ...request.authorization, diagnostic },
+      binding: { ...request.binding, diagnostic } }).allowed).toBe(false)
+  })
   it("is absent by default and never fabricates a numeric reservation", () => {
     expect(evaluateManagedExceptionAdmission({ ...input(), authorization: null }).allowed).toBe(false)
     expect(evaluateManagedExceptionAdmission(input())).toEqual({ allowed: true, authorizationId: "one-test", maximumExposureMicrodollars: null })
@@ -134,6 +184,18 @@ describe("managed metadata through the shared accounting port", () => {
       startedAt: "2026-11-14T12:00:00.123456+00:00", turnId: "turn1", outcome: "running" }],
   })
   const read = (action: "read" | "read_stop" = "read") => managedAiAccounting({ action, operationId: "operation", organizationId: "org", actorId: "actor" })
+  it("preserves the named diagnostic approval and sends a rootless metadata ticket without inventing a turn", async () => {
+    const diagnostic = { purpose: "create_only", retainedRunId: "prior", retainedAuthorizationId: "prior-auth",
+      retainedConfigurationHash: "prior-hash", acceptedConcurrentUnknownExposure: true }
+    const data = metadata()
+    rpc.mockResolvedValueOnce({ data: { ...data, authorization: { ...data.authorization, diagnostic } }, error: null })
+    expect((await read()).authorization?.diagnostic).toEqual(diagnostic)
+    rpc.mockResolvedValueOnce({ data: { retrieve: true, sequence: 1, retainExposure: true }, error: null })
+    await managedAiAccounting({ action: "retrieve", scope: "session_metadata", operationId: "operation", organizationId: "org",
+      actorId: "actor", attemptId: "start", sessionId: "saved-session", observationId: "get1" })
+    expect(rpc).toHaveBeenLastCalledWith("managed_workspace_ai_accounting", { p_action: "retrieve", p_id: "operation", p_org_id: "org", p_actor_id: "actor",
+      p_payload: { scope: "session_metadata", attemptId: "start", sessionId: "saved-session", observationId: "get1" } })
+  })
   it.each(["read", "read_stop"] as const)("preserves original clock and approval metadata on %s, dropping unlisted fields", async action => {
     const data = metadata()
     rpc.mockResolvedValueOnce({ data: { ...data, privateText: "secret", authorization: { ...data.authorization, key: "secret" },

@@ -20,6 +20,14 @@ export type ManagedExposureSnapshot = {
   unresolvedOperations: number
   admittedAttempts: number
   cancelRequested: boolean
+  /** Read-only evidence of the sole retained predecessor, never a cost release. */
+  retainedRun?: {
+    runId: string; authorizationId: string; configurationHash: string
+    organizationId: string; actorId: string; providerProjectId: string; model: string
+    status: "reconciling"; providerCostState: "unconfirmed"; maximumExposureMicrodollars: null
+    settled: false; memberChargeCredits: 0; providerSessionId: null
+    diagnostic: false; diagnosticAlreadyReserved: false
+  }
 }
 
 export type ManagedAdmissionDecision =
@@ -47,10 +55,19 @@ export type ManagedEvaluationException = {
   deadlineAt: number
   accountQualified: boolean
   processingQualified: boolean
+  /** Separately approved once; initial create starts inference, possibly while
+   * the named predecessor still runs. Neither liability becomes bounded. */
+  diagnostic?: {
+    purpose: "create_only"
+    retainedRunId: string
+    retainedAuthorizationId: string
+    retainedConfigurationHash: string
+    acceptedConcurrentUnknownExposure: true
+  }
 }
 
 export type ManagedExceptionBinding = Pick<ManagedEvaluationException,
-  "evaluationId" | "organizationId" | "actorId" | "providerProjectId" | "configurationHash" | "scope" | "tariff">
+  "evaluationId" | "organizationId" | "actorId" | "providerProjectId" | "configurationHash" | "scope" | "tariff" | "diagnostic">
 
 export type ManagedExceptionDecision =
   | { allowed: true; authorizationId: string; maximumExposureMicrodollars: null }
@@ -114,6 +131,7 @@ export type ManagedAccountingCommand = {
   | { action: "transport"; attemptId: string; sessionId: string | null; requestId: string | null; state: "accepted" | "unknown" }
   | { action: "function_result"; attemptId: string; sessionId: string; turnId: string; callId: string; output: string }
   | { action: "retrieve"; attemptId: string; sessionId: string; turnId: string; observationId: string }
+  | { action: "retrieve"; scope: "session_metadata"; attemptId: string; sessionId: string; observationId: string; turnId?: never }
   | { action: "observe"; attemptId: string; sessionId: string; turnId: string; observationId: string; observation: ManagedUsageObservation }
   | { action: "cancel"; attemptId?: string }
 )

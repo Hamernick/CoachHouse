@@ -112,6 +112,26 @@ export function evaluateManagedExceptionAdmission(input: {
       || exposure.cancelRequested) return deny("admission_closed")
     if (input.authorizationConsumed !== false) return deny("exception_consumed")
     for (const n of [exposure.activeEvaluations, exposure.unresolvedOperations, exposure.admittedAttempts]) natural(n)
+    if (authz.diagnostic !== undefined) {
+      const diagnostic = authz.diagnostic, prior = exposure.retainedRun
+      const keys = ["purpose", "retainedRunId", "retainedAuthorizationId", "retainedConfigurationHash", "acceptedConcurrentUnknownExposure"] as const
+      if (!diagnostic || diagnostic.purpose !== "create_only" || diagnostic.acceptedConcurrentUnknownExposure !== true
+        || Object.keys(diagnostic).length !== keys.length || !binding.diagnostic
+        || keys.some(key => binding.diagnostic?.[key] !== diagnostic[key])) return deny("diagnostic_not_authorized")
+      for (const key of ["retainedRunId", "retainedAuthorizationId", "retainedConfigurationHash"] as const) identity(diagnostic[key])
+      if (!prior || prior.runId !== diagnostic.retainedRunId || prior.authorizationId !== diagnostic.retainedAuthorizationId
+        || prior.configurationHash !== diagnostic.retainedConfigurationHash || prior.runId === authz.evaluationId || prior.authorizationId === authz.id
+        || prior.organizationId !== authz.organizationId || prior.actorId !== authz.actorId
+        || prior.providerProjectId !== authz.providerProjectId || prior.model !== authz.model
+        || prior.status !== "reconciling" || prior.providerCostState !== "unconfirmed" || prior.maximumExposureMicrodollars !== null
+        || prior.settled !== false || prior.memberChargeCredits !== 0 || prior.providerSessionId !== null
+        || prior.diagnostic !== false || prior.diagnosticAlreadyReserved !== false)
+        return deny("diagnostic_predecessor_conflict")
+      if (exposure.outstandingMicrodollars !== null || exposure.activeEvaluations !== 1
+        || exposure.unresolvedOperations !== 1 || exposure.admittedAttempts !== 1) return deny("diagnostic_requires_named_predecessor_only")
+      return { allowed: true, authorizationId: authz.id, maximumExposureMicrodollars: null }
+    }
+    if (binding.diagnostic !== undefined) return deny("diagnostic_not_authorized")
     if (exposure.outstandingMicrodollars === null) return deny("outstanding_exposure_unknown")
     natural(exposure.outstandingMicrodollars)
     if (exposure.activeEvaluations !== 0 || exposure.unresolvedOperations !== 0 || exposure.admittedAttempts !== 0)

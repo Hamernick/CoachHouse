@@ -31,6 +31,9 @@ export async function managedAiAccounting(command: ManagedAccountingCommand) {
       mode: z.enum(["proven_bound", "synthetic_one_test_exception"]), id: z.string().min(1),
       approvalReference: z.string().min(1).max(200).nullable(), providerProjectId: z.string().min(1).max(200).nullable(),
       deadlineAt: z.string().refine(value => Number.isFinite(Date.parse(value))),
+      diagnostic: z.object({ purpose: z.literal("create_only"), retainedRunId: z.string().min(1).max(200),
+        retainedAuthorizationId: z.string().min(1).max(200), retainedConfigurationHash: z.string().min(1).max(200),
+        acceptedConcurrentUnknownExposure: z.literal(true) }).strict().optional(),
     }).refine(value => value.mode === "proven_bound" || (value.approvalReference !== null && value.providerProjectId !== null)).optional(),
     attempts: z.array(z.object({
       attemptId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/), kind: z.enum(["start", "continue"]),
