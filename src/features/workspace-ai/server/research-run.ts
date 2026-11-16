@@ -1,5 +1,7 @@
-import { createManagedConversationPort } from "./managed-conversation"
-import { managedNormalChatDeployment, loadManagedNormalChatClient, runManagedNormalChatTurn } from "./managed-session"
+import type { ManagedNormalChatResult } from "../managed-types"
+import { managedQuestionResponseRequestSchema, type ManagedQuestionResponseRequest } from "../research-types"
+import { createManagedConversationPort, loadManagedQuestionConversationPort } from "./managed-conversation"
+import { managedNormalChatDeployment, loadManagedNormalChatClient, runManagedNormalChatTurn, runManagedQuestionResponse } from "./managed-session"
 import { assertResearchCanvasAccess } from "./research-canvas-access"
 import "server-only"
 import { isResearchReply } from "../lib/research-response"
@@ -131,9 +133,36 @@ export async function readResearchRun(id:string,target:ResearchTarget) {
     await assertResearchSourcesAccessible(context, result, isResearchReply(result) ? "history" : "apply")
   }
   await assertResearchCanvasAccess(context)
+  let pendingQuestion: import("../managed-conversation-types").ManagedQuestionProjection | undefined
+  const deployment = managedNormalChatDeployment()
+  if (deployment.selected && target.mode === "new_objective" && run.status !== "succeeded") {
+    const loaded = await loadManagedQuestionConversationPort({ runId: id, organizationId: target.organizationId, actorId: context.user.id,
+      configurationHash: deployment.configuration.configurationHash,
+      questionsEnabled: deployment.configuration.generationEnabled && deployment.questionsEnabled })
+    if (loaded.state === "managed") {
+      const question = await loaded.conversation.questions.read()
+      if (question.state === "ready" && question.runId === id && question.question) pendingQuestion = question.question
+    }
+  }
   return researchSnapshotSchema.parse({version:1,id:run.id,status:run.status,credits:run.charged_credits,...processing,result,
-    resultRevision:result?1:null,applicability:result?(isResearchReply(result)?"read_only":"review_required"):"unavailable"})
+    ...(pendingQuestion ? { pendingQuestion } : {}), resultRevision:result?1:null,applicability:result?(isResearchReply(result)?"read_only":"review_required"):"unavailable"})
 }
+async function managedChatResponse(result: ManagedNormalChatResult, id: string, target: ResearchTarget) {
+  const headers = { "Cache-Control": "no-store" }
+  if (result.state === "recorded") {
+    const snapshot = researchSnapshotSchema.parse(result.snapshot)
+    if (snapshot.id !== id || (snapshot.result && JSON.stringify(snapshot.result.target) !== JSON.stringify(target))) throw new Error("Managed result changed")
+    return Response.json({ run: snapshot }, { headers })
+  }
+  if (result.state === "waiting" || result.state === "existing") {
+    const snapshot = await readResearchRun(id, target)
+    if (result.state === "waiting" && (!snapshot.pendingQuestion || snapshot.pendingQuestion.id !== result.question.id)) throw new Error("Question recovery required")
+    return Response.json({ run: snapshot }, { headers })
+  }
+  if (result.state === "unknown") return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError(result.failure)), reserved: true }, { status: 409, headers })
+  return Response.json({ error: "Chat is unavailable.", failure: { code: result.reason }, reserved: result.reserved }, { status: 409, headers })
+}
+
 /** The existing transport and saved-run protocol also present managed plain replies.
  * Selecting managed chat never falls back to the legacy generation path. */
 async function handleManagedWorkspaceChat(request: Request, input: import("../research-types").ResearchRequest,
@@ -170,23 +199,7 @@ async function handleManagedWorkspaceChat(request: Request, input: import("../re
       try {
       const result = await runManagedNormalChatTurn({ port: admittedPort, configuration: deployment.configuration, providerProjectId: deployment.providerProjectId,
         loadClient: () => loadManagedNormalChatClient(deployment.providerProjectId), questionsEnabled: deployment.questionsEnabled })
-      if (result.state === "recorded") {
-        const snapshot = researchSnapshotSchema.parse(result.snapshot)
-        if (snapshot.id !== input.id || (snapshot.result && JSON.stringify(snapshot.result.target) !== JSON.stringify(input.target)))
-          return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("run_interrupted")), reserved: true }, { status: 409, headers })
-        return Response.json({ run: snapshot }, { headers })
-      }
-      if (result.state === "waiting") {
-        const snapshot = await readResearchRun(input.id, input.target)
-        if (!snapshot.pendingQuestion || snapshot.pendingQuestion.id !== result.question.id) throw new Error("Question recovery required")
-        return Response.json({ run: snapshot }, { headers })
-      }
-      if (result.state === "existing") {
-        try { return Response.json({ run: await readResearchRun(input.id, input.target) }, { headers }) }
-        catch { return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("run_interrupted")), reserved: true }, { status: 409, headers }) }
-      }
-      if (result.state === "unknown") return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError(result.failure)), reserved: true }, { status: 409, headers })
-      return Response.json({ error: "Chat is unavailable.", failure: { code: result.reason }, reserved: result.reserved }, { status: 409, headers })
+      return await managedChatResponse(result, input.id, input.target)
       } catch {
         return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("run_interrupted")), reserved: true }, { status: 409, headers })
       }
@@ -205,16 +218,68 @@ async function handleManagedWorkspaceChat(request: Request, input: import("../re
   }
 }
 
+/** A response owns the existing run and answer claim, never a new reservation. */
+async function handleManagedQuestionResponse(request: Request, input: ManagedQuestionResponseRequest,
+  deployment: ReturnType<typeof managedNormalChatDeployment>) {
+  const headers = { "Cache-Control": "no-store" }
+  const unavailable = (code: string) => Response.json({ error: "Question is unavailable. Check status.", failure: { code }, reserved: true }, { status: 409, headers })
+  if (!deployment.selected || !deployment.configuration.generationEnabled || !deployment.questionsEnabled
+    || !deployment.configuration.staging || deployment.configuration.questionProfileHash !== deployment.configuration.configurationHash) return unavailable("admission_closed")
+  try {
+    const context = await loadResearchContext(input.target, false)
+    const loaded = await loadManagedQuestionConversationPort({ runId: input.id, organizationId: input.target.organizationId, actorId: context.user.id,
+      configurationHash: deployment.configuration.configurationHash, questionsEnabled: true })
+    if (loaded.state !== "managed") return unavailable(loaded.state === "denied" ? loaded.reason : "run_interrupted")
+    const port = loaded.conversation, questions = port.questions
+    const authority = await port.readAuthority()
+    if (authority.state !== "authorized" || authority.identity.runId !== input.id || authority.identity.organizationId !== input.target.organizationId
+      || authority.identity.actorId !== context.user.id || authority.canvasId !== input.target.canvasId) return unavailable("access_denied")
+    const claim = await questions.claimResponse({ questionId: input.questionId, revision: input.revision,
+      draftRevision: input.draftRevision, operationId: input.operationId, kind: input.mode })
+    if (claim.runId !== input.id || claim.state === "unknown") return unavailable("run_interrupted")
+    if (claim.state === "denied") return unavailable(claim.reason)
+    if (claim.state === "existing") return await managedChatResponse({ state: "existing", runId: input.id, reserved: true }, input.id, input.target)
+    let consumed = false
+    const admitted: typeof port = { ...port, questions: { ...questions, claimResponse: async revision => {
+      if (consumed || revision.questionId !== input.questionId || revision.revision !== input.revision || revision.draftRevision !== input.draftRevision
+        || revision.operationId !== input.operationId || revision.kind !== input.mode)
+        return { state: "unknown", runId: input.id, questionId: input.questionId, operationId: input.operationId, reason: "question_unavailable", dispatch: false }
+      consumed = true
+      return claim
+    } } }
+    const execute = async () => {
+      try {
+        const result = await runManagedQuestionResponse({ port: admitted, request: input, configuration: deployment.configuration,
+          providerProjectId: deployment.providerProjectId, questionsEnabled: true, loadClient: () => loadManagedNormalChatClient(deployment.providerProjectId) })
+        return await managedChatResponse(result, input.id, input.target)
+      } catch { return unavailable("run_interrupted") }
+    }
+    if (process.env.WORKSPACE_AI_PROGRESS_STREAM === "1" && request.headers.get("x-coach-house-chat") === "1")
+      return researchChatStream({ runId: input.id, requestId: input.id, target: input.target,
+        scope: { organizationId: input.target.organizationId, canvasId: context.canvasId, userId: context.user.id } }, async phase => {
+          const heartbeat = setInterval(() => phase("planning"), 10000)
+          try { return await execute() } finally { clearInterval(heartbeat) }
+        })
+    return execute()
+  } catch { return unavailable("run_interrupted") }
+}
+
 export async function handleWorkspaceResearch(request:Request) {
   const headers={"Cache-Control":"no-store"}
   if(request.headers.get("origin")!==new URL(request.url).origin) return Response.json({error:"Request origin not allowed."},{status:403,headers})
   let reserved:string|null=null, reservationAttempt:string|null=null, responseId:string|null=null
   try {
-    const input=await (async()=>{
-      try { return researchRequestSchema.parse(await readAiRequestBody(request)) }
+    const body = await (async () => { try { return await readAiRequestBody(request) } catch { throw new ResearchRecoveryError("invalid_request") } })()
+    const managed = managedNormalChatDeployment()
+    if (body && typeof body === "object" && "kind" in body && body.kind === "managed_question_response") {
+      const response = managedQuestionResponseRequestSchema.safeParse(body)
+      if (!response.success) return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("invalid_request")), reserved: true }, { status: 409, headers })
+      return handleManagedQuestionResponse(request, response.data, managed)
+    }
+    const input = (() => {
+      try { return researchRequestSchema.parse(body) }
       catch { throw new ResearchRecoveryError("invalid_request") }
     })()
-    const managed = managedNormalChatDeployment()
     if (managed.selected) return handleManagedWorkspaceChat(request, input, managed)
     if (input.billingMode === "staging_allowance") return Response.json({ error: "Chat is unavailable.", failure: { code: "staging_not_authorized" }, reserved: false }, { status: 409, headers })
     const context=await loadResearchContext(input.target), {config,documentEmbedding}=resolveDocumentEmbeddingConfig(researchConfig(input.publicResearch),configuredDocumentEmbedding())

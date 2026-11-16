@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import OpenAI from "openai"
 import { createHash } from "node:crypto"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
-import { parseManagedQuestionArguments, managedNormalChatStopOperationId, stopManagedNormalChatTurn, managedNormalChatConfigurationHash, runManagedNormalChatTurn, createManagedEventDiagnostics, createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
+import { runManagedQuestionResponse, parseManagedQuestionArguments, managedNormalChatStopOperationId, stopManagedNormalChatTurn, managedNormalChatConfigurationHash, runManagedNormalChatTurn, createManagedEventDiagnostics, createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
 import { createManagedEvaluationHarness } from "../../src/features/workspace-ai/server/managed-boundary"
 import { observeManagedQualificationTurn } from "../../src/features/workspace-ai/server/managed-qualification"
 import { managedCancellationRequalification, managedDocumentedQualification, managedDocumentedCreate, managedEvaluation, managedEvaluationInput, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationSequence } from "../../src/features/workspace-ai/server/managed-evaluation"
@@ -13,6 +13,7 @@ vi.mock("server-only", () => ({}))
 const chatRpc = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: chatRpc }) }))
 import { cancelManagedChatTurn } from "@/features/ai-credits/accounting"
+import type { ManagedQuestionPort, ManagedQuestionProjection, ManagedQuestionCallBinding, ManagedQuestionWorkLease } from "@/features/workspace-ai/managed-conversation-types"
 import { managedQuestionnaireSchema, validateManagedQuestionDraft } from "@/features/workspace-ai/research-types"
 const scope: ManagedSessionScope = {
   organizationId: "11111111-1111-4111-8111-111111111111", actorId: "22222222-2222-4222-8222-222222222222",
@@ -805,5 +806,121 @@ describe("managed questionnaire public contract", () => {
     expect(managedQuestionnaireSchema.safeParse({ ...questionnaire, items: [questionnaire.items[0], questionnaire.items[0]] }).success).toBe(false)
     expect(managedQuestionnaireSchema.safeParse({ ...questionnaire, items: [{ ...questionnaire.items[0],
       choices: [questionnaire.items[0].choices[0], questionnaire.items[0].choices[0]] }] }).success).toBe(false)
+  })
+})
+
+
+function questionChatFixture() {
+  const f = normalChatFixture(), requests: RecordedRequest[] = []
+  const questionnaire = { title: "Choose a direction", items: [{ name: "direction", prompt: "Which direction?", description: null,
+    required: true, multiple: false, choices: [{ value: "small", label: "Small", description: null }], input: null }] }
+  let phase: "active" | "waiting" = "active", replyPrefix = "", binding: ManagedQuestionCallBinding | null = null, claimed = false
+  let foreign = false, lost = false
+  const humanDeadlineAt = new Date(Date.now() + 86400000).toISOString()
+  const lease = (remainingMilliseconds: number): ManagedQuestionWorkLease => ({ segmentId: "77777777-7777-4777-8777-777777777777", remainingMilliseconds,
+    deadlineAt: new Date(Date.now() + remainingMilliseconds).toISOString(), humanDeadlineAt })
+  let work = lease(120000)
+  let projection: ManagedQuestionProjection = { id: "88888888-8888-4888-8888-888888888888", revision: 1, draftRevision: 0, state: "pending",
+    questionnaire, draft: [], canSubmit: true, lastDraftOperationId: null, receipt: null, cancellation: null }
+  const output = JSON.stringify({ answers: [{ name: "direction", values: ["small"], text: null, skipped: false }] })
+  const responseHash = createHash("sha256").update(output).digest("hex")
+  const questions: ManagedQuestionPort = {
+    runId: scope.runId,
+    beginWork: vi.fn<ManagedQuestionPort["beginWork"]>(async () => ({ state: "working", runId: scope.runId, dispatch: true, work })),
+    readWork: vi.fn<ManagedQuestionPort["readWork"]>(async () => ({ state: "known", runId: scope.runId, phase, work: phase === "active" ? work : null,
+      replyPrefix, pendingBinding: binding, pendingResponse: null })),
+    capture: vi.fn<ManagedQuestionPort["capture"]>(async value => { binding = value; replyPrefix = value.replyPrefix; phase = "waiting";
+      return { state: "ready", runId: scope.runId, question: projection } }),
+    read: vi.fn<ManagedQuestionPort["read"]>(async () => ({ state: "ready", runId: scope.runId, question: projection })),
+    saveDraft: vi.fn<ManagedQuestionPort["saveDraft"]>(async () => ({ state: "saved", runId: scope.runId, question: projection, dispatch: false })),
+    claimResponse: vi.fn<ManagedQuestionPort["claimResponse"]>(async revision => {
+      if (claimed) return { state: "existing", runId: scope.runId, question: projection, dispatch: false }
+      claimed = true; phase = "active"; work = lease(70000)
+      projection = { ...projection, state: "submitting", canSubmit: false, receipt: { operationId: revision.operationId, kind: revision.kind, state: "claimed" } }
+      return { state: "claimed", runId: scope.runId, ...revision, dispatch: true, binding: binding!, responseText: output, responseHash, work }
+    }),
+    bindResponse: vi.fn<ManagedQuestionPort["bindResponse"]>(async value => {
+      projection = { ...projection, state: value.transport === "accepted" ? "answered" : "unknown", receipt: { operationId: value.operationId, kind: "answer", state: value.transport } }
+      return { state: "saved", runId: scope.runId, question: projection, dispatch: false }
+    }),
+    cancelQuestion: vi.fn<ManagedQuestionPort["cancelQuestion"]>(async revision => ({ state: "canceled", runId: scope.runId, ...revision, dispatch: false })),
+  }
+  Object.assign(f.port, { questions })
+  const staging = { policyId: "66666666-6666-4666-8666-666666666666", environment: "staging" as const, providerProjectId: f.input.providerProjectId }
+  const configurationHash = managedNormalChatConfigurationHash(f.input.providerProjectId, staging, true)
+  f.input.configuration = { ...f.input.configuration, staging, maxCredits: 0, configurationHash, questionProfileHash: configurationHash }
+  f.input.questionsEnabled = true; Object.assign(f.port.identity, { configurationHash })
+  const root = () => ({ ...turn(null), id: "turn_normal", session_id: "sess_normal", subagent_id: null })
+  const pendingSession = () => ({ ...session(), id: "sess_normal", status: "requires_action", required_actions: [{ type: "function_call", name: "ask_user",
+    turn_id: "turn_normal", call_id: foreign ? "foreign_call" : "question_call", arguments: questionnaire }] })
+  f.input.loadClient = vi.fn(async () => new OpenAI({ apiKey: "offline", project: f.input.providerProjectId, maxRetries: 0, fetch: async (url, options) => {
+    const request = { url: String(url), method: options?.method ?? "GET", body: options?.body ? JSON.parse(String(options.body)) : null, headers: new Headers(options?.headers) }
+    requests.push(request)
+    if (request.method === "POST" && request.url.endsWith("/events")) {
+      const inputEvents = request.body?.events
+      if (lost && Array.isArray(inputEvents) && inputEvents[0]?.type === "agent.session.input.tool_result") throw new Error("Private lost transport")
+      return new Response(null, { status: 202, headers: { "x-request-id": "req_question" } })
+    }
+    if (request.method === "GET" && !request.url.endsWith("/events")) return json(pendingSession())
+    const events = request.method === "POST" ? [
+      { type: "agent.session.created", event_id: "created_session", session: { id: "sess_normal" } },
+      { type: "agent.session.turn.created", event_id: "created_turn", session_id: "sess_normal", turn_id: "turn_normal", turn: root() },
+      { type: "agent.session.turn.output_text.delta", event_id: "prefix", session_id: "sess_normal", turn_id: "turn_normal", delta: "Before. " },
+      { type: "agent.session.requires_action", event_id: "waiting", session: pendingSession() },
+    ] : [
+      { type: "agent.session.turn.output_text.delta", event_id: "suffix", session_id: "sess_normal", turn_id: "turn_normal", delta: "After." },
+      { type: "agent.session.turn.completed", event_id: "completed", session_id: "sess_normal", turn_id: "turn_normal", turn: root() },
+    ]
+    return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } })
+  } }))
+  const response = () => ({ ...f.input, request: { id: scope.runId, target: { mode: "new_objective" as const, organizationId: scope.organizationId, canvasId: null, revision: 0 },
+    kind: "managed_question_response" as const, questionId: projection.id, revision: 1, draftRevision: 0,
+    operationId: "99999999-9999-4999-8999-999999999999", mode: "answer" as const } })
+  return { ...f, questions, requests, response, output, foreign: () => { foreign = true }, lost: () => { lost = true } }
+}
+
+describe("managed question SDK transport with controlled ports", () => {
+  it("pauses durably and resumes one same-session function call with the saved reply prefix", async () => {
+    const f = questionChatFixture()
+    expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "waiting", question: { state: "pending" } })
+    expect(f.port.complete).not.toHaveBeenCalled()
+    expect(f.requests.map(request => request.method)).toEqual(["POST", "GET"])
+    expect(f.questions.capture).toHaveBeenCalledWith(expect.objectContaining({ callId: "question_call", replyPrefix: "Before. " }))
+    expect(await runManagedQuestionResponse(f.response())).toMatchObject({ state: "recorded", snapshot: { result: { summary: "Before. After." } } })
+    expect(f.requests.map(request => request.method)).toEqual(["POST", "GET", "GET", "GET", "POST"])
+    expect(f.requests.at(-1)?.body).toMatchObject({ events: [{ type: "agent.session.input.tool_result", call_id: "question_call", output: f.output }] })
+    expect(f.requests.at(-1)?.headers.get("Idempotency-Key")).toBe(f.response().request.operationId)
+    expect(f.questions.beginWork).toHaveBeenCalledTimes(1); expect(f.questions.claimResponse).toHaveBeenCalledTimes(1)
+    expect(f.port.reserve).toHaveBeenCalledTimes(1); expect(f.port.claim).toHaveBeenCalledTimes(1)
+    expect(f.questions.readWork).toHaveReturned()
+    expect(await runManagedQuestionResponse(f.response())).toMatchObject({ state: "existing" })
+    expect(f.requests).toHaveLength(5)
+  })
+  it("never loads credentials when the database question profile gate denies initial work", async () => {
+    const f = questionChatFixture()
+    vi.mocked(f.questions.beginWork).mockResolvedValue({ state: "denied", runId: scope.runId, reason: "admission_closed", dispatch: false })
+    expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "denied", reason: "admission_closed", reserved: true })
+    expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.requests).toHaveLength(0)
+  })
+  it.each(["unknown", "expired", "foreign action", "lost response"])("does not repost a function result after %s", async failure => {
+    const f = questionChatFixture()
+    expect((await runManagedNormalChatTurn(f.input)).state).toBe("waiting")
+    if (failure === "unknown") vi.mocked(f.questions.claimResponse).mockResolvedValue({ state: "unknown", runId: scope.runId, questionId: f.response().request.questionId,
+      operationId: f.response().request.operationId, reason: "question_unavailable", dispatch: false })
+    if (failure === "expired") {
+      const claim = vi.mocked(f.questions.claimResponse).getMockImplementation()!
+      vi.mocked(f.questions.claimResponse).mockImplementation(async input => { const result = await claim(input); return result.state === "claimed"
+        ? { ...result, work: { ...result.work, deadlineAt: new Date(Date.now() - 1).toISOString() } } : result })
+    }
+    if (failure === "foreign action") f.foreign()
+    if (failure === "lost response") f.lost()
+    expect((await runManagedQuestionResponse(f.response())).state).toBe("unknown")
+    const functionPosts = () => f.requests.filter(request => request.method === "POST" && Array.isArray(request.body?.events)
+      && (request.body!.events as Array<{ type: string }>)[0]?.type === "agent.session.input.tool_result")
+    expect(functionPosts()).toHaveLength(failure === "lost response" ? 1 : 0)
+    const count = f.requests.length
+    expect((await runManagedQuestionResponse({ ...f.response(), request: { ...f.response().request, operationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" } })).state)
+      .toBe(failure === "unknown" ? "unknown" : "existing")
+    expect(f.requests).toHaveLength(count); expect(f.port.complete).not.toHaveBeenCalled()
   })
 })

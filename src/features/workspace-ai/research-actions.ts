@@ -76,9 +76,16 @@ function questionUnknown(runId: string, questionId: string | null = null, operat
 }
 async function loadScopedQuestion(request: ManagedQuestionReadRequest) {
   const context = await loadResearchContext(request.target, false), deployment = managedNormalChatDeployment()
-  return loadManagedQuestionConversationPort({ runId: request.id, organizationId: context.target.organizationId, actorId: context.user.id,
+  const loaded = await loadManagedQuestionConversationPort({ runId: request.id, organizationId: context.target.organizationId, actorId: context.user.id,
     configurationHash: deployment.configuration.configurationHash,
     questionsEnabled: deployment.selected && deployment.configuration.generationEnabled && deployment.questionsEnabled })
+  if (loaded.state === "managed") {
+    const authority = await loaded.conversation.readAuthority()
+    if (authority.state !== "authorized" || authority.identity.runId !== request.id || authority.identity.organizationId !== request.target.organizationId
+      || authority.identity.actorId !== context.user.id || authority.canvasId !== request.target.canvasId)
+      return { state: "denied" as const, runId: request.id, reason: "access_denied" as const, dispatch: false as const }
+  }
+  return loaded
 }
 /** Read/draft recovery never reserves quota or submits provider input. */
 export async function readManagedWorkspaceQuestion(input: ManagedQuestionReadRequest): Promise<ManagedQuestionRead> {
