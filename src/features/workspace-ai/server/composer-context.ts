@@ -1,4 +1,6 @@
 import "server-only"
+import { createHash } from "node:crypto"
+import { managedChatNativeContextSchema } from "@/features/ai-credits/accounting"
 import { resolvePeopleDisplayImages } from "@/lib/people/display-images"
 import { composerContextReferencesSchema, type ComposerContextItem, type ComposerContextReference } from "@/lib/workspace/composer-context"
 import { knowledgeLoader, readKnowledgeRecord } from "./knowledge-records"
@@ -6,11 +8,13 @@ import { isDriveKnowledgeRecord } from "./knowledge-drive"
 import { teamKnowledgeRecords } from "./knowledge-context-records"
 import type { DocumentRetrieval } from "./document-retrieval"
 import { createKnowledgeTools } from "./knowledge-tools"
-import { knowledgeReadResultSchema } from "../lib/knowledge-tool-contract"
+import { knowledgeDisclosedRecordSchema, knowledgeReadResultSchema } from "../lib/knowledge-tool-contract"
 import { ResearchRecoveryError } from "./research-recovery"
 import type { ResearchContext } from "./research-context"
 import { assertPersonalMemoryCurrent, personalMemoryEnabled, readPersonalMemory, assertOrganizationMemoryCurrent, organizationMemoryEnabled, readOrganizationMemory } from "./personal-memory"
 import { prepareManagedNativeContext } from "./managed-conversation"
+import type { ManagedNativeContextPrepared } from "../managed-conversation-types"
+import { fitSelectedDocumentContext } from "./composer-context-budget"
 
 /** Trusted managed preparation uses P01's single authoritative snapshot. It
  * never constructs generic tools or consults automatic personal/shared Memory.
@@ -24,6 +28,31 @@ export async function prepareManagedNativeComposerContext(input: Omit<Parameters
     throw new ResearchRecoveryError("invalid_request")
   if (!references.length) return { state: "empty" as const, runId: input.runId }
   return prepareManagedNativeContext({ context: input.context, runId: input.runId, configuration: input.configuration, reference: references[0] })
+}
+
+/** Fit only this NEW disclosure, before reservation. P01 alone merges retained
+ * parent coverage; a smaller current excerpt must never shrink that history. */
+export function fitManagedNativeComposerContext(prepared: ManagedNativeContextPrepared, fits: (records: readonly unknown[]) => boolean): ManagedNativeContextPrepared {
+  const binding = managedChatNativeContextSchema.parse(prepared.binding)
+  const disclosure = knowledgeDisclosedRecordSchema.parse(prepared.disclosure)
+  const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
+  if (binding.disclosureHash !== digest(prepared.disclosure) || binding.sourceId !== disclosure.id
+    || binding.sources[0].evidence.characters !== disclosure.content.length)
+    throw new ResearchRecoveryError("sources_changed")
+  const sources = new Map(binding.sources.map(source => [source.id, source]))
+  const fitted = fitSelectedDocumentContext({ records: [disclosure], tools: { sources } }, fits)
+  if (!fits(fitted.records)) throw new ResearchRecoveryError("context_too_large")
+  const current = knowledgeDisclosedRecordSchema.parse(fitted.records[0])
+  const coverage = current.evidence.textCoverage, location = current.evidence.location
+  if (!coverage || location?.kind !== "reader_text" || location.start !== 0 || !current.contentAvailable || !current.content.length)
+    throw new ResearchRecoveryError("verification_unavailable")
+  const source = binding.sources[0]
+  return { ...prepared, disclosure: current, binding: managedChatNativeContextSchema.parse({ ...binding,
+    disclosureHash: digest(current), sources: [{ ...source, evidence: { ...source.evidence,
+      characters: current.content.length, coverage: coverage.complete ? "complete" : "excerpt",
+      textCoverage: { ...source.evidence.textCoverage, complete: coverage.complete, ranges: [{ start: 0, end: current.content.length }] },
+      location: { kind: "reader_text", start: 0, end: current.content.length } } }],
+  }) }
 }
 
 /** Exact authorized reads, not the bounded picker search. No content leaves this check. */

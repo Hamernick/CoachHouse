@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { createHash } from "node:crypto"
 const mocks = vi.hoisted(() => ({ native: vi.fn(), drive: vi.fn(), personalMemory: vi.fn(), organizationMemory: vi.fn(), load: vi.fn(), context: vi.fn(), provider: vi.fn(), team: vi.fn() }))
 vi.mock("openai",()=>({default:class {responses={create:mocks.provider}}}))
 vi.mock("@/features/workspace-ai/server/knowledge-records",async original => ({...await original<typeof import("@/features/workspace-ai/server/knowledge-records")>(),knowledgeLoader:()=>mocks.load}))
@@ -8,7 +9,13 @@ vi.mock("@/features/workspace-ai/server/managed-conversation", () => ({ prepareM
 vi.mock("@/features/workspace-ai/server/knowledge-drive", async original => ({ ...await original<typeof import("@/features/workspace-ai/server/knowledge-drive")>(), readKnowledgeDrive: mocks.drive }))
 vi.mock("@/features/workspace-ai/server/personal-memory", async original => ({ ...await original<typeof import("@/features/workspace-ai/server/personal-memory")>(),
  readPersonalMemory: mocks.personalMemory, readOrganizationMemory: mocks.organizationMemory }))
-import { prepareComposerContext, prepareManagedNativeComposerContext, listComposerContext } from "@/features/workspace-ai/server/composer-context"
+import { prepareComposerContext, prepareManagedNativeComposerContext, fitManagedNativeComposerContext, listComposerContext } from "@/features/workspace-ai/server/composer-context"
+import { nativeDocumentKnowledgeRecord } from "@/features/workspace-ai/server/knowledge-records"
+import { knowledgeDisclosure } from "@/features/workspace-ai/server/knowledge-evidence"
+import { knowledgeFingerprint } from "@/features/workspace-ai/server/research-dependencies"
+import type { ManagedNativeContextPrepared } from "@/features/workspace-ai/managed-conversation-types"
+import { managedChatCreateRequest, managedChatContinuationRequest, managedChatRequestFits } from "@/features/workspace-ai/server/managed-chat-session"
+import { resolveRoadmapSections } from "@/lib/roadmap/sections"
 import { runResearchProvider } from "@/features/workspace-ai/server/research-provider"
 import { planKnowledgeRecords } from "@/features/workspace-ai/server/knowledge-context-records"
 import { composerContextReferencesSchema } from "@/lib/workspace/composer-context"
@@ -165,6 +172,55 @@ describe("managed native composer preparation",()=>{
   expect(JSON.stringify(prepared.records)).toContain("Personal private guidance")
   expect(JSON.stringify(prepared.records)).toContain("Organization private guidance")
   expect(mocks.native).not.toHaveBeenCalled()
+ })
+})
+describe("managed native disclosure fitting",()=>{
+ function prepared(content="a".repeat(1199)+"\u{1d11e}"+"z".repeat(6000)):ManagedNativeContextPrepared {
+  const section=resolveRoadmapSections({roadmap:{sections:[{id:"native-guide",slug:"native-guide",title:"Guide",content,lastUpdated:null,documentSource:"editor"}]}}).find(value=>value.id==="native-guide")
+  if(!section)throw Error("Expected native section fixture")
+  const record=nativeDocumentKnowledgeRecord(section)
+  const disclosure=knowledgeDisclosure(record,"read",6000), evidence=disclosure.evidence, coverage=evidence.textCoverage!
+  if(coverage.totalCharacters===null || evidence.readAt===null)throw Error("Expected native fixture")
+  return {state:"prepared",runId:ID(71),disclosure,binding:{profileHash:"a".repeat(64),sourceId:record.id,sourceVersion:"b".repeat(64),snapshotVersion:"c".repeat(64),
+   disclosureHash:createHash("sha256").update(JSON.stringify(disclosure)).digest("hex"),
+   dependencies:{version:1,contextFingerprint:"d".repeat(64),records:[{id:record.id,kind:"document",fingerprint:knowledgeFingerprint(record)}]},
+   sources:[{id:record.id,kind:"workspace",title:record.title,href:record.href,revision:record.revision,checkedAt:evidence.checkedAt,
+    evidence:{version:1,coverage:"excerpt",scope:"record",checkedAt:evidence.checkedAt,readAt:evidence.readAt,characters:disclosure.content.length,
+     textCoverage:{availableCharacters:coverage.availableCharacters,totalCharacters:coverage.totalCharacters,ranges:[{start:0,end:disclosure.content.length}],complete:false},
+     location:{kind:"reader_text",start:0,end:disclosure.content.length}}}]}}
+ }
+ it("fits only the current excerpt and rebinds exact truthful coverage without changing full-source versions/fingerprint",()=>{
+  const original=prepared(), fitted=fitManagedNativeComposerContext(original,records=>String((records[0] as {content:string}).content).length<=1200)
+  expect(fitted.disclosure.content).toHaveLength(1199)
+  expect(fitted.binding).toMatchObject({sourceVersion:original.binding.sourceVersion,snapshotVersion:original.binding.snapshotVersion,dependencies:original.binding.dependencies,
+   sources:[{evidence:{coverage:"excerpt",characters:1199,textCoverage:{availableCharacters:7201,totalCharacters:7201,ranges:[{start:0,end:1199}],complete:false},location:{start:0,end:1199}}}]})
+  expect(fitted.binding.disclosureHash).toBe(createHash("sha256").update(JSON.stringify(fitted.disclosure)).digest("hex"))
+  expect(fitted.binding.disclosureHash).not.toBe(original.binding.disclosureHash)
+  expect(original.binding.sources[0].evidence.characters).toBe(6000);expect(original.disclosure.content).toHaveLength(6000)
+  expect(mocks.load).not.toHaveBeenCalled();expect(mocks.drive).not.toHaveBeenCalled();expect(mocks.native).not.toHaveBeenCalled()
+  expect(mocks.personalMemory).not.toHaveBeenCalled();expect(mocks.organizationMemory).not.toHaveBeenCalled()
+ })
+ it("refuses an impossible mandatory budget before any reservation or reader fallback",()=>{
+  expect(()=>fitManagedNativeComposerContext(prepared(),()=>false)).toThrow(expect.objectContaining({code:"context_too_large"}))
+  expect(mocks.native).not.toHaveBeenCalled();expect(mocks.load).not.toHaveBeenCalled();expect(mocks.drive).not.toHaveBeenCalled()
+ })
+ it("refuses mismatched producer metadata instead of rebinding unverified content",()=>{
+  const original=prepared()
+  original.disclosure.content="Changed source body"
+  expect(()=>fitManagedNativeComposerContext(original,()=>true)).toThrow()
+  expect(mocks.native).not.toHaveBeenCalled();expect(mocks.load).not.toHaveBeenCalled();expect(mocks.drive).not.toHaveBeenCalled()
+ })
+ it.each([false,true])("fits the actual UTF-8 SDK request builder (continuation %j), including native metadata",continuation=>{
+  const original=prepared("\u6f22".repeat(10000)), prompt="\u6f22".repeat(2000)
+  const request={runId:original.runId,prompt,nativeContextEnabled:true,continuation}
+  expect(managedChatRequestFits({...request,disclosure:original.disclosure})).toBe(false)
+  const fitted=fitManagedNativeComposerContext(original,records=>managedChatRequestFits({...request,disclosure:records[0] as ManagedNativeContextPrepared["disclosure"]}))
+  const body=continuation?managedChatContinuationRequest(original.runId,prompt,fitted.disclosure):managedChatCreateRequest(prompt,false,true,fitted.disclosure)
+  expect(Buffer.byteLength(JSON.stringify(body),"utf8")).toBeLessThanOrEqual(20000)
+  expect(fitted.disclosure.content.length).toBeGreaterThan(0);expect(fitted.disclosure.content.length).toBeLessThan(6000)
+  expect(fitted.binding.sources[0].evidence.characters).toBe(fitted.disclosure.content.length)
+  expect(fitted.binding.sources[0].evidence.textCoverage.totalCharacters).toBe(10000)
+  expect(original.binding.sources[0].evidence.characters).toBe(6000)
  })
 })
 describe("composer typed menu tokens",()=>{
