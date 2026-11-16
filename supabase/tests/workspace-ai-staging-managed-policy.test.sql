@@ -3,7 +3,8 @@
 begin;
 set local timezone='UTC';
 do $$ begin
- if current_database()<>'workspace_sharing_fixture_m1b_chat_20261115' or current_setting('coach_house.fixture',true) is distinct from 'm1b-chat-20261115' then
+ if not coalesce(((current_database()='workspace_sharing_fixture_m1b_chat_20261115' and current_setting('coach_house.fixture',true)='m1b-chat-20261115')
+   or (current_database()='workspace_sharing_fixture_m1b_staging_20261115' and current_setting('coach_house.fixture',true)='m1b-staging-20261115')),false) then
    raise exception 'Wrong combined staging policy fixture'; end if;
 end $$;
 create temporary table stage_prior_runs as select id,to_jsonb(r) value from public.workspace_ai_runs r;
@@ -111,9 +112,9 @@ select pg_temp.stage_check(pg_temp.stage_read('fc000000-0000-4000-8000-000000000
 reset role;
 select pg_temp.stage_check((select count(*)=20 and bool_and(max_credits=0 and charged_credits=0 and max_provider_microdollars is null and provider_cost_state='unconfirmed')
  from public.workspace_ai_runs where coalesce((usage->'managed'->'accounting') ? 'staging',false)),'all staging work retains unknown provider expense and zero member charges');
-select pg_temp.stage_check((select count(*)=(select count(*) from stage_prior_runs) and bool_and(to_jsonb(r)=p.value)
+select pg_temp.stage_check((select count(*)=(select count(*) from stage_prior_runs) and coalesce(bool_and(to_jsonb(r)=p.value),true)
  from public.workspace_ai_runs r join stage_prior_runs p using(id)),'all prior run rows preserved');
-select pg_temp.stage_check((select count(*)=(select count(*) from stage_prior_wallets) and bool_and(to_jsonb(w)=p.value)
+select pg_temp.stage_check((select count(*)=(select count(*) from stage_prior_wallets) and coalesce(bool_and(to_jsonb(w)=p.value),true)
  from public.ai_credit_wallets w join stage_prior_wallets p using(org_id)),'existing wallet rows unchanged');
 select pg_temp.stage_check((select to_jsonb(p)=(select value from stage_prior_policy) from public.ai_credit_policy p),'ordinary global policy unchanged');
 select pg_temp.stage_check(not exists(select 1 from public.ai_credit_entries where run_id::text like 'fc100000%')
