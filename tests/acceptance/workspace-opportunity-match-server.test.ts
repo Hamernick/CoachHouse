@@ -175,6 +175,20 @@ describe("resource match server boundary",()=>{
   expect(result).toMatchObject({found:0,matches:[{id:ID(10),status:"saved",opportunityId:ID(20)}]})
   expect(mock.rpc).toHaveBeenLastCalledWith("manage_resource_opportunity_matches",expect.objectContaining({p_action:"put",p_payload:[]}))
  })
+ it("binds publication filtering after authority checks and preserves saved reviews on an empty filtered search",async()=>{
+  const publication={fromDate:"2026-10-19",throughDate:"2026-10-25",excluded:2,unknown:1}
+  const saved={...row(),status:"saved",opportunity_id:ID(20)}
+  saved.need.preparationEstimate={staffHoursHundredths:123,hourlyRateCents:4000,cashMatchCents:null,otherCostCents:null,obligations:"User edits"}
+  mock.rpc.mockResolvedValue({data:{matches:[saved],opportunity:null},error:null})
+  mock.discover.mockResolvedValue({notices:[],observedAt:now,checked:3,unavailable:0,publication})
+  const result=await searchResourceMatches({target,keyword:"community",need:row().need,publishedWithinDays:7})
+  expect(mock.discover).toHaveBeenCalledExactlyOnceWith({keyword:"community",publishedWithinDays:7})
+  expect(result).toMatchObject({found:0,publication,matches:[{status:"saved",need:{preparationEstimate:{obligations:"User edits"}}}]})
+  expect(mock.rpc).toHaveBeenLastCalledWith("manage_resource_opportunity_matches",expect.objectContaining({p_action:"put",p_payload:[]}))
+  mock.discover.mockClear();mock.manage.mockResolvedValue(false)
+  await expect(searchResourceMatches({target,keyword:"community",need:row().need,publishedWithinDays:7})).rejects.toThrow(/Finance access/)
+  expect(mock.discover).not.toHaveBeenCalled()
+ })
  it("does not persist or claim no matches when all source details are unavailable",async()=>{
   mock.discover.mockResolvedValue({notices:[],observedAt:now,checked:0,unavailable:1})
   await expect(searchResourceMatches({target,keyword:"community",need:row().need})).rejects.toThrow(/temporarily unavailable/)

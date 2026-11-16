@@ -47,11 +47,11 @@ export async function resourceMatchRpc(ctx:Awaited<ReturnType<typeof resourceMat
 }
 export async function loadResourceMatches(target:ResourceMatchTarget) { return resourceMatchRpc(await resourceMatchContext(target,false),"list") }
 export async function searchResourceMatches(input:unknown) {
-  const request=z.strictObject({target:resourceMatchTargetSchema,keyword:z.string().trim().min(2).max(100),need:fundingReviewInputSchema}).parse(input)
+  const request=z.strictObject({target:resourceMatchTargetSchema,keyword:z.string().trim().min(2).max(100),publishedWithinDays:z.literal(7).optional(),need:fundingReviewInputSchema}).parse(input)
   const ctx=await resourceMatchContext(request.target,true)
   if(request.need.resourceId!==ctx.resource.id||request.need.resourceRevision!==ctx.resource.revision)throw new Error("Funding need belongs to another resource revision.")
   // Only the explicitly entered public keyword reaches Grants.gov; budgets and organization data stay private.
-  const found=await discoverOfficialOpportunities({keyword:request.keyword})
+  const found=await discoverOfficialOpportunities({keyword:request.keyword,...(request.publishedWithinDays?{publishedWithinDays:request.publishedWithinDays}:{})})
   if(found.unavailable && !found.notices.length)throw new Error("Official details are temporarily unavailable. Try again later.")
   const existing=await resourceMatchRpc(ctx,"list",{externalIds:found.notices.map(notice=>notice.externalId)})
   const rows=found.notices.map(notice=>{
@@ -60,7 +60,7 @@ export async function searchResourceMatches(input:unknown) {
     return {notice,need,assessment:matchOpportunity(notice,need,found.observedAt),...(previous?{expectedUpdatedAt:previous.updatedAt}:{insertOnly:true})}
   })
   const saved=await resourceMatchRpc(ctx,"put",rows as unknown as Json)
-  return {...saved,checked:found.checked,unavailable:found.unavailable,found:found.notices.length}
+  return {...saved,checked:found.checked,unavailable:found.unavailable,found:found.notices.length,...(found.publication?{publication:found.publication}:{})}
 }
 function reportFor(match:ResourceOpportunityMatch,resourceTitle:string) {
   const fact=(label:string,value:string)=>({id:randomUUID(),label,value:value.slice(0,500)})

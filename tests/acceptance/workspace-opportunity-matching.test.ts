@@ -162,6 +162,33 @@ describe("official notice normalization and discovery", () => {
     expect(calls[0]).toMatchObject({ credentials: "omit", cache: "no-store", redirect: "error" })
     expect(JSON.parse(calls[0].body as string)).toEqual({ rows: 3, keyword: "community", oppStatuses: "forecasted|posted", startRecordNum: 0 })
   })
+  it.each([
+    ["2026-10-19-00-00-00", 1, 0, 0],
+    ["2026-10-25-00-00-00", 1, 0, 0],
+    ["2026-10-18-00-00-00", 0, 1, 0],
+    ["2026-10-26-00-00-00", 0, 0, 1],
+    [null, 0, 0, 1],
+  ])("filters publication %s independently of discovery, check and update time", async (postedDate, count, excluded, unknown) => {
+    const detail = raw()
+    const source = { ...detail.data.synopsis, postingDateStr: postedDate, lastUpdatedDate: "2026-10-25-00-00-00" }
+    const fetchImpl: typeof fetch = async url => String(url).endsWith("search2")
+      ? Response.json({ errorcode: 0, data: { oppHits: [{ id: "123", title: "Fixture", oppStatus: "posted" }] } })
+      : Response.json({ ...detail, data: { ...detail.data, synopsis: source } })
+    const result = await discoverOfficialOpportunities({ keyword: "community", publishedWithinDays: 7, observedAt: now, fetchImpl })
+    expect(result.notices).toHaveLength(count)
+    expect(result.publication).toEqual({ fromDate: "2026-10-19", throughDate: "2026-10-25", excluded, unknown })
+    if (count) expect(result.notices[0]).toMatchObject({ discoveredAt: now, verifiedAt: now, updatedDate: "2026-10-25", postedDate: String(postedDate).slice(0, 10) })
+    // Default search retains the same older/unknown notices without claiming recency.
+    expect(await discoverOfficialOpportunities({ keyword: "community", observedAt: now, fetchImpl })).toMatchObject({ notices: [expect.any(Object)] })
+  })
+  it("keeps the publication window stable throughout the final UTC date and rejects unsupported filters before fetch", async () => {
+    let calls = 0
+    const fetchImpl: typeof fetch = async () => { calls++; return Response.json({ errorcode: 0, data: { oppHits: [] } }) }
+    const result = await discoverOfficialOpportunities({ keyword: "community", publishedWithinDays: 7, observedAt: "2026-10-25T23:59:59.999Z", fetchImpl })
+    expect(result.publication).toMatchObject({ fromDate: "2026-10-19", throughDate: "2026-10-25" })
+    await expect(discoverOfficialOpportunities({ keyword: "community", publishedWithinDays: 8 as 7, observedAt: now, fetchImpl })).rejects.toThrow()
+    expect(calls).toBe(1)
+  })
   it.each(["unavailable", "large-header", "large-stream"])("cancels %s source bodies instead of leaving them unread", async kind => {
     let canceled = false
     const body = new ReadableStream<Uint8Array>({

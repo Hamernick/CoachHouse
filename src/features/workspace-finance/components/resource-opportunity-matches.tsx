@@ -1,8 +1,10 @@
 "use client"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useId, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { requestWorkspaceRoadmapDrawer } from "@/lib/workspace/data-drawer-events"
 import { Check, LoaderCircle, X } from "lucide-react"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -22,6 +24,8 @@ export function ResourceOpportunityMatches(props:Props) {
 }
 function MatchSession({target,title,canEdit,onSaved}:Props) {
   const router=useRouter()
+  const publicationFilterId=useId(),publicationHelpId=useId()
+  const [recentPublication,setRecentPublication]=useState(false)
   const [open,setOpen]=useState(false),[keyword,setKeyword]=useState("")
   const [matches,setMatches]=useState<ResourceOpportunityMatch[]>([]),[pending,setPending]=useState(false),[error,setError]=useState<string|null>(null),[message,setMessage]=useState("")
   const [loading,setLoading]=useState(true)
@@ -46,10 +50,15 @@ function MatchSession({target,title,canEdit,onSaved}:Props) {
     busy.current=true;setPending(true);setError(null);setMessage("");generation.current++
     const need:FundingNeed={resourceId,resourceRevision,requestedCents:null,currency:"USD",period:null,eligibleUnfundedCost:{state:"unknown"},matchingFunds:{state:"unknown"},restrictedCosts:"unknown",overlap:"unknown",eligibilityReview:"unknown",applicantTypeCode:null}
     try {
-      const result=await findResourceOpportunityMatches({target,keyword,need})
+      const result=await findResourceOpportunityMatches({target,keyword,need,...(recentPublication?{publishedWithinDays:7}:{})})
       if(!alive.current)return
       if("error" in result)setError(result.error)
-      else {setMatches(result.matches);setMessage(result.found?`${result.found} current notices found in this bounded search. Eligibility requires review.${result.unavailable?" Some official details were unavailable; results are incomplete.":""}`:result.unavailable?"Official details were unavailable. This search cannot establish whether opportunities match. Saved matches are unchanged.":"No current notices found in this bounded search. Existing matches are unchanged.")}
+      else {
+        setMatches(result.matches)
+        const summary=result.found?`${result.found} current notices found in this bounded search. Eligibility requires review.`:result.unavailable?"Official details were unavailable. This search cannot establish whether opportunities match. Saved matches are unchanged.":"No current notices found in this bounded search. Existing matches are unchanged."
+        const publication=result.publication?` Publication window: ${result.publication.fromDate}–${result.publication.throughDate} UTC, inclusive. ${result.publication.excluded} older notices excluded; ${result.publication.unknown} publication dates unknown or unconfirmed. Saved matches remain visible regardless of this filter.`:""
+        setMessage(`${summary}${publication}${result.unavailable?" Some official details were unavailable; results are incomplete.":""}`)
+      }
     }catch{if(alive.current)setError("Search interrupted. Your saved matches are unchanged.")}
     finally{busy.current=false;if(alive.current)setPending(false)}
   }
@@ -109,6 +118,11 @@ function MatchSession({target,title,canEdit,onSaved}:Props) {
     <CollapsibleContent forceMount className="space-y-3 pt-2 data-[state=closed]:hidden">
       {canEdit&&<form onSubmit={event=>{event.preventDefault();void search()}} className="space-y-2">
         <InputGroup className="rounded-xl p-1"><InputGroupInput aria-label="Public opportunity keywords" name="public-opportunity-keywords" placeholder="Public search keywords" value={keyword} onChange={event=>setKeyword(event.target.value)} required minLength={2} maxLength={100} disabled={pending||loading}/><InputGroupAddon><Button type="submit" size="sm" disabled={pending||loading} className="rounded-lg">{pending&&<LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden/>}Find</Button></InputGroupAddon></InputGroup>
+        <Field className="flex min-h-11 items-center gap-2">
+          <Checkbox id={publicationFilterId} checked={recentPublication} onCheckedChange={value=>setRecentPublication(value===true)} disabled={pending||loading} aria-describedby={publicationHelpId}/>
+          <FieldLabel className="flex min-h-11 items-center" htmlFor={publicationFilterId}>Published in last seven days</FieldLabel>
+        </Field>
+        <p id={publicationHelpId} className="text-xs text-muted-foreground">Today and the previous six UTC dates. Publication date only; discovery and check times do not qualify. Material updates are not verified.</p>
         <p className="text-xs text-muted-foreground">Only your search keywords go to Grants.gov. Your budget stays private. Federal notices are one funding source.</p>
       </form>}
       {error&&<div className="space-y-1"><p role="alert" className="text-xs text-destructive">{error}</p><Button type="button" variant="ghost" className="min-h-11 rounded-lg text-xs" disabled={pending||loading} onClick={()=>void load()}>Reload matches</Button></div>}

@@ -30,11 +30,14 @@ async function postOfficial(endpoint: string, body: unknown, fetchImpl: typeof f
 }
 
 /** On-demand public discovery reuses the registered Grants.gov search adapter; no DB writes. */
-export async function discoverOfficialOpportunities({ keyword, limit = 3, fetchImpl = fetch, observedAt = new Date().toISOString() }: {
-  keyword: string; limit?: number; fetchImpl?: typeof fetch; observedAt?: string;
+export async function discoverOfficialOpportunities({ keyword, limit = 3, publishedWithinDays, fetchImpl = fetch, observedAt = new Date().toISOString() }: {
+  keyword: string; limit?: number; publishedWithinDays?: 7; fetchImpl?: typeof fetch; observedAt?: string;
 }) {
   z.number().int().min(1).max(5).parse(limit)
   z.iso.datetime().parse(observedAt)
+  z.literal(7).optional().parse(publishedWithinDays)
+  const throughDate = observedAt.slice(0, 10)
+  const fromDate = new Date(Date.parse(`${throughDate}T00:00:00Z`) - 6 * 86400000).toISOString().slice(0, 10)
   const request = buildGrantsGovSearchRequest({ keyword, rows: limit })
   if (!request) throw new Error("The Grants.gov search is invalid.")
   const signal = AbortSignal.timeout(15_000)
@@ -49,13 +52,20 @@ export async function discoverOfficialOpportunities({ keyword, limit = 3, fetchI
   const results = await Promise.allSettled(ids.map(async id => normalizeGrantsGovDetail(await postOfficial(GRANTS_GOV_DETAIL_ENDPOINT, { opportunityId: Number(id) }, fetchImpl, signal), id, observedAt)))
   const notices: OfficialOpportunityNotice[] = []
   let rejected = validIds.length - ids.length, unavailable = hitCount.data.data.oppHits.length - validIds.length
+  let publicationExcluded = 0, publicationUnknown = 0
   for (const result of results) {
     if (result.status === "rejected") { unavailable++; continue }
     const notice = result.value
     // A date-only deadline has no promised cutoff time. Exclude it only after that date ended worldwide.
     const expired = notice.deadlineDate !== null && Date.parse(`${notice.deadlineDate}T00:00:00Z`) + 36 * 60 * 60 * 1000 < Date.parse(observedAt)
     if (!["posted", "forecasted"].includes(notice.status) || expired) rejected++
-    else notices.push(notice)
+    else if (publishedWithinDays) {
+      const published = notice.postedDate
+      const evidenced = published !== null && notice.evidence.some(item => item.field === "postedDate" && item.url === notice.originalUrl && item.verifiedAt === notice.verifiedAt)
+      if (!evidenced || published === null || published > throughDate) publicationUnknown++
+      else if (published < fromDate) publicationExcluded++
+      else notices.push(notice)
+    } else notices.push(notice)
   }
-  return { provider: "grants_gov" as const, observedAt, notices, checked: ids.length, rejected, unavailable }
+  return { provider: "grants_gov" as const, observedAt, notices, checked: ids.length, rejected, unavailable, ...(publishedWithinDays ? { publication: { fromDate, throughDate, excluded: publicationExcluded, unknown: publicationUnknown } } : {}) }
 }
