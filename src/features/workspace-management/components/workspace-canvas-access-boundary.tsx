@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { WorkspacePageLoading } from "@/components/workspace/workspace-page-loading"
 import { subscribeWorkspaceAccessChanged } from "@/lib/workspace/access-events"
@@ -20,6 +20,7 @@ export function WorkspaceCanvasAccessBoundary({ children, initialSources, ...sco
 function CanvasAccessSession({ children, orgId, canvasId, viewerId, role, canEdit, initialSources }: Scope & { children: ReactNode; initialSources?: CanvasSourceReferences }) {
   const [state, setState] = useState<"checking" | "ready" | "retired">("checking")
   const management = useWorkspaceManagement()
+  const beginScope = management?.beginScope
   const setScope = management?.setScope
   const setAccessRequest = management?.setAccessRequest
   const sources = useRef(initialSources ?? emptyCanvasSourceReferences())
@@ -31,9 +32,11 @@ function CanvasAccessSession({ children, orgId, canvasId, viewerId, role, canEdi
     recheck.current?.()
   }, [])
   const recovery = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    setScope?.(null)
+  useLayoutEffect(() => {
+    beginScope?.(orgId, canvasId, viewerId)
     setAccessRequest?.(null)
+  }, [orgId, canvasId, viewerId, beginScope, setAccessRequest])
+  useEffect(() => {
     let active = true, retired = false, inFlight = false, epoch = 0
     let timeout: ReturnType<typeof setTimeout> | undefined
     const check = (supersede = false) => {

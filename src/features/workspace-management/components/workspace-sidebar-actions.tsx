@@ -20,16 +20,18 @@ export function WorkspaceSidebarActions({ children }: { children?: ReactNode }) 
   const pathname = usePathname()
   const [dialog, setDialog] = useState<{ workspace: WorkspaceSummary | null; returnFocus: HTMLElement; kind: WorkspaceMenuAction } | null>(null)
   const scope = context?.scope
-  if (!scope || pathname !== "/workspace") return null
+  const pending = context?.pending ?? false
+  if (pathname !== "/workspace") return null
+  if (!scope) return pending ? <CollapsibleContent aria-busy="true"><p role="status" className="px-[var(--shell-rail-item-padding,0.5rem)] py-2 text-sm text-muted-foreground">Loading workspaces…</p></CollapsibleContent> : null
   return <>
-    {scope.canEdit ? <SidebarMenuAction className="top-0 peer-data-[size=default]/menu-button:top-0 right-0 size-11 rounded-md md:size-8 text-sidebar-foreground/60 transition-colors hover:text-sidebar-foreground" aria-label="Create workspace" title="Create workspace" onClick={(event) => setDialog({ workspace: null, returnFocus: event.currentTarget, kind: "edit" })}><PlusIcon aria-hidden /></SidebarMenuAction> : null}
-    <CollapsibleContent className="overflow-hidden group-data-[collapsible=icon]:hidden data-[state=closed]:animate-[accordion-up_140ms_ease-out] data-[state=open]:animate-[accordion-down_160ms_ease-out] motion-reduce:data-[state=closed]:animate-none motion-reduce:data-[state=open]:animate-none">
+    {scope.canEdit ? <SidebarMenuAction disabled={pending} className="top-0 peer-data-[size=default]/menu-button:top-0 right-0 size-11 rounded-md md:size-8 text-sidebar-foreground/60 transition-colors hover:text-sidebar-foreground" aria-label="Create workspace" title="Create workspace" onClick={(event) => setDialog({ workspace: null, returnFocus: event.currentTarget, kind: "edit" })}><PlusIcon aria-hidden /></SidebarMenuAction> : null}
+    <CollapsibleContent aria-busy={pending} className="overflow-hidden group-data-[collapsible=icon]:hidden data-[state=closed]:animate-[accordion-up_140ms_ease-out] data-[state=open]:animate-[accordion-down_160ms_ease-out] motion-reduce:data-[state=closed]:animate-none motion-reduce:data-[state=open]:animate-none">
     {scope.workspaces.length > 0 ? <SidebarMenuSub className="mr-0">
       {scope.workspaces.map((workspace) => <SidebarMenuSubItem key={workspace.id ?? "main"} className="group/workspace relative">
         <SidebarMenuSubButton asChild isActive={workspace.id === scope.currentId} className="pr-8">
           <Link data-workspace-navigation href={workspace.id ? `/workspace?workspace=${workspace.id}` : "/workspace"} aria-current={workspace.id === scope.currentId ? "page" : undefined}><span>{workspace.name}</span></Link>
         </SidebarMenuSubButton>
-        <WorkspaceActionsMenu workspace={workspace} canEdit={scope.canEdit} onAction={(kind, returnFocus) => {
+        <WorkspaceActionsMenu workspace={workspace} canEdit={scope.canEdit && !pending} onAction={(kind, returnFocus) => {
           if (kind === "access") context?.setAccessRequest({ orgId: scope.orgId, workspace, returnFocus })
           else setDialog({ workspace, returnFocus, kind })
         }} />
