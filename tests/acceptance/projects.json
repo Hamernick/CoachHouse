@@ -533,6 +533,7 @@
       "tests/acceptance/my-organization-calendar-view.test.ts",
       "tests/acceptance/my-organization-page-content-helpers.test.ts",
       "tests/acceptance/my-organization-workspace-seed-helpers.test.ts",
+      "tests/acceptance/native-table-view-directory.test.ts",
       "tests/acceptance/nonprofit-directory-search.test.ts",
       "tests/acceptance/nonprofit-documentation-brand-assets.test.ts",
       "tests/acceptance/nonprofit-documentation-marketplace.test.ts",
