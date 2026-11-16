@@ -160,6 +160,30 @@ describe("reusable internal staging policy is authoritative, scoped and default 
       rpc.mockResolvedValueOnce({ data: { ...ready(), ...patch }, error: null })
       expect(await readManagedChatStagingPolicy(readinessInput)).toMatchObject({ state: "unknown", policyId: binding.policyId, dispatch: false })
     })
+  it("forwards only an exact question profile outside the unchanged staging binding", async () => {
+    const data = { state: "reserved", runId: identity.runId, created: true, dispatch: false }
+    rpc.mockResolvedValueOnce({ data, error: null })
+    expect(await reserveManagedChatTurn({ ...staged, questionProfileHash: staged.configurationHash })).toEqual(data)
+    expect(rpc.mock.calls[0][1].p_payload).toMatchObject({ questionProfileHash: staged.configurationHash, staging: binding })
+    expect(rpc.mock.calls[0][1].p_payload.staging).not.toHaveProperty("questionProfileHash")
+  })
+  it("treats null question profile as plain metadata without enabling questions", async () => {
+    const data = { state: "reserved", runId: identity.runId, created: true, dispatch: false }
+    rpc.mockResolvedValueOnce({ data, error: null })
+    expect(await reserveManagedChatTurn({ ...staged, questionProfileHash: null })).toEqual(data)
+    expect(rpc.mock.calls[0][1].p_payload.questionProfileHash).toBeNull()
+  })
+  it("rejects mismatched or unscoped question profile before any reservation", async () => {
+    expect(await reserveManagedChatTurn({ ...staged, questionProfileHash: "d".repeat(64) })).toMatchObject({ state: "denied", reason: "staging_not_authorized" })
+    expect(await reserveManagedChatTurn({ ...reserve, questionProfileHash: reserve.configurationHash })).toMatchObject({ state: "denied", reason: "staging_not_authorized" })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+  it.each([undefined, null, "d".repeat(64)])("reads optional question profile metadata without granting dispatch %s", async questionProfileHash => {
+    const data = { ...ready(), ...(questionProfileHash === undefined ? {} : { questionProfileHash }) }
+    rpc.mockResolvedValueOnce({ data, error: null })
+    expect(await readManagedChatStagingPolicy(readinessInput)).toEqual(data)
+    expect(data.dispatch).toBe(false)
+  })
   it("keeps an exhausted or missing policy closed without manufacturing allowance", async () => {
     const data = { state: "denied", policyId: binding.policyId, reason: "staging_allowance_unapproved", dispatch: false }
     rpc.mockResolvedValueOnce({ data, error: null }); expect(await readManagedChatStagingPolicy(readinessInput)).toEqual(data)

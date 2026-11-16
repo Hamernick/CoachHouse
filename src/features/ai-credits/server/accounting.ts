@@ -230,7 +230,7 @@ async function chatAccounting<T extends { runId: string }>(action: string, input
   } catch { return unknownChat(runId) }
 }
 const chatStagingBinding = z.object({ policyId: z.uuid(), environment: z.literal("staging"), providerProjectId: z.string().regex(/^proj_[A-Za-z0-9_-]{1,190}$/) }).strict()
-const chatReserveCommon = chatIdentity.extend({ conversation: z.object({ prompt: z.string().min(1).max(2000), canvasId: z.uuid().nullable(), targetRevision: z.number().int().nonnegative() }).strict(),
+const chatReserveCommon = chatIdentity.extend({ questionProfileHash: chatHash.nullable().optional(), conversation: z.object({ prompt: z.string().min(1).max(2000), canvasId: z.uuid().nullable(), targetRevision: z.number().int().nonnegative() }).strict(),
   generationEnabled: z.literal(true), memberBillingEnabled: z.literal(false),
   tariff: z.object({ version: chatText, model: chatText, inputMicrodollarsPerMillion: chatAmount,
     cachedMicrodollarsPerMillion: chatAmount, outputMicrodollarsPerMillion: chatAmount, microdollarsPerCredit: chatAmount.positive() }).strict(),
@@ -238,6 +238,8 @@ const chatReserveCommon = chatIdentity.extend({ conversation: z.object({ prompt:
 export const reserveManagedChatTurn: ManagedChatAccountingPorts["reserveManagedChatTurn"] = async input => {
   if (input.generationEnabled !== true || input.memberBillingEnabled !== false)
     return { state: "denied", runId: input.runId, reason: "ai_disabled" }
+  if (input.questionProfileHash != null && (!input.staging || input.questionProfileHash !== input.configurationHash))
+    return { state: "denied", runId: input.runId, reason: "staging_not_authorized" }
   if (input.staging !== undefined) {
     if (!chatReserveCommon.extend({ staging: chatStagingBinding, maximumProviderExposureMicrodollars: z.null(),
       boundEvidence: z.null(), maxCredits: z.literal(0) }).strict().safeParse(input).success || input.tariff.model !== "gpt-6.1-sol")
@@ -294,6 +296,7 @@ export async function readManagedChatStagingPolicy(input: ManagedChatStagingRead
     const result = z.discriminatedUnion("state", [
       z.object({ state: z.literal("ready"), binding: chatStagingBinding, expiresAt: z.string().datetime({ offset: true }), allowanceMicrodollars: chatAmount.positive(),
         submissionsUsed: chatAmount.max(20), remainingSubmissions: chatAmount.max(20), activeNewTurns: chatAmount.max(1), memberMaxCredits: z.literal(0),
+        questionProfileHash: chatHash.nullable().optional(),
         maximumProviderExposureMicrodollars: z.null(), providerExpenseState: z.literal("unknown"), dispatch: z.literal(false) }).strict(),
       z.object({ state: z.literal("denied"), policyId: z.uuid(), reason: z.enum(["staging_disabled", "staging_not_authorized", "staging_expired", "staging_quota_exhausted",
         "staging_capacity_busy", "staging_allowance_unapproved", "staging_allowance_observed_exhausted"]), dispatch: z.literal(false) }).strict(),

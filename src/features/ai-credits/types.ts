@@ -51,6 +51,8 @@ export type ManagedChatReserveInput = ManagedChatIdentity & {
   memberBillingEnabled: false
   /** Server-owned opt-in; SQL independently authorizes its reusable staging policy. */
   staging?: ManagedChatStagingBinding
+  /** Present only for a separately authorized question-enabled profile. */
+  questionProfileHash?: string | null
 }
 export type ManagedChatAdmission =
   | { state: "denied"; runId: string; reason: ManagedChatAdmissionDenial }
@@ -135,6 +137,8 @@ export type ManagedChatStagingPolicy = ManagedChatStagingBinding & {
   approvalReference: string | null
   /** Operating allowance chosen separately; never a hard provider expense cap. */
   allowanceMicrodollars: number | null
+  /** Old plain policies stay null; questions require a new explicit approval. */
+  questionProfileHash: string | null
   startsAt: string | null
   expiresAt: string | null
   unknownExpenseAccepted: boolean
@@ -149,6 +153,8 @@ export type ManagedChatStagingDenial = "staging_disabled" | "staging_not_authori
 export type ManagedChatStagingReadiness =
   | { state: "ready"; binding: ManagedChatStagingBinding; expiresAt: string; allowanceMicrodollars: number
       submissionsUsed: number; remainingSubmissions: number; activeNewTurns: number; memberMaxCredits: 0
+      /** Optional for compatibility with the old plain readiness RPC. */
+      questionProfileHash?: string | null
       maximumProviderExposureMicrodollars: null; providerExpenseState: "unknown"; dispatch: false }
   | { state: "denied"; policyId: string; reason: ManagedChatStagingDenial; dispatch: false }
   | { state: "unknown"; policyId: string; reason: "accounting_unavailable"; dispatch: false }
