@@ -6,7 +6,7 @@
 
 **Current managed-agent execution — November16:** [Canonical PRD and sole checkpoint](/Users/calebhamernick/Development/coach-house-platform-particle-system-20261009/docs/plans/2026-10-27-particle-system-execution-spec.md#b0-managed-agent-execution-checkpoint--november14). First hands-on priority is real AI in current localhost chatbar, then identical reviewed staging source; Caleb will focus onboarding/board guidance after basics. M1b local code integrated1683aedb: UI/SDK/native/financial proofs, combined408+corrected14cases/fullapp+8types/guards pass; not live qualification/release. Preview3190 is UI/auth only/generationOFF. P02 implements explicit local gate, existing backend/provider reused; actual database/policy/paid activation unapproved. Funding279cd1d6/80cases+controlledbrowserPASS. Exact reservations and remaining limits in B0; preserve private histories/SHIP40.
 
-- Separate incoming UI chat: `coach-house-platform-mvp-ui-20261116`, branch `feat/mvp-ui-20261116`, base8d68dc23, preview3191; integration/AI3190. Exact files coordinate with P10/current B0.
+- Separate UI chat `01a1e580-c6ad-79a2-bd8a-0df68cdc0beb` (3191 startup verified; generationOFF): `coach-house-platform-mvp-ui-20261116`, branch `feat/mvp-ui-20261116`, base8d68dc23, preview3191; integration/AI3190. Exact files coordinate with P10/current B0.
 
 ## Historical routing and preserved lanes
 
