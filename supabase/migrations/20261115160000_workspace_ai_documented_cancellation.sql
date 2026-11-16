@@ -1,5 +1,5 @@
 -- Default OFF: one fresh counting-turn cancellation proof; four immutable prior liabilities.
--- Three exact unresolved liabilities survive unchanged; no finite expense bound.
+-- Four exact unresolved liabilities survive unchanged; no finite expense bound.
 begin;
 alter table public.workspace_ai_runs drop constraint workspace_ai_runs_max_provider_microdollars_check;
 alter table public.workspace_ai_runs add constraint workspace_ai_runs_max_provider_microdollars_check check (
@@ -513,6 +513,7 @@ begin
    if p_payload->>'kind' is null or p_payload->>'kind' not in ('start','continue','function')
      or p_payload->>'payloadHash' is null or p_payload->>'payloadHash' !~ '^[a-f0-9]{64}$' then
      raise exception 'Managed dispatch identity required'; end if;
+   if is_cancellation and p_payload->>'payloadHash' is distinct from run.request_hash then raise exception 'Cancellation request hash conflict'; end if;
    if (is_create_only or is_cancellation) and p_payload->>'kind'<>'start' then raise exception 'Diagnostic permits initial create only'; end if;
    if attempt is not null or functions ? attempt_id then
      item:=coalesce(attempt,functions->attempt_id);

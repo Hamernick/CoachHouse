@@ -232,16 +232,25 @@ do $$ begin begin perform public.managed_workspace_ai_accounting('reserve','da60
  '00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',(select value from qualification_payload));
  raise exception 'Repeat cancellation accepted'; exception when others then if position('retained conflict' in sqlerrm)=0 then raise; end if; end; end $$;
 rollback to reserved_cancel;
+-- A candidate is never an eligible fourth predecessor for another candidate.
+update public.ai_credit_policy set managed_evaluation_authorization=jsonb_set(managed_evaluation_authorization,'{retainedRuns,fullQualification,runId}',
+ '"da500000-0000-4000-8000-000000000005"')||jsonb_build_object('id','chain-cancel','evaluationId','da600000-0000-4000-8000-000000000006');
+set local role service_role;
+do $$ begin begin perform public.managed_workspace_ai_accounting('reserve','da600000-0000-4000-8000-000000000006',
+ '00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',(select value from qualification_payload));
+ raise exception 'Chained cancellation accepted'; exception when others then if position('retained conflict' in sqlerrm)=0 then raise; end if; end; end $$;
+rollback to reserved_cancel;
 -- The previous broader mode cannot dispatch this candidate.
 update public.ai_credit_policy set managed_evaluation_authorization=jsonb_set(managed_evaluation_authorization,'{mode}','"synthetic_documented_qualification_once"');
 set local role service_role;
 select pg_temp.check_qualification(not (pg_temp.cancellation_call('read')->>'admissionOpen')::boolean,'old full approval cannot dispatch cancellation profile');
 rollback to reserved_cancel;
 set local role service_role;
+select pg_temp.cancellation_denied('claim','{"attemptId":"wrong-wire","kind":"start","payloadHash":"0000000000000000000000000000000000000000000000000000000000000000"}','request hash conflict');
 select pg_temp.check_qualification((pg_temp.cancellation_call('claim','{"attemptId":"start","kind":"start","payloadHash":"6c85bc1a588f5c71c431c4f9e2a21b271138ac8c927d2a3d6df94b04a8d39f93"}')->>'dispatch')::boolean,'one counting start');
 select pg_temp.check_qualification(not (pg_temp.cancellation_call('claim','{"attemptId":"start","kind":"start","payloadHash":"6c85bc1a588f5c71c431c4f9e2a21b271138ac8c927d2a3d6df94b04a8d39f93"}')->>'dispatch')::boolean,'lost start claim never retries');
-select pg_temp.cancellation_denied('claim','{"attemptId":"continue","kind":"continue","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}','initial create only');
-select pg_temp.cancellation_denied('claim','{"attemptId":"function","kind":"function","payloadHash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}','initial create only');
+select pg_temp.cancellation_denied('claim','{"attemptId":"continue","kind":"continue","payloadHash":"6c85bc1a588f5c71c431c4f9e2a21b271138ac8c927d2a3d6df94b04a8d39f93"}','initial create only');
+select pg_temp.cancellation_denied('claim','{"attemptId":"function","kind":"function","payloadHash":"6c85bc1a588f5c71c431c4f9e2a21b271138ac8c927d2a3d6df94b04a8d39f93"}','initial create only');
 select pg_temp.cancellation_denied('function_result','{"attemptId":"function"}','forbids function');
 select pg_temp.cancellation_call('bind','{"attemptId":"start","sessionId":"cancel-session","turnId":"cancel-root"}');
 select pg_temp.check_qualification((pg_temp.cancellation_call('read_claim','{"kind":"events","sessionId":"cancel-session","observationId":"events1"}')->>'retrieve')::boolean,'one SSE claim');
