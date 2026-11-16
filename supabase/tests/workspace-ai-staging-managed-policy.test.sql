@@ -75,7 +75,9 @@ select pg_temp.stage_call('bind','fc100000-0000-4000-8000-000000000001',pg_temp.
 select pg_temp.stage_call('result','fc100000-0000-4000-8000-000000000001',pg_temp.stage_payload('fc100000-0000-4000-8000-000000000001')||
  '{"outcome":"succeeded","replyKind":"clarify","replyText":"Which goal?","usage":null,"observationSequence":1,"providerSessionId":"stage-session","rootTurnId":"stage-root"}');
 select pg_temp.stage_check((pg_temp.stage_read()->>'remainingSubmissions')::integer=19,'terminal turn frees concurrency but never refunds its slot');
+reset role;
 select pg_temp.stage_check(public.workspace_ai_provider_exposure(null) is null,'unknown staging expense keeps aggregate unknown');
+set local role service_role;
 savepoint observed_allowance;
 select pg_temp.stage_call('usage','fc100000-0000-4000-8000-000000000001',pg_temp.stage_payload('fc100000-0000-4000-8000-000000000001')||
  '{"usage":{"inputTokens":1000000,"cachedInputTokens":0,"outputTokens":0},"observationSequence":2,"providerSessionId":"stage-session","rootTurnId":"stage-root"}');
