@@ -54,7 +54,7 @@ export function researchProgressWire(event: ResearchProgress): BaseEvent {
  * reads one authorized durable snapshot instead of replaying or generating again. */
 export function createResearchProgressReceiver(expected: Pick<ResearchProgressIdentity, "runId" | "target"> & { userId: string }, format: "ag-ui" | "chat" = "ag-ui") {
   let streamId: string | undefined, canvasId: string | null | undefined, sequence = 0, terminal = false, previewed = false, ready = false
-  let savedStatus: string | undefined
+  let savedStatus: string | undefined, waitingSnapshot = false
   const partialKeys = new Set<string>()
   // Bounded by the 128-event/64 KiB subscription. Only exact accepted events
   // are duplicates; reused sequences cannot conceal a restarted producer.
@@ -80,7 +80,7 @@ export function createResearchProgressReceiver(expected: Pick<ResearchProgressId
       if (accepted.get(event.sequence) !== serialized) throw new Error("Research sequence changed. Snapshot required.")
       return null
     }
-    if (terminal || event.sequence !== sequence + 1 || (sequence > 0 && event.kind === "run.started")) throw new Error("Research snapshot required.")
+    if (terminal || waitingSnapshot || event.sequence !== sequence + 1 || (sequence > 0 && event.kind === "run.started")) throw new Error("Research snapshot required.")
     if (savedStatus && event.kind !== "run.terminal") throw new Error("Research snapshot required.")
     if (event.kind === "preview.item" || event.kind === "preview.cleared") {
       if (previewed || ready) throw new Error("Research preview already complete.")
@@ -92,14 +92,16 @@ export function createResearchProgressReceiver(expected: Pick<ResearchProgressId
     }
     if (event.kind === "run.snapshot") {
       const { run, watermark } = event.payload
-      if (watermark !== event.sequence || run.id !== expected.runId || !["succeeded", "failed", "canceled"].includes(run.status) ||
+      const waiting = Boolean(run.pendingQuestion) && ["running", "reconciling"].includes(run.status)
+      if (watermark !== event.sequence || run.id !== expected.runId || (!waiting && !["succeeded", "failed", "canceled"].includes(run.status)) ||
         (ready && run.applicability !== "review_required") ||
         (run.result && JSON.stringify(run.result.target) !== JSON.stringify(event.target))) throw new Error("Invalid research snapshot.")
       if (run.result) {
         const { dependencies: _dependencies, outputBindings: _outputBindings, ...preview } = run.result
         researchPreviewSchema.parse(preview)
       }
-      savedStatus = run.status
+      waitingSnapshot = waiting
+      if (!waiting) savedStatus = run.status
     }
     if (event.kind === "run.terminal" && savedStatus && event.payload.status !== savedStatus) throw new Error("Inconsistent research snapshot completion.")
     if (event.kind === "result.ready" && (ready || event.payload.resultId !== expected.runId)) throw new Error("Invalid research result.")

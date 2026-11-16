@@ -35,11 +35,14 @@ export function researchChatStream(identity: Omit<ResearchProgressIdentity, "str
       )
       const value = await response.json()
       const snapshot = researchSnapshotSchema.safeParse(value.run)
-      if (response.ok && snapshot.success && snapshot.data.id === identity.runId && ["succeeded", "failed", "canceled"].includes(snapshot.data.status)) {
+      if (response.ok && snapshot.success && snapshot.data.id === identity.runId
+        && (["succeeded", "failed", "canceled"].includes(snapshot.data.status)
+          || (snapshot.data.pendingQuestion && ["running", "reconciling"].includes(snapshot.data.status)))) {
         if ((snapshot.data.appliedObjectiveId && identity.target.mode !== "new_objective") ||
           (snapshot.data.result && JSON.stringify(snapshot.data.result.target) !== JSON.stringify(researchTargetSchema.parse(identity.target)))) return
         send({ kind: "run.snapshot", payload: { watermark: sequence + 1, run: snapshot.data } })
-        send({ kind: "run.terminal", payload: { status: snapshot.data.status } })
+        if (["succeeded", "failed", "canceled"].includes(snapshot.data.status))
+          send({ kind: "run.terminal", payload: { status: snapshot.data.status } })
       }
       writer.write({ type: "finish" })
     },

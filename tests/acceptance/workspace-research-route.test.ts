@@ -31,6 +31,9 @@ import { researchRecovery } from "@/features/workspace-ai/lib/research-recovery"
 import { assertResearchSourcesAccessible } from "@/features/workspace-ai/server/research-result-access"
 import { researchSnapshotSchema } from "@/features/workspace-ai/lib/research-snapshot"
 import { managedNormalChatStopOperationId } from "@/features/workspace-ai/server/managed-session"
+import { researchChatStream } from "@/features/workspace-ai/server/research-chat-stream"
+import { createResearchProgressReceiver } from "@/features/workspace-ai/lib/research-progress"
+import { managedQuestionResponseRequestSchema } from "@/features/workspace-ai/research-types"
 import { handleWorkspaceResearch, readResearchRun } from "@/features/workspace-ai/server/research-run"
 import { ID, WORKSPACE, graph, particle } from "./fixtures/particle-fixtures"
 const target={organizationId:WORKSPACE,objectiveId:ID(1),revision:0}
@@ -67,6 +70,34 @@ describe("default-off managed message route and existing stop action", () => {
   vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", "managed"); vi.stubEnv("OPENAI_PROJECT_ID", "proj_fixture")
   mocks.context.mockResolvedValue({ user: { id: ID(90) }, canvasId: null, graph: graph(), target: chatTarget })
  }
+ it("carries durable waiting through the existing stream without inventing completion", async () => {
+  const pendingQuestion = { id: ID(50), revision: 1, draftRevision: 2, state: "pending", canSubmit: true,
+   questionnaire: { title: "A question", items: [{ name: "direction", prompt: "Which direction?", description: null,
+    required: true, multiple: false, choices: [{ value: "small", label: "Small", description: null }], input: null }] },
+   draft: [], lastDraftOperationId: ID(51), receipt: null, cancellation: null }
+  const run = { version: 1, id: chatInput.id, status: "running", credits: null, result: null,
+   resultRevision: null, applicability: "unavailable", pendingQuestion }
+  expect(researchSnapshotSchema.safeParse(run).success).toBe(true)
+  expect(researchSnapshotSchema.safeParse({ ...snapshot(), pendingQuestion }).success).toBe(false)
+  expect(researchSnapshotSchema.safeParse({ ...run, pendingQuestion: { ...pendingQuestion, providerSessionId: "private" } }).success).toBe(false)
+  const response = researchChatStream({ runId: chatInput.id, requestId: chatInput.id, target: chatTarget,
+   scope: { organizationId: WORKSPACE, canvasId: null, userId: ID(90) } }, async () => Response.json({ run }))
+  const text = await response.text()
+  expect(text).toContain('"run.snapshot"'); expect(text).not.toContain('"run.terminal"')
+  const receive = createResearchProgressReceiver({ runId: chatInput.id, target: chatTarget, userId: ID(90) }, "chat")
+  const events = text.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)))
+   .filter(part => part.type === "data-research").map(part => part.data)
+  expect(events.map(event => receive(event)?.kind)).toEqual(["run.started", "run.snapshot"])
+  expect(receive(events[1])).toBeNull()
+  expect(() => receive({ ...events[1], sequence: 3, kind: "run.terminal", payload: { status: "succeeded" } })).toThrow()
+ })
+ it("uses an explicit existing-run response command with no new quote/reservation fields", () => {
+  const command = { id: chatInput.id, target: chatTarget, kind: "managed_question_response", questionId: ID(50),
+   revision: 1, draftRevision: 2, operationId: ID(52), mode: "answer" }
+  expect(managedQuestionResponseRequestSchema.safeParse(command).success).toBe(true)
+  expect(managedQuestionResponseRequestSchema.safeParse({ ...command, providerSessionId: "private" }).success).toBe(false)
+  expect(managedQuestionResponseRequestSchema.safeParse({ ...command, maximumCredits: 0 }).success).toBe(false)
+ })
  const policyId = "66666666-6666-4666-8666-666666666666"
  const selectStaging = () => {
   selectManaged(); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENABLED", "1")

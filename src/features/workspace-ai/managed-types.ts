@@ -111,6 +111,13 @@ export type ManagedStagingChatQuote = {
   }
 }
 
+export type { ManagedQuestionnaire, ManagedQuestionDraft, ManagedQuestionProjection, ManagedQuestionRevision,
+  ManagedQuestionRead, ManagedQuestionWrite } from "./managed-conversation-types"
+export type { ManagedQuestionReadRequest, ManagedQuestionDraftRequest, ManagedQuestionCancelRequest,
+  ManagedQuestionResponseRequest, ResearchChatRequest } from "./research-types"
+export type ManagedQuestionCancelActionResult = { ok: true; requested: boolean; questionCanceled: boolean }
+  | { error: string; questionCanceled: boolean }
+
 export type ManagedNormalChatInput = {
   port: import("./managed-conversation-types").ManagedChatPort
   configuration: import("./managed-conversation-types").ManagedConversationConfiguration

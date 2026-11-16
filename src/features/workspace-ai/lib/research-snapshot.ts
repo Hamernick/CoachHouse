@@ -1,6 +1,6 @@
 import { isResearchReply, validateResearchResponse } from "./research-response"
 import { z } from "zod"
-import { researchHistorySchema, researchResultSchema, researchFormResultSchema } from "../research-types"
+import { researchHistorySchema, researchResultSchema, researchFormResultSchema, managedQuestionProjectionSchema } from "../research-types"
 import { formSourceReferenceSchema, formSourceRevisionSchema } from "@/features/organization-forms"
 import { researchProcessingSchema } from "./research-processing"
 
@@ -30,6 +30,8 @@ export const researchSnapshotSchema = z.strictObject({
   processing: researchProcessingSchema.optional(),
   result: researchResultSchema.nullable(),
   appliedObjectiveId: z.uuid().optional(),
+  // Durable waiting state is never a completed reply or an application receipt.
+  pendingQuestion: managedQuestionProjectionSchema.optional(),
   // A run has one immutable saved result. Preview revision zero is never durable;
   // edits belong to a separate draft/proposal, not a new generation revision.
   resultRevision: z.literal(1).nullable(),
@@ -39,6 +41,8 @@ export const researchSnapshotSchema = z.strictObject({
     try { validateResearchResponse(snapshot.result) } catch { context.addIssue({ code: "custom", message: "Invalid response disposition." }) }
   }
   const receipt = snapshot.appliedObjectiveId !== undefined
+  if (snapshot.pendingQuestion && (!["running", "reconciling", "failed", "canceled"].includes(snapshot.status) || snapshot.result || receipt))
+    context.addIssue({ code: "custom", message: "Waiting questions cannot replace a saved result." })
   const result = snapshot.result !== null
   if (snapshot.status === "succeeded" ? result === receipt : result || receipt)
     context.addIssue({ code: "custom", message: "Inconsistent saved research state." })

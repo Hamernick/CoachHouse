@@ -79,6 +79,37 @@ export function validateManagedQuestionDraft(questionnaire: unknown, draft: unkn
   })
 }
 
+export const managedQuestionRevisionSchema = z.strictObject({
+  questionId: z.uuid(), revision: z.number().int().positive().max(2147483647),
+  draftRevision: z.number().int().nonnegative().max(2147483647), operationId: z.uuid(),
+})
+export const managedQuestionReadRequestSchema = z.strictObject({ id: z.uuid(), target: newObjectiveTargetSchema })
+export const managedQuestionDraftRequestSchema = managedQuestionReadRequestSchema.extend({
+  ...managedQuestionRevisionSchema.shape, draft: managedQuestionDraftSchema,
+})
+export const managedQuestionCancelRequestSchema = managedQuestionReadRequestSchema.extend(managedQuestionRevisionSchema.shape)
+/** An answer resumes this admitted run. It never quotes/reserves a new turn. */
+export const managedQuestionResponseRequestSchema = managedQuestionCancelRequestSchema.extend({
+  kind: z.literal("managed_question_response"), mode: z.enum(["answer", "skip"]),
+})
+export type ManagedQuestionReadRequest = z.infer<typeof managedQuestionReadRequestSchema>
+export type ManagedQuestionDraftRequest = z.infer<typeof managedQuestionDraftRequestSchema>
+export type ManagedQuestionCancelRequest = z.infer<typeof managedQuestionCancelRequestSchema>
+export type ManagedQuestionResponseRequest = z.infer<typeof managedQuestionResponseRequestSchema>
+export type ResearchChatRequest = ResearchRequest | ManagedQuestionResponseRequest
+export const managedQuestionProjectionSchema = z.strictObject({
+  id: z.uuid(), revision: managedQuestionRevisionSchema.shape.revision, draftRevision: managedQuestionRevisionSchema.shape.draftRevision,
+  state: z.enum(["pending", "submitting", "unknown", "answered", "skipped", "canceled"]),
+  questionnaire: managedQuestionnaireSchema, draft: managedQuestionDraftSchema, canSubmit: z.boolean(), lastDraftOperationId: z.uuid().nullable(),
+  receipt: z.strictObject({ operationId: z.uuid(), kind: z.enum(["answer", "skip"]), state: z.enum(["claimed", "accepted", "unknown"]) }).nullable(),
+  cancellation: z.strictObject({ operationId: z.uuid(), state: z.literal("recorded") }).nullable(),
+}).superRefine((question, context) => {
+  try { validateManagedQuestionDraft(question.questionnaire, question.draft) }
+  catch { context.addIssue({ code: "custom", message: "Question draft does not match its definition." }) }
+  if (question.canSubmit && (question.state !== "pending" || question.receipt !== null || question.cancellation !== null))
+    context.addIssue({ code: "custom", message: "The question cannot accept another response." })
+})
+
 export const knowledgePdfWindowSchema = z.strictObject({ id: z.string().regex(/^file:.+/).max(200), startPage: z.number().int().positive().max(2147483647) })
 export const knowledgeSearchSchema = z.strictObject({ query: z.string().trim().min(1).max(160), kinds: z.array(knowledgeKindSchema).min(1).max(6),
   documentMode: z.enum(["keyword", "hybrid"]).nullable().optional(), uploadCursor: z.uuid().nullable().optional(), pdfWindow: knowledgePdfWindowSchema.nullable().optional() })
