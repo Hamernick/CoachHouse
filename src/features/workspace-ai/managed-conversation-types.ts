@@ -5,6 +5,7 @@ import type {
   ManagedChatRecorded, ManagedChatReserveInput, ManagedChatUsage,
 } from "@/features/ai-credits/accounting"
 import type { researchSnapshotSchema } from "./lib/research-snapshot"
+import type { knowledgeDisclosedRecordSchema } from "./lib/knowledge-tool-contract"
 
 /** Deployment-owned configuration; never accepted from a browser request. */
 export type ManagedConversationConfiguration = Pick<ManagedChatReserveInput,
@@ -13,7 +14,31 @@ export type ManagedConversationConfiguration = Pick<ManagedChatReserveInput,
     configurationHash: string
     /** Absent for the unchanged plain profile; equals configurationHash when enabled. */
     questionProfileHash?: string
+    /** Separate default-OFF customer-data profile; never inferred from source access. */
+    nativeContextProfileHash?: string
   }
+
+/** Private, server-derived metadata. Neither raw HTML nor source text enters accounting. */
+export type ManagedNativeContextBinding = NonNullable<ManagedChatReserveInput["nativeContext"]>
+export type ManagedNativeContextPrepared = {
+  state: "prepared"
+  runId: string
+  binding: ManagedNativeContextBinding
+  /** The exact bounded existing reader DTO supplied to the managed request builder. */
+  disclosure: z.infer<typeof knowledgeDisclosedRecordSchema>
+}
+export type ManagedNativeContextDenied = {
+  state: "denied"
+  runId: string
+  reason: "access_denied" | "source_changed" | "unsupported_source" | "admission_closed"
+  dispatch: false
+}
+export type ManagedNativeContextUnknown = {
+  state: "unknown"
+  runId: string
+  reason: "native_context_unavailable"
+  dispatch: false
+}
 
 /** Public presentation only. Provider session/turn/call IDs never enter this DTO. */
 export type ManagedQuestionnaire = {
@@ -242,6 +267,8 @@ export type ManagedChatPort = {
   readonly prompt: string
   /** Present only for the separately authorized question profile. */
   readonly questions?: ManagedQuestionPort
+  /** Persisted disclosure dependencies; retained even after composer deselection. */
+  readonly nativeContext?: ManagedNativeContextBinding
   reserve(configuration: ManagedConversationConfiguration): Promise<ManagedChatAdmission>
   readAuthority(): Promise<ManagedChatAuthority>
   claim(input: { kind: "start" | "continue" }): Promise<ManagedChatClaim>

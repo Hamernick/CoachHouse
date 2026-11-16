@@ -15,10 +15,80 @@ import type {
 } from "../managed-conversation-types"
 import type { ResearchContext } from "./research-context"
 import { assertResearchCanvasAccess } from "./research-canvas-access"
+import { composerContextReferenceSchema, type ComposerContextReference } from "@/lib/workspace/composer-context"
+import { resolveRoadmapSections } from "@/lib/roadmap/sections"
+import { resolveCoreDocumentSource } from "@/lib/roadmap/core-document-source"
+import { nativeDocumentKnowledgeRecord } from "./knowledge-records"
+import { knowledgeFingerprint, researchContextFingerprint } from "./research-dependencies"
+import { knowledgeDisclosure } from "./knowledge-evidence"
+import type { ManagedConversationConfiguration, ManagedNativeContextBinding, ManagedNativeContextPrepared, ManagedNativeContextDenied, ManagedNativeContextUnknown } from "../managed-conversation-types"
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
 const providerId = z.string().min(1).max(200)
+const nativeSourceId = z.string().regex(/^document:[A-Za-z0-9_-]{1,120}$/)
+const nativeSnapshotSchema = z.strictObject({
+  state: z.literal("native_source"), runId: z.uuid(), organizationId: z.uuid(), actorId: z.uuid(), canvasId: z.uuid().nullable(),
+  configurationHash: digest, policyId: z.uuid(), sourceId: nativeSourceId, sourceVersion: digest, snapshotVersion: digest,
+  section: z.record(z.string(), z.json()),
+})
+
+/** Data preparation only. The atomic reservation must independently CAS this
+ * snapshot and persist its immutable dependency binding before SDK dispatch.
+ * Source access alone never enables the separately approved native profile.
+ */
+export async function prepareManagedNativeContext(input: {
+  context: ResearchContext; runId: string; reference: ComposerContextReference; configuration: ManagedConversationConfiguration
+}): Promise<ManagedNativeContextPrepared | ManagedNativeContextDenied | ManagedNativeContextUnknown> {
+  const { context, runId, configuration } = input
+  const deny = (reason: ManagedNativeContextDenied["reason"]): ManagedNativeContextDenied => ({ state: "denied", runId, reason, dispatch: false })
+  if (configuration.generationEnabled !== true || !configuration.staging
+    || configuration.nativeContextProfileHash !== configuration.configurationHash) return deny("admission_closed")
+  const reference = composerContextReferenceSchema.safeParse(input.reference)
+  if (!reference.success || !nativeSourceId.safeParse(reference.data.id).success) return deny("unsupported_source")
+  try {
+    z.uuid().parse(runId)
+    await assertResearchCanvasAccess(context)
+    const scope = { runId, organizationId: context.target.organizationId, actorId: context.user.id }
+    const raw = await command("native_source", scope, { configurationHash: configuration.configurationHash,
+      nativeContextProfileHash: configuration.nativeContextProfileHash, ...configuration.staging,
+      canvasId: context.canvasId, sourceId: reference.data.id })
+    const denied = z.strictObject({ state: z.literal("denied"), runId: z.uuid(), reason: z.enum(["access_denied", "source_changed", "unsupported_source", "admission_closed"]), dispatch: z.literal(false) }).safeParse(raw)
+    if (denied.success) return denied.data.runId === runId ? denied.data : deny("access_denied")
+    const snapshot = nativeSnapshotSchema.parse(raw)
+    if (snapshot.runId !== runId || snapshot.organizationId !== scope.organizationId || snapshot.actorId !== scope.actorId
+      || snapshot.canvasId !== context.canvasId || snapshot.sourceId !== reference.data.id
+      || snapshot.configurationHash !== configuration.configurationHash || snapshot.policyId !== configuration.staging.policyId)
+      return deny("access_denied")
+    if (Buffer.byteLength(JSON.stringify(snapshot.section), "utf8") > 1048576) return deny("unsupported_source")
+    const sectionId = snapshot.sourceId.slice(9)
+    const section = resolveRoadmapSections({ roadmap: { sections: [snapshot.section] } }).find(value => value.id === sectionId)
+    if (!section || snapshot.section.id !== sectionId || resolveCoreDocumentSource(section) !== "editor"
+      || section.lastUpdated !== reference.data.revision) return deny("source_changed")
+    const record = nativeDocumentKnowledgeRecord(section)
+    if (!record.content.trim()) return deny("unsupported_source")
+    // Keep the canonical reader's UTF-16 offsets without splitting a native surrogate pair.
+    const limit = /[\uD800-\uDBFF]/.test(record.content[5999] ?? "") ? 5999 : 6000
+    const disclosure = knowledgeDisclosure(record, "read", limit)
+    if (!disclosure.contentAvailable || !disclosure.evidence.characters) return deny("unsupported_source")
+    const evidence = disclosure.evidence, coverage = evidence.textCoverage
+    if (!coverage || coverage.totalCharacters === null || evidence.readAt === null
+      || coverage.ranges.length !== 1 || coverage.ranges[0].start !== 0) return deny("unsupported_source")
+    const binding: ManagedNativeContextBinding = {
+      profileHash: configuration.configurationHash, sourceId: record.id, sourceVersion: snapshot.sourceVersion,
+      snapshotVersion: snapshot.snapshotVersion, disclosureHash: hash(disclosure),
+      dependencies: { version: 1, contextFingerprint: researchContextFingerprint(context),
+        records: [{ id: record.id, kind: "document", fingerprint: knowledgeFingerprint(record) }] },
+      sources: [{ id: record.id, kind: "workspace", title: record.title, href: record.href, revision: record.revision,
+        checkedAt: evidence.checkedAt, evidence: { version: 1, coverage: coverage.complete ? "complete" : "excerpt", scope: "record",
+          checkedAt: evidence.checkedAt, readAt: evidence.readAt, characters: evidence.characters,
+          textCoverage: { availableCharacters: coverage.availableCharacters, totalCharacters: coverage.totalCharacters,
+            ranges: [{ start: 0, end: coverage.ranges[0].end }], complete: coverage.complete },
+          location: { kind: "reader_text", start: 0, end: coverage.ranges[0].end } } }],
+    }
+    return { state: "prepared", runId, binding, disclosure }
+  } catch { return { state: "unknown", runId, reason: "native_context_unavailable", dispatch: false } }
+}
 const identitySchema = z.strictObject({
   runId: z.uuid(), organizationId: z.uuid(), actorId: z.uuid(), conversationId: z.uuid(),
   parentRunId: z.uuid().nullable(), draftRevision: z.number().int().nonnegative(), turn: z.number().int().min(1).max(12),
@@ -124,11 +194,11 @@ function conversationPort({ identity, prompt, canvasId, authorize, reserve, clai
  * selected sources, implicit canvas content and legacy sessions are excluded.
  */
 export async function createManagedConversationPort(input: {
-  context: ResearchContext; request: ResearchRequest; configurationHash: string; questionsEnabled?: boolean
+  context: ResearchContext; request: ResearchRequest; configurationHash: string; questionsEnabled?: boolean; nativeContext?: ManagedNativeContextBinding
 }): Promise<ManagedChatPort> {
   const request = researchRequestSchema.parse(input.request), configurationHash = digest.parse(input.configurationHash)
   const { context } = input
-  if (request.target.mode !== "new_objective" || request.publicResearch || request.context?.length || request.embeddingApproval
+  if (input.nativeContext || request.target.mode !== "new_objective" || request.publicResearch || request.context?.length || request.embeddingApproval
     || request.target.organizationId !== context.target.organizationId || request.target.canvasId !== context.canvasId
     || context.target.mode !== "new_objective") throw new ManagedConversationUnavailable("unsupported_scope")
   await assertResearchCanvasAccess(context)

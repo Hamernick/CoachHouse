@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { createManagedConversationPort, loadManagedConversationStopPort, loadManagedQuestionConversationPort } from "@/features/workspace-ai/server/managed-conversation"
+import { createManagedConversationPort, loadManagedConversationStopPort, loadManagedQuestionConversationPort, prepareManagedNativeContext } from "@/features/workspace-ai/server/managed-conversation"
 import type { ResearchContext } from "@/features/workspace-ai/server/research-context"
 import type { ResearchRequest } from "@/features/workspace-ai/research-types"
 import type { ManagedConversationConfiguration, ManagedQuestionPort } from "@/features/workspace-ai/managed-conversation-types"
@@ -30,6 +30,71 @@ const response = (data: unknown) => ({ data, error: null })
 const snapshot = () => ({ version: 1, id: runId, status: "succeeded", credits: 0, resultRevision: 1, applicability: "read_only",
   result: { responseKind: "answer", title: "Answer", summary: success.summary, items: [], questions: [], decisions: [], removeReferences: [], sources: [], target, runId } })
 beforeEach(() => { Object.values(f).forEach(fn => fn.mockReset()); f.canvas.mockResolvedValue(undefined) })
+
+const nativeContext = { ...context, graph: { particles: [], links: [] } } as unknown as ResearchContext
+const nativeConfiguration: ManagedConversationConfiguration = { ...configuration, generationEnabled: true,
+  nativeContextProfileHash: configuration.configurationHash,
+  staging: { policyId: parentId, environment: "staging", providerProjectId: "proj_native_fixture" } }
+const nativeSection = { id: "native-guide", title: "Useful guide", slug: "useful-guide", content: "<p>PRIVATE_NATIVE_BODY</p>", lastUpdated: null, documentSource: "editor" }
+const nativeSnapshot = (changes: Record<string, unknown> = {}) => ({ state: "native_source", runId, organizationId, actorId, canvasId: null,
+  configurationHash: configuration.configurationHash, policyId: parentId, sourceId: "document:native-guide",
+  sourceVersion: "d".repeat(64), snapshotVersion: "e".repeat(64), section: nativeSection, ...changes })
+const prepareNative = (overrides: Partial<Parameters<typeof prepareManagedNativeContext>[0]> = {}) => prepareManagedNativeContext({
+  context: nativeContext, runId, reference: { id: "document:native-guide", revision: null }, configuration: nativeConfiguration, ...overrides })
+
+describe("managed native snapshot producer ABI", () => {
+  it("derives bounded disclosure and existing provenance from one authoritative snapshot", async () => {
+    f.rpc.mockResolvedValueOnce(response(nativeSnapshot()))
+    const prepared = await prepareNative()
+    expect(prepared.state).toBe("prepared")
+    if (prepared.state !== "prepared") throw new Error("Expected native snapshot")
+    expect(prepared.disclosure).toMatchObject({ id: "document:native-guide", content: "PRIVATE_NATIVE_BODY", revision: null,
+      evidence: { coverage: "complete", characters: 19 } })
+    expect(prepared.binding).toMatchObject({ profileHash: configuration.configurationHash, sourceVersion: "d".repeat(64),
+      snapshotVersion: "e".repeat(64), dependencies: { version: 1, records: [{ id: "document:native-guide", kind: "document" }] } })
+    expect(prepared.binding.disclosureHash).toBe(createHash("sha256").update(JSON.stringify(prepared.disclosure)).digest("hex"))
+    expect(prepared.binding.dependencies.records[0].fingerprint).not.toBe(prepared.binding.sourceVersion)
+    expect(JSON.stringify(prepared.binding)).not.toContain("PRIVATE_NATIVE_BODY")
+    expect(f.rpc.mock.calls[0][1].p_payload).toMatchObject({ sourceId: "document:native-guide", nativeContextProfileHash: configuration.configurationHash,
+      policyId: parentId, providerProjectId: "proj_native_fixture", environment: "staging" })
+    expect(f.reserve).not.toHaveBeenCalled(); expect(f.claim).not.toHaveBeenCalled()
+  })
+  it("closes the data gate before any private read when the native profile is absent", async () => {
+    expect(await prepareNative({ configuration })).toMatchObject({ state: "denied", reason: "admission_closed", dispatch: false })
+    expect(f.rpc).not.toHaveBeenCalled()
+  })
+  it("rejects uploaded references and native IDs backed by Drive", async () => {
+    expect(await prepareNative({ reference: { id: `file:${runId}`, revision: null } })).toMatchObject({ state: "denied", reason: "unsupported_source" })
+    expect(f.rpc).not.toHaveBeenCalled()
+    f.rpc.mockResolvedValueOnce(response(nativeSnapshot({ section: { ...nativeSection, documentSource: "google_drive" } })))
+    expect(await prepareNative()).toMatchObject({ state: "denied", reason: "source_changed" })
+  })
+  it.each(["organizationId", "actorId", "runId", "policyId"])("rejects a foreign snapshot %s", async field => {
+    f.rpc.mockResolvedValueOnce(response(nativeSnapshot({ [field]: "55555555-5555-4555-8555-555555555555" })))
+    expect(await prepareNative()).toMatchObject({ state: "denied", reason: "access_denied", dispatch: false })
+  })
+  it("uses the exact selected display revision without treating null as a version proof", async () => {
+    f.rpc.mockResolvedValueOnce(response(nativeSnapshot({ section: { ...nativeSection, lastUpdated: "new-label" } })))
+    expect(await prepareNative()).toMatchObject({ state: "denied", reason: "source_changed" })
+    f.rpc.mockResolvedValueOnce(response(nativeSnapshot({ sourceVersion: null })))
+    expect(await prepareNative()).toMatchObject({ state: "unknown", reason: "native_context_unavailable", dispatch: false })
+  })
+  it("keeps native surrogate boundaries and fingerprints content beyond the disclosed excerpt", async () => {
+    const content = "a".repeat(5999) + "😀 PRIVATE_TAIL"
+    f.rpc.mockResolvedValueOnce(response(nativeSnapshot({ section: { ...nativeSection, content } })))
+    const first = await prepareNative()
+    f.rpc.mockResolvedValueOnce(response(nativeSnapshot({ section: { ...nativeSection, content: content + " changed" } })))
+    const second = await prepareNative()
+    if (first.state !== "prepared" || second.state !== "prepared") throw new Error("Expected bounded native read")
+    expect(first.disclosure.content).toHaveLength(5999)
+    expect(first.disclosure.evidence).toMatchObject({ coverage: "excerpt", characters: 5999, textCoverage: { complete: false, ranges: [{ start: 0, end: 5999 }] } })
+    expect(first.binding.dependencies.records[0].fingerprint).not.toBe(second.binding.dependencies.records[0].fingerprint)
+  })
+  it("withholds the snapshot on a missing or failed forward RPC", async () => {
+    f.rpc.mockRejectedValueOnce(new Error("Missing native source contract"))
+    expect(await prepareNative()).toMatchObject({ state: "unknown", dispatch: false })
+  })
+})
 
 describe("server-owned managed conversation authority", () => {
   it("derives private identity and prompt hash from verified context", async () => {

@@ -20,6 +20,7 @@ import { inaccessibleNativeFiles, nativeFilesForRecords, particleNativeFileDepen
 
 import { NATIVE_DOCUMENT_READER_CHARACTERS } from "@/lib/workspace/research-source-schema"
 import { nativeDocumentText } from "./document-passages"
+import type { RoadmapSection } from "@/lib/roadmap/types"
 import { driveKnowledgeRecord } from "./knowledge-drive"
 
 const plain = (value: string) => value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim()
@@ -53,6 +54,12 @@ export function particleKnowledgeRecord(particle: Particle): KnowledgeRecord {
 
 export type UploadedKnowledgePosition = { updatedAt: string; id: string }
 export type UploadedKnowledgePage = { after?: UploadedKnowledgePosition; next: (position: UploadedKnowledgePosition | null) => void }
+
+/** The same canonical native projection for authorized live and snapshot readers. */
+export function nativeDocumentKnowledgeRecord(section: RoadmapSection): KnowledgeRecord {
+  const native = nativeDocumentText(section.content)
+  return { ...record(`document:${section.id}`, "document", section.title, native.content, section.lastUpdated, getDocumentEditorHref(section.slug)), nativeParagraphs: native.nativeParagraphs }
+}
 
 /** Request-local adapters. No global private-data cache; every run uses actor RLS. */
 export function knowledgeLoader(context: ResearchContext) {
@@ -99,8 +106,7 @@ export function knowledgeLoader(context: ResearchContext) {
       const core = (await filterAiDocumentCopies(sections, target.organizationId, context.user.id, { organizationId: context.target.organizationId, canvasId: context.canvasId })).map(section => {
         const linked = driveKnowledgeRecord(section)
         if (linked) return linked
-        const native = nativeDocumentText(section.content)
-        return { ...record(`document:${section.id}`, kind, section.title, native.content, section.lastUpdated, getDocumentEditorHref(section.slug)), nativeParagraphs: native.nativeParagraphs }
+        return nativeDocumentKnowledgeRecord(section)
       })
       if (exactId && !exactId.startsWith("file:")) return core.filter(item => item.id === exactId)
       const files = supabase.from("organization_document_files").select("id,name,mime_type,size_bytes,updated_at")
