@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest"
 import { reserveManagedChatTurn, claimManagedChatTurn, correlateManagedChatTurn, recordManagedChatResult,
-  readManagedChatFinancialState, cancelManagedChatTurn } from "@/features/ai-credits/accounting"
+  readManagedChatFinancialState, readManagedChatStagingPolicy, cancelManagedChatTurn } from "@/features/ai-credits/accounting"
 import type { ManagedChatReserveInput, ManagedChatResultInput } from "@/features/ai-credits/types"
 
 const rpc = vi.hoisted(() => vi.fn())
@@ -112,5 +112,57 @@ describe("member outcome remains separate from unresolved provider expense", () 
       providerCostState: "unconfirmed", maximumProviderExposureMicrodollars: null, observedHighWaterMicrodollars: 22387, estimatedMicrodollars: null }
     rpc.mockResolvedValueOnce({ data, error: null }); expect(await readManagedChatFinancialState(scope)).toEqual(data)
     expect(rpc.mock.calls[0][1]).toMatchObject({ p_action: "usage", p_payload: { readOnly: true } })
+  })
+})
+
+
+describe("reusable internal staging policy is authoritative, scoped and default OFF", () => {
+  const binding = { policyId: "44444444-4444-4444-8444-444444444444", environment: "staging" as const, providerProjectId: "proj_staging_fixture" }
+  const staged = { ...reserve, staging: binding, maxCredits: 0, maximumProviderExposureMicrodollars: null, boundEvidence: null,
+    tariff: { ...reserve.tariff, model: "gpt-6.1-sol" } }
+  const readinessInput = { ...binding, organizationId: identity.organizationId, actorId: identity.actorId }
+  const ready = () => ({ state: "ready", binding, expiresAt: new Date(Date.now() + 60_000).toISOString(), allowanceMicrodollars: 1_000_000,
+    submissionsUsed: 2, remainingSubmissions: 18, activeNewTurns: 0, memberMaxCredits: 0, maximumProviderExposureMicrodollars: null,
+    providerExpenseState: "unknown", dispatch: false })
+  it("never enables staging through an absent generation flag or false finite quote", async () => {
+    expect(await reserveManagedChatTurn({ ...staged, generationEnabled: false })).toMatchObject({ state: "denied", reason: "ai_disabled" })
+    expect(await reserveManagedChatTurn({ ...staged, maximumProviderExposureMicrodollars: 100 })).toMatchObject({ state: "denied", reason: "staging_not_authorized" })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+  it("delegates the zero-member unknown-expense reservation to the same atomic production transaction", async () => {
+    rpc.mockResolvedValueOnce({ data: { state: "reserved", runId: identity.runId, created: true, dispatch: false }, error: null })
+    expect(await reserveManagedChatTurn(staged)).toMatchObject({ state: "reserved", dispatch: false })
+    expect(rpc.mock.calls[0][0]).toBe("manage_workspace_ai_conversation")
+    expect(rpc.mock.calls[0][1].p_payload).toMatchObject({ staging: binding, maxCredits: 0, maximumProviderExposureMicrodollars: null, boundEvidence: null })
+  })
+  it.each([
+    { staging: { ...binding, environment: "production" } }, { staging: { ...binding, providerProjectId: "unverified" } },
+    { maxCredits: 1 }, { boundEvidence: "token estimate" }, { tariff: { ...reserve.tariff, model: "another-model" } },
+  ])("rejects altered binding/model/member authorization %j", async patch => {
+    expect(await reserveManagedChatTurn({ ...staged, ...patch } as typeof staged)).toMatchObject({ state: "denied", reason: "staging_not_authorized" })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+  it.each(["staging_disabled", "staging_not_authorized", "staging_expired", "staging_quota_exhausted", "staging_capacity_busy", "staging_allowance_unapproved", "staging_allowance_observed_exhausted"])(
+    "preserves authoritative staging denial %s without fallback", async reason => {
+      rpc.mockResolvedValueOnce({ data: { state: "denied", runId: identity.runId, reason }, error: null })
+      expect(await reserveManagedChatTurn(staged)).toEqual({ state: "denied", runId: identity.runId, reason })
+      expect(rpc).toHaveBeenCalledTimes(1)
+    })
+  it("reads quota readiness with no dispatch authority and explicitly unknown provider expense", async () => {
+    const data = ready(); rpc.mockResolvedValueOnce({ data, error: null })
+    expect(await readManagedChatStagingPolicy(readinessInput)).toEqual(data)
+    expect(rpc).toHaveBeenCalledWith("read_workspace_ai_staging_managed_policy", { p_org_id: identity.organizationId, p_actor_id: identity.actorId,
+      p_policy_id: binding.policyId, p_environment: "staging", p_provider_project_id: binding.providerProjectId })
+  })
+  it.each([{ remainingSubmissions: 20 }, { activeNewTurns: 1 }, { maximumProviderExposureMicrodollars: 0 }, { dispatch: true },
+    { expiresAt: "2000-01-01T00:00:00Z" }, { allowanceMicrodollars: null }, { binding: { ...binding, providerProjectId: "proj_other" } }])(
+    "fails closed on inconsistent or stale readiness %j", async patch => {
+      rpc.mockResolvedValueOnce({ data: { ...ready(), ...patch }, error: null })
+      expect(await readManagedChatStagingPolicy(readinessInput)).toMatchObject({ state: "unknown", policyId: binding.policyId, dispatch: false })
+    })
+  it("keeps an exhausted or missing policy closed without manufacturing allowance", async () => {
+    const data = { state: "denied", policyId: binding.policyId, reason: "staging_allowance_unapproved", dispatch: false }
+    rpc.mockResolvedValueOnce({ data, error: null }); expect(await readManagedChatStagingPolicy(readinessInput)).toEqual(data)
+    rpc.mockRejectedValueOnce(new Error("Unavailable")); expect(await readManagedChatStagingPolicy(readinessInput)).toMatchObject({ state: "unknown", dispatch: false })
   })
 })

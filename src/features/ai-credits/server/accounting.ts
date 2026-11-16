@@ -4,7 +4,7 @@ import { reservationError, managedChatAdmissionDenial } from "./admission-error"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import type { Json } from "@/lib/supabase"
 import { priceAiUsage } from "../lib"
-import type { ManagedChatAccountingPorts, ManagedChatAccountingUnknown, ManagedChatScope, AiCreditAccount, AiRateCard, AiUsage } from "../types"
+import type { ManagedChatStagingReadinessInput, ManagedChatStagingReadiness, ManagedChatAccountingPorts, ManagedChatAccountingUnknown, ManagedChatScope, AiCreditAccount, AiRateCard, AiUsage } from "../types"
 import type { ManagedAccountingCommand } from "../managed-types"
 
 /** Internal server port. The database owns authorization, locking and tickets.
@@ -188,7 +188,7 @@ const chatIdentity = chatScope.extend({ conversationId: z.uuid(), parentRunId: z
 const chatUnknown = z.object({ state: z.literal("unknown"), runId: z.uuid(), reason: z.literal("accounting_unavailable") }).strict()
 const chatExisting = z.object({ state: z.literal("existing"), runId: z.uuid(), dispatch: z.literal(false) }).strict()
 const chatAdmission = z.union([
-  z.object({ state: z.literal("denied"), runId: z.uuid(), reason: z.enum(["ai_disabled", "provider_exposure_unbounded", "provider_exposure_unknown", "credits_unavailable", "usage_limit", "capacity_busy"]) }).strict(),
+  z.object({ state: z.literal("denied"), runId: z.uuid(), reason: z.enum(["ai_disabled", "provider_exposure_unbounded", "provider_exposure_unknown", "credits_unavailable", "usage_limit", "capacity_busy", "staging_disabled", "staging_not_authorized", "staging_expired", "staging_quota_exhausted", "staging_capacity_busy", "staging_allowance_unapproved", "staging_allowance_observed_exhausted"]) }).strict(),
   z.object({ state: z.literal("reserved"), runId: z.uuid(), created: z.literal(true), dispatch: z.literal(false) }).strict(), chatExisting, chatUnknown,
 ])
 const chatClaim = z.union([
@@ -229,16 +229,26 @@ async function chatAccounting<T extends { runId: string }>(action: string, input
     return result.runId === runId ? result : unknownChat(runId)
   } catch { return unknownChat(runId) }
 }
+const chatStagingBinding = z.object({ policyId: z.uuid(), environment: z.literal("staging"), providerProjectId: z.string().regex(/^proj_[A-Za-z0-9_-]{1,190}$/) }).strict()
+const chatReserveCommon = chatIdentity.extend({ conversation: z.object({ prompt: z.string().min(1).max(2000), canvasId: z.uuid().nullable(), targetRevision: z.number().int().nonnegative() }).strict(),
+  generationEnabled: z.literal(true), memberBillingEnabled: z.literal(false),
+  tariff: z.object({ version: chatText, model: chatText, inputMicrodollarsPerMillion: chatAmount,
+    cachedMicrodollarsPerMillion: chatAmount, outputMicrodollarsPerMillion: chatAmount, microdollarsPerCredit: chatAmount.positive() }).strict(),
+})
 export const reserveManagedChatTurn: ManagedChatAccountingPorts["reserveManagedChatTurn"] = async input => {
   if (input.generationEnabled !== true || input.memberBillingEnabled !== false)
     return { state: "denied", runId: input.runId, reason: "ai_disabled" }
+  if (input.staging !== undefined) {
+    if (!chatReserveCommon.extend({ staging: chatStagingBinding, maximumProviderExposureMicrodollars: z.null(),
+      boundEvidence: z.null(), maxCredits: z.literal(0) }).strict().safeParse(input).success || input.tariff.model !== "gpt-6.1-sol")
+      return { state: "denied", runId: input.runId, reason: "staging_not_authorized" }
+    // A caller binding is not permission. SQL verifies the reusable policy,
+    // actor/project/environment, expiry, allowance and consumed slots atomically.
+    return chatAccounting("reserve", { ...input }, chatAdmission)
+  }
   if (!Number.isSafeInteger(input.maximumProviderExposureMicrodollars) || (input.maximumProviderExposureMicrodollars ?? 0) <= 0
     || !input.boundEvidence?.trim()) return { state: "denied", runId: input.runId, reason: "provider_exposure_unbounded" }
-  if (!chatIdentity.extend({ conversation: z.object({ prompt: z.string().min(1).max(2000), canvasId: z.uuid().nullable(), targetRevision: z.number().int().nonnegative() }).strict(), generationEnabled: z.literal(true), maximumProviderExposureMicrodollars: chatAmount.positive(),
-    boundEvidence: chatText, maxCredits: chatAmount, memberBillingEnabled: z.literal(false),
-    tariff: z.object({ version: chatText, model: chatText, inputMicrodollarsPerMillion: chatAmount,
-      cachedMicrodollarsPerMillion: chatAmount, outputMicrodollarsPerMillion: chatAmount, microdollarsPerCredit: chatAmount.positive() }).strict(),
-  }).strict().safeParse(input).success)
+  if (!chatReserveCommon.extend({ maximumProviderExposureMicrodollars: chatAmount.positive(), boundEvidence: chatText, maxCredits: chatAmount }).strict().safeParse(input).success)
     return unknownChat(input.runId)
   return chatAccounting("reserve", { ...input }, chatAdmission)
 }
@@ -269,4 +279,31 @@ export const readManagedChatFinancialState: ManagedChatAccountingPorts["readMana
 export const cancelManagedChatTurn: ManagedChatAccountingPorts["cancelManagedChatTurn"] = async input => {
   if (!chatScope.extend({ operationId: z.uuid() }).strict().safeParse(input).success) return unknownChat(input.runId)
   return chatAccounting("cancel", { ...input }, chatCancel)
+}
+
+
+/** Readiness is informational. It never reserves quota or permits inference. */
+export async function readManagedChatStagingPolicy(input: ManagedChatStagingReadinessInput): Promise<ManagedChatStagingReadiness> {
+  const unknown = { state: "unknown" as const, policyId: input.policyId, reason: "accounting_unavailable" as const, dispatch: false as const }
+  if (!chatStagingBinding.extend({ organizationId: z.uuid(), actorId: z.uuid() }).strict().safeParse(input).success) return unknown
+  try {
+    const { data, error } = await createSupabaseAdminClient({ actorId: input.actorId, requestTimeoutMs: 10000 }).rpc("read_workspace_ai_staging_managed_policy", {
+      p_org_id: input.organizationId, p_actor_id: input.actorId, p_policy_id: input.policyId, p_environment: input.environment, p_provider_project_id: input.providerProjectId,
+    })
+    if (error) return unknown
+    const result = z.discriminatedUnion("state", [
+      z.object({ state: z.literal("ready"), binding: chatStagingBinding, expiresAt: z.string().datetime({ offset: true }), allowanceMicrodollars: chatAmount.positive(),
+        submissionsUsed: chatAmount.max(20), remainingSubmissions: chatAmount.max(20), activeNewTurns: chatAmount.max(1), memberMaxCredits: z.literal(0),
+        maximumProviderExposureMicrodollars: z.null(), providerExpenseState: z.literal("unknown"), dispatch: z.literal(false) }).strict(),
+      z.object({ state: z.literal("denied"), policyId: z.uuid(), reason: z.enum(["staging_disabled", "staging_not_authorized", "staging_expired", "staging_quota_exhausted",
+        "staging_capacity_busy", "staging_allowance_unapproved", "staging_allowance_observed_exhausted"]), dispatch: z.literal(false) }).strict(),
+      z.object({ state: z.literal("unknown"), policyId: z.uuid(), reason: z.literal("accounting_unavailable"), dispatch: z.literal(false) }).strict(),
+    ]).parse(data)
+    if (result.state === "ready") {
+      if (result.binding.policyId !== input.policyId || result.binding.providerProjectId !== input.providerProjectId || result.binding.environment !== input.environment
+        || result.submissionsUsed + result.remainingSubmissions !== 20 || result.remainingSubmissions === 0 || result.activeNewTurns !== 0
+        || Date.parse(result.expiresAt) <= Date.now()) return unknown
+    } else if (result.policyId !== input.policyId) return unknown
+    return result
+  } catch { return unknown }
 }
