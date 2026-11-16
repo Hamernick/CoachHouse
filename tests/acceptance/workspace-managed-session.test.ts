@@ -798,7 +798,8 @@ describe("managed questionnaire public contract", () => {
     [required, { ...skipped, skipped: false }],
     [required, { ...skipped, text: "not skipped" }],
     [{ ...required, values: [], text: "x".repeat(2001) }, skipped],
-  ])("rejects mismatched, incomplete or implicit-skip answer %j", draft => {
+  ].map(draft => ({ draft })))("rejects mismatched, incomplete or implicit-skip answer %j", ({ draft }) => {
+    expect(Array.isArray(draft)).toBe(true)
     expect(() => validateManagedQuestionDraft(questionnaire, draft, true)).toThrow()
   })
   it("rejects duplicate identities and extra provider/authority data in public question input", () => {
