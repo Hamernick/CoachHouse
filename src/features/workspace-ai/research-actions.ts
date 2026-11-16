@@ -1,9 +1,10 @@
 "use server"
+import { managedChatRequestDeployment } from "./server/managed-chat-session"
 import { readManagedChatStagingPolicy, MANAGED_CHAT_STAGING_LIMITS } from "@/features/ai-credits/accounting"
 import { managedQuestionReadRequestSchema, managedQuestionDraftRequestSchema, managedQuestionCancelRequestSchema } from "./research-types"
 import type { ManagedQuestionReadRequest, ManagedQuestionDraftRequest, ManagedQuestionCancelRequest, ManagedQuestionRead, ManagedQuestionWrite, ManagedQuestionCancelActionResult, ManagedStagingChatQuote } from "./managed-types"
 import { loadManagedQuestionConversationPort, loadManagedConversationStopPort } from "./server/managed-conversation"
-import { managedNormalChatStopOperationId, managedNormalChatDeployment, loadManagedNormalChatClient, stopManagedNormalChatTurn } from "./server/managed-session"
+import { managedNormalChatStopOperationId, loadManagedNormalChatClient, stopManagedNormalChatTurn } from "./server/managed-session"
 import { assertResearchCanvasAccess } from "./server/research-canvas-access"
 import { z } from "zod"
 import { researchPublicBriefSchema, type ResearchPublicBrief } from "./lib/research-public-brief"
@@ -35,7 +36,9 @@ export async function stopWorkspaceResearchForm(input: unknown) {
 
 export async function quoteWorkspaceResearch(target:ResearchTarget, publicBrief?: ResearchPublicBrief) {
   try {
-    const managed = managedNormalChatDeployment()
+    const managed = await managedChatRequestDeployment()
+    if (managed.localRequested && (!managed.localRequestAllowed || !managed.selected || !managed.configuration.generationEnabled))
+      return { error: "Chat is unavailable.", failure: { code: "ai_disabled" } }
     if (managed.selected) {
       const context = await loadResearchContext(target, false)
       const unavailable = (code: string) => ({ error: "Chat is unavailable.", failure: { code } })
@@ -75,7 +78,9 @@ function questionUnknown(runId: string, questionId: string | null = null, operat
   return { state: "unknown" as const, runId, questionId, operationId, reason: "question_unavailable" as const, dispatch: false as const }
 }
 async function loadScopedQuestion(request: ManagedQuestionReadRequest) {
-  const context = await loadResearchContext(request.target, false), deployment = managedNormalChatDeployment()
+  const deployment = await managedChatRequestDeployment()
+  if (deployment.localRequested && !deployment.localRequestAllowed) return { state: "denied" as const, runId: request.id, reason: "access_denied" as const, dispatch: false as const }
+  const context = await loadResearchContext(request.target, false)
   const loaded = await loadManagedQuestionConversationPort({ runId: request.id, organizationId: context.target.organizationId, actorId: context.user.id,
     configurationHash: deployment.configuration.configurationHash,
     questionsEnabled: deployment.selected && deployment.configuration.generationEnabled && deployment.questionsEnabled })
@@ -111,7 +116,9 @@ export async function cancelManagedWorkspaceQuestion(input: ManagedQuestionCance
   if (!base.success) return { error: "Question could not be stopped. Check status.", questionCanceled: false }
   let questionCanceled = false
   try {
-    const request = managedQuestionCancelRequestSchema.parse(input), actor = await resolveAuthenticatedAppContext(), deployment = managedNormalChatDeployment()
+    const request = managedQuestionCancelRequestSchema.parse(input), deployment = await managedChatRequestDeployment()
+    if (deployment.localRequested && !deployment.localRequestAllowed) throw new Error("Local target unavailable")
+    const actor = await resolveAuthenticatedAppContext()
     const loaded = await loadManagedQuestionConversationPort({ runId, organizationId: request.target.organizationId, actorId: actor.user.id,
       configurationHash: deployment.configuration.configurationHash,
       questionsEnabled: deployment.selected && deployment.configuration.generationEnabled && deployment.questionsEnabled })
@@ -131,6 +138,8 @@ export async function getWorkspaceResearch(id:string,target:ResearchTarget) {
 }
 export async function listWorkspaceResearch(target: ResearchTarget) {
   try {
+    const deployment = await managedChatRequestDeployment()
+    if (deployment.localRequested && !deployment.localRequestAllowed) throw new Error("Local target unavailable")
     const context = await loadResearchContext(target, false)
     const runs = researchHistorySchema.parse(await listAiResearchRuns({
       organizationId: context.activeOrg.orgId, actorId: context.user.id,
@@ -144,11 +153,12 @@ export async function stopWorkspaceResearch(id:string,target:ResearchTarget) {
   try {
     z.uuid().parse(id)
     z.uuid().parse(target.organizationId)
+    const managed = await managedChatRequestDeployment()
+    if (managed.localRequested && !managed.localRequestAllowed) return { error: "Research could not be stopped. Check status." }
     const actor = await resolveAuthenticatedAppContext()
     const stop = await loadManagedConversationStopPort({ runId: id, organizationId: target.organizationId, actorId: actor.user.id })
     if (stop.state === "unknown") return { error: "Research could not be stopped. Check status." }
     if (stop.state === "managed") {
-      const managed = managedNormalChatDeployment()
       const result = await stopManagedNormalChatTurn({ port: stop, operationId: managedNormalChatStopOperationId(id), providerProjectId: managed.providerProjectId,
         loadClient: () => loadManagedNormalChatClient(managed.providerProjectId) })
       return result.state === "unknown" ? { error: "Research could not be stopped. Check status." } : { ok: true, requested: result.state === "requested" }

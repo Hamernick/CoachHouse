@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import OpenAI from "openai"
 import { createHash } from "node:crypto"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
+import { managedNormalChatDeployment } from "@/features/workspace-ai/server/managed-chat-session"
 import { runManagedQuestionResponse, parseManagedQuestionArguments, managedNormalChatStopOperationId, stopManagedNormalChatTurn, managedNormalChatConfigurationHash, runManagedNormalChatTurn, createManagedEventDiagnostics, createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
 import { createManagedEvaluationHarness } from "../../src/features/workspace-ai/server/managed-boundary"
 import { observeManagedQualificationTurn } from "../../src/features/workspace-ai/server/managed-qualification"
@@ -598,8 +599,8 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
   })
 })
 
-function normalChatFixture(continuation = false) {
-  const project = "proj_normal_fixture", configurationHash = managedNormalChatConfigurationHash(project)
+function normalChatFixture(continuation = false, project = "proj_normal_fixture") {
+  const configurationHash = managedNormalChatConfigurationHash(project)
   const identity = { runId: scope.runId, actorId: scope.actorId, organizationId: scope.organizationId, conversationId: scope.conversationId,
     parentRunId: continuation ? "55555555-5555-4555-8555-555555555555" : null, turn: continuation ? 2 : 1, draftRevision: 0,
     configurationHash, accessRevision: "access-1", inputHash: "server-input-hash" }
@@ -930,5 +931,55 @@ describe("managed question SDK transport with controlled ports", () => {
     expect((await runManagedQuestionResponse({ ...f.response(), request: { ...f.response().request, operationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" } })).state)
       .toBe(failure === "unknown" ? "unknown" : "existing")
     expect(f.requests).toHaveLength(count); expect(f.port.complete).not.toHaveBeenCalled()
+  })
+})
+
+
+describe("explicit localhost managed gate", () => {
+  const project = "proj_9fuec1Uk2s9xPos2mrUzloNn", policyId = "e9c195b3-cc4e-53f1-90e3-92e413111c28"
+  const requestScope = { origin: "http://localhost:3190", host: "localhost:3190", urlOrigin: "http://localhost:3190",
+    resolvedSupabaseUrl: "https://zsgpmivauqfsnrqbrgqb.supabase.co" }
+  function configure() {
+    vi.stubEnv("NODE_ENV", "development"); vi.stubEnv("VERCEL", "")
+    vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", "managed"); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENABLED", "1")
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENVIRONMENT", "staging"); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID", policyId)
+    vi.stubEnv("OPENAI_PROJECT_ID", project); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_ENABLED", "1")
+    vi.stubEnv("WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED", "")
+    const candidate = managedNormalChatDeployment(requestScope)
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", candidate.configuration.configurationHash)
+    return managedNormalChatDeployment(requestScope)
+  }
+  afterEach(() => vi.unstubAllEnvs())
+  it("binds the actual localhost surface while retaining the same plain provider request and staging ledger", async () => {
+    const deployment = configure(), f = normalChatFixture(false, project)
+    expect(deployment.localApproved).toBe(true)
+    expect(deployment.configuration.configurationHash).not.toBe("129f4cfa0b4dcfd1855420d6b2aac5fb42c89802193ac8049c10cdcceb5cfa83")
+    expect(managedNormalChatConfigurationHash(project, deployment.configuration.staging)).toBe("129f4cfa0b4dcfd1855420d6b2aac5fb42c89802193ac8049c10cdcceb5cfa83")
+    f.input.configuration = deployment.configuration; Object.assign(f.port.identity, { configurationHash: deployment.configuration.configurationHash })
+    expect(await runManagedNormalChatTurn({ ...f.input, localSurface: deployment.localSurface })).toMatchObject({ state: "recorded" })
+    expect(f.http).toHaveLength(1); expect(f.http[0].body).toMatchObject({ agent: { model: "gpt-6.1-sol", tools: [] }, input: "Hello" })
+    expect(JSON.stringify(f.http[0].body)).not.toContain("localhost")
+    expect(f.port.reserve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ staging: { policyId, environment: "staging", providerProjectId: project },
+      maxCredits: 0, maximumProviderExposureMicrodollars: null, boundEvidence: null, memberBillingEnabled: false }))
+    expect(f.port.reserve).not.toHaveBeenCalledWith(expect.objectContaining({ localSurface: expect.anything() }))
+  })
+  it.each(["missing latch", "hosted hash", "local off", "production", "Vercel", "backend", "questions"])("denies %s before reservation or credential loading", async failure => {
+    const deployment = configure(), f = normalChatFixture(false, project)
+    if (failure === "missing latch") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", "")
+    if (failure === "hosted hash") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", "129f4cfa0b4dcfd1855420d6b2aac5fb42c89802193ac8049c10cdcceb5cfa83")
+    if (failure === "local off") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_ENABLED", "0")
+    if (failure === "production") vi.stubEnv("NODE_ENV", "production")
+    if (failure === "Vercel") vi.stubEnv("VERCEL", "1")
+    if (failure === "backend") vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", "legacy")
+    if (failure === "questions") vi.stubEnv("WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED", "1")
+    f.input.configuration = deployment.configuration; Object.assign(f.port.identity, { configurationHash: deployment.configuration.configurationHash })
+    expect(await runManagedNormalChatTurn({ ...f.input, localSurface: deployment.localSurface })).toMatchObject({ state: "denied", reason: "ai_disabled", reserved: false })
+    expect(f.port.reserve).not.toHaveBeenCalled(); expect(f.input.loadClient).not.toHaveBeenCalled()
+  })
+  it("does not accept local opt-in without actual verified request provenance", () => {
+    configure()
+    expect(managedNormalChatDeployment().configuration.generationEnabled).toBe(false)
+    expect(managedNormalChatDeployment({ ...requestScope, urlOrigin: "http://127.0.0.1:3190" }).configuration.generationEnabled).toBe(false)
+    expect(managedNormalChatDeployment({ ...requestScope, resolvedSupabaseUrl: "https://production.supabase.co" }).configuration.generationEnabled).toBe(false)
   })
 })

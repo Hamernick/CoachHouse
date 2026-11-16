@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-const mocks = vi.hoisted(() => ({ questionRun:vi.fn(),questionPort:vi.fn(),stagingPolicy:vi.fn(),managedPort:vi.fn(),managedRun:vi.fn(),managedClient:vi.fn(),managedStopPort:vi.fn(),managedStop:vi.fn(),auth:vi.fn(),embedding:vi.fn(),canvas:vi.fn(), context:vi.fn(), config:vi.fn(), reserve:vi.fn(), claim:vi.fn(), settle:vi.fn(), correlate:vi.fn(), reconcile:vi.fn(), read:vi.fn(), provider:vi.fn(), load:vi.fn(),file:vi.fn(),history:vi.fn(),account:vi.fn(),chat:vi.fn() }))
+const mocks = vi.hoisted(() => ({ actionHeaders:vi.fn(),localSupabaseUrl:undefined as string|undefined,questionRun:vi.fn(),questionPort:vi.fn(),stagingPolicy:vi.fn(),managedPort:vi.fn(),managedRun:vi.fn(),managedClient:vi.fn(),managedStopPort:vi.fn(),managedStop:vi.fn(),auth:vi.fn(),embedding:vi.fn(),canvas:vi.fn(), context:vi.fn(), config:vi.fn(), reserve:vi.fn(), claim:vi.fn(), settle:vi.fn(), correlate:vi.fn(), reconcile:vi.fn(), read:vi.fn(), provider:vi.fn(), load:vi.fn(),file:vi.fn(),history:vi.fn(),account:vi.fn(),chat:vi.fn() }))
+vi.mock("next/headers", async original => ({ ...await original<typeof import("next/headers")>(), headers: mocks.actionHeaders }))
+vi.mock("@/lib/env", async original => {
+ const originalEnv = await original<typeof import("@/lib/env")>()
+ return { ...originalEnv, env: { ...originalEnv.env, get NEXT_PUBLIC_SUPABASE_URL() { return mocks.localSupabaseUrl ?? originalEnv.env.NEXT_PUBLIC_SUPABASE_URL } } }
+})
 vi.mock("@/lib/supabase/admin",()=>({createSupabaseAdminClient:()=>({rpc:(name:string,args:unknown)=>name==="read_workspace_canvas_projection"?mocks.canvas(args):mocks.chat(name,args)})}))
 vi.mock("@/features/workspace-ai/server/knowledge-file",()=>({readKnowledgeFile:mocks.file}))
 vi.mock("@/features/workspace-ai/server/knowledge-records",async original=>({...await original<typeof import("@/features/workspace-ai/server/knowledge-records")>(),knowledgeLoader:()=>mocks.load}))
@@ -41,6 +46,8 @@ const input={id:ID(2),target,prompt:"Develop this objective",skill:"planning" as
 const request=(value:unknown=input,origin="http://localhost:3008")=>new Request("http://localhost:3008/api/workspace-ai/research",{method:"POST",headers:{origin,"Content-Type":"application/json"},body:JSON.stringify(value)})
 beforeEach(()=>{
  vi.resetAllMocks()
+ mocks.localSupabaseUrl = undefined
+ mocks.actionHeaders.mockResolvedValue(new Headers({ origin: "http://localhost:3008", host: "localhost:3008" }))
  mocks.canvas.mockResolvedValue({data:{state:{}},error:null})
  mocks.chat.mockResolvedValue({data:{deleted:false},error:null})
  vi.unstubAllEnvs()
@@ -137,6 +144,68 @@ describe("default-off managed message route and existing stop action", () => {
   expiresAt: "2026-11-17T00:00:00.000Z", allowanceMicrodollars: 1_000_000, submissionsUsed: 3, remainingSubmissions: 17,
   activeNewTurns: 0, memberMaxCredits: 0, maximumProviderExposureMicrodollars: null, providerExpenseState: "unknown", dispatch: false })
  const stagingInput = () => ({ ...chatInput, maximumCredits: 0, billingMode: "staging_allowance", tariffVersion: "managed-plain-chat-staging-v1" })
+ const localProject = "proj_9fuec1Uk2s9xPos2mrUzloNn", localPolicy = "e9c195b3-cc4e-53f1-90e3-92e413111c28"
+ const localScope = { origin: "http://localhost:3190", host: "localhost:3190", urlOrigin: "http://localhost:3190", resolvedSupabaseUrl: "https://zsgpmivauqfsnrqbrgqb.supabase.co" }
+ const localRequest = (body: unknown = stagingInput(), origin = localScope.origin, host = localScope.host, url = localScope.origin) =>
+  new Request(`${url}/api/workspace-ai/research`, { method: "POST", headers: { origin, host, "Content-Type": "application/json" }, body: JSON.stringify(body) })
+ const selectLocal = () => {
+  selectStaging(); vi.stubEnv("NODE_ENV", "development"); vi.stubEnv("VERCEL", "")
+  vi.stubEnv("OPENAI_PROJECT_ID", localProject); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID", localPolicy)
+  vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_ENABLED", "1"); vi.stubEnv("WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED", "")
+  mocks.localSupabaseUrl = localScope.resolvedSupabaseUrl
+  mocks.actionHeaders.mockResolvedValue(new Headers({ origin: localScope.origin, host: localScope.host }))
+  const candidate = managedNormalChatDeployment(localScope)
+  vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", candidate.configuration.configurationHash)
+  return managedNormalChatDeployment(localScope)
+ }
+ it("explicit localhost gate quotes and reserves once without widening the accounting payload", async () => {
+  const deployment = selectLocal(), port = admitted()
+  mocks.stagingPolicy.mockResolvedValue({ ...ready(), binding: { policyId: localPolicy, environment: "staging", providerProjectId: localProject } })
+  expect(await quoteWorkspaceResearch(chatTarget)).toMatchObject({ billingMode: "staging_allowance", maximumCredits: 0 })
+  mocks.managedRun.mockResolvedValue({ state: "recorded", runId: chatInput.id, snapshot: snapshot() })
+  expect(await (await handleWorkspaceResearch(localRequest())).json()).toHaveProperty("run.id", chatInput.id)
+  expect(port.reserve).toHaveBeenCalledExactlyOnceWith(deployment.configuration)
+  expect(mocks.managedRun).toHaveBeenCalledWith(expect.objectContaining({ localSurface: deployment.localSurface }))
+  expect(JSON.stringify(port.reserve.mock.calls[0])).not.toContain("localhost")
+  expect(mocks.config).not.toHaveBeenCalled(); expect(mocks.provider).not.toHaveBeenCalled()
+ })
+ it.each(["missing hash", "hosted hash", "local off", "production", "Vercel spoof", "wrong port", "127 alias", "wrong host", "wrong origin", "wrong target", "wrong project", "wrong policy", "backend", "questions"])("explicit localhost gate denies %s before authentication/admission/keys", async failure => {
+  selectLocal()
+  let origin = localScope.origin, host = localScope.host, url = localScope.origin
+  if (failure === "missing hash") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", "")
+  if (failure === "hosted hash") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", "129f4cfa0b4dcfd1855420d6b2aac5fb42c89802193ac8049c10cdcceb5cfa83")
+  if (failure === "local off") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_ENABLED", "0")
+  if (failure === "production") vi.stubEnv("NODE_ENV", "production")
+  if (failure === "Vercel spoof") { vi.stubEnv("VERCEL", "1"); vi.stubEnv("VERCEL_TARGET_ENV", "staging") }
+  if (failure === "wrong port") { origin = "http://localhost:3008"; host = "localhost:3008"; url = origin }
+  if (failure === "127 alias") { origin = "http://127.0.0.1:3190"; host = "127.0.0.1:3190"; url = origin }
+  if (failure === "wrong host") host = "other.example"
+  if (failure === "wrong origin") origin = "https://other.example"
+  if (failure === "wrong target") mocks.localSupabaseUrl = "https://production.supabase.co"
+  if (failure === "wrong project") vi.stubEnv("OPENAI_PROJECT_ID", "proj_other")
+  if (failure === "wrong policy") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID", ID(60))
+  if (failure === "backend") vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", "legacy")
+  if (failure === "questions") vi.stubEnv("WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED", "1")
+  mocks.actionHeaders.mockResolvedValue(new Headers({ origin, host }))
+  expect(await quoteWorkspaceResearch(chatTarget)).toHaveProperty("error")
+  expect((await handleWorkspaceResearch(localRequest(stagingInput(), origin, host, url))).ok).toBe(false)
+  expect(mocks.context).not.toHaveBeenCalled(); expect(mocks.auth).not.toHaveBeenCalled(); expect(mocks.stagingPolicy).not.toHaveBeenCalled()
+  expect(mocks.managedPort).not.toHaveBeenCalled(); expect(mocks.reserve).not.toHaveBeenCalled(); expect(mocks.managedClient).not.toHaveBeenCalled()
+  expect(mocks.config).not.toHaveBeenCalled(); expect(mocks.provider).not.toHaveBeenCalled()
+ })
+ it("explicit localhost gate rejects a mismatched request URL despite matching Origin and Host", async () => {
+  selectLocal()
+  expect((await handleWorkspaceResearch(localRequest(stagingInput(), localScope.origin, localScope.host, "http://localhost:3008"))).ok).toBe(false)
+  expect(mocks.context).not.toHaveBeenCalled(); expect(mocks.auth).not.toHaveBeenCalled(); expect(mocks.managedPort).not.toHaveBeenCalled()
+  expect(mocks.managedClient).not.toHaveBeenCalled(); expect(mocks.config).not.toHaveBeenCalled(); expect(mocks.provider).not.toHaveBeenCalled()
+ })
+ it("explicit localhost gate keeps owned Stop available after local generation is disabled", async () => {
+  selectLocal(); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_ENABLED", "0")
+  mocks.managedStopPort.mockResolvedValue({ state: "managed", runId: chatInput.id })
+  mocks.managedStop.mockResolvedValue({ state: "requested", runId: chatInput.id })
+  expect(await stopWorkspaceResearch(chatInput.id, chatTarget)).toEqual({ ok: true, requested: true })
+  expect(mocks.context).not.toHaveBeenCalled()
+ })
  const selectQuestions = () => { selectStaging(); vi.stubEnv("WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED", "1") }
  const questionAuthority = () => ({ state: "authorized", identity: { runId: chatInput.id, organizationId: WORKSPACE, actorId: ID(90) }, canvasId: null })
  const questionCommand = () => ({ id: chatInput.id, target: chatTarget, kind: "managed_question_response", questionId: ID(50),
