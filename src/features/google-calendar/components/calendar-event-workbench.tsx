@@ -67,6 +67,7 @@ export function CalendarEventWorkbench({ summary, onDirtyChange }: { summary: Ca
   }
   function edit(event: WorkbenchEvent) {
     if (dirty && !window.confirm("Discard the unsaved calendar draft?")) return
+    setParticipants(""); setRecurrence("")
     setEditing(event); setTitle(event.summary ?? ""); setStart(event.start.date ?? event.start.dateTime ?? ""); setEnd(event.end.date ?? event.end.dateTime ?? "")
     setAllDay(Boolean(event.start.date)); setZone(event.start.timeZone ?? summary.timeZone); setDirty(false); setFieldError(null); work.invalidateReview()
   }
@@ -101,7 +102,10 @@ export function CalendarEventWorkbench({ summary, onDirtyChange }: { summary: Ca
       patch.attendees = participants.split(/[;,\n]/).map((email) => email.trim()).filter(Boolean).map((email) => ({ email }))
       if (recurrence.trim()) patch.recurrence = [recurrence.trim()]
     }
-    void work.prepare({ kind: editing ? "update" : "create", calendarId, ...(editing ? { eventId: editing.id, expectedEtag: editing.etag } : {}), scope: editing?.recurringEventId ? "instance" : (editing?.recurrence?.length || recurrence.trim()) ? "series" : "event", patch })
+    const scope = editing
+      ? editing.recurringEventId ? "instance" : editing.recurrence?.length ? "series" : "event"
+      : recurrence.trim() ? "series" : "event"
+    void work.prepare({ kind: editing ? "update" : "create", calendarId, ...(editing ? { eventId: editing.id, expectedEtag: editing.etag } : {}), scope, patch })
   }
   const spinner = work.pending ? <LoaderCircleIcon className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : null
   const query = { calendarId, from, to, timeZone: zone }

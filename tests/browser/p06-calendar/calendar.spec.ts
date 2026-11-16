@@ -1,10 +1,12 @@
 import { expect, test, type Page } from "@playwright/test"
 import type { CalendarReviewedAction, CalendarReviewInput } from "../../../src/features/google-calendar/reviewed-types"
+import type { WorkbenchEvent } from "../../../src/features/google-calendar/hooks/use-calendar-workbench"
 
 const orgId = "11111111-1111-4111-8111-111111111111"
 const calendarId = "personal@example.test"
 const event = { id: "existing-event", etag: '"etag-before"', status: "confirmed", summary: "Existing series", start: { dateTime: "2026-11-20T09:00:00-05:00", timeZone: "America/New_York" }, end: { dateTime: "2026-11-20T10:00:00-05:00", timeZone: "America/New_York" }, recurrence: ["RRULE:FREQ=WEEKLY;COUNT=4"], attendees: [{ email: "guest@example.test", responseStatus: "accepted" }] }
-async function mockApi(page: Page, options: { unknown?: boolean; rejected?: boolean; delayRead?: boolean; revokedExecute?: boolean } = {}) {
+async function mockApi(page: Page, options: { unknown?: boolean; rejected?: boolean; delayRead?: boolean; revokedExecute?: boolean; event?: WorkbenchEvent } = {}) {
+  const selectedEvent = options.event ?? event
   const actions = new Map<string, CalendarReviewedAction>()
   const prepared: CalendarReviewInput[] = []
   const connectBodies: unknown[] = []
@@ -20,7 +22,7 @@ async function mockApi(page: Page, options: { unknown?: boolean; rejected?: bool
     if (path === "calendars") return json({ calendars: [{ id: calendarId, name: "Personal calendar", timeZone: "America/New_York" }] })
     if (path === "live-events") {
       if (options.delayRead) await new Promise((resolve) => setTimeout(resolve, 700))
-      return json({ complete: true, checkedAt: "2026-11-13T17:00:00Z", from: url.searchParams.get("from"), to: url.searchParams.get("to"), timeZone: url.searchParams.get("timeZone"), calendars: [{ calendarId, status: "complete", events: [event] }] })
+      return json({ complete: true, checkedAt: "2026-11-13T17:00:00Z", from: url.searchParams.get("from"), to: url.searchParams.get("to"), timeZone: url.searchParams.get("timeZone"), calendars: [{ calendarId, status: "complete", events: [selectedEvent] }] })
     }
     if (path === "availability") return json({ code: "availability_permission_required" }, 403)
     if (path === "actions" && request.method() === "GET") return json({ actions: url.searchParams.get("expectedOrgId") === orgId ? [...actions.values()] : [] })
@@ -30,7 +32,7 @@ async function mockApi(page: Page, options: { unknown?: boolean; rejected?: bool
       const input = body.input as CalendarReviewInput
       const action: CalendarReviewedAction = {
         operationId: body.operationId, orgId, payloadHash: `hash-${body.operationId}`, state: "reviewed", createdAt: "2026-11-13T17:00:00Z", updatedAt: "2026-11-13T17:00:00Z", result: null,
-        payload: { ...input, actorId: "actor", orgId, googleSubject: "subject", connectionRevision: "revision", eventId: input.eventId ?? "created-event", expectedEtag: input.expectedEtag ?? null, operationId: body.operationId, baseline: input.kind === "update" ? { ...event, preservationHash: "a".repeat(64) } : null, sendUpdates: "all", payloadHash: `hash-${body.operationId}` },
+        payload: { ...input, actorId: "actor", orgId, googleSubject: "subject", connectionRevision: "revision", eventId: input.eventId ?? "created-event", expectedEtag: input.expectedEtag ?? null, operationId: body.operationId, baseline: input.kind === "update" ? { ...selectedEvent, preservationHash: "a".repeat(64) } : null, sendUpdates: "all", payloadHash: `hash-${body.operationId}` },
       }
       actions.set(action.operationId, action); return json({ action })
     }
@@ -117,6 +119,48 @@ test("title update binds series identity and preserves participants and recurren
   await expect(page.getByText("Change rejected", { exact: true })).toBeVisible()
   await expect(page.getByRole("link", { name: "Open confirmed event in Google Calendar" })).toHaveCount(0)
   expect(api.counts().dispatches).toBe(1)
+})
+
+for (const selected of [
+  { scope: "event", label: "Single event", event: { ...event, recurrence: undefined } },
+  { scope: "series", label: "Whole recurring series", event },
+  { scope: "instance", label: "Only this instance", event: { ...event, recurrence: undefined, recurringEventId: "parent-series", originalStartTime: event.start } },
+] as const) {
+  test(`discarded recurring draft cannot change selected ${selected.scope} review scope`, async ({ page }) => {
+    const api = await mockApi(page, { event: selected.event })
+    await page.goto("/")
+    await fillDraft(page, "Discarded draft")
+    await page.getByLabel("Participant emails (optional)").fill("discarded@example.test")
+    await page.getByLabel("Recurrence rule (optional)").fill("RRULE:FREQ=DAILY;COUNT=2")
+    await page.getByRole("button", { name: "Read current events", exact: true }).click()
+    page.once("dialog", (dialog) => dialog.accept())
+    await page.getByRole("button", { name: "Edit", exact: true }).click()
+    await expect(page.getByLabel("Event title", { exact: true })).toHaveValue(event.summary)
+    await page.getByLabel("Event title", { exact: true }).fill("Renamed selected event")
+    await page.getByRole("button", { name: "Review event", exact: true }).click()
+    await expect(page.getByText("Ready for confirmation", { exact: true })).toBeVisible()
+    await expect(page.getByText(selected.label, { exact: false })).toBeVisible()
+    expect(api.prepared).toEqual([{ kind: "update", calendarId, eventId: event.id, expectedEtag: event.etag, scope: selected.scope, patch: { summary: "Renamed selected event" } }])
+    expect(api.counts().dispatches).toBe(0)
+  })
+}
+
+test("canceling discard keeps the recurring creation draft intact", async ({ page }) => {
+  const api = await mockApi(page, { event: { ...event, recurrence: undefined } })
+  await page.goto("/")
+  await fillDraft(page, "Keep recurring draft")
+  await page.getByLabel("Participant emails (optional)").fill("kept@example.test")
+  await page.getByLabel("Recurrence rule (optional)").fill("RRULE:FREQ=DAILY;COUNT=2")
+  await page.getByRole("button", { name: "Read current events", exact: true }).click()
+  page.once("dialog", (dialog) => dialog.dismiss())
+  await page.getByRole("button", { name: "Edit", exact: true }).click()
+  await expect(page.getByLabel("Event title", { exact: true })).toHaveValue("Keep recurring draft")
+  await expect(page.getByLabel("Participant emails (optional)")).toHaveValue("kept@example.test")
+  await expect(page.getByLabel("Recurrence rule (optional)")).toHaveValue("RRULE:FREQ=DAILY;COUNT=2")
+  await page.getByRole("button", { name: "Review event", exact: true }).click()
+  await expect(page.getByText("Whole recurring series", { exact: false })).toBeVisible()
+  expect(api.prepared).toEqual([{ kind: "create", calendarId, scope: "series", patch: { summary: "Keep recurring draft", start: event.start, end: event.end, attendees: [{ email: "kept@example.test" }], recurrence: ["RRULE:FREQ=DAILY;COUNT=2"] } }])
+  expect(api.counts().dispatches).toBe(0)
 })
 
 test("cancel before dispatch remains canceled after reopen", async ({ page }) => {
