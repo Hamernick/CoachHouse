@@ -475,6 +475,74 @@ for (const protocol of ["json", "stream"] as const) test(`answers and clarificat
   expect(turns).toHaveLength(3)
 })
 
+test("an uncertain plain reply recovers the same run and a late read cannot replace another chat", async ({ page }) => {
+  const first = "00000000-0000-4000-8000-000000000701"
+  const second = "00000000-0000-4000-8000-000000000702"
+  const requests: ResearchRequest[] = []
+  let recovered = false, recoveryReads = 0, draftReads = 0
+  let release = () => {}
+  const gate = new Promise<void>(resolve => { release = resolve })
+  page.on("request", request => { if (request.url().includes("/__fixture/research-draft")) draftReads++ })
+  const result = (id: string, target: ResearchRequest["target"], summary: string): ResearchResult => ({
+    runId: id, target, responseKind: "answer", answerEvidenceIds: [], title: "Pilot advice", summary,
+    questions: [], decisions: [], removeReferences: [], sources: [], items: [],
+  })
+  const snapshot = (id: string, target: ResearchRequest["target"], summary: string) => ({
+    version: 1, id, status: "succeeded", credits: 1, resultRevision: 1, applicability: "read_only", result: result(id, target, summary),
+  })
+  await page.route("**/__fixture/conversation", async route => {
+    const { rootId } = route.request().postDataJSON()
+    const roots = [second, first]
+    const entry = (id: string, root: string, turn: number) => ({ id, rootId: root, turn, status: "succeeded",
+      createdAt: `2026-11-05T12:00:0${turn}Z`, title: root === first ? "First private chat" : "Second private chat", responseKind: "answer" })
+    const entries = rootId
+      ? [entry(rootId, rootId, 1), ...(rootId === first && recovered ? [entry(requests[0].id, first, 2)] : [])]
+      : roots.map(root => entry(root === first && recovered ? requests[0].id : root, root, root === first && recovered ? 2 : 1))
+    await route.fulfill({ json: { entries, ...(rootId ? { turns: entries.map(item => ({ ...item,
+      prompt: item.turn === 2 ? requests[0].prompt : rootId === first ? "Explain a pilot" : "Explain a budget",
+      summary: item.turn === 2 ? "Recovered advice for the first chat." : rootId === first ? "Start with a small pilot." : "Keep a simple budget.",
+      applied: false, unavailable: false })) } : {}) } })
+  })
+  await page.route("**/__fixture/revision-read", async route => {
+    const { id, target } = route.request().postDataJSON()
+    if (requests.some(request => request.id === id)) {
+      recoveryReads++
+      await gate
+      recovered = true
+    }
+    await route.fulfill({ json: { run: snapshot(id, target, id === second ? "Keep a simple budget." : id === first ? "Start with a small pilot." : "Recovered advice for the first chat.") } })
+  })
+  await page.route("**/api/workspace-ai/research", async route => {
+    requests.push(route.request().postDataJSON() as ResearchRequest)
+    await route.fulfill({ json: { error: "Reply admission is uncertain. Check status.", failure: { code: "reservation_uncertain" }, reserved: true } })
+  })
+  await page.goto("/?revisions&new-objective")
+  const sidebar = page.getByRole("complementary", { name: "App sidebar" })
+  const input = page.getByRole("textbox", { name: "Plan an objective or search Particles" })
+  const chat = page.getByRole("region", { name: "Chat conversation" })
+  await sidebar.getByRole("button", { name: "First private chat", exact: true }).click()
+  await expect(chat.getByText("Start with a small pilot.", { exact: true })).toBeVisible()
+  await input.fill("How should I start?"); await input.press("Enter")
+  await expect(page.getByRole("button", { name: "Check status", exact: true })).toBeEnabled()
+  expect(requests).toHaveLength(1)
+  expect(requests[0].parentRunId).toBe(first)
+  await page.getByRole("button", { name: "Check status", exact: true }).click()
+  await expect.poll(() => recoveryReads).toBe(1)
+  await sidebar.getByRole("button", { name: "Second private chat", exact: true }).click()
+  await expect(chat.getByText("Keep a simple budget.", { exact: true })).toBeVisible()
+  release()
+  await expect.poll(() => recovered).toBe(true)
+  await expect(chat).not.toContainText("Recovered advice for the first chat.")
+  await sidebar.getByRole("button", { name: "First private chat", exact: true }).click()
+  await expect(chat.getByText("Recovered advice for the first chat.", { exact: true })).toBeVisible()
+  await page.reload()
+  await sidebar.getByRole("button", { name: "First private chat", exact: true }).click()
+  await expect(chat.getByText("Recovered advice for the first chat.", { exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toHaveCount(0)
+  expect(requests).toHaveLength(1)
+  expect(draftReads).toBe(0)
+})
+
 test("chat navigation stays enabled during background reads and New chat does not reload the list", async ({ page }) => {
   const id = "00000000-0000-4000-8000-000000000309"
   const entry = { id, rootId: id, turn: 1, createdAt: "2026-11-05T12:00:00Z", status: "failed", title: "Existing chat" }
