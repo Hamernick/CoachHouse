@@ -400,24 +400,29 @@ const createDiagnosticBridge = { sha256: "cd872a289f255adc2a13324b25a4713e98e9e1
   custodySha256: "9771527ec5dfe1d291d555d1cb9c4f916d0c5fb922380125437088cd4b6303a3" } as const
 const documentedCreateBridge = { sha256: "2814c0e6ad88292dcd76efbb23f4520c9b56f1a8eddf28d182e2f4149388b5c3",
   custodySha256: "056df1921a655a0940a36c12e30c2c31d4db5f4aaa39f3b819469baae275c224" } as const
+const documentedQualificationBridge = { sha256: "2dfa48a8c31484999645663884d5fe3b1d614451da534b4e55af93a3c407c152",
+  custodySha256: "22a6e5170d9941061ded7a8ce8aff2406dc3886cc98132db8b13619a3d2a105b" } as const
 const operatorConfig = z.object({
-  mode: z.enum(["prepare", "execute", "create-diagnostic", "documented-create"]), paidApprovalPath: absolutePath.nullable(),
+  mode: z.enum(["prepare", "execute", "create-diagnostic", "documented-create", "documented-qualification"]), paidApprovalPath: absolutePath.nullable(),
   diagnosticContract: z.custom<typeof managedCreateDiagnosticContract>(matchesDiagnosticContract).optional(),
   documentedContract: z.custom<typeof managedDocumentedCreateContract>(matchesDocumentedContract).optional(),
   scope: z.object({ organizationId: z.uuid(), actorId: z.uuid(), conversationId: z.uuid(), runId: z.uuid(),
-    configurationVersion: z.enum([managedEvaluation.version, managedDocumentedCreate.version]), accessRevision: z.string().min(1) }),
+    configurationVersion: z.enum([managedEvaluation.version, managedDocumentedCreate.version, managedDocumentedQualification.version]), accessRevision: z.string().min(1) }),
   tariff: z.object({ model: z.string(), version: z.string(), inputMicrodollarsPerMillion: z.number(),
     cachedMicrodollarsPerMillion: z.number(), outputMicrodollarsPerMillion: z.number(), microdollarsPerCredit: z.number() }).strict(),
   receiptPath: absolutePath, credentialPath: absolutePath,
   bridge: z.object({ python: z.literal("/usr/local/bin/python3"), path: absolutePath, custodyPath: absolutePath,
-    sha256: z.enum([fullEvaluationBridge.sha256, createDiagnosticBridge.sha256, documentedCreateBridge.sha256]),
-    custodySha256: z.enum([fullEvaluationBridge.custodySha256, createDiagnosticBridge.custodySha256, documentedCreateBridge.custodySha256]) }).strict(),
+    sha256: z.enum([fullEvaluationBridge.sha256, createDiagnosticBridge.sha256, documentedCreateBridge.sha256, documentedQualificationBridge.sha256]),
+    custodySha256: z.enum([fullEvaluationBridge.custodySha256, createDiagnosticBridge.custodySha256, documentedCreateBridge.custodySha256, documentedQualificationBridge.custodySha256]) }).strict(),
 }).strict().superRefine((config, ctx) => {
+  const qualification = config.mode === "documented-qualification"
+    || (config.mode === "prepare" && config.scope.configurationVersion === managedDocumentedQualification.version)
   const documented = config.mode === "documented-create" || (config.mode === "prepare" && config.documentedContract !== undefined)
   const diagnostic = config.mode === "create-diagnostic" || (config.mode === "prepare" && config.diagnosticContract !== undefined)
-  const expected = documented ? documentedCreateBridge : diagnostic ? createDiagnosticBridge : fullEvaluationBridge
+  const expected = qualification ? documentedQualificationBridge : documented ? documentedCreateBridge : diagnostic ? createDiagnosticBridge : fullEvaluationBridge
   if (config.bridge.sha256 !== expected.sha256 || config.bridge.custodySha256 !== expected.custodySha256
-    || config.scope.configurationVersion !== (documented ? managedDocumentedCreate.version : managedEvaluation.version)
+    || config.scope.configurationVersion !== (qualification ? managedDocumentedQualification.version : documented ? managedDocumentedCreate.version : managedEvaluation.version)
+    || (qualification && (config.diagnosticContract !== undefined || config.documentedContract !== undefined))
     || (documented && (!config.documentedContract || config.diagnosticContract !== undefined))
     || (!documented && config.documentedContract !== undefined)
     || (config.mode === "execute" && config.diagnosticContract !== undefined))
@@ -441,14 +446,21 @@ async function privateText(path: string) {
 }
 
 /** Concrete opt-in entry used only by the evaluation test. Never auto-load .env.
- * Full M1a preparation reads configuration only; diagnostic preparation also checks
- * its pinned bridge/custody files. Neither loads credentials or runs subprocesses.
+ * Legacy preparation reads configuration only; diagnostic and documented preparation
+ * also check their pinned bridge/custody files. Neither loads credentials or runs subprocesses.
  * Execution with missing paid approval stops before bridge, DB or provider IO. */
 export async function runManagedEvaluationOperatorFromConfig(configPath?: string) {
   if (!configPath) return runManagedEvaluationOperator()
   const config = operatorConfig.parse(JSON.parse(await privateText(configPath)))
   if (config.mode === "prepare") {
     const prepared = await runManagedEvaluationOperator()
+    if (config.scope.configurationVersion === managedDocumentedQualification.version) {
+      await verifyBridgeFiles(config.bridge)
+      return { ...prepared, qualificationLimits: MANAGED_DOCUMENTED_QUALIFICATION_LIMITS,
+        configurationHash: managedDocumentedQualification.configurationHash, configurationVersion: managedDocumentedQualification.version,
+        sessionSpendThreshold: "ABSENT" as const, maximumExpense: "UNKNOWN" as const, requestBytes: 832,
+        bridgeFilesVerified: true as const, databaseInspected: false as const, credentialRead: false as const, providerIO: false as const }
+    }
     if (config.documentedContract) {
       await verifyBridgeFiles(config.bridge)
       return { ...prepared, documentedContract: config.documentedContract, configurationHash: managedDocumentedCreate.configurationHash,
