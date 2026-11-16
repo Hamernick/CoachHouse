@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createManagedConversationPort, loadManagedConversationStopPort, loadManagedQuestionConversationPort } from "@/features/workspace-ai/server/managed-conversation"
 import type { ResearchContext } from "@/features/workspace-ai/server/research-context"
 import type { ResearchRequest } from "@/features/workspace-ai/research-types"
-import type { ManagedConversationConfiguration } from "@/features/workspace-ai/managed-conversation-types"
+import type { ManagedConversationConfiguration, ManagedQuestionPort } from "@/features/workspace-ai/managed-conversation-types"
 
 const f = vi.hoisted(() => ({ rpc: vi.fn(), canvas: vi.fn(), reserve: vi.fn(), claim: vi.fn(), bind: vi.fn(), result: vi.fn(), cancel: vi.fn() }))
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: f.rpc }) }))
@@ -158,6 +159,41 @@ async function recoveredQuestions(questionsEnabled = true) {
 }
 
 describe("managed question server producer", () => {
+  it.skipIf(!process.env.P01_QUESTION_NATIVE_FIXTURE)("accepts saved real-role database responses through the actual port parsers", async () => {
+    const wire = JSON.parse(readFileSync(process.env.P01_QUESTION_NATIVE_FIXTURE!, "utf8")) as {
+      scope: Parameters<typeof loadManagedQuestionConversationPort>[0]
+      load: unknown; readBefore: unknown; readSaved: unknown; workWaiting: unknown; workActive: unknown; workUnknown: unknown
+      draftSaved: unknown; claim: unknown; claimReplay: unknown; bindUnknown: unknown; cancel: unknown
+      saveInput: Parameters<ManagedQuestionPort["saveDraft"]>[0]
+      claimInput: Parameters<ManagedQuestionPort["claimResponse"]>[0]
+      bindInput: Parameters<ManagedQuestionPort["bindResponse"]>[0]
+      cancelInput: Parameters<ManagedQuestionPort["cancelQuestion"]>[0]
+    }
+    f.rpc.mockResolvedValueOnce(response(wire.load))
+    const loaded = await loadManagedQuestionConversationPort(wire.scope)
+    expect(loaded.state).toBe("managed")
+    if (loaded.state !== "managed") throw new Error("Native identity was rejected")
+    const port = loaded.conversation.questions
+    f.rpc.mockResolvedValueOnce(response(wire.readBefore))
+    expect(await port.read()).toEqual(wire.readBefore)
+    f.rpc.mockResolvedValueOnce(response(wire.workWaiting))
+    expect(await port.readWork()).toEqual(wire.workWaiting)
+    f.rpc.mockResolvedValueOnce(response(wire.readBefore)).mockResolvedValueOnce(response(wire.draftSaved))
+    expect(await port.saveDraft(wire.saveInput)).toEqual(wire.draftSaved)
+    f.rpc.mockResolvedValueOnce(response(wire.readSaved)).mockResolvedValueOnce(response(wire.claim))
+    expect(await port.claimResponse(wire.claimInput)).toEqual(wire.claim)
+    f.rpc.mockResolvedValueOnce(response(wire.workActive))
+    expect(await port.readWork()).toEqual(wire.workActive)
+    f.rpc.mockResolvedValueOnce(response(wire.readSaved)).mockResolvedValueOnce(response(wire.claimReplay))
+    expect(await port.claimResponse(wire.claimInput)).toEqual(wire.claimReplay)
+    f.rpc.mockResolvedValueOnce(response(wire.bindUnknown))
+    expect(await port.bindResponse(wire.bindInput)).toEqual(wire.bindUnknown)
+    f.rpc.mockResolvedValueOnce(response(wire.workUnknown))
+    expect(await port.readWork()).toEqual(wire.workUnknown)
+    f.rpc.mockResolvedValueOnce(response(wire.cancel))
+    expect(await port.cancelQuestion(wire.cancelInput)).toEqual(wire.cancel)
+    expect(f.reserve).not.toHaveBeenCalled(); expect(f.claim).not.toHaveBeenCalled(); expect(f.result).not.toHaveBeenCalled()
+  })
   it("recovers stored identity and prompt without reserving or restarting a run", async () => {
     const port = await recoveredQuestions()
     expect(port.prompt).toBe(request.prompt)
