@@ -64,7 +64,7 @@ export type ManagedEventDiagnostic = {
   eventId?: string
   requestId?: string | null
   sessionId?: string
-  turnId?: string
+  turnId?: string | null
   root?: boolean
 }
 export type ManagedEventDiagnosticPort = (event: ManagedEventDiagnostic) => void
