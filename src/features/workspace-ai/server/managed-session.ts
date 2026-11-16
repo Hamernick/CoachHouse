@@ -4,6 +4,7 @@ import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
 import type { SessionCreateParamsStreaming } from "openai/resources/beta/agents/sessions/sessions"
 import { isManagedTurnEvent } from "../managed-types"
 import { createHash } from "node:crypto"
+import type { ManagedChatStagingBinding } from "@/features/ai-credits/accounting"
 import type { ManagedNormalChatStopInput, ManagedNormalChatStopResult, ManagedNormalChatInput, ManagedNormalChatResult, ManagedEventDiagnostic, ManagedEventDiagnosticPort, ManagedApplicationBoundary, ManagedCleanupApproval, ManagedFunctionCall, ManagedProviderObservation, ManagedSessionBinding, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
 import { assertManagedSyntheticAccess, executeManagedSyntheticProbe, type ManagedDataBinding } from "./managed-data-boundary"
 import { managedCancellationRequalification, isManagedFullEvaluation, managedDocumentedQualification, managedDocumentedCreate, managedEvaluationInput, managedEvaluationRequest } from "./managed-evaluation"
@@ -348,23 +349,31 @@ const normalChatAgent: SessionCreateParamsStreaming["agent"] = {
 }
 
 /** Pure deployment configuration, computed before admission or credential access. */
-export function managedNormalChatConfigurationHash(providerProjectId: string) {
+export function managedNormalChatConfigurationHash(providerProjectId: string, staging?: ManagedChatStagingBinding) {
   return hash({ version: "managed-plain-chat-v1", providerProjectId, agent: normalChatAgent,
-    environment: { type: "none" }, review: "none", vault_ids: [], maximumInputCharacters: 2000, maximumReplyCharacters: 1500 })
+    environment: { type: "none" }, review: "none", vault_ids: [], maximumInputCharacters: 2000, maximumReplyCharacters: 1500,
+    ...(staging ? { staging } : {}) })
 }
 
-/** Deployment selection is server-only. This build has no qualified provider
- * maximum and cannot activate generation or member billing by a browser flag. */
+/** Staging selection requires the trusted custom deployment environment plus
+ * an explicit policy binding. It never supplies a numerical provider maximum. */
 export function managedNormalChatDeployment() {
   const providerProjectId = process.env.OPENAI_PROJECT_ID ?? ""
+  const stagingRequested = process.env.WORKSPACE_AI_MANAGED_CHAT_ENVIRONMENT === "staging"
+  const policyId = process.env.WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID ?? ""
+  const staging: ManagedChatStagingBinding | undefined = stagingRequested && process.env.VERCEL === "1"
+    && process.env.VERCEL_TARGET_ENV === "staging" && /^proj_[A-Za-z0-9]+$/.test(providerProjectId)
+    && /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(policyId)
+    ? { policyId, environment: "staging", providerProjectId } : undefined
   return {
     selected: process.env.WORKSPACE_AI_CHAT_BACKEND === "managed",
-    providerProjectId,
+    providerProjectId, stagingRequested,
     configuration: {
-      configurationHash: managedNormalChatConfigurationHash(providerProjectId),
+      configurationHash: managedNormalChatConfigurationHash(providerProjectId, staging),
       generationEnabled: process.env.WORKSPACE_AI_MANAGED_CHAT_ENABLED === "1",
-      maximumProviderExposureMicrodollars: null, boundEvidence: null, maxCredits: 1, memberBillingEnabled: false as const,
-      tariff: { version: "managed-plain-chat-v1-proposed", model: "gpt-6.1-sol", inputMicrodollarsPerMillion: 2_000_000,
+      maximumProviderExposureMicrodollars: null, boundEvidence: null, maxCredits: staging ? 0 : 1, memberBillingEnabled: false as const,
+      ...(staging ? { staging } : {}),
+      tariff: { version: staging ? "managed-plain-chat-staging-v1" : "managed-plain-chat-v1-proposed", model: "gpt-6.1-sol", inputMicrodollarsPerMillion: 2_000_000,
         cachedMicrodollarsPerMillion: 100_000, outputMicrodollarsPerMillion: 10_000_000, microdollarsPerCredit: 2_000 },
     },
   }
@@ -397,7 +406,8 @@ export async function runManagedNormalChatTurn(input: ManagedNormalChatInput): P
     ({ state: "denied", runId, reason, reserved })
   const unknown = (reserved: boolean): ManagedNormalChatResult => ({ state: "unknown", runId,
     failure: reserved ? "run_interrupted" : "reservation_uncertain", reserved: true })
-  if (!prompt.trim() || prompt.length > 2000 || input.configuration.configurationHash !== managedNormalChatConfigurationHash(input.providerProjectId))
+  if (!prompt.trim() || prompt.length > 2000 || (input.configuration.staging && input.configuration.staging.providerProjectId !== input.providerProjectId)
+    || input.configuration.configurationHash !== managedNormalChatConfigurationHash(input.providerProjectId, input.configuration.staging))
     return denied("invalid_request")
   let reserved = false, claimed = false, sessionId: string | null = null, rootTurnId: string | null = null, requestId: string | null = null
   let client: OpenAI | undefined, controller: AbortController | undefined, timer: ReturnType<typeof setTimeout> | undefined

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-const mocks = vi.hoisted(() => ({ managedPort:vi.fn(),managedRun:vi.fn(),managedClient:vi.fn(),managedStopPort:vi.fn(),managedStop:vi.fn(),auth:vi.fn(),embedding:vi.fn(),canvas:vi.fn(), context:vi.fn(), config:vi.fn(), reserve:vi.fn(), claim:vi.fn(), settle:vi.fn(), correlate:vi.fn(), reconcile:vi.fn(), read:vi.fn(), provider:vi.fn(), load:vi.fn(),file:vi.fn(),history:vi.fn(),account:vi.fn(),chat:vi.fn() }))
+const mocks = vi.hoisted(() => ({ stagingPolicy:vi.fn(),managedPort:vi.fn(),managedRun:vi.fn(),managedClient:vi.fn(),managedStopPort:vi.fn(),managedStop:vi.fn(),auth:vi.fn(),embedding:vi.fn(),canvas:vi.fn(), context:vi.fn(), config:vi.fn(), reserve:vi.fn(), claim:vi.fn(), settle:vi.fn(), correlate:vi.fn(), reconcile:vi.fn(), read:vi.fn(), provider:vi.fn(), load:vi.fn(),file:vi.fn(),history:vi.fn(),account:vi.fn(),chat:vi.fn() }))
 vi.mock("@/lib/supabase/admin",()=>({createSupabaseAdminClient:()=>({rpc:(name:string,args:unknown)=>name==="read_workspace_canvas_projection"?mocks.canvas(args):mocks.chat(name,args)})}))
 vi.mock("@/features/workspace-ai/server/knowledge-file",()=>({readKnowledgeFile:mocks.file}))
 vi.mock("@/features/workspace-ai/server/knowledge-records",async original=>({...await original<typeof import("@/features/workspace-ai/server/knowledge-records")>(),knowledgeLoader:()=>mocks.load}))
@@ -11,6 +11,8 @@ vi.mock("@/features/ai-credits",async()=>({aiCreditBalance:(await import("@/feat
 vi.mock("@/features/workspace-ai/server/document-embedding-config",async original=>({
  ...await original<typeof import("@/features/workspace-ai/server/document-embedding-config")>(), configuredDocumentEmbedding:mocks.embedding,
 }))
+vi.mock("@/features/ai-credits/accounting", async original => ({ ...await original<typeof import("@/features/ai-credits/accounting")>(),
+ readManagedChatStagingPolicy: mocks.stagingPolicy }))
 vi.mock("@/features/workspace-ai/server/managed-conversation", () => ({ createManagedConversationPort: mocks.managedPort, loadManagedConversationStopPort: mocks.managedStopPort }))
 vi.mock("@/features/workspace-ai/server/managed-session", async original => ({ ...await original<typeof import("@/features/workspace-ai/server/managed-session")>(),
   runManagedNormalChatTurn: mocks.managedRun, loadManagedNormalChatClient: mocks.managedClient, stopManagedNormalChatTurn: mocks.managedStop }))
@@ -20,7 +22,7 @@ import { AiAdmissionDenied } from "@/features/ai-credits/server/admission-error"
 import { knowledgeFingerprint, researchContextFingerprint } from "@/features/workspace-ai/server/research-dependencies"
 import type { ResearchContext } from "@/features/workspace-ai/server/research-context"
 import type { ManagedNormalChatInput } from "@/features/workspace-ai/managed-types"
-import type { ResearchResult } from "@/features/workspace-ai/research-types"
+import { researchRequestSchema, type ResearchResult } from "@/features/workspace-ai/research-types"
 import { getWorkspaceResearch, quoteWorkspaceResearch, listWorkspaceResearch, stopWorkspaceResearch } from "@/features/workspace-ai/research-actions"
 import { researchProviderRequest } from "@/features/workspace-ai/server/research-provider-request"
 import { researchPrompt } from "@/features/workspace-ai/server/research-prompt"
@@ -65,6 +67,84 @@ describe("default-off managed message route and existing stop action", () => {
   vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", "managed"); vi.stubEnv("OPENAI_PROJECT_ID", "proj_fixture")
   mocks.context.mockResolvedValue({ user: { id: ID(90) }, canvasId: null, graph: graph(), target: chatTarget })
  }
+ const policyId = "66666666-6666-4666-8666-666666666666"
+ const selectStaging = () => {
+  selectManaged(); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENABLED", "1")
+  vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENVIRONMENT", "staging"); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID", policyId)
+  vi.stubEnv("VERCEL", "1"); vi.stubEnv("VERCEL_TARGET_ENV", "staging")
+ }
+ const ready = () => ({ state: "ready", binding: { policyId, environment: "staging", providerProjectId: "proj_fixture" },
+  expiresAt: "2026-11-17T00:00:00.000Z", allowanceMicrodollars: 1_000_000, submissionsUsed: 3, remainingSubmissions: 17,
+  activeNewTurns: 0, memberMaxCredits: 0, maximumProviderExposureMicrodollars: null, providerExpenseState: "unknown", dispatch: false })
+ const stagingInput = () => ({ ...chatInput, maximumCredits: 0, billingMode: "staging_allowance", tariffVersion: "managed-plain-chat-staging-v1" })
+ it("quotes the authorized submission allowance without inventing a credit balance or provider ceiling", async () => {
+  selectStaging(); mocks.stagingPolicy.mockResolvedValue(ready())
+  expect(await quoteWorkspaceResearch(chatTarget)).toEqual({ billingMode: "staging_allowance", maximumCredits: 0,
+   tariffVersion: "managed-plain-chat-staging-v1", provider: "OpenAI", model: "gpt-6.1-sol",
+   stagingAllowance: { maximumSubmissions: 20, remainingSubmissions: 17, expiresAt: ready().expiresAt, memberBilling: "disabled" } })
+  expect(mocks.stagingPolicy).toHaveBeenCalledExactlyOnceWith({ policyId, environment: "staging", providerProjectId: "proj_fixture",
+   organizationId: WORKSPACE, actorId: ID(90) })
+  expect(mocks.account).not.toHaveBeenCalled(); expect(mocks.managedClient).not.toHaveBeenCalled(); expect(mocks.managedPort).not.toHaveBeenCalled()
+ })
+ it.each(["staging_disabled", "staging_not_authorized", "staging_expired", "staging_quota_exhausted", "staging_capacity_busy",
+  "staging_allowance_unapproved", "staging_allowance_observed_exhausted"])("keeps staging policy denial explicit: %s", async reason => {
+  selectStaging(); mocks.stagingPolicy.mockResolvedValue({ state: "denied", policyId, reason, dispatch: false })
+  expect(await quoteWorkspaceResearch(chatTarget)).toMatchObject({ failure: { code: reason } })
+  expect(mocks.managedClient).not.toHaveBeenCalled(); expect(mocks.reserve).not.toHaveBeenCalled()
+ })
+ it.each(["unknown", "foreign project", "foreign policy"])("withholds a quote on %s policy readback", async failure => {
+  selectStaging()
+  mocks.stagingPolicy.mockResolvedValue(failure === "unknown" ? { state: "unknown", policyId, reason: "accounting_unavailable", dispatch: false }
+   : { ...ready(), binding: { ...ready().binding, ...(failure === "foreign project" ? { providerProjectId: "proj_foreign" } : { policyId: chatInput.id }) } })
+  expect(await quoteWorkspaceResearch(chatTarget)).toMatchObject({ failure: { code: "admission_unavailable" } })
+  expect(mocks.managedClient).not.toHaveBeenCalled()
+ })
+ it.each(["missing Vercel", "preview", "production", "missing policy"])("requires the trusted custom staging binding: %s", async failure => {
+  selectStaging()
+  if (failure === "missing Vercel") vi.stubEnv("VERCEL", "")
+  else if (failure === "missing policy") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID", "")
+  else vi.stubEnv("VERCEL_TARGET_ENV", failure)
+  expect(await quoteWorkspaceResearch(chatTarget)).toMatchObject({ failure: { code: "staging_not_authorized" } })
+  const response = await handleWorkspaceResearch(request(stagingInput()))
+  expect(await response.json()).toMatchObject({ failure: { code: "staging_not_authorized" }, reserved: false })
+  expect(mocks.stagingPolicy).not.toHaveBeenCalled(); expect(mocks.managedPort).not.toHaveBeenCalled(); expect(mocks.managedClient).not.toHaveBeenCalled()
+ })
+ it("keeps the staging generation switch OFF despite a complete deployment binding", async () => {
+  selectStaging(); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENABLED", "")
+  expect(await quoteWorkspaceResearch(chatTarget)).toMatchObject({ failure: { code: "ai_disabled" } })
+  expect(await (await handleWorkspaceResearch(request(stagingInput()))).json()).toMatchObject({ failure: { code: "ai_disabled" }, reserved: false })
+  expect(mocks.stagingPolicy).not.toHaveBeenCalled(); expect(mocks.managedPort).not.toHaveBeenCalled()
+ })
+ it("passes the trusted policy into exactly one zero-member-credit admission", async () => {
+  selectStaging(); const port = admitted()
+  mocks.managedRun.mockImplementation(async (value: ManagedNormalChatInput) => {
+   expect(await value.port.reserve(value.configuration)).toMatchObject({ state: "reserved" })
+   return { state: "recorded", runId: chatInput.id, snapshot: snapshot() }
+  })
+  expect(await (await handleWorkspaceResearch(request(stagingInput()))).json()).toHaveProperty("run.id", chatInput.id)
+  expect(port.reserve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ staging: { policyId, environment: "staging", providerProjectId: "proj_fixture" },
+   maxCredits: 0, maximumProviderExposureMicrodollars: null, boundEvidence: null, memberBillingEnabled: false }))
+  expect(mocks.stagingPolicy).not.toHaveBeenCalled(); expect(mocks.provider).not.toHaveBeenCalled(); expect(mocks.settle).not.toHaveBeenCalled()
+ })
+ it("requires the current staging agreement and tariff before admission", async () => {
+  selectStaging()
+  expect(await (await handleWorkspaceResearch(request(chatInput))).json()).toMatchObject({ failure: { code: "staging_not_authorized" }, reserved: false })
+  expect(await (await handleWorkspaceResearch(request({ ...stagingInput(), tariffVersion: "stale" }))).json()).toMatchObject({ failure: { code: "pricing_changed" }, reserved: false })
+  expect(mocks.managedPort).not.toHaveBeenCalled(); expect(mocks.managedClient).not.toHaveBeenCalled()
+ })
+ it("keeps zero-credit staging agreement explicit and ordinary/form requests positive", () => {
+  expect(researchRequestSchema.safeParse({ ...chatInput, maximumCredits: 0 }).success).toBe(false)
+  expect(researchRequestSchema.safeParse({ ...chatInput, billingMode: "staging_allowance" }).success).toBe(false)
+  expect(researchRequestSchema.safeParse({ ...chatInput, maximumCredits: 0, billingMode: "staging_allowance" }).success).toBe(true)
+  expect(researchRequestSchema.safeParse({ ...input, maximumCredits: 0, billingMode: "staging_allowance" }).success).toBe(false)
+  expect(researchRequestSchema.safeParse({ ...chatInput, target: { schemaVersion: 2, mode: "create_form", organizationId: WORKSPACE, canvasId: null },
+   maximumCredits: 0, billingMode: "staging_allowance" }).success).toBe(false)
+ })
+ it("cannot select staging through a browser agreement on the ordinary backend", async () => {
+  const response = await handleWorkspaceResearch(request({ ...chatInput, maximumCredits: 0, billingMode: "staging_allowance" }))
+  expect(await response.json()).toMatchObject({ failure: { code: "staging_not_authorized" }, reserved: false })
+  expect(mocks.reserve).not.toHaveBeenCalled(); expect(mocks.provider).not.toHaveBeenCalled(); expect(mocks.managedPort).not.toHaveBeenCalled()
+ })
  it("denies selected but disabled chat before legacy configuration, ports or credentials", async () => {
   selectManaged()
   const response = await handleWorkspaceResearch(request(chatInput))

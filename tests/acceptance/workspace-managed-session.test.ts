@@ -660,6 +660,24 @@ describe("production normal-message adapter with controlled ports", () => {
     expect(JSON.stringify(f.http)).not.toContain("Old hidden reply")
     expect(f.port.readAuthority).toHaveBeenCalled()
   })
+  it("binds staging continuation identity to its policy and actual credential project", async () => {
+    const f = normalChatFixture()
+    const staging = { policyId: "66666666-6666-4666-8666-666666666666", environment: "staging" as const, providerProjectId: f.input.providerProjectId }
+    const configurationHash = managedNormalChatConfigurationHash(f.input.providerProjectId, staging)
+    expect(configurationHash).not.toBe(managedNormalChatConfigurationHash(f.input.providerProjectId))
+    expect(configurationHash).not.toBe(managedNormalChatConfigurationHash(f.input.providerProjectId, { ...staging, policyId: scope.runId }))
+    f.input.configuration = { ...f.input.configuration, configurationHash, staging, maxCredits: 0 }
+    Object.assign(f.port.identity, { configurationHash })
+    expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "recorded" })
+    expect(f.port.reserve).toHaveBeenCalledWith(expect.objectContaining({ staging, maxCredits: 0,
+      maximumProviderExposureMicrodollars: null, boundEvidence: null, memberBillingEnabled: false }))
+    const wrong = normalChatFixture()
+    const wrongBinding = { ...staging, providerProjectId: "proj_wrong" }
+    wrong.input.configuration = { ...wrong.input.configuration, staging: wrongBinding,
+      configurationHash: managedNormalChatConfigurationHash(wrong.input.providerProjectId, wrongBinding), maxCredits: 0 }
+    expect(await runManagedNormalChatTurn(wrong.input)).toMatchObject({ state: "denied", reason: "invalid_request", reserved: false })
+    expect(wrong.port.reserve).not.toHaveBeenCalled(); expect(wrong.input.loadClient).not.toHaveBeenCalled()
+  })
   it.each(["denied", "existing", "unknown"] as const)("never loads credentials on %s admission", async state => {
     const f = normalChatFixture()
     vi.mocked(f.port.reserve).mockResolvedValue(state === "denied" ? { state, runId: scope.runId, reason: "provider_exposure_unbounded" }

@@ -1,4 +1,6 @@
 "use server"
+import { readManagedChatStagingPolicy, MANAGED_CHAT_STAGING_LIMITS } from "@/features/ai-credits/accounting"
+import type { ManagedStagingChatQuote } from "./managed-types"
 import { loadManagedConversationStopPort } from "./server/managed-conversation"
 import { managedNormalChatStopOperationId, managedNormalChatDeployment, loadManagedNormalChatClient, stopManagedNormalChatTurn } from "./server/managed-session"
 import { assertResearchCanvasAccess } from "./server/research-canvas-access"
@@ -34,8 +36,23 @@ export async function quoteWorkspaceResearch(target:ResearchTarget, publicBrief?
   try {
     const managed = managedNormalChatDeployment()
     if (managed.selected) {
-      await loadResearchContext(target, false)
-      return { error: "Chat is unavailable.", failure: { code: managed.configuration.generationEnabled ? "provider_exposure_unbounded" : "ai_disabled" } }
+      const context = await loadResearchContext(target, false)
+      const unavailable = (code: string) => ({ error: "Chat is unavailable.", failure: { code } })
+      if (!managed.configuration.generationEnabled) return unavailable("ai_disabled")
+      const binding = managed.configuration.staging
+      if (managed.stagingRequested && !binding) return unavailable("staging_not_authorized")
+      if (!binding) return unavailable("provider_exposure_unbounded")
+      if (target.mode !== "new_objective" || publicBrief !== undefined || context.target.organizationId !== target.organizationId)
+        return unavailable("staging_not_authorized")
+      const policy = await readManagedChatStagingPolicy({ ...binding, organizationId: context.target.organizationId, actorId: context.user.id })
+      if (policy.state === "denied") return unavailable(policy.reason)
+      if (policy.state !== "ready" || policy.binding.policyId !== binding.policyId || policy.binding.environment !== binding.environment
+        || policy.binding.providerProjectId !== managed.providerProjectId) return unavailable("admission_unavailable")
+      const quote: ManagedStagingChatQuote = { billingMode: "staging_allowance", maximumCredits: 0,
+        tariffVersion: managed.configuration.tariff.version, provider: "OpenAI", model: MANAGED_CHAT_STAGING_LIMITS.model,
+        stagingAllowance: { maximumSubmissions: MANAGED_CHAT_STAGING_LIMITS.maximumSubmissions,
+          remainingSubmissions: policy.remainingSubmissions, expiresAt: policy.expiresAt, memberBilling: "disabled" } }
+      return quote
     }
     const approved = publicBrief === undefined ? undefined : researchPublicBriefSchema.parse(publicBrief)
     const context=await loadResearchContext(target),{config}=resolveDocumentEmbeddingConfig(researchConfig(approved),configuredDocumentEmbedding())

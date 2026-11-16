@@ -140,6 +140,11 @@ async function handleManagedWorkspaceChat(request: Request, input: import("../re
   deployment: ReturnType<typeof managedNormalChatDeployment>) {
   const headers = { "Cache-Control": "no-store" }
   if (!deployment.configuration.generationEnabled) return Response.json({ error: "Chat is unavailable.", failure: { code: "ai_disabled" }, reserved: false }, { status: 409, headers })
+  if ((deployment.stagingRequested && !deployment.configuration.staging)
+    || Boolean(deployment.configuration.staging) !== (input.billingMode === "staging_allowance"))
+    return Response.json({ error: "Chat is unavailable.", failure: { code: "staging_not_authorized" }, reserved: false }, { status: 409, headers })
+  if (input.maximumCredits !== deployment.configuration.maxCredits || input.tariffVersion !== deployment.configuration.tariff.version)
+    return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("pricing_changed")), reserved: false }, { status: 409, headers })
   let port: Awaited<ReturnType<typeof createManagedConversationPort>>
   try {
     const context = await loadResearchContext(input.target, false)
@@ -204,6 +209,7 @@ export async function handleWorkspaceResearch(request:Request) {
     })()
     const managed = managedNormalChatDeployment()
     if (managed.selected) return handleManagedWorkspaceChat(request, input, managed)
+    if (input.billingMode === "staging_allowance") return Response.json({ error: "Chat is unavailable.", failure: { code: "staging_not_authorized" }, reserved: false }, { status: 409, headers })
     const context=await loadResearchContext(input.target), {config,documentEmbedding}=resolveDocumentEmbeddingConfig(researchConfig(input.publicResearch),configuredDocumentEmbedding())
     if(input.tariffVersion!==config.tariff.version || input.maximumCredits!==config.maxCredits
       || (config.embedding ? input.embeddingApproval!==config.tariff.version : input.embeddingApproval!==undefined)) throw new ResearchRecoveryError("pricing_changed")
