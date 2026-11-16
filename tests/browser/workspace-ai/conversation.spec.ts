@@ -1,7 +1,8 @@
 import { createUIMessageStream, createUIMessageStreamResponse } from "ai"
 import { scope } from "./fixture-data"
 import { expect, test, type Page } from "@playwright/test"
-import type { ResearchRequest, ResearchResult } from "../../../src/features/workspace-ai/research-types"
+import type { ResearchRequest, ResearchResult, ManagedQuestionResponseRequest } from "../../../src/features/workspace-ai/research-types"
+import type { ManagedQuestionProjection } from "../../../src/features/workspace-ai/managed-conversation-types"
 
 for (const protocol of ["json", "stream"] as const) test(`private conversation reloads, refines and adds only the latest plan (${protocol})`, async ({ page }) => {
   let recoveryReads = 0
@@ -473,6 +474,172 @@ for (const protocol of ["json", "stream"] as const) test(`answers and clarificat
   await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeEnabled()
   expect(turns[2].request.parentRunId).toBe(turns[1].request.id)
   expect(turns).toHaveLength(3)
+})
+
+test("structured questions preserve drafts and scope, reconcile one answer and retain independent Stop", async ({ page }) => {
+  const other = "00000000-0000-4000-8000-000000000810"
+  const turns: { request: ResearchRequest; question: ManagedQuestionProjection; complete: boolean; canceled: boolean }[] = []
+  const responses: ManagedQuestionResponseRequest[] = []
+  let conflictNext = false, denied = false, stops = 0, heldReads = 0
+  let gate: Promise<void> | null = null, release = () => {}
+  const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value))
+  const question = (second: boolean): ManagedQuestionProjection => ({
+    id: second ? "00000000-0000-4000-8000-000000000802" : "00000000-0000-4000-8000-000000000801",
+    revision: 1, draftRevision: 0, state: "pending", canSubmit: false, lastDraftOperationId: null, receipt: null, cancellation: null, draft: [],
+    questionnaire: { title: second ? "Optional follow-up" : "Choose a pilot", items: second ? [
+      { name: "note", prompt: "Anything else?", description: null, required: false, multiple: false, choices: [], input: { label: "Additional detail", placeholder: "Optional detail" } },
+    ] : [
+      { name: "size", prompt: "How large should the pilot be?", description: null, required: true, multiple: false,
+        choices: [{ value: "small", label: "Small pilot", description: null }, { value: "large", label: "Large pilot", description: null }], input: { label: "Another size", placeholder: "Describe a size" } },
+      { name: "details", prompt: "Which details should we include?", description: "You can skip this question.", required: false, multiple: true,
+        choices: [{ value: "budget", label: "Budget", description: null }, { value: "timeline", label: "Timeline", description: null }], input: { label: "Other detail", placeholder: "Another detail" } },
+    ] },
+  })
+  const snapshot = (turn: typeof turns[number]) => ({ version: 1, id: turn.request.id, credits: null,
+    status: turn.canceled ? "canceled" : turn.complete ? "succeeded" : turn.question.state === "unknown" ? "reconciling" : "running",
+    resultRevision: turn.complete ? 1 : null, applicability: turn.complete ? "read_only" : "unavailable",
+    result: turn.complete ? { runId: turn.request.id, target: turn.request.target, responseKind: "answer", title: "Planning questions",
+      summary: "Start with the small pilot.", questions: [], decisions: [], removeReferences: [], sources: [], items: [] } : null,
+    ...(!turn.complete && !turn.canceled ? { pendingQuestion: copy(turn.question) } : {}),
+  })
+  await page.route("**/__fixture/conversation", route => {
+    const { rootId } = route.request().postDataJSON()
+    const root = turns[0]?.request.id
+    const entries = turns.map((turn, index) => ({ id: turn.request.id, rootId: root, turn: index + 1, createdAt: `2026-11-05T12:00:0${index + 1}Z`,
+      status: turn.canceled ? "canceled" : turn.complete ? "succeeded" : "running", title: "Planning questions" }))
+    const otherEntry = { id: other, rootId: other, turn: 1, createdAt: "2026-11-05T11:00:00Z", status: "succeeded", title: "Other private chat" }
+    const selected = rootId === other ? [otherEntry] : entries
+    return route.fulfill({ json: rootId ? { entries: selected, turns: selected.map(entry => ({ ...entry,
+      prompt: entry.id === other ? "Explain a budget" : turns.find(turn => turn.request.id === entry.id)!.request.prompt,
+      summary: entry.id === other ? "Keep a simple budget." : turns.find(turn => turn.request.id === entry.id)!.complete ? "Start with the small pilot." : null,
+      applied: false, unavailable: false })) } : { entries: [otherEntry, ...entries.slice(-1)] } })
+  })
+  await page.route("**/__fixture/revision-read", route => {
+    const { id, target } = route.request().postDataJSON()
+    const turn = turns.find(value => value.request.id === id)
+    return route.fulfill({ json: { run: turn ? snapshot(turn) : { version: 1, id, status: "succeeded", credits: 0,
+      resultRevision: 1, applicability: "read_only", result: { runId: id, target, responseKind: "answer", title: "Other private chat",
+        summary: "Keep a simple budget.", questions: [], decisions: [], removeReferences: [], sources: [], items: [] } } } })
+  })
+  await page.route("**/__fixture/managed-question-read", async route => {
+    const { id } = route.request().postDataJSON(), turn = turns.find(value => value.request.id === id)!
+    if (denied && turn === turns[1]) return route.fulfill({ json: { state: "denied", runId: id, reason: "access_denied", dispatch: false } })
+    const projected = copy(turn.question)
+    if (gate) { heldReads++; await gate }
+    return route.fulfill({ json: { state: "ready", runId: id, question: projected } })
+  })
+  await page.route("**/__fixture/managed-question-draft", route => {
+    const input = route.request().postDataJSON(), turn = turns.find(value => value.request.id === input.id)!, q = turn.question
+    expect(input.questionId).toBe(q.id); expect(input.revision).toBe(q.revision)
+    if (conflictNext) {
+      conflictNext = false; q.draftRevision++
+      q.draft = q.draft.map(answer => answer.name === "size" ? { ...answer, values: ["large"] } : answer)
+      return route.fulfill({ json: { state: "conflict", runId: input.id, question: copy(q), dispatch: false } })
+    }
+    expect(input.draftRevision).toBe(q.draftRevision)
+    q.draft = input.draft; q.draftRevision++; q.lastDraftOperationId = input.operationId
+    q.canSubmit = q.questionnaire.items.every(item => q.draft.some(answer => answer.name === item.name && (answer.skipped || answer.values.length || answer.text?.trim())))
+    return route.fulfill({ json: { state: "saved", runId: input.id, question: copy(q), dispatch: false } })
+  })
+  await page.route("**/__fixture/managed-question-cancel", route => {
+    const input = route.request().postDataJSON(), turn = turns.find(value => value.request.id === input.id)!
+    stops++; turn.canceled = true
+    return route.fulfill({ json: { ok: true, requested: true, questionCanceled: false } })
+  })
+  await page.route("**/api/workspace-ai/research", async route => {
+    const input = route.request().postDataJSON() as ResearchRequest | ManagedQuestionResponseRequest
+    if ("kind" in input) {
+      responses.push(input)
+      const turn = turns.find(value => value.request.id === input.id)!
+      expect(input.questionId).toBe(turn.question.id); expect(input.draftRevision).toBe(turn.question.draftRevision)
+      turn.question.state = "unknown"; turn.question.canSubmit = false
+      turn.question.receipt = { operationId: input.operationId, kind: input.mode, state: "unknown" }
+      return route.fulfill({ json: { error: "Answer status is uncertain. Check status.", failure: { code: "run_interrupted" }, reserved: true } })
+    }
+    const turn = { request: input, question: question(turns.length > 0), complete: false, canceled: false }; turns.push(turn)
+    const run = snapshot(turn), identity = { version: 1, streamId: crypto.randomUUID(), runId: input.id, requestId: input.id,
+      target: input.target, scope: { organizationId: input.target.organizationId, canvasId: null, userId: scope.userId }, emittedAt: new Date().toISOString() }
+    const response = createUIMessageStreamResponse({ stream: createUIMessageStream({ execute: ({ writer }) => {
+      writer.write({ type: "start", messageId: input.id })
+      writer.write({ type: "data-research", data: { ...identity, sequence: 1, kind: "run.started", payload: {} }, transient: true })
+      writer.write({ type: "data-research", data: { ...identity, sequence: 2, kind: "run.snapshot", payload: { watermark: 2, run } }, transient: true })
+      writer.write({ type: "finish" })
+    } }) })
+    return route.fulfill({ status: 200, headers: Object.fromEntries(response.headers), body: await response.text() })
+  })
+  await page.goto("/?revisions&new-objective")
+  const sidebar = page.getByRole("complementary", { name: "App sidebar" })
+  const input = page.getByRole("textbox", { name: "Plan an objective or search Particles" })
+  const widget = page.getByRole("region", { name: "Question from assistant" })
+  await sidebar.getByRole("button", { name: "New chat", exact: true }).click()
+  await input.fill("Help me choose a pilot")
+  await page.getByRole("button", { name: "Generate plan", exact: true }).click()
+  await expect(widget.getByText("Choose a pilot", { exact: true })).toBeVisible()
+  expect(await widget.locator("form form").count()).toBe(0)
+  await widget.getByRole("radio", { name: "Small pilot", exact: true }).focus()
+  await page.keyboard.press("Space")
+  await expect(widget.getByRole("radio", { name: "Small pilot", exact: true })).toBeChecked()
+  await expect(widget.getByText("Answers saved.", { exact: true })).toBeVisible()
+  gate = new Promise<void>(resolve => { release = resolve })
+  await widget.getByRole("button", { name: "Check question status", exact: true }).click()
+  await expect.poll(() => heldReads).toBe(1)
+  await sidebar.getByRole("button", { name: "Other private chat", exact: true }).click()
+  await expect(page.getByText("Keep a simple budget.", { exact: true })).toBeVisible()
+  gate = null; release()
+  await expect(widget).toHaveCount(0)
+  await sidebar.getByRole("button", { name: "Planning questions", exact: true }).click()
+  await expect(widget.getByRole("radio", { name: "Small pilot", exact: true })).toBeChecked()
+  await page.reload()
+  await sidebar.getByRole("button", { name: "Planning questions", exact: true }).click()
+  await expect(widget.getByRole("radio", { name: "Small pilot", exact: true })).toBeChecked()
+  expect(turns).toHaveLength(1)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.emulateMedia({ colorScheme: "dark" })
+  expect(await widget.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  expect((await widget.getByRole("button", { name: "Submit answers", exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  await widget.getByRole("button", { name: "Next", exact: true }).focus()
+  await page.keyboard.press("Enter")
+  await widget.getByRole("checkbox", { name: "Budget", exact: true }).check()
+  await widget.getByRole("checkbox", { name: "Timeline", exact: true }).check()
+  await widget.getByRole("textbox", { name: "Other detail", exact: true }).fill("A short weekly update")
+  await expect(widget.getByText("Answers saved.", { exact: true })).toBeVisible()
+  expect(turns[0].question.draft.find(answer => answer.name === "details")).toMatchObject({ values: ["budget", "timeline"], text: "A short weekly update" })
+  await widget.getByRole("button", { name: "Skip", exact: true }).click()
+  await expect(widget.getByText("Answers saved.", { exact: true })).toBeVisible()
+  expect(turns[0].question.draft.find(answer => answer.name === "details")).toMatchObject({ values: [], text: null, skipped: true })
+  await widget.getByRole("button", { name: "Previous", exact: true }).click()
+  conflictNext = true
+  await widget.getByRole("radio", { name: "Large pilot", exact: true }).check()
+  await expect(widget.getByRole("button", { name: "Reload saved answers", exact: true })).toBeVisible()
+  await expect(widget.getByRole("button", { name: "Submit answers", exact: true })).toBeDisabled()
+  await widget.getByRole("button", { name: "Reload saved answers", exact: true }).click()
+  await expect(widget.getByRole("radio", { name: "Large pilot", exact: true })).toBeChecked()
+  await widget.getByRole("radio", { name: "Small pilot", exact: true }).check()
+  await expect(widget.getByText("Answers saved.", { exact: true })).toBeVisible()
+  await widget.getByRole("button", { name: "Submit answers", exact: true }).dblclick()
+  await expect.poll(() => responses.length).toBe(1)
+  expect(responses[0]).toMatchObject({ id: turns[0].request.id, kind: "managed_question_response", mode: "answer" })
+  expect(responses[0]).not.toHaveProperty("prompt"); expect(responses[0]).not.toHaveProperty("maximumCredits")
+  const unknownRead = page.waitForResponse(response => response.url().endsWith("/__fixture/revision-read"))
+  await widget.getByRole("button", { name: "Check question status", exact: true }).click()
+  expect((await (await unknownRead).json()).run.pendingQuestion.state).toBe("unknown")
+  await expect(widget.getByText("Answer status is unconfirmed.", { exact: true })).toBeVisible()
+  await expect(widget.getByRole("button", { name: "Submit answers", exact: true })).toBeDisabled()
+  turns[0].complete = true; turns[0].question.state = "answered"; turns[0].question.receipt!.state = "accepted"
+  await widget.getByRole("button", { name: "Check question status", exact: true }).click()
+  await expect(page.getByText("Start with the small pilot.", { exact: true })).toBeVisible()
+  expect(responses).toHaveLength(1); expect(turns).toHaveLength(1)
+  await input.fill("Ask another question"); await input.press("Enter")
+  await expect(widget.getByText("Anything else?", { exact: true })).toBeVisible()
+  expect(turns[1].request.parentRunId).toBe(turns[0].request.id)
+  denied = true
+  await widget.getByRole("button", { name: "Check question status", exact: true }).click()
+  await expect(widget.getByText("This question is no longer available. You can still request Stop.", { exact: true })).toBeVisible()
+  await expect(widget.getByText("Anything else?", { exact: true })).toHaveCount(0)
+  await widget.getByRole("button", { name: "Cancel question and stop", exact: true }).focus()
+  await page.keyboard.press("Enter")
+  await expect(page.getByText("Research stopped.", { exact: true })).toBeVisible()
+  expect(stops).toBe(1); expect(responses).toHaveLength(1)
 })
 
 test("staging allowance stays truthful through quote, usage and submission while ordinary credits remain unchanged", async ({ page }) => {

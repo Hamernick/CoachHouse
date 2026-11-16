@@ -46,3 +46,6 @@ export const getWorkspaceConversation = (target: unknown, rootId: string | null,
 export const updateWorkspaceConversation = (target: unknown, change: unknown) => request("conversation-update", {target,change})
 
 export const prepareWorkspaceConversationTurn = (target: unknown, parentRunId: string) => request("conversation-prepare", {target,parentRunId})
+export const readManagedWorkspaceQuestion = (input: unknown) => request("managed-question-read", input)
+export const saveManagedWorkspaceQuestionDraft = (input: unknown) => request("managed-question-draft", input)
+export const cancelManagedWorkspaceQuestion = (input: unknown) => request("managed-question-cancel", input)

@@ -4,7 +4,7 @@ import { useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport, createUIMessageStream, createUIMessageStreamResponse, type UIMessage } from "ai"
 import { createResearchProgressReceiver, type ResearchProgress } from "../lib/research-progress"
-import type { ResearchRequest } from "../research-types"
+import type { ResearchChatRequest } from "../research-types"
 
 type Reply = { run?: unknown; error?: string; failure?: { code?: unknown }; reserved?: boolean }
 type ChatMessage = UIMessage<unknown, { research: ResearchProgress; reply: Reply }>
@@ -51,7 +51,7 @@ export function useResearchChatStream(userId: string) {
     },
     onError: () => { if (active.current) active.current.failed = true },
   })
-  return async (request: ResearchRequest, signal: AbortSignal, onEvent: Active["event"]): Promise<Reply | null> => {
+  return async (request: ResearchChatRequest, signal: AbortSignal, onEvent: Active["event"], displayText?: string): Promise<Reply | null> => {
     if (active.current) throw new Error("A chat request is already running")
     const controller = new AbortController()
     let idle: ReturnType<typeof setTimeout>
@@ -64,9 +64,12 @@ export function useResearchChatStream(userId: string) {
     try {
       if (signal.aborted) return null
       touch(); chat.setMessages([])
-      await chat.sendMessage({ text: request.prompt }, { body: request })
+      const text = "kind" in request ? displayText : request.prompt
+      await chat.sendMessage(text ? { text } : { parts: [] }, { body: request })
       if (run.failed || controller.signal.aborted || signal.aborted) return null
-      return run.reply ?? (run.terminal && run.snapshot ? { run: run.snapshot.payload.run } : null)
+      const snapshot = run.snapshot?.payload.run
+      const waiting = snapshot?.pendingQuestion && ["running", "reconciling"].includes(snapshot.status)
+      return run.reply ?? (snapshot && (run.terminal || waiting) ? { run: snapshot } : null)
     } finally {
       clearTimeout(idle!); clearTimeout(maximum); signal.removeEventListener("abort", stop)
       controller.abort(); active.current = null

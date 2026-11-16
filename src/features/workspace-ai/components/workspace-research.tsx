@@ -3,6 +3,8 @@ import { isResearchReply } from "../lib/research-response"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { ResearchSources } from "./research-sources"
 import { useResearchChatStream } from "./use-research-chat-stream"
+import { ManagedChatQuestionnaire } from "./managed-chat-questionnaire"
+import type { ManagedQuestionProjection } from "../managed-conversation-types"
 import { ResearchBoardAddButton } from "./research-board-drop"
 import type { ResearchPlacement } from "../lib/research-placement"
 import { useAiUsageRequest } from "@/features/ai-credits/client"
@@ -12,7 +14,7 @@ import { ResearchPublicOptions } from "./research-public-brief"
 import { useResearchPublicBrief, type ResearchQuote } from "./use-research-public-brief"
 import { ParticleButton as Button, ParticleTextarea as Textarea, ParticleSelect } from "@/components/ui/particle-ui"
 import { quoteWorkspaceResearch, getWorkspaceResearch, stopWorkspaceResearch } from "../research-actions"
-import { type ResearchTarget, type ResearchResult, type ResearchRequest } from "../research-types"
+import { type ResearchTarget, type ResearchResult, type ResearchRequest, type ManagedQuestionResponseRequest } from "../research-types"
 import { researchSnapshotSchema } from "../lib/research-snapshot"
 import { ResearchReview, type ResearchPlanContext } from "./research-review"
 import { visibleResearchNotice, researchRecovery, researchRecoveryCodeSchema, type ResearchRecoveryCode } from "../lib/research-recovery"
@@ -56,6 +58,8 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
   const alive=useRef(true)
   const {publicResearch,publicAvailable,setPublicAvailable,updatePublicResearch}=useResearchPublicBrief(target,alive,setQuote,setError)
   const [runId, setRunId] = useState<string | null>(null), [result, setResult] = useState<ResearchResult | null>(null), [message, setMessage] = useState("")
+  const [pendingQuestion, setPendingQuestion] = useState<ManagedQuestionProjection | null>(null)
+  const [questionBusy, setQuestionBusy] = useState(false)
   const [applied, setApplied] = useState(false)
   const [receipt, setReceipt] = useState<ResearchRunReceiptValue | null>(null)
   const sourceEffects = useResearchSourceEffects(runId, target, result)
@@ -106,9 +110,10 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
     if (value.error) { fail(value); return }
     const snapshot = researchSnapshotSchema.safeParse(value.run)
     if (!snapshot.success || snapshot.data.id !== expectedRun) {
-      fail({ failure: { code: "invalid_result" } }); return
+      setPendingQuestion(null); fail({ failure: { code: "invalid_result" } }); return
     }
     const run = snapshot.data
+    setPendingQuestion(run.pendingQuestion ?? null)
     onRunChange?.(run.id, run.status)
     setReceipt({ id: run.id, status: run.status, credits: run.credits, processing: run.processing })
     setFailure(null)
@@ -138,6 +143,24 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
     }
   }
   const [approvedEmbeddingTariff, setApprovedEmbeddingTariff] = useState<string | null>(null)
+  async function respondToQuestion(request: ManagedQuestionResponseRequest) {
+    if (working.current || activeRun.current !== request.id || !pendingQuestion || pendingQuestion.id !== request.questionId || pendingQuestion.revision !== request.revision)
+      throw new Error("Question changed. Check status.")
+    working.current = true; setBusy(true)
+    const version = ++readVersion.current
+    const controller = new AbortController(); streamAbort.current = controller
+    try {
+      const reply = await sendChat(request, controller.signal, () => {})
+      if (!alive.current || activeRun.current !== request.id || readVersion.current !== version) return
+      if (reply) consume(reply, request.id)
+      else setError("Connection interrupted. Check status to recover this run.")
+    } finally {
+      if (streamAbort.current === controller) {
+        streamAbort.current = null; working.current = false
+        if (alive.current) setBusy(false)
+      }
+    }
+  }
   const embeddingApproved = !quote?.embedding || approvedEmbeddingTariff === quote.tariffVersion
   const start = async () => {
     if (!quote || researchSubmitDisabled({ quote, embeddingApproved, busy: working.current, checking: false, runId, result, stale: Boolean(targetStale), prompt, failure })) return
@@ -255,6 +278,7 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
     }
   }, [autoStart, quote, restoreRunId, embeddingApproved])
   const recheckVisibleResult = useEffectEvent((reconnect: boolean) => {
+    if (pendingQuestion) return
     const resumable = reconnect && runId && (!failure || researchRecovery[failure].action === "check_status")
     if (document.visibilityState === "visible" && (result || resumable) && !targetStale) void recover(false, runId, reconnect)
   })
@@ -382,8 +406,20 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
       if (dirty && draft && !await recovery.save(draft.value)) return false
       return alive.current && (!result || activeRun.current === result.runId)
     } } : undefined
-  return renderResearchSession({ children, navigationBlocked: [busy, dirty, recovery.uncertain].some(Boolean), followup, panel: hideResearchPanel(quietReview, Boolean(children), checking, Boolean(result)) ? null : replyOrProposal(result, error, panel), prompt, setPrompt, onPromptChange, busy, checking, runId, result, stale, quote, embeddingApproved, failure, start })
+  const questionPanel = renderQuestionPanel({ question: pendingQuestion, runId, target, userId, onResponse: respondToQuestion,
+    onRefreshRun: async () => { await recover(false, runId, true) }, onBusyChange: setQuestionBusy })
+  return renderResearchSession({ children, navigationBlocked: [busy, dirty, recovery.uncertain, questionBusy].some(Boolean), followup, panel: questionPanel ?? (hideResearchPanel(quietReview, Boolean(children), checking, Boolean(result)) ? null : replyOrProposal(result, error, panel)), prompt, setPrompt, onPromptChange, busy: questionInputBusy(busy, pendingQuestion), checking, runId, result, stale, quote, embeddingApproved, failure, start })
 }
+
+function renderQuestionPanel(props: {
+  question: ManagedQuestionProjection | null; runId: string | null; target: ResearchTarget; userId: string
+  onResponse: (request: ManagedQuestionResponseRequest) => Promise<void>; onRefreshRun: () => Promise<void>; onBusyChange: (busy: boolean) => void
+}) {
+  if (!props.question || !props.runId || props.target.mode !== "new_objective") return null
+  return <ManagedChatQuestionnaire {...props} question={props.question} runId={props.runId} target={props.target} />
+}
+
+function questionInputBusy(busy: boolean, question: ManagedQuestionProjection | null) { return busy || Boolean(question) }
 
 function stagingContextError(quote: Quote, context: ComposerContextReference[] | undefined) {
   return quote.billingMode === "staging_allowance" && context?.length
