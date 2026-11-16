@@ -38,6 +38,7 @@ function NativeSavedViewsForActor({ organizationId, actorId, currentActor, onDir
 }) {
   const [directory, setDirectory] = useState<NativeTableViewDirectory | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
   const [history, setHistory] = useState<(string | null)[]>([null])
   const [pending, setPending] = useState(false)
   const [editorBusy, setEditorBusy] = useState(false)
@@ -87,16 +88,23 @@ function NativeSavedViewsForActor({ organizationId, actorId, currentActor, onDir
   return <section aria-label="Saved tables" className="flex min-w-0 flex-col gap-3">
     <div className="flex flex-wrap items-center gap-2">
       <strong className="min-w-0 flex-1">Saved tables</strong>
+      {!selected && <Button size="lg" color="primary" className="h-auto min-h-11 max-w-full whitespace-normal" disabled={pending}
+        ref={element => { if (element && returnFocus.current === "new") { element.focus(); returnFocus.current = null } }}
+        onClick={() => { if (!pending) { setCreating(true); setSelected(crypto.randomUUID()) } }}>New table</Button>}
       <Button size="lg" color="primary" variant="outline" className="h-auto min-h-11 max-w-full whitespace-normal" disabled={pending || editorBusy} onClick={() => void load(cursor.current)}>Refresh saved tables</Button>
     </div>
     {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
     {selected ? <>
       <Button size="lg" color="primary" variant="ghost" className="h-auto min-h-11 max-w-full self-start whitespace-normal" disabled={editorBusy} onClick={() => {
         if (editorBusy) return
-        returnFocus.current = selected
+        returnFocus.current = creating ? "new" : selected
         setSelected(null)
+        if (creating) { setCreating(false); cursor.current = null; setHistory([null]); void load(null) }
       }}>All saved tables</Button>
-      <WorkspaceDataViewsPanel key={selected} organizationId={organizationId} viewId={selected} onDirtyChange={setEditorBusy} />
+      <WorkspaceDataViewsPanel key={selected} organizationId={organizationId} viewId={selected} onDirtyChange={setEditorBusy}
+        creationMode={creating ? "native-table" : undefined} onCancelCreate={creating ? () => {
+          returnFocus.current = "new"; setSelected(null); setCreating(false)
+        } : undefined} />
     </> : <>
       {pending && <p role="status" className="text-muted-foreground text-sm">Loading saved tables…</p>}
       {directory && <>

@@ -13,8 +13,9 @@ import { DataViewCell } from "./data-view-cell"
 import { exportNativeTableCsv } from "../source-actions"
 import { TABLE_CSV_MAX_BYTES } from "../lib/table-csv"
 
-export function WorkspaceDataViewsPanel({ organizationId, viewId, expanded = true, editable = true, onOpen, onDirtyChange }: {
+export function WorkspaceDataViewsPanel({ organizationId, viewId, expanded = true, editable = true, onOpen, onDirtyChange, creationMode, onCancelCreate }: {
   organizationId: string; viewId: string; expanded?: boolean; editable?: boolean; onOpen?: () => void; onDirtyChange?: (dirty: boolean) => void
+  creationMode?: "native-table"; onCancelCreate?: () => void
 }) {
   const controller = useWorkspaceDataViewsController(organizationId, viewId)
   const { data, pending: sourcePending, error, uncertain, mutate, load, page, setPage, setError } = controller
@@ -36,6 +37,7 @@ export function WorkspaceDataViewsPanel({ organizationId, viewId, expanded = tru
   useWorkspaceEditorStatus({ label: "Data view", dirty: hasDrafts || Boolean(uncertain), pending, error: Boolean(error) })
   useEffect(() => { onDirtyChange?.(hasDrafts || sourcePending || Boolean(uncertain)); return () => onDirtyChange?.(false) }, [hasDrafts, sourcePending, uncertain, onDirtyChange])
   const markSettingsDirty = useCallback((value: boolean) => setDirty(current => ({ ...current, settings: value })), [])
+  const markSourceDirty = useCallback((value: boolean) => setDirty(current => ({ ...current, source: value })), [])
   useEffect(() => {
     if (!hasDrafts && !uncertain) return
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = "" }
@@ -77,7 +79,7 @@ export function WorkspaceDataViewsPanel({ organizationId, viewId, expanded = tru
   return <section aria-label="Saved data view" className="nodrag nopan nowheel flex min-w-0 flex-col gap-3">
     {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
     {uncertain && <Button size="lg" color="primary" disabled={pending} onClick={() => void mutate(uncertain)}>Retry the same request</Button>}
-    {!data ? <><p className="text-muted-foreground text-sm" role="status">{error ? "Data unavailable. Saved drafts remain in this view." : "Loading saved view…"}</p><Button size="lg" color="primary" variant="outline" disabled={pending} onClick={() => void load()}>Reload source</Button></> : !data.view ? writable ? <DataViewSourcePicker {...target} pending={pending} onCreate={mutate} onError={setError} /> : <p className="text-muted-foreground text-sm">An editor can configure this saved view.</p> : <>
+    {!data ? <><p className="text-muted-foreground text-sm" role="status">{error ? "Data unavailable. Saved drafts remain in this view." : "Loading saved view…"}</p><Button size="lg" color="primary" variant="outline" disabled={pending} onClick={() => void load()}>Reload source</Button></> : !data.view ? editable && data.canEdit ? <DataViewSourcePicker {...target} pending={pending || Boolean(uncertain)} nativeOnly={creationMode === "native-table"} onDirty={markSourceDirty} onCancel={onCancelCreate} onCreate={mutate} onError={setError} /> : <p className="text-muted-foreground text-sm">An editor can configure this saved view.</p> : <>
       <div className="flex flex-wrap items-center gap-2"><strong className="min-w-0 flex-1 truncate">{data.view.name}</strong><Button size="lg" color="primary" variant="outline" disabled={pending} onClick={() => void load()}>Refresh</Button>{writable && <Button size="lg" color="primary" variant="outline" disabled={pending || hasDrafts} onClick={() => setSettings(value => !value)}>{settings ? "Hide settings" : "View settings"}</Button>}</div>
       {data.view.source === "table" && <div className="flex min-w-0 flex-col items-start gap-1">
         <Button type="button" size="lg" color="primary" variant="outline" className="min-h-11" aria-describedby={exportHelpId} aria-busy={exporting} disabled={pending || hasDrafts || Boolean(uncertain)} onClick={() => void downloadCsv()}>

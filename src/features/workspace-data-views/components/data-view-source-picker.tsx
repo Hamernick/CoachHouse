@@ -1,5 +1,5 @@
 "use client"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { z } from "zod"
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
 import { ParticleCheckbox as Checkbox } from "@/components/ui/particle-ui"
@@ -12,18 +12,24 @@ import { DataViewSheetSource } from "./data-view-sheet-source"
 import { googleSheetRangeSchema, type GoogleSheetRange } from "@/features/google-drive/client"
 import { parseDataTableCsv } from "../lib/import"
 
-export function DataViewSourcePicker({ organizationId, viewId, pending, onCreate, onError }: {
+export function DataViewSourcePicker({ organizationId, viewId, pending, onCreate, onError, nativeOnly = false, onDirty, onCancel }: {
   organizationId: string; viewId: string; pending: boolean; onCreate: (command: DataViewCommand) => Promise<boolean>; onError: (error: string) => void
+  nativeOnly?: boolean; onDirty?: (dirty: boolean) => void; onCancel?: () => void
 }) {
-  const [source, setSource] = useState("projects")
+  const [source, setSource] = useState(nativeOnly ? "new" : "projects")
   const [sheetRange, setSheetRange] = useState<GoogleSheetRange>({ spreadsheetId: "", sheetId: 0, startRow: 1, rowCount: 101, startColumn: 1, columnCount: 3 })
   const [versionId, setVersionId] = useState("")
-  const [name, setName] = useState("Projects")
+  const [name, setName] = useState(nativeOnly ? "My table" : "Projects")
   const [tables, setTables] = useState<{ id: string; name: string }[]>([])
   const [columns, setColumns] = useState<DataColumn[]>([{ key: "column_1", label: "Name", type: "text", options: [], writable: true }])
   const [imported, setImported] = useState<{ filename: string; rows: DataRowValues[] } | null>(null)
   const [confirmed, setConfirmed] = useState(false)
+  const draft = JSON.stringify([source, name, columns, confirmed, imported, sheetRange, versionId])
+  const initialDraft = useRef(draft)
+  useEffect(() => { onDirty?.(draft !== initialDraft.current) }, [draft, onDirty])
+  useEffect(() => () => onDirty?.(false), [onDirty])
   useEffect(() => {
+    if (nativeOnly) return
     let active = true
     void runDataViewCommand({ action: "sources", organizationId, viewId }).then(result => {
       if (!active) return
@@ -32,9 +38,10 @@ export function DataViewSourcePicker({ organizationId, viewId, pending, onCreate
       if (parsed.success) setTables(parsed.data)
     })
     return () => { active = false }
-  }, [organizationId, viewId, onError])
+  }, [organizationId, viewId, onError, nativeOnly])
   return <form className="flex flex-col gap-3" onSubmit={async event => {
     event.preventDefault()
+    if (pending) return
     try {
       const selected: Extract<DataViewCommand, { action: "create_view" }>["source"] = source === "sheets" ? { kind: "sheets", range: googleSheetRangeSchema.parse(sheetRange) } : source === "responses" ? { kind: "responses", versionId: z.uuid().parse(versionId.trim().split("/").at(-1)) } : source === "projects" ? { kind: "projects" }
         : source === "new" || source === "import" ? { kind: "new_table", columns: dataColumnsSchema.parse(columns), rows: imported?.rows ?? [],
@@ -45,15 +52,16 @@ export function DataViewSourcePicker({ organizationId, viewId, pending, onCreate
       await onCreate({ action: "create_view", organizationId, viewId, requestId: crypto.randomUUID(), name, source: selected })
     } catch (error) { onError(error instanceof Error ? error.message : "Check the source.") }
   }}>
+    <fieldset disabled={pending} className="flex min-w-0 flex-col gap-3">
     <FieldGroup>
-      <Field><FieldLabel htmlFor={`${viewId}-source`}>Source</FieldLabel><DataViewSelect id={`${viewId}-source`} value={source} onChange={event => { const value = event.target.value; setSource(value); setImported(null); setConfirmed(false); setName(value === "projects" ? "Projects" : "My table") }} disabled={pending}>
+      {!nativeOnly && <Field><FieldLabel htmlFor={`${viewId}-source`}>Source</FieldLabel><DataViewSelect id={`${viewId}-source`} value={source} onChange={event => { const value = event.target.value; setSource(value); setImported(null); setConfirmed(false); setName(value === "projects" ? "Projects" : "My table") }} disabled={pending}>
         <DataViewOption value="projects">Coach House projects</DataViewOption>
         <DataViewOption value="sheets">Linked Google Sheet…</DataViewOption>
         <DataViewOption value="responses">Private form responses…</DataViewOption>
         <DataViewOption value="new">New workspace table</DataViewOption>
         <DataViewOption value="import">Import a CSV copy…</DataViewOption>
         {tables.map(table => <DataViewOption key={table.id} value={table.id}>{table.name}</DataViewOption>)}
-      </DataViewSelect></Field>
+      </DataViewSelect></Field>}
       <Field><FieldLabel htmlFor={`${viewId}-name`}>View name</FieldLabel><Input size="2xl" id={`${viewId}-name`} name="view-name" autoComplete="off" required maxLength={100} value={name} onChange={event => setName(event.target.value)} /></Field>
     </FieldGroup>
     {source === "sheets" && <DataViewSheetSource value={sheetRange} onChange={setSheetRange} disabled={pending} onError={onError} />}
@@ -73,6 +81,8 @@ export function DataViewSourcePicker({ organizationId, viewId, pending, onCreate
     }} />{imported && <p className="text-muted-foreground text-xs">{imported.rows.length} rows · {columns.map(column => column.label).join(", ")}. All imported columns are editable text. The original file stays unchanged.</p>}</Field>}
     {(source === "new" || source === "import") && <label className="flex min-h-11 items-center gap-2 text-sm"><Checkbox checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} />I approve this workspace’s existing member audience for this table.</label>}
     {source !== "responses" && source !== "sheets" && <p className="text-muted-foreground text-xs">Workspace owners, admins and staff can edit; other authorized workspace members can read. Tables are private. Views share source records, and hiding a column does not change access.</p>}
-    <Button size="lg" color="primary" type="submit" disabled={pending}>{pending ? "Creating…" : "Create saved view"}</Button>
+    <Button size="lg" color="primary" type="submit" className="h-auto min-h-11 max-w-full whitespace-normal" disabled={pending}>{pending ? "Creating…" : "Create saved view"}</Button>
+    {onCancel && <Button size="lg" color="primary" variant="ghost" type="button" className="h-auto min-h-11 max-w-full whitespace-normal" disabled={pending} onClick={() => { if (!pending) onCancel() }}>Cancel new table</Button>}
+    </fieldset>
   </form>
 }

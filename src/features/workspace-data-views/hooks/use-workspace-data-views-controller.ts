@@ -34,8 +34,10 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
   const mutate = useCallback(async (command: DataViewCommand) => {
     if (busy.current) return false
     busy.current = true; setPending(true); setError(null)
+    const epoch = generation.current
     try {
       const result = await runDataViewCommand(command)
+      if (command.action === "create_view" && epoch !== generation.current) return false
       if (!result.ok) {
         setError(result.error)
         setUncertain(result.code === "unavailable" ? command : null)
@@ -45,6 +47,13 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
       setUncertain(null)
       await load()
       return true
+    } catch (cause) {
+      if (command.action !== "create_view") throw cause
+      if (epoch === generation.current) {
+        setUncertain(command)
+        setError("Unable to confirm this request. Retry the same request to reconcile its result.")
+      }
+      return false
     } finally { busy.current = false; setPending(false) }
   }, [load])
   return { data, page, setPage, pending, error, setError, uncertain, load, mutate }

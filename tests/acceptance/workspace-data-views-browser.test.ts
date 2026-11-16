@@ -24,10 +24,13 @@ describe("native saved views controlled browser", () => {
   let directoryHold: Promise<void> | null, mutationHold: Promise<void> | null
   let releaseDirectory: (() => void) | null, releaseMutation: (() => void) | null
   let receipts: Set<string>
+  let created: Map<string, Extract<DataViewCommand, { action: "create_view" }>>, creationHold: Promise<void> | null, releaseCreation: (() => void) | null
+  let creationFailure: "returned" | "thrown"
   const config = { columns: ["name", "score"], filter: { column: "name", value: "Ada" }, sort: { column: "score", direction: "desc" as const } }
   beforeEach(() => {
     commands = []; count = 2; denied = false; wrongActor = false; canEdit = true
     directoryHold = null; mutationHold = null; releaseDirectory = null; releaseMutation = null; receipts = new Set()
+    created = new Map(); creationHold = null; releaseCreation = null; creationFailure = "returned"
     rows = [{ id: id(4001), revision: "7", values: { name: "Ada current", score: 9 } }]
   })
   beforeAll(async () => {
@@ -44,7 +47,7 @@ describe("native saved views controlled browser", () => {
               window.addEventListener('fixture-auth',listener);return {data:{subscription:{unsubscribe(){window.removeEventListener('fixture-auth',listener)}}}}}
           }}};`
         if (module.endsWith("/workspace-data-views/source-actions.ts")) return `
-          export const runDataViewCommand=async input=>(await fetch('/native-command',{method:'POST',headers:{'content-type':'application/json','x-fixture-actor':window.fixtureActor||''},body:JSON.stringify(input)})).json();
+          export const runDataViewCommand=async input=>{const result=await(await fetch('/native-command',{method:'POST',headers:{'content-type':'application/json','x-fixture-actor':window.fixtureActor||''},body:JSON.stringify(input)})).json();if(result.fixtureThrow)throw Error('Synthetic transport failure');return result};
           export const exportNativeTableCsv=async()=>({ok:false,code:'unavailable',error:'Outside this fixture.'});`
         if (module.endsWith("/fixtures/workspace-data-views-browser.tsx")) return `
           import React from 'react';import {createRoot} from 'react-dom/client';
@@ -70,16 +73,31 @@ describe("native saved views controlled browser", () => {
             const views = Array.from({ length: count }, (_, index) => ({ viewId: id(2001 + index), tableId: id(3001),
               name: `Saved ${command.organizationId === id(11) ? "B" : actorId === id(2) ? "account B" : "A"} ${index + 1}`,
               tableName: "Existing people table", viewRevision: 3, source: "table" }))
+              .concat([...created.values()].filter(item => item.organizationId === command.organizationId).map(item => ({ viewId: item.viewId, tableId: id(3099), name: item.name, tableName: item.name, viewRevision: 1, source: "table" })))
+              .sort((left, right) => left.viewId.localeCompare(right.viewId))
               .filter(view => !command.cursor || view.viewId > command.cursor)
             result = denied ? { ok: false, code: "denied", error: "Access changed." } : { ok: true, data: {
               organizationId: command.organizationId, actorId: wrongActor ? id(99) : actorId,
               views: views.slice(0, 50), nextCursor: views.length > 50 ? views[49].viewId : null } }
             if (directoryHold && command.organizationId === id(10) && actorId === id(1)) await directoryHold
           } else if (command.action === "read") {
+            const saved = created.get(command.viewId), native = saved?.source.kind === "new_table" ? saved.source : null
+            const existing = Array.from({ length: count }, (_, index) => id(2001 + index)).includes(command.viewId)
             result = { ok: true, data: { view: { id: command.viewId, tableId: id(3001), revision: 3, source: "table", name: "Current saved view", config },
               columns: [{ key: "name", label: "Name", type: "text", options: [], writable: true }, { key: "score", label: "Score", type: "number", options: [], writable: true }],
               rows: rows.filter(row => String(row.values.name).includes("Ada")), total: rows.filter(row => String(row.values.name).includes("Ada")).length,
               page: 0, canEdit, provenance: null } }
+            if (!existing) result = { ok: true, data: { view: native && saved ? { id: saved.viewId, tableId: id(3099), revision: 1, source: "table", name: saved.name,
+              config: { columns: native.columns.map(column => column.key), filter: null, sort: { column: native.columns[0].key, direction: "asc" } } } : null,
+              columns: native?.columns ?? [], rows: native ? rows : [], total: native ? rows.length : 0, page: 0, canEdit, provenance: native?.provenance ?? null } }
+          } else if (command.action === "create_view" && command.source.kind === "new_table") {
+            if (!canEdit) result = { ok: false, code: "denied", error: "Dataset editing required." }
+            else if (created.has(command.viewId) && JSON.stringify(created.get(command.viewId)) !== JSON.stringify(command)) result = { ok: false, code: "conflict", error: "View already exists." }
+            else {
+              if (!created.has(command.viewId)) { created.set(command.viewId, command); rows = [] }
+              const waiting = creationHold; if (waiting) await waiting
+              result = waiting ? creationFailure === "thrown" ? { fixtureThrow: true } : { ok: false, code: "unavailable", error: "Result unknown; retry the same request." } : { ok: true, data: { viewId: command.viewId, revision: 1 } }
+            }
           } else if (command.action === "edit_cell") {
             rows = rows.map(row => row.id === command.rowId ? { ...row, revision: "8", values: { ...row.values, [command.column]: command.value } } : row)
             result = { ok: true, data: {} }
@@ -97,7 +115,7 @@ describe("native saved views controlled browser", () => {
     console.info(`P04 native saved views PID ${process.pid}, origin ${origin}, cwd ${process.cwd()}`)
     browser = await chromium.launch({ headless: true })
   }, 30000)
-  afterAll(async () => { releaseDirectory?.(); releaseMutation?.(); await browser?.close(); await server?.close() })
+  afterAll(async () => { releaseDirectory?.(); releaseMutation?.(); releaseCreation?.(); await browser?.close(); await server?.close() })
   async function open(wait = true) {
     const page = await browser.newPage({ viewport: { width: 1100, height: 850 } })
     await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
@@ -105,6 +123,91 @@ describe("native saved views controlled browser", () => {
     if (wait) await page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true }).waitFor()
     return page
   }
+  it("standalone native creation saves, edits and reopens the same table/view without canvas", async () => {
+    const page = await open()
+    await page.getByRole("button", { name: "New table", exact: true }).click()
+    await page.getByRole("textbox", { name: "View name", exact: true }).fill("Donations")
+    expect(await page.getByRole("combobox", { name: "Source", exact: true }).count()).toBe(0)
+    await page.getByRole("button", { name: "Create saved view", exact: true }).click()
+    await page.getByRole("alert").filter({ hasText: "confirm the audience" }).waitFor()
+    expect(created.size).toBe(0)
+    await page.getByRole("checkbox").check()
+    await page.setViewportSize({ width: 320, height: 900 }); await page.emulateMedia({ reducedMotion: "reduce" })
+    for (const dark of [false, true]) {
+      await page.evaluate(value => { document.documentElement.classList.toggle("dark", value); document.documentElement.style.fontSize = "200%" }, dark)
+      await page.screenshot({ path: `.tmp/p04-native/browser/create-${dark ? "dark" : "light"}.png`, animations: "disabled" })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    }
+    await page.evaluate(() => { document.documentElement.style.fontSize = "" }); await page.setViewportSize({ width: 1100, height: 850 })
+    await page.getByRole("button", { name: "Create saved view", exact: true }).click()
+    await page.getByRole("button", { name: "Add empty row", exact: true }).click()
+    await page.getByRole("button", { name: "Edit Name: Empty", exact: true }).click()
+    await page.getByRole("textbox", { name: "Name", exact: true }).fill("Ada donation")
+    await page.getByRole("button", { name: "Save cell", exact: true }).click()
+    await page.getByRole("button", { name: "Edit Name: Ada donation", exact: true }).waitFor()
+    await page.getByRole("button", { name: "All saved tables", exact: true }).click()
+    await page.getByRole("button", { name: "Donations Donations", exact: true }).click()
+    await page.getByRole("button", { name: "Edit Name: Ada donation", exact: true }).waitFor()
+    const creation = [...created.values()][0]
+    expect(creation.source).toMatchObject({ kind: "new_table", rows: [], audienceConfirmed: true, provenance: { kind: "new", filename: null, rowCount: 0 } })
+    expect(commands.filter(command => command.action === "read").every(command => command.viewId === creation.viewId)).toBe(true)
+    expect(commands.filter(command => command.action === "create_view")).toHaveLength(1)
+    expect(commands.some(command => command.action === "sources")).toBe(false); await page.close()
+  })
+  it("standalone native creation retains drafts while hidden and cancels explicitly", async () => {
+    const page = await open(); await page.getByRole("button", { name: "New table", exact: true }).click()
+    await page.getByRole("textbox", { name: "View name", exact: true }).fill("Unsaved table")
+    await page.getByRole("textbox", { name: "Column 1 name", exact: true }).fill("Donor")
+    expect(await page.getByRole("button", { name: "All saved tables", exact: true }).isDisabled()).toBe(true)
+    await page.getByRole("button", { name: "Toggle library", exact: true }).click(); await page.getByRole("button", { name: "Toggle library", exact: true }).click()
+    expect(await page.getByRole("textbox", { name: "Column 1 name", exact: true }).inputValue()).toBe("Donor")
+    await page.getByRole("button", { name: "Cancel new table", exact: true }).click()
+    expect(await page.getByRole("button", { name: "New table", exact: true }).evaluate(element => element === document.activeElement)).toBe(true)
+    await page.getByRole("button", { name: "New table", exact: true }).click()
+    expect(await page.getByRole("textbox", { name: "View name", exact: true }).inputValue()).toBe("My table")
+    expect(created.size).toBe(0); await page.close()
+  })
+  it.each(["returned", "thrown"] as const)("standalone native creation freezes %s unknown drafts and reconciles the exact request", async failure => {
+    creationFailure = failure
+    creationHold = new Promise(resolve => { releaseCreation = resolve })
+    const page = await open(); await page.getByRole("button", { name: "New table", exact: true }).click()
+    await page.getByRole("textbox", { name: "View name", exact: true }).fill("Retry table"); await page.getByRole("checkbox").check()
+    await page.getByRole("button", { name: "Create saved view", exact: true }).click()
+    await vi.waitFor(() => expect(created.size).toBe(1))
+    expect(await page.getByRole("button", { name: "All saved tables", exact: true }).isDisabled()).toBe(true)
+    expect(await page.getByRole("button", { name: "Cancel new table", exact: true }).isDisabled()).toBe(true)
+    releaseCreation!(); creationHold = null
+    await page.getByRole("button", { name: "Retry the same request", exact: true }).waitFor()
+    expect(await page.getByRole("textbox", { name: "View name", exact: true }).inputValue()).toBe("Retry table")
+    expect(await page.getByRole("textbox", { name: "View name", exact: true }).isDisabled()).toBe(true)
+    expect(await page.getByRole("button", { name: "Cancel new table", exact: true }).isDisabled()).toBe(true)
+    await page.getByRole("button", { name: "Retry the same request", exact: true }).click()
+    await page.getByRole("button", { name: "Add empty row", exact: true }).waitFor()
+    const attempts = commands.filter(command => command.action === "create_view")
+    expect(attempts).toHaveLength(2); expect(attempts[1]).toEqual(attempts[0]); expect(created.size).toBe(1)
+    await page.getByRole("button", { name: "All saved tables", exact: true }).click()
+    await page.getByRole("button", { name: "Retry table Retry table", exact: true }).waitFor(); await page.close()
+  })
+  it("standalone native creation respects reader authority and fences late replies after account changes", async () => {
+    canEdit = false
+    const page = await open(); await page.getByRole("button", { name: "New table", exact: true }).click()
+    await page.getByText("An editor can configure this saved view.", { exact: true }).waitFor()
+    expect(await page.getByRole("button", { name: "Create saved view", exact: true }).count()).toBe(0)
+    canEdit = true; await page.getByRole("button", { name: "All saved tables", exact: true }).click()
+    await page.getByRole("button", { name: "New table", exact: true }).click()
+    await page.getByRole("textbox", { name: "View name", exact: true }).fill("Private draft")
+    creationFailure = "thrown"; creationHold = new Promise(resolve => { releaseCreation = resolve })
+    await page.getByRole("checkbox").check(); await page.getByRole("button", { name: "Create saved view", exact: true }).click()
+    await vi.waitFor(() => expect(created.size).toBe(1))
+    const oldReply = page.waitForResponse(response => response.url().endsWith("/native-command") && response.request().postDataJSON().action === "create_view")
+    await page.getByRole("button", { name: "Switch account", exact: true }).click()
+    await page.getByRole("button", { name: "Saved account B 1 Existing people table", exact: true }).waitFor()
+    releaseCreation!(); await (await oldReply).finished()
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    expect(await page.getByRole("textbox", { name: "View name", exact: true }).count()).toBe(0)
+    expect(await page.getByRole("button", { name: "Retry the same request", exact: true }).count()).toBe(0)
+    expect(created.size).toBe(1); await page.close()
+  })
   it("reopens an orphaned existing view with current rows, saved filter/sort and exact edit identities", async () => {
     const page = await open()
     await page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true }).click()
