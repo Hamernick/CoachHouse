@@ -4,8 +4,23 @@ import { quoteWorkspaceResearch } from "../research-actions"
 import type { ResearchTarget } from "../research-types"
 import type { ResearchPublicBrief } from "../lib/research-public-brief"
 import type { DocumentEmbeddingDisclosure } from "../lib/document-embedding-policy"
+import type { ManagedStagingChatQuote } from "../managed-types"
 
-export type ResearchQuote = {embedding?:DocumentEmbeddingDisclosure;maximumCredits:number;tariffVersion:string;provider?:"OpenAI";model?:string;availableCredits?:number;publicResearchAvailable?:boolean}
+export type ResearchQuote = {
+  embedding?: DocumentEmbeddingDisclosure
+  maximumCredits: number
+  tariffVersion: string
+  provider?: "OpenAI"
+  model?: string
+  availableCredits?: number
+  publicResearchAvailable?: boolean
+  billingMode?: undefined
+  stagingAllowance?: undefined
+} | (ManagedStagingChatQuote & {
+  embedding?: undefined
+  availableCredits?: undefined
+  publicResearchAvailable?: false
+})
 
 export function useResearchPublicBrief(target:ResearchTarget,alive:RefObject<boolean>,setQuote:(quote:ResearchQuote|null)=>void,setError:(error:string|null)=>void) {
   const [publicResearch,setPublicResearch]=useState<ResearchPublicBrief|undefined>(),[publicAvailable,setPublicAvailable]=useState(false),version=useRef(0)

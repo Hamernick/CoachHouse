@@ -23,12 +23,15 @@ export function ResearchPublicBriefEditor({ disabled, onChange }: { disabled: bo
   </div>
 }
 
-export function ResearchPublicOptions({available,disabled,quote,publicResearch,hasRun,onChange,embeddingApproved=false,onApproveEmbedding}:{available:boolean;disabled:boolean;quote:Pick<ResearchQuote,"maximumCredits"|"provider"|"model"|"availableCredits"|"embedding">|null;publicResearch:ResearchPublicBrief|undefined;hasRun:boolean;embeddingApproved?:boolean;onApproveEmbedding?:()=>void;onChange:(value:ResearchPublicBrief|undefined,awaitingReview?:boolean)=>void}) {
+export function ResearchPublicOptions({available,disabled,quote,publicResearch,hasRun,onChange,embeddingApproved=false,onApproveEmbedding}:{available:boolean;disabled:boolean;quote:ResearchQuote|null;publicResearch:ResearchPublicBrief|undefined;hasRun:boolean;embeddingApproved?:boolean;onApproveEmbedding?:()=>void;onChange:(value:ResearchPublicBrief|undefined,awaitingReview?:boolean)=>void}) {
   const sidebarUsage = useAiUsage()
   return <>{available && <ResearchPublicBriefEditor disabled={disabled} onChange={onChange} />}
     {quote?.embedding && !hasRun && <div className="space-y-1"><ResearchEmbeddingDisclosure embedding={quote.embedding} /><Button color="secondary" type="button" variant="outline" size="md" disabled={disabled || embeddingApproved || !onApproveEmbedding} onClick={onApproveEmbedding}>{embeddingApproved ? "Document processing approved" : "Approve document processing"}</Button></div>}
     {quote && !hasRun && !sidebarUsage && <div className="space-y-1 break-words text-xs text-muted-foreground">
-      <p>Up to {quote.maximumCredits} credits{publicResearch ? " · includes public research" : ""}</p>
+      {quote.billingMode === "staging_allowance" ? <>
+        <p>Staging trial · {quote.stagingAllowance.remainingSubmissions} of {quote.stagingAllowance.maximumSubmissions} turns available at quote.</p>
+        <p>Expires {new Date(quote.stagingAllowance.expiresAt).toLocaleString()}. No member charge.</p>
+      </> : <p>Up to {quote.maximumCredits} credits{publicResearch ? " · includes public research" : ""}</p>}
       <details><summary className="w-fit cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-ring">Pricing details</summary>
         {quote.provider && quote.model && <p>{quote.provider} · {quote.model}</p>}
         {quote.availableCredits !== undefined && <p>Available at quote: {quote.availableCredits.toLocaleString()} credits.</p>}

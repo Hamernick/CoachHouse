@@ -59,7 +59,7 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
   const [applied, setApplied] = useState(false)
   const [receipt, setReceipt] = useState<ResearchRunReceiptValue | null>(null)
   const sourceEffects = useResearchSourceEffects(runId, target, result)
-  const sidebarUsage = useAiUsageRequest(quote && !runId ? { ...quote, organizationId: target.organizationId } : null, receipt ? `${receipt.id}:${receipt.status}` : undefined)
+  const sidebarUsage = useAiUsageRequest(quoteForUsage(quote, runId, target.organizationId), receipt ? `${receipt.id}:${receipt.status}` : undefined)
   const [unsavedPreview, setUnsavedPreview] = useState<ResearchResult | null>(null)
   const [partialItems, setPartialItems] = useState<ResearchItemPreview[]>([])
   const clearPreviews = () => { setUnsavedPreview(null); setPartialItems([]) }
@@ -141,11 +141,16 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
   const embeddingApproved = !quote?.embedding || approvedEmbeddingTariff === quote.tariffVersion
   const start = async () => {
     if (!quote || researchSubmitDisabled({ quote, embeddingApproved, busy: working.current, checking: false, runId, result, stale: Boolean(targetStale), prompt, failure })) return
+    const contextError = stagingContextError(quote, context)
+    if (contextError) {
+      setError(contextError)
+      return
+    }
     working.current = true; setBusy(true); setError(null); setFailure(null); setResult(null); setReceipt(null); clearPreviews(); setMessage("Researching workspace context and relevant sources…")
     const id = crypto.randomUUID(); retain(id)
     const generationVersion = readVersion.current
     const controller = new AbortController(); streamAbort.current = controller
-    const payload: ResearchRequest = { id, target, prompt, skill, ...(parentRunId ? { parentRunId } : {}), ...(context?.length ? { context } : {}), maximumCredits: quote.maximumCredits, tariffVersion: quote.tariffVersion, ...(quote.embedding ? {embeddingApproval:approvedEmbeddingTariff!} : {}), ...(publicResearch ? { publicResearch } : {}) }
+    const payload: ResearchRequest = { id, target, prompt, skill, ...(parentRunId ? { parentRunId } : {}), ...(context?.length ? { context } : {}), maximumCredits: quote.maximumCredits, tariffVersion: quote.tariffVersion, ...(quote.billingMode === "staging_allowance" ? { billingMode: quote.billingMode } : {}), ...(quote.embedding ? {embeddingApproval:approvedEmbeddingTariff!} : {}), ...(publicResearch ? { publicResearch } : {}) }
     try {
       if (children) {
         const reply = await sendChat(payload, controller.signal, event => {
@@ -378,6 +383,16 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
       return alive.current && (!result || activeRun.current === result.runId)
     } } : undefined
   return renderResearchSession({ children, navigationBlocked: [busy, dirty, recovery.uncertain].some(Boolean), followup, panel: hideResearchPanel(quietReview, Boolean(children), checking, Boolean(result)) ? null : replyOrProposal(result, error, panel), prompt, setPrompt, onPromptChange, busy, checking, runId, result, stale, quote, embeddingApproved, failure, start })
+}
+
+function stagingContextError(quote: Quote, context: ComposerContextReference[] | undefined) {
+  return quote.billingMode === "staging_allowance" && context?.length
+    ? "Staging chat supports messages without attachments. Remove the attached context and try again." : null
+}
+
+function quoteForUsage(quote: Quote | null, runId: string | null, organizationId: string) {
+  return quote && (!runId || quote.billingMode === "staging_allowance")
+    ? { ...quote, organizationId } : null
 }
 
 type ComposerState = { embeddingApproved?: boolean; prompt: string; busy: boolean; checking: boolean; runId: string | null; result: ResearchResult | null; stale: boolean; quote: Quote | null; failure: ResearchRecoveryCode | null }

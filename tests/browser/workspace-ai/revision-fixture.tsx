@@ -8,6 +8,7 @@ import "@xyflow/react/dist/style.css"
 import { ResearchBoardDropProvider } from "../../../src/features/workspace-ai/components/research-board-drop"
 import type { ResearchPlacement } from "../../../src/features/workspace-ai/lib/research-placement"
 import { ParticleComposer } from "../../../src/features/workspace-particles/components/particle-composer"
+import { AiUsageProvider } from "../../../src/features/ai-credits/client"
 import { WorkspaceNewPlan } from "../../../src/features/workspace-ai/components/workspace-new-plan"
 import { useRef, useState } from "react"
 import { PlanParticleList } from "../../../src/features/workspace-objectives/components/plan-particle-list"
@@ -39,7 +40,11 @@ function initialGraph(): ParticleGraph {
   graph.particles=[objective,kept,removed]
   return particleGraphSchema.parse(graph)
 }
-export function RevisionFixture() { return <SidebarProvider><WorkspaceChatNavigationProvider><aside className="fixed left-0 top-0 z-30 w-48 bg-background" aria-label="App sidebar"><WorkspaceChatSidebarSlot /></aside><ReactFlowProvider><RevisionSession /></ReactFlowProvider></WorkspaceChatNavigationProvider></SidebarProvider> }
+export function RevisionFixture() {
+  const content = <SidebarProvider><WorkspaceChatNavigationProvider><aside className="fixed left-0 top-0 z-30 w-48 bg-background" aria-label="App sidebar"><WorkspaceChatSidebarSlot /></aside><ReactFlowProvider><RevisionSession /></ReactFlowProvider></WorkspaceChatNavigationProvider></SidebarProvider>
+  return new URLSearchParams(location.search).has("usage-provider")
+    ? <AiUsageProvider enabled scope="conversation-fixture">{content}</AiUsageProvider> : content
+}
 function RevisionSession() {
   const visiblePlacement = new URLSearchParams(window.location.search).has("visible-placement")
   const placementControl = useResearchPlacement()

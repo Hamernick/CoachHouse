@@ -475,6 +475,76 @@ for (const protocol of ["json", "stream"] as const) test(`answers and clarificat
   expect(turns).toHaveLength(3)
 })
 
+test("staging allowance stays truthful through quote, usage and submission while ordinary credits remain unchanged", async ({ page }) => {
+  const requests: ResearchRequest[] = []
+  let staging = true
+  const expiresAt = "2030-01-15T18:00:00Z"
+  await page.route("**/__fixture/quote", route => route.fulfill({ json: staging ? {
+    billingMode: "staging_allowance", maximumCredits: 0, tariffVersion: "staging-fixture-v1", provider: "OpenAI", model: "gpt-6.1-sol",
+    stagingAllowance: { maximumSubmissions: 20, remainingSubmissions: 7, expiresAt, memberBilling: "disabled" },
+  } : { maximumCredits: 10, tariffVersion: "ordinary-fixture-v1", availableCredits: 42 } }))
+  await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
+  await page.route("**/__fixture/composer-context", route => route.fulfill({ json: { items: [
+    { id: "document:mission", revision: "1", title: "Private mission", group: "Documents", available: true },
+  ], unavailable: [] } }))
+  await page.route("**/api/workspace-ai/research", route => {
+    const request = route.request().postDataJSON() as ResearchRequest
+    requests.push(request)
+    const result: ResearchResult = { runId: request.id, target: request.target, responseKind: "answer", title: "Pilot advice",
+      summary: "Start with a small pilot.", questions: [], decisions: [], removeReferences: [], sources: [], items: [] }
+    return route.fulfill({ json: { run: { version: 1, id: request.id, status: "succeeded", credits: staging ? null : 1,
+      resultRevision: 1, applicability: "read_only", result } } })
+  })
+  const input = page.getByRole("textbox", { name: "Plan an objective or search Particles" })
+  const generate = page.getByRole("button", { name: "Generate plan", exact: true })
+  const newChat = page.getByRole("complementary", { name: "App sidebar" }).getByRole("button", { name: "New chat", exact: true })
+  await page.goto("/?revisions&new-objective&staging-quote")
+  await newChat.click()
+  await input.fill("Help me start a pilot")
+  await page.getByRole("button", { name: "Add files and more", exact: true }).click()
+  await page.getByRole("option", { name: "Private mission", exact: true }).click()
+  await expect(page.getByText("Staging trial · 7 of 20 turns available at quote.", { exact: true })).toBeVisible()
+  const expiry = await page.evaluate(value => new Date(value).toLocaleString(), expiresAt)
+  await expect(page.getByText(`Expires ${expiry}. No member charge.`, { exact: true })).toBeVisible()
+  await expect(page.getByText("Up to 0 credits", { exact: true })).toHaveCount(0)
+  await generate.click()
+  await expect(page.getByText("Staging chat supports messages without attachments. Remove the attached context and try again.", { exact: true })).toBeVisible()
+  expect(requests).toHaveLength(0)
+  await input.getByRole("button", { name: "Remove Private mission from context" }).click()
+  await generate.click()
+  await expect(page.getByText("Start with a small pilot.", { exact: true })).toBeVisible()
+  expect(requests[0]).toMatchObject({ billingMode: "staging_allowance", maximumCredits: 0, tariffVersion: "staging-fixture-v1" })
+  expect(requests[0]).not.toHaveProperty("context")
+
+  await page.goto("/?revisions&new-objective&staging-quote&usage-provider")
+  await newChat.click()
+  await input.fill("Help me start another pilot")
+  const usage = page.getByRole("button", { name: "AI usage: Staging trial · no member charge", exact: true })
+  await usage.focus(); await usage.press("Enter")
+  const popover = page.getByRole("dialog", { name: "AI usage", exact: true })
+  await expect(popover.getByText("Usage source: Staging trial", { exact: true })).toBeVisible()
+  await expect(popover.getByText("7 of 20", { exact: true })).toBeVisible()
+  await expect(popover.getByText(expiry, { exact: true })).toBeVisible()
+  await expect(popover.getByText("No member charge.", { exact: true })).toBeVisible()
+  await expect(popover).not.toContainText("Included credits")
+  await expect(popover).not.toContainText("Up to 0")
+  await page.keyboard.press("Escape"); await expect(usage).toBeFocused()
+  await generate.click()
+  await expect(page.getByText("Start with a small pilot.", { exact: true })).toBeVisible()
+  expect(requests[1]).toMatchObject({ billingMode: "staging_allowance", maximumCredits: 0 })
+
+  staging = false
+  await page.goto("/?revisions&new-objective&staging-quote")
+  await newChat.click()
+  await input.fill("Ordinary credit request")
+  await expect(page.getByText("Up to 10 credits", { exact: true })).toBeVisible()
+  await generate.click()
+  await expect(page.getByText("Start with a small pilot.", { exact: true })).toBeVisible()
+  expect(requests).toHaveLength(3)
+  expect(requests[2]).toMatchObject({ maximumCredits: 10, tariffVersion: "ordinary-fixture-v1" })
+  expect(requests[2]).not.toHaveProperty("billingMode")
+})
+
 test("an uncertain plain reply recovers the same run and a late read cannot replace another chat", async ({ page }) => {
   const first = "00000000-0000-4000-8000-000000000701"
   const second = "00000000-0000-4000-8000-000000000702"

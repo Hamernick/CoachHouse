@@ -29,7 +29,11 @@ export const uploadOrgMedia = async () => { throw new Error("Uploads are unavail
 export const quoteSelectionAssistance = () => request("quote-selection")
 
 // Deterministic revision fixture; other routes keep research unavailable.
-export const quoteWorkspaceResearch = async () => (new URLSearchParams(location.search).has("revisions") || new URLSearchParams(location.search).has("context")) ? {maximumCredits:10,tariffVersion:"fixture-v1"} : { error: "Research is unavailable in this fixture." }
+export const quoteWorkspaceResearch = async (target?: unknown, publicResearch?: unknown) => {
+  const query = new URLSearchParams(location.search)
+  if (query.has("staging-quote")) return request("quote", { target, publicResearch })
+  return query.has("revisions") || query.has("context") ? {maximumCredits:10,tariffVersion:"fixture-v1"} : { error: "Research is unavailable in this fixture." }
+}
 export const getWorkspaceResearch = async (id: string, target: unknown) => request("revision-read", {id,target})
 export const listWorkspaceResearch = async (target: unknown) => request("revision-history", {target})
 export const stopWorkspaceResearch = async () => ({error:"Stopping is unavailable in this deterministic fixture."})

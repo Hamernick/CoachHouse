@@ -4,7 +4,19 @@ import { createContext, useCallback, useContext, useEffect, useId, useRef, useSt
 import { loadCurrentAiUsage } from "../usage-summary-actions"
 import type { AiCreditAccount } from "../types"
 
-type Quote = { organizationId: string; maximumCredits: number; provider?: string; model?: string }
+type Quote = {
+  organizationId: string
+  maximumCredits: number
+  provider?: string
+  model?: string
+  billingMode?: "staging_allowance"
+  stagingAllowance?: {
+    maximumSubmissions: 20
+    remainingSubmissions: number
+    expiresAt: string
+    memberBilling: "disabled"
+  }
+}
 type Usage = {
   data: { organizationId: string; account: AiCreditAccount } | null
   error: string | null; loading: boolean; refresh: () => void
@@ -20,7 +32,17 @@ export function AiUsageProvider({ children, enabled, scope }: { children: ReactN
   const [dataScope, setDataScope] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
-  const [quote, setQuote] = useState<Usage["quote"]>(null)
+  const [quoteRecord, setQuoteRecord] = useState<{ scope: string; value: NonNullable<Usage["quote"]> } | null>(null)
+  const setQuote = useCallback<Usage["setQuote"]>(next => {
+    setQuoteRecord(current => {
+      // A former surface's cleanup cannot clear another surface's quote.
+      if (typeof next === "function" && current && current.scope !== scope) return current
+      const previous = current?.scope === scope ? current.value : null
+      const value = typeof next === "function" ? next(previous) : next
+      return value ? { scope, value } : null
+    })
+  }, [scope])
+  const quote = quoteRecord?.scope === scope ? quoteRecord.value : null
   const [manageRequest, setManageRequest] = useState(0)
   const openManage = useCallback(() => setManageRequest(value => value + 1), [])
   const generation = useRef(0)
@@ -49,11 +71,18 @@ export function useAiUsageRequest(quote: Quote | null, status?: string) {
   const usage = useAiUsage(), owner = useId()
   const setQuote = usage?.setQuote, refresh = usage?.refresh
   const organizationId = quote?.organizationId, maximumCredits = quote?.maximumCredits, provider = quote?.provider, model = quote?.model
+  const billingMode = quote?.billingMode
+  const maximumSubmissions = quote?.stagingAllowance?.maximumSubmissions
+  const remainingSubmissions = quote?.stagingAllowance?.remainingSubmissions
+  const expiresAt = quote?.stagingAllowance?.expiresAt
+  const memberBilling = quote?.stagingAllowance?.memberBilling
   useEffect(() => {
     if (!setQuote || !organizationId || maximumCredits === undefined) return
-    setQuote({ owner, organizationId, maximumCredits, provider, model })
+    setQuote({ owner, organizationId, maximumCredits, provider, model, billingMode,
+      ...(maximumSubmissions !== undefined && remainingSubmissions !== undefined && expiresAt && memberBilling
+        ? { stagingAllowance: { maximumSubmissions, remainingSubmissions, expiresAt, memberBilling } } : {}) })
     return () => setQuote(previous => previous?.owner === owner ? null : previous)
-  }, [setQuote, owner, organizationId, maximumCredits, provider, model])
+  }, [setQuote, owner, organizationId, maximumCredits, provider, model, billingMode, maximumSubmissions, remainingSubmissions, expiresAt, memberBilling])
   useEffect(() => { if (status) refresh?.() }, [status, refresh])
   return usage !== null
 }
