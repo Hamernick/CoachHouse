@@ -410,7 +410,7 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
     const current = { ...scope }, f = fixture(current); f.bind()
     f.respond(() => new Response(["first", "second"].map(event_id => `data: ${JSON.stringify({ type: "agent.session.idle",
       event_id, session: { id: "sess_1" } })}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } }))
-    f.boundary.readEventAuthority = vi.fn(async () => ({ binding: f.dataBinding(), accessAllowed: true }))
+    f.boundary.readEventAuthority = vi.fn(async () => ({ binding: f.dataBinding(), accessAllowed: true as const }))
     const stream = await f.adapter.subscribe(current), iterator = stream[Symbol.asyncIterator]()
     expect((await iterator.next()).value?.event_id).toBe("first")
     current.configurationVersion = "unsupported"
@@ -428,7 +428,7 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
         { headers: { "content-type": "text/event-stream" } }))
       const stream = await f.adapter.subscribe(scope), iterator = stream[Symbol.asyncIterator]()
       const combined = !["readDenied", "dataDenied"].includes(failure)
-      if (combined) f.boundary.readEventAuthority = vi.fn(async () => ({ binding: f.dataBinding(), accessAllowed: true }))
+      if (combined) f.boundary.readEventAuthority = vi.fn(async () => ({ binding: f.dataBinding(), accessAllowed: true as const }))
       expect((await iterator.next()).value?.event_id).toBe("first")
       if (failure === "readDenied") f.deny() // data authority remains allowed.
       else if (failure === "dataDenied") vi.mocked(f.boundary.readDataAuthority).mockRejectedValue(new Error("Data denied"))
