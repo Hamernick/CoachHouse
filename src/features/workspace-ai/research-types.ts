@@ -25,7 +25,15 @@ export const newObjectiveTargetSchema = z.strictObject({
 export const researchTargetSchema = z.union([existingResearchTargetSchema, newObjectiveTargetSchema])
 export type ExistingResearchTarget = z.infer<typeof existingResearchTargetSchema>
 export type NewObjectiveTarget = z.infer<typeof newObjectiveTargetSchema>
-export const researchRequestSchema = z.strictObject({ id: z.uuid(), target: researchTargetSchema, prompt: z.string().trim().min(1).max(2000), tariffVersion: z.string().min(1).max(80), embeddingApproval: z.string().min(1).max(80).optional(), maximumCredits: z.number().int().positive().max(125), skill: z.enum(["research", "partnerships", "planning"]), publicResearch: researchPublicBriefSchema.optional(), context: composerContextReferencesSchema.optional(), parentRunId: z.uuid().optional() })
+const researchRequestBaseSchema = z.strictObject({ id: z.uuid(), target: researchTargetSchema, prompt: z.string().trim().min(1).max(2000), tariffVersion: z.string().min(1).max(80), embeddingApproval: z.string().min(1).max(80).optional(), maximumCredits: z.number().int().positive().max(125), skill: z.enum(["research", "partnerships", "planning"]), publicResearch: researchPublicBriefSchema.optional(), context: composerContextReferencesSchema.optional(), parentRunId: z.uuid().optional() })
+/** This discriminator is a quote agreement, never staging authorization.
+ * The selected server deployment and SQL policy independently admit every turn. */
+export const researchRequestSchema = researchRequestBaseSchema.extend({
+  billingMode: z.literal("staging_allowance").optional(),
+  maximumCredits: z.number().int().nonnegative().max(125),
+}).refine(value => value.billingMode === "staging_allowance"
+  ? value.maximumCredits === 0 && value.target.mode === "new_objective" && !value.publicResearch && !value.context?.length && !value.embeddingApproval
+  : value.maximumCredits > 0, { path: ["maximumCredits"], message: "Approve the current chat allowance or credit quote." })
 export const knowledgePdfWindowSchema = z.strictObject({ id: z.string().regex(/^file:.+/).max(200), startPage: z.number().int().positive().max(2147483647) })
 export const knowledgeSearchSchema = z.strictObject({ query: z.string().trim().min(1).max(160), kinds: z.array(knowledgeKindSchema).min(1).max(6),
   documentMode: z.enum(["keyword", "hybrid"]).nullable().optional(), uploadCursor: z.uuid().nullable().optional(), pdfWindow: knowledgePdfWindowSchema.nullable().optional() })

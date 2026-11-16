@@ -96,6 +96,21 @@ export function isManagedTurnEvent(event: AgentSessionEvent, sessionId: string, 
 export type { ManagedChatPort, ManagedChatAuthority, ManagedChatCompleteInput, ManagedChatCompletion,
   ManagedChatUsageObservation, ManagedChatStopPort, ManagedChatStopReceiptInput, ManagedConversationConfiguration } from "./managed-conversation-types"
 
+/** A staging submission allowance is not a provider-expense ceiling or credit balance. */
+export type ManagedStagingChatQuote = {
+  billingMode: "staging_allowance"
+  maximumCredits: 0
+  tariffVersion: string
+  provider: "OpenAI"
+  model: "gpt-6.1-sol"
+  stagingAllowance: {
+    maximumSubmissions: 20
+    remainingSubmissions: number
+    expiresAt: string
+    memberBilling: "disabled"
+  }
+}
+
 export type ManagedNormalChatInput = {
   port: import("./managed-conversation-types").ManagedChatPort
   configuration: import("./managed-conversation-types").ManagedConversationConfiguration
