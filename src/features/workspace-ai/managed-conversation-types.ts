@@ -9,7 +9,7 @@ import type { researchSnapshotSchema } from "./lib/research-snapshot"
 /** Deployment-owned configuration; never accepted from a browser request. */
 export type ManagedConversationConfiguration = Pick<ManagedChatReserveInput,
   "generationEnabled" | "maximumProviderExposureMicrodollars" | "boundEvidence" |
-  "maxCredits" | "tariff" | "memberBillingEnabled"> & { configurationHash: string }
+  "maxCredits" | "tariff" | "memberBillingEnabled" | "staging"> & { configurationHash: string }
 
 export type ManagedChatAuthority = {
   state: "authorized"
