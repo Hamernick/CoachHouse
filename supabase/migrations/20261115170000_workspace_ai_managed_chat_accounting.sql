@@ -70,6 +70,8 @@ begin
    raise exception 'Managed chat run denied' using errcode='42501'; end if;
  managed:=coalesce(run.usage->'managed','{}'::jsonb); claims:=coalesce(managed->'dispatch','{}'::jsonb); kind:=p_payload->>'kind';
  if kind='cancel' then
+   if run.status in ('succeeded','failed','canceled') and run.settled_at is not null then
+     return jsonb_build_object('state','existing','runId',p_id,'dispatch',false); end if;
    operation_id:=p_payload->>'operationId';
    if operation_id is null or operation_id !~ '^[a-fA-F0-9-]{36}$' then raise exception 'Managed chat stop identity invalid'; end if;
    update public.workspace_ai_runs set cancel_requested_at=coalesce(cancel_requested_at,clock_timestamp()) where id=p_id;

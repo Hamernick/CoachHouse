@@ -82,7 +82,9 @@ select pg_temp.finance_check(public.recover_workspace_ai_runs(null)=1,'legacy re
 select pg_temp.finance_check((select to_jsonb(r)=(select value from managed_image) from public.workspace_ai_runs r where id='fa100000-0000-4000-8000-000000000001'),'legacy recovery leaves managed financial state unchanged');
 select pg_temp.finance_check((select status='failed' and charged_credits=0 and settled_at is not null from public.workspace_ai_runs where id='fa200000-0000-4000-8000-000000000002'),'ordinary recovery outcome preserved');
 update public.ai_credit_policy set enabled=false;
-select pg_temp.finance_check(pg_temp.finance_claim('{"kind":"cancel","operationId":"fa300000-0000-4000-8000-000000000003"}')->>'state'='claimed','stop claim survives global OFF');
+create temporary table terminal_image as select to_jsonb(r) value from public.workspace_ai_runs r where id='fa100000-0000-4000-8000-000000000001';
+select pg_temp.finance_check(pg_temp.finance_claim('{"kind":"cancel","operationId":"fa300000-0000-4000-8000-000000000003"}')->>'state'='existing','terminal stop is an idempotent no-dispatch result under global OFF');
 select pg_temp.finance_check(pg_temp.finance_claim('{"kind":"cancel","operationId":"fa300000-0000-4000-8000-000000000003"}')->>'state'='existing','duplicate stop cannot redispatch');
+select pg_temp.finance_check((select to_jsonb(r)=(select value from terminal_image) from public.workspace_ai_runs r where id='fa100000-0000-4000-8000-000000000001'),'terminal stop preserves entire completed row');
 select count(*) as managed_finance_assertions_passed from finance_assertions;
 rollback;
