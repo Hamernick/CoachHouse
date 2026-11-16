@@ -41,6 +41,8 @@ select pg_temp.finance_check(pg_temp.finance_admit(jsonb_set((select value from 
 select pg_temp.finance_check(not exists(select 1 from public.workspace_ai_runs),'denied admissions leave no run or reservation');
 select pg_temp.finance_check(pg_temp.finance_admit((select value from finance_payload))->>'state'='reserved','finite synthetic production reservation');
 select pg_temp.finance_check(pg_temp.finance_admit((select value from finance_payload))->>'state'='existing','reservation duplicate never redispatches');
+select pg_temp.finance_check((select coalesce(sum(r.credits),0)=10 from public.ai_credit_reservations r join public.workspace_ai_runs a on a.id=r.run_id
+ where r.run_id='fa100000-0000-4000-8000-000000000001' and a.settled_at is null),'member reservation holds ten credits before terminal receipt');
 select pg_temp.finance_check(pg_temp.finance_claim(jsonb_build_object('kind','start','providerSessionId',null,'inputHash',repeat('a',64)))->>'state'='claimed','one input claim');
 select pg_temp.finance_check(pg_temp.finance_claim(jsonb_build_object('kind','start','providerSessionId',null,'inputHash',repeat('a',64)))->>'state'='existing','lost claim receipt cannot retry input');
 -- Simulate P01's authorized binding/proposal writes in the SAME transaction.
@@ -52,6 +54,11 @@ select pg_temp.finance_check(pg_temp.finance_result((select value from terminal_
 select pg_temp.finance_check((select charged_credits=0 and settled_at is not null and provider_cost_state='unconfirmed'
  and usage->'managed'->'accounting'->'estimatedMicrodollars'='null'::jsonb from public.workspace_ai_runs where id='fa100000-0000-4000-8000-000000000001'),'NULL usage never zero provider expense');
 select pg_temp.finance_check(public.workspace_ai_provider_exposure(null)=1000,'member completion preserves full conservative provider bound');
+select pg_temp.finance_check((select coalesce(sum(r.credits),0)=0 from public.ai_credit_reservations r join public.workspace_ai_runs a on a.id=r.run_id
+ where r.run_id='fa100000-0000-4000-8000-000000000001' and a.settled_at is null)
+ and (select sum(credits)=10 from public.ai_credit_reservations where run_id='fa100000-0000-4000-8000-000000000001')
+ and not exists(select 1 from public.ai_credit_entries where run_id='fa100000-0000-4000-8000-000000000001'),
+ 'terminal disabled billing releases all ten reserved member credits without spend or deleting immutable allocations');
 select pg_temp.finance_result((select value from terminal_payload));
 select pg_temp.finance_check((select count(*)=1 from public.workspace_ai_result_receipts),'one immutable terminal receipt');
 -- Numeric repair does not require prior raw text, cannot republish, and retains
