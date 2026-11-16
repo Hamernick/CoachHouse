@@ -243,7 +243,7 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
     if (!restoreRunId) void quoteWorkspaceResearch(mode === "new_objective" ? {mode, organizationId, revision, canvasId} : {organizationId, objectiveId:objectiveId!, revision, ...(proposalId ? {proposalId} : {}), ...(planId !== undefined && planRevision !== undefined ? {plan:{id:planId,revision:planRevision}} : {})}).then(value => {
       if (!current) return
       if ("error" in value) setError(value.error ?? "Research unavailable.")
-      else {setQuote(value);setPublicAvailable(Boolean(value.publicResearchAvailable))}
+      else {setQuote(value);setPublicAvailable("publicResearchAvailable" in value && Boolean(value.publicResearchAvailable))}
     }).catch(() => { if (current) setError("Research pricing could not be loaded. Reopen research to retry.") })
     return () => { current = false; alive.current = false; activeRun.current = null; streamAbort.current?.abort() }
   }, [key, organizationId, objectiveId, revision, planId, planRevision, proposalId, mode, canvasId, setPublicAvailable, restoreRunId, parentRunId, autoStart])

@@ -32,7 +32,7 @@ export function useResearchPublicBrief(target:ResearchTarget,alive:RefObject<boo
       const next=await quoteWorkspaceResearch(target,value)
       if(!alive.current||expected!==version.current)return
       if("error" in next)setError(next.error??"Research pricing could not be loaded.")
-      else {setQuote(next);setPublicAvailable(Boolean(next.publicResearchAvailable))}
+      else {setQuote(next);setPublicAvailable("publicResearchAvailable" in next && Boolean(next.publicResearchAvailable))}
     } catch {if(alive.current&&expected===version.current)setError("Research pricing could not be loaded. Reopen research to retry.")}
   }
   return {publicResearch,publicAvailable,setPublicAvailable,updatePublicResearch}
