@@ -117,6 +117,16 @@ export type ManagedQuestionWorkRead = {
   work: ManagedQuestionWorkLease | null
   replyPrefix: string
   pendingBinding: ManagedQuestionCallBinding | null
+  /** Read-only recovery evidence, never a permit to resubmit the tool result. */
+  pendingResponse: {
+    questionId: string
+    revision: number
+    draftRevision: number
+    operationId: string
+    kind: "answer" | "skip"
+    responseText: string
+    responseHash: string
+  } | null
 } | ManagedQuestionDenied | ManagedQuestionUnknown
 
 export type ManagedQuestionClaim = {

@@ -198,6 +198,32 @@ describe("managed question server producer", () => {
     expect(f.rpc.mock.calls.at(-1)?.[1].p_payload).toMatchObject({ responseText, responseHash: sha(responseText), ...revision })
     expect(f.reserve).not.toHaveBeenCalled(); expect(f.result).not.toHaveBeenCalled()
   })
+  it.each(["questionId", "operationId", "revision", "draftRevision", "responseText", "argumentsHash"])("withholds a claimed response whose %s differs from the local operation", async field => {
+    const port = await recoveredQuestions(), responseText = JSON.stringify({ status: "answered", answers: question.draft })
+    const claimed = { state: "claimed", runId, ...revision, dispatch: true, binding, responseText, responseHash: sha(responseText), work }
+    const corrupt = field === "responseText" ? { ...claimed, responseText: "a different but self-hashed response", responseHash: sha("a different but self-hashed response") }
+      : field === "argumentsHash" ? { ...claimed, binding: { ...binding, argumentsHash: "b".repeat(64) } }
+      : { ...claimed, [field]: field === "revision" || field === "draftRevision" ? 2 : actorId }
+    f.rpc.mockResolvedValueOnce(response({ state: "ready", runId, question })).mockResolvedValueOnce(response(corrupt))
+    expect(await port.questions.claimResponse({ ...revision, kind: "answer" })).toMatchObject({ state: "unknown", runId, questionId: parentId, operationId, dispatch: false })
+    expect(f.result).not.toHaveBeenCalled()
+  })
+  it("rejects a cancellation receipt for another operation", async () => {
+    const port = await recoveredQuestions()
+    f.rpc.mockResolvedValueOnce(response({ state: "canceled", runId, questionId: parentId, operationId: actorId, dispatch: false }))
+    expect(await port.questions.cancelQuestion(revision)).toMatchObject({ state: "unknown", questionId: parentId, operationId, dispatch: false })
+  })
+  it("recovers private frozen receipt evidence without granting dispatch", async () => {
+    const port = await recoveredQuestions(), responseText = JSON.stringify({ status: "answered", answers: question.draft })
+    const pendingResponse = { ...revision, kind: "answer", responseText, responseHash: sha(responseText) }
+    f.rpc.mockResolvedValueOnce(response({ state: "known", runId, phase: "active", work, replyPrefix: binding.replyPrefix, pendingBinding: binding, pendingResponse }))
+    const recovered = await port.questions.readWork()
+    expect(recovered).toMatchObject({ state: "known", pendingResponse })
+    expect(recovered).not.toHaveProperty("dispatch")
+    f.rpc.mockResolvedValueOnce(response({ state: "known", runId, phase: "active", work, replyPrefix: binding.replyPrefix, pendingBinding: binding,
+      pendingResponse: { ...pendingResponse, responseHash: "b".repeat(64) } }))
+    expect((await port.questions.readWork()).state).toBe("unknown")
+  })
   it("retains the question and operation UUID after a lost claim response", async () => {
     const port = await recoveredQuestions()
     f.rpc.mockResolvedValueOnce(response({ state: "ready", runId, question })).mockRejectedValueOnce(new Error("Lost claim"))

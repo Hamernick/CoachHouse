@@ -177,6 +177,7 @@ export async function loadManagedConversationStopPort(scope: {
   } catch { return unknown(scope.runId) }
 }
 
+const textHash = (text: string) => createHash("sha256").update(text, "utf8").digest("hex")
 const questionDeniedSchema = z.strictObject({ state: z.literal("denied"), runId: z.uuid(), dispatch: z.literal(false),
   reason: z.enum(["access_denied", "question_changed", "invalid_answer", "admission_closed", "work_exhausted"]) })
 const questionUnknownSchema = z.strictObject({ state: z.literal("unknown"), runId: z.uuid(), questionId: z.uuid().nullable(),
@@ -195,8 +196,10 @@ const questionWorkSchema = z.strictObject({ segmentId: z.uuid(), remainingMillis
 const questionWorkStartSchema = z.union([z.strictObject({ state: z.literal("working"), runId: z.uuid(), dispatch: z.literal(true), work: questionWorkSchema }).refine(value => value.work.remainingMilliseconds > 0),
   z.strictObject({ state: z.literal("existing"), runId: z.uuid(), dispatch: z.literal(false) }), questionDeniedSchema, questionUnknownSchema])
 const questionWorkReadSchema = z.union([z.strictObject({ state: z.literal("known"), runId: z.uuid(), phase: z.enum(["active", "waiting", "closed"]),
-  work: questionWorkSchema.nullable(), replyPrefix: z.string().max(1500), pendingBinding: questionBindingSchema.nullable() }), questionDeniedSchema, questionUnknownSchema])
-const textHash = (text: string) => createHash("sha256").update(text, "utf8").digest("hex")
+  work: questionWorkSchema.nullable(), replyPrefix: z.string().max(1500), pendingBinding: questionBindingSchema.nullable(),
+  pendingResponse: z.strictObject({ questionId: z.uuid(), revision: z.number().int().positive(), draftRevision: z.number().int().nonnegative(),
+    operationId: z.uuid(), kind: z.enum(["answer", "skip"]), responseText: z.string().min(1).max(16000), responseHash: digest }).nullable(),
+}).refine(value => !value.pendingResponse || textHash(value.pendingResponse.responseText) === value.pendingResponse.responseHash), questionDeniedSchema, questionUnknownSchema])
 const questionClaimSchema = z.union([z.strictObject({ state: z.literal("claimed"), runId: z.uuid(), questionId: z.uuid(), revision: z.number().int().positive(),
   draftRevision: z.number().int().nonnegative(), operationId: z.uuid(), dispatch: z.literal(true), binding: questionBindingSchema,
   responseText: z.string().min(1).max(16000), responseHash: digest, work: questionWorkSchema,
@@ -221,6 +224,8 @@ function questionPort(scope: QuestionScope, configuration: QuestionConfiguration
     try {
       const result = schema.parse(await questionCommand(action, scope, { ...configuration, ...payload }))
       if (result.runId !== scope.runId) return questionUnknown(scope.runId, questionId, operationId)
+      if ((questionId && "questionId" in result && result.questionId !== questionId)
+        || (operationId && "operationId" in result && result.operationId !== operationId)) return questionUnknown(scope.runId, questionId, operationId)
       if (questionId && "question" in result && result.question) {
         const question = z.object({ id: z.uuid() }).safeParse(result.question)
         if (!question.success || question.data.id !== questionId) return questionUnknown(scope.runId, questionId, operationId)
@@ -271,7 +276,13 @@ function questionPort(scope: QuestionScope, configuration: QuestionConfiguration
           : validateManagedQuestionDraft(current.question.questionnaire, current.question.draft, true)
         const responseText = JSON.stringify({ status: input.kind === "skip" ? "skipped" : "answered", answers })
         if (Buffer.byteLength(responseText, "utf8") > 16000) return invalidAnswer(scope.runId)
-        return execute("claim", { ...parsed.data, responseText, responseHash: textHash(responseText) }, questionClaimSchema, input.questionId, input.operationId)
+        const responseHash = textHash(responseText)
+        const claimed = await execute("claim", { ...parsed.data, responseText, responseHash }, questionClaimSchema, input.questionId, input.operationId)
+        if (claimed.state === "claimed" && (claimed.revision !== input.revision || claimed.draftRevision !== input.draftRevision
+          || claimed.responseText !== responseText || claimed.responseHash !== responseHash
+          || claimed.binding.argumentsHash !== textHash(JSON.stringify(current.question.questionnaire))))
+          return questionUnknown(scope.runId, input.questionId, input.operationId)
+        return claimed
       } catch { return invalidAnswer(scope.runId) }
     },
     async bindResponse(input) {
