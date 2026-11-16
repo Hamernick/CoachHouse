@@ -1,6 +1,7 @@
 -- Synthetic fixture only. No provider calls. Preserve both original ledger rows
 -- byte-for-byte; all candidate rows/policy changes roll back in this exact DB.
 begin;
+set local timezone='UTC';
 do $$ begin
  if current_database()<>'workspace_sharing_fixture_p09_cancel_20261115'
    or current_setting('coach_house.fixture',true) is distinct from 'p09-cancel-20261115' then
@@ -199,7 +200,7 @@ select pg_temp.cancellation_denied('reserve',(select value from qualification_pa
 rollback to approved_cancel;
 update public.ai_credit_policy set managed_evaluation_authorization=jsonb_set(managed_evaluation_authorization,'{configurationHash}','"wrong"');
 set local role service_role;
-select pg_temp.cancellation_denied('reserve',(select value from qualification_payload),'retained conflict');
+select pg_temp.cancellation_denied('reserve',(select value from qualification_payload),'not authorized');
 rollback to approved_cancel;
 update public.ai_credit_policy set managed_evaluation_authorization=jsonb_set(managed_evaluation_authorization,'{retainedRuns,fullQualification,providerSessionId}','"wrong"');
 set local role service_role;
