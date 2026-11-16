@@ -1,6 +1,7 @@
 import type { Json } from "./json"
 
 export type AiCreditFunctions = {
+  manage_workspace_ai_managed_question: { Args: { p_action: string; p_id: string; p_org_id: string; p_actor_id: string; p_payload: Json }; Returns: Json }
   read_workspace_ai_staging_managed_policy: { Args: { p_org_id: string; p_actor_id: string; p_policy_id: string; p_environment: string; p_provider_project_id: string }; Returns: Json }
   manage_workspace_ai_conversation: { Args: { p_action: string; p_id: string; p_org_id: string; p_actor_id: string; p_payload: Json }; Returns: Json }
   managed_workspace_ai_accounting: { Args: { p_action: string; p_id: string; p_org_id: string; p_actor_id: string; p_payload: Json }; Returns: Json }

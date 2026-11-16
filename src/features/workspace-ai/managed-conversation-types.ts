@@ -9,7 +9,162 @@ import type { researchSnapshotSchema } from "./lib/research-snapshot"
 /** Deployment-owned configuration; never accepted from a browser request. */
 export type ManagedConversationConfiguration = Pick<ManagedChatReserveInput,
   "generationEnabled" | "maximumProviderExposureMicrodollars" | "boundEvidence" |
-  "maxCredits" | "tariff" | "memberBillingEnabled" | "staging"> & { configurationHash: string }
+  "maxCredits" | "tariff" | "memberBillingEnabled" | "staging"> & {
+    configurationHash: string
+    /** Absent for the unchanged plain profile; equals configurationHash when enabled. */
+    questionProfileHash?: string
+  }
+
+/** Public presentation only. Provider session/turn/call IDs never enter this DTO. */
+export type ManagedQuestionnaire = {
+  title: string
+  items: readonly {
+    name: string
+    prompt: string
+    description: string | null
+    required: boolean
+    multiple: boolean
+    choices: readonly { value: string; label: string; description: string | null }[]
+    input: { label: string; placeholder: string } | null
+  }[]
+}
+
+export type ManagedQuestionDraft = readonly {
+  name: string
+  values: readonly string[]
+  text: string | null
+  skipped: boolean
+}[]
+
+export type ManagedQuestionProjection = {
+  id: string
+  revision: number
+  draftRevision: number
+  state: "pending" | "submitting" | "unknown" | "answered" | "skipped" | "canceled"
+  questionnaire: ManagedQuestionnaire
+  draft: ManagedQuestionDraft
+  canSubmit: boolean
+  lastDraftOperationId: string | null
+  receipt: {
+    operationId: string
+    kind: "answer" | "skip"
+    state: "claimed" | "accepted" | "unknown"
+  } | null
+  /** Cancellation never replaces an already claimed answer or its uncertainty. */
+  cancellation: { operationId: string; state: "recorded" } | null
+}
+
+export type ManagedQuestionUnknown = {
+  state: "unknown"
+  runId: string
+  questionId: string | null
+  operationId: string | null
+  reason: "question_unavailable"
+  dispatch: false
+}
+export type ManagedQuestionDenied = {
+  state: "denied"
+  runId: string
+  reason: "access_denied" | "question_changed" | "invalid_answer" | "admission_closed" | "work_exhausted"
+  dispatch: false
+}
+export type ManagedQuestionRead = {
+  state: "ready"
+  runId: string
+  question: ManagedQuestionProjection | null
+} | ManagedQuestionDenied | ManagedQuestionUnknown
+
+export type ManagedQuestionRevision = {
+  questionId: string
+  revision: number
+  draftRevision: number
+  operationId: string
+}
+export type ManagedQuestionWrite = {
+  state: "saved" | "conflict" | "existing"
+  runId: string
+  question: ManagedQuestionProjection
+  dispatch: false
+} | ManagedQuestionDenied | ManagedQuestionUnknown
+
+/** Server-only clock. A read is never permission to submit provider input. */
+export type ManagedQuestionWorkLease = {
+  segmentId: string
+  remainingMilliseconds: number
+  deadlineAt: string
+  humanDeadlineAt: string
+}
+export type ManagedQuestionWorkStart = {
+  state: "working"
+  runId: string
+  dispatch: true
+  work: ManagedQuestionWorkLease
+} | { state: "existing"; runId: string; dispatch: false }
+  | ManagedQuestionDenied | ManagedQuestionUnknown
+
+/** Server-only binding, captured from current verified required_actions. */
+export type ManagedQuestionCallBinding = {
+  providerSessionId: string
+  rootTurnId: string
+  callId: string
+  argumentsHash: string
+  replyPrefix: string
+}
+export type ManagedQuestionWorkRead = {
+  state: "known"
+  runId: string
+  phase: "active" | "waiting" | "closed"
+  work: ManagedQuestionWorkLease | null
+  replyPrefix: string
+  pendingBinding: ManagedQuestionCallBinding | null
+} | ManagedQuestionDenied | ManagedQuestionUnknown
+
+export type ManagedQuestionClaim = {
+  state: "claimed"
+  runId: string
+  questionId: string
+  revision: number
+  draftRevision: number
+  operationId: string
+  dispatch: true
+  binding: ManagedQuestionCallBinding
+  /** Frozen UTF-8 bytes and their SHA256; submit this string unchanged. */
+  responseText: string
+  responseHash: string
+  work: ManagedQuestionWorkLease
+} | { state: "existing"; runId: string; question: ManagedQuestionProjection; dispatch: false }
+  | ManagedQuestionDenied | ManagedQuestionUnknown
+
+/** One existing run, reservation and quota slot. This port never settles usage. */
+export type ManagedQuestionPort = {
+  readonly runId: string
+  /** Initial input still requires the existing run input claim's dispatch:true. */
+  beginWork(): Promise<ManagedQuestionWorkStart>
+  readWork(): Promise<ManagedQuestionWorkRead>
+  capture(input: ManagedQuestionCallBinding & {
+    segmentId: string
+    questionnaire: ManagedQuestionnaire
+  }): Promise<ManagedQuestionRead>
+  read(): Promise<ManagedQuestionRead>
+  saveDraft(input: ManagedQuestionRevision & { draft: ManagedQuestionDraft }): Promise<ManagedQuestionWrite>
+  claimResponse(input: ManagedQuestionRevision & { kind: "answer" | "skip" }): Promise<ManagedQuestionClaim>
+  bindResponse(input: {
+    questionId: string
+    revision: number
+    operationId: string
+    responseHash: string
+    providerRequestId: string | null
+    transport: "accepted" | "unknown"
+  }): Promise<ManagedQuestionWrite>
+  /** Always attempt independent owned Stop, even if this receipt fails/is stale. */
+  cancelQuestion(input: ManagedQuestionRevision): Promise<{
+    state: "canceled"
+    runId: string
+    questionId: string
+    operationId: string
+    dispatch: false
+  } | ManagedQuestionDenied | ManagedQuestionUnknown>
+}
 
 export type ManagedChatAuthority = {
   state: "authorized"
@@ -75,6 +230,8 @@ export type ManagedChatStopPort = {
 export type ManagedChatPort = {
   readonly identity: Readonly<ManagedChatIdentity>
   readonly prompt: string
+  /** Present only for the separately authorized question profile. */
+  readonly questions?: ManagedQuestionPort
   reserve(configuration: ManagedConversationConfiguration): Promise<ManagedChatAdmission>
   readAuthority(): Promise<ManagedChatAuthority>
   claim(input: { kind: "start" | "continue" }): Promise<ManagedChatClaim>
