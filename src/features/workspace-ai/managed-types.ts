@@ -103,6 +103,13 @@ export type ManagedStagingChatQuote = {
   tariffVersion: string
   provider: "OpenAI"
   model: "gpt-6.1-sol"
+  /** Absent unless deployment and policy approve native-source processing.
+   * Selection is a reference, never source content or authority. */
+  nativeContext?: {
+    sourceKind: "native_document"
+    maximumSources: 1
+    maximumCharacters: 6000
+  }
   stagingAllowance: {
     maximumSubmissions: 20
     remainingSubmissions: number
