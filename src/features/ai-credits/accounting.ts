@@ -23,3 +23,7 @@ export type { ManagedDocumentedCreateAuthorization, ManagedDocumentedCreateBindi
 export { evaluateDocumentedQualificationAdmission } from "./server/managed-accounting"
 export { MANAGED_DOCUMENTED_QUALIFICATION_LIMITS } from "./managed-types"
 export type { ManagedDocumentedQualificationAuthorization, ManagedDocumentedQualificationBinding, ManagedDocumentedQualificationExposure } from "./managed-types"
+
+export { evaluateCancellationRequalificationAdmission } from "./server/managed-accounting"
+export { MANAGED_CANCELLATION_REQUALIFICATION_LIMITS } from "./managed-types"
+export type { ManagedCancellationRequalificationAuthorization, ManagedCancellationRequalificationBinding, ManagedCancellationRequalificationExposure } from "./managed-types"

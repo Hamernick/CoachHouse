@@ -135,6 +135,44 @@ export type ManagedDocumentedQualificationExposure = Omit<ManagedDocumentedCreat
   }
 }
 
+/** Fixed cancellation proof ceilings. They do not bound provider expense. */
+export const MANAGED_CANCELLATION_REQUALIFICATION_LIMITS = Object.freeze({
+  maximumCreates: 1, maximumUserInputs: 0, maximumFunctionOutputs: 0, maximumCancels: 1,
+  maximumEventStreams: 1, maximumRootLists: 1, maximumSessionGets: 0, maximumHistoryGets: 0,
+  maximumUsageGetsPerTurn: 6, maximumHttpRequests: 10, maximumAdmittedTurns: 1, maximumDeletes: 0, maximumPaginationRequests: 0,
+  requestTimeoutMs: 15_000, turnDeadlineMs: 120_000, evaluationDeadlineMs: 180_000, retries: 0,
+} as const)
+type ManagedRetainedCancellationReference = { runId: string; authorizationId: string; configurationHash: string; wholeRowSha256: string }
+export type ManagedCancellationRequalificationAuthorization = Omit<ManagedDocumentedQualificationAuthorization, "mode" | "limits" | "retainedRuns"> & {
+  mode: "synthetic_cancellation_requalification_once"
+  limits: typeof MANAGED_CANCELLATION_REQUALIFICATION_LIMITS
+  retainedRuns: {
+    original: ManagedRetainedCancellationReference
+    diagnostic: ManagedRetainedCancellationReference
+    documentedCreate: ManagedRetainedCancellationReference & { providerSessionId: string }
+    fullQualification: ManagedRetainedCancellationReference & { providerSessionId: string }
+    acceptedAggregateUnknownExposure: true
+    acceptedPotentialConcurrentExpense: true
+  }
+}
+export type ManagedCancellationRequalificationBinding = Pick<ManagedCancellationRequalificationAuthorization,
+  "evaluationId" | "organizationId" | "actorId" | "providerProjectId" | "configurationHash" | "scope" | "tariff" | "retainedRuns" | "limits">
+export type ManagedCancellationRequalificationExposure = Omit<ManagedDocumentedQualificationExposure,
+  "qualificationAlreadyReserved" | "original" | "diagnostic" | "documentedCreate"> & {
+  requalificationAlreadyReserved: boolean
+  original: ManagedDocumentedQualificationExposure["original"] & { wholeRowSha256: string }
+  diagnostic: ManagedDocumentedQualificationExposure["diagnostic"] & { wholeRowSha256: string }
+  documentedCreate: ManagedDocumentedQualificationExposure["documentedCreate"] & { wholeRowSha256: string }
+  fullQualification: Omit<ManagedDocumentedQualificationExposure["documentedCreate"], "mode" | "admittedStarts" | "functionCalls" | "retainedPair"> & {
+    mode: "synthetic_documented_qualification_once"
+    admittedStarts: 1
+    admittedContinues: 2
+    functionCalls: 1
+    wholeRowSha256: string
+    retainedRuns: ManagedDocumentedQualificationAuthorization["retainedRuns"]
+  }
+}
+
 export type ManagedTurnUsage = {
   inputTokens: number | null
   cachedInputTokens: number | null

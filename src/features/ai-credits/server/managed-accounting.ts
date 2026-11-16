@@ -1,6 +1,6 @@
 import "server-only"
 import { priceAiUsage } from "../lib"
-import { MANAGED_DOCUMENTED_QUALIFICATION_LIMITS } from "../managed-types"
+import { MANAGED_DOCUMENTED_QUALIFICATION_LIMITS, MANAGED_CANCELLATION_REQUALIFICATION_LIMITS } from "../managed-types"
 import type { AiRateCard } from "../types"
 import type {
   ManagedAdmissionDecision, ManagedEvaluationPolicy, ManagedExposureSnapshot,
@@ -8,6 +8,7 @@ import type {
   ManagedEvaluationException, ManagedExceptionBinding, ManagedExceptionDecision,
   ManagedDocumentedCreateAuthorization, ManagedDocumentedCreateBinding, ManagedDocumentedCreateExposure,
   ManagedDocumentedQualificationAuthorization, ManagedDocumentedQualificationBinding, ManagedDocumentedQualificationExposure,
+  ManagedCancellationRequalificationAuthorization, ManagedCancellationRequalificationBinding, ManagedCancellationRequalificationExposure,
 } from "../managed-types"
 
 /** Proposed containment, NOT authorization or a proven maximum provider cost. */
@@ -314,14 +315,127 @@ export function evaluateDocumentedQualificationAdmission(input: {
   }
 }
 
+/** New one-turn cancellation proof; prior evaluations remain immutable. */
+export function evaluateCancellationRequalificationAdmission(input: {
+  authorization: ManagedCancellationRequalificationAuthorization | null
+  binding: ManagedCancellationRequalificationBinding
+  authorizationConsumed: boolean
+  exposure: ManagedCancellationRequalificationExposure
+  now: number
+}): ManagedExceptionDecision {
+  const deny = (reason: string): ManagedExceptionDecision => ({ allowed: false, reason })
+  try {
+    const { authorization: authz, binding, exposure, now } = input
+    if (!authz || authz.mode !== "synthetic_cancellation_requalification_once" || authz.unknownExpenseAccepted !== true
+      || authz.absentSessionThresholdAccepted !== true || authz.sessionSpendThresholdCents !== null
+      || "diagnostic" in authz || "diagnostic" in binding || "retainedPair" in authz || "retainedPair" in binding) return deny("cancellation_requalification_not_authorized")
+    for (const limits of [authz.limits, binding.limits]) {
+      if (!limits || Object.keys(limits).length !== Object.keys(MANAGED_CANCELLATION_REQUALIFICATION_LIMITS).length
+        || Object.entries(MANAGED_CANCELLATION_REQUALIFICATION_LIMITS).some(([key, value]) => limits[key as keyof typeof limits] !== value))
+        return deny("cancellation_limits_conflict")
+    }
+    const pair = authz.retainedRuns
+    if (!pair || pair.acceptedAggregateUnknownExposure !== true || Object.keys(pair).length !== 6
+      || pair.acceptedPotentialConcurrentExpense !== true
+      || !binding.retainedRuns || Object.keys(binding.retainedRuns).length !== 6
+      || binding.retainedRuns.acceptedPotentialConcurrentExpense !== true
+      || binding.retainedRuns.acceptedAggregateUnknownExposure !== true) return deny("cancellation_requalification_pair_conflict")
+    for (const role of ["original", "diagnostic", "documentedCreate", "fullQualification"] as const) {
+      const ref = pair[role], actual = exposure[role], bound = binding.retainedRuns[role]
+      if (!ref || !bound || Object.keys(ref).length !== (["documentedCreate", "fullQualification"].includes(role) ? 5 : 4) || Object.keys(bound).length !== (["documentedCreate", "fullQualification"].includes(role) ? 5 : 4) || !actual)
+        return deny("cancellation_requalification_pair_conflict")
+      for (const key of ["runId", "authorizationId", "configurationHash"] as const) {
+        identity(ref[key])
+        if (ref[key] !== bound[key] || ref[key] !== actual[key]) return deny("cancellation_requalification_pair_conflict")
+      }
+      if (actual.runId === authz.evaluationId || actual.authorizationId === authz.id
+        || actual.mode !== (role === "fullQualification" ? "synthetic_documented_qualification_once" : role === "documentedCreate" ? "synthetic_documented_create_once" : "synthetic_one_test_exception") || actual.organizationId !== authz.organizationId
+        || actual.actorId !== authz.actorId || actual.providerProjectId !== authz.providerProjectId || actual.model !== authz.model
+        || actual.status !== "reconciling" || actual.providerCostState !== "unconfirmed" || actual.maximumExposureMicrodollars !== null
+        || actual.settled !== false || actual.memberChargeCredits !== 0 || (!["documentedCreate", "fullQualification"].includes(role) && actual.providerSessionId !== null)
+        || actual.admittedStarts !== 1 || actual.functionCalls !== (role === "fullQualification" ? 1 : 0)) return deny("cancellation_requalification_predecessor_conflict")
+      if (!/^[a-f0-9]{64}$/.test(ref.wholeRowSha256) || actual.wholeRowSha256 !== ref.wholeRowSha256
+        || bound.wholeRowSha256 !== ref.wholeRowSha256) return deny("cancellation_predecessor_snapshot_conflict")
+      natural(actual.observedHighWaterMicrodollars)
+    }
+    if (new Set([pair.original.runId, pair.diagnostic.runId, pair.documentedCreate.runId, pair.fullQualification.runId]).size !== 4
+      || new Set([pair.original.authorizationId, pair.diagnostic.authorizationId, pair.documentedCreate.authorizationId, pair.fullQualification.authorizationId]).size !== 4
+      || exposure.original.diagnostic !== undefined) return deny("cancellation_requalification_pair_conflict")
+    const diagnostic = exposure.diagnostic.diagnostic
+    if (!diagnostic || Object.keys(diagnostic).length !== 5 || diagnostic.purpose !== "create_only"
+      || diagnostic.acceptedConcurrentUnknownExposure !== true || diagnostic.retainedRunId !== pair.original.runId
+      || diagnostic.retainedAuthorizationId !== pair.original.authorizationId
+      || diagnostic.retainedConfigurationHash !== pair.original.configurationHash) return deny("cancellation_requalification_pair_conflict")
+    identity(pair.documentedCreate.providerSessionId)
+    if (pair.documentedCreate.providerSessionId !== binding.retainedRuns.documentedCreate.providerSessionId
+      || pair.documentedCreate.providerSessionId !== exposure.documentedCreate.providerSessionId
+      || exposure.documentedCreate.cancelRequested !== true) return deny("cancellation_requalification_predecessor_conflict")
+    const priorPair = exposure.documentedCreate.retainedPair
+    if (!priorPair || Object.keys(priorPair).length !== 3 || priorPair.acceptedAggregateUnknownExposure !== true)
+      return deny("cancellation_requalification_pair_conflict")
+    for (const role of ["original", "diagnostic"] as const) {
+      if (!priorPair[role] || Object.keys(priorPair[role]).length !== 3
+        || (["runId", "authorizationId", "configurationHash"] as const).some(key => priorPair[role][key] !== pair[role][key]))
+        return deny("cancellation_requalification_pair_conflict")
+    }
+    const full = exposure.fullQualification
+    identity(pair.fullQualification.providerSessionId)
+    if (full.providerSessionId !== pair.fullQualification.providerSessionId
+      || binding.retainedRuns.fullQualification.providerSessionId !== pair.fullQualification.providerSessionId
+      || full.cancelRequested !== true || full.admittedContinues !== 2 || !full.retainedRuns
+      || Object.keys(full.retainedRuns).length !== 5 || full.retainedRuns.acceptedAggregateUnknownExposure !== true
+      || full.retainedRuns.acceptedPotentialConcurrentExpense !== true) return deny("cancellation_full_predecessor_conflict")
+    for (const role of ["original", "diagnostic", "documentedCreate"] as const) {
+      const prior = full.retainedRuns[role]
+      if (!prior || Object.keys(prior).length !== (role === "documentedCreate" ? 4 : 3)
+        || (["runId", "authorizationId", "configurationHash"] as const).some(key => prior[key] !== pair[role][key]))
+        return deny("cancellation_full_predecessor_conflict")
+    }
+    if (full.retainedRuns.documentedCreate.providerSessionId !== pair.documentedCreate.providerSessionId)
+      return deny("cancellation_full_predecessor_conflict")
+    if (exposure.requalificationAlreadyReserved !== false || exposure.outstandingMicrodollars !== null
+      || exposure.activeEvaluations !== 4 || exposure.unresolvedOperations !== 4 || exposure.admittedAttempts !== 6)
+      return deny("cancellation_requalification_requires_exact_unconsumed_four")
+    if (authz.configurationHash !== "6c85bc1a588f5c71c431c4f9e2a21b271138ac8c927d2a3d6df94b04a8d39f93"
+      || authz.scope.configurationVersion !== "m1a-cancellation-requalification-v1") return deny("cancellation_configuration_conflict")
+    identity(authz.id); identity(authz.approvalReference)
+    for (const key of ["evaluationId", "organizationId", "actorId", "providerProjectId", "configurationHash"] as const) {
+      identity(authz[key]); identity(binding[key])
+      if (authz[key] !== binding[key]) return deny("exception_identity_conflict")
+    }
+    for (const key of ["conversationId", "configurationVersion", "accessRevision"] as const) {
+      identity(authz.scope[key]); identity(binding.scope[key])
+      if (authz.scope[key] !== binding.scope[key]) return deny("exception_identity_conflict")
+    }
+    if (authz.model !== MANAGED_EVALUATION_CONTAINMENT.model || authz.maximumExposureMicrodollars !== null
+      || authz.boundEvidence !== null) return deny("exception_configuration_conflict")
+    const tariffFields = ["version", "model", "inputMicrodollarsPerMillion", "cachedMicrodollarsPerMillion",
+      "outputMicrodollarsPerMillion", "microdollarsPerCredit"] as const
+    for (const tariff of [authz.tariff, binding.tariff]) {
+      identity(tariff.version)
+      if (tariff.model !== authz.model || Object.keys(tariff).length !== tariffFields.length
+        || tariffFields.some(key => tariff[key] !== authz.tariff[key])) return deny("exception_tariff_conflict")
+      priceAiUsage({ input: 0, cachedInput: 0, output: 0 }, tariff)
+    }
+    if (authz.accountQualified !== true || authz.processingQualified !== true) return deny("preflight_unqualified")
+    natural(now); natural(authz.deadlineAt)
+    if (now >= authz.deadlineAt || authz.deadlineAt - now > MANAGED_CANCELLATION_REQUALIFICATION_LIMITS.evaluationDeadlineMs
+      || exposure.cancelRequested) return deny("admission_closed")
+    if (input.authorizationConsumed !== false) return deny("exception_consumed")
+    return { allowed: true, authorizationId: authz.id, maximumExposureMicrodollars: null }
+  } catch {
+    return deny("invalid_accounting_input")
+  }
+}
+
 export function createManagedUsageProjection(input: {
   operationId: string; sessionId: string; model: string; tariff: AiRateCard
 } & ({ reservedMicrodollars: number; exposureMode?: "proven_bound" }
-  | { reservedMicrodollars: null; exposureMode: "synthetic_one_test_exception" | "synthetic_documented_qualification_once" })
+  | { reservedMicrodollars: null; exposureMode: "synthetic_one_test_exception" | "synthetic_documented_qualification_once" | "synthetic_cancellation_requalification_once" })
 ): ManagedUsageProjection {
   identity(input.operationId); identity(input.sessionId); identity(input.model); identity(input.tariff.version)
   if (input.model !== input.tariff.model || (input.reservedMicrodollars === null
-    ? !["synthetic_one_test_exception", "synthetic_documented_qualification_once"].includes(input.exposureMode ?? "") : natural(input.reservedMicrodollars) === 0))
+    ? !["synthetic_one_test_exception", "synthetic_documented_qualification_once", "synthetic_cancellation_requalification_once"].includes(input.exposureMode ?? "") : natural(input.reservedMicrodollars) === 0))
     throw new Error("Invalid managed reservation")
   // Validate the entire tariff, without inventing an observation of zero usage.
   priceAiUsage({ input: 0, cachedInput: 0, output: 0 }, input.tariff)
