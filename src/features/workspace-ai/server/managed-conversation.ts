@@ -4,6 +4,7 @@ import { z } from "zod"
 import {
   reserveManagedChatTurn, claimManagedChatTurn, correlateManagedChatTurn,
   recordManagedChatResult, cancelManagedChatTurn,
+  managedChatNativeContextSchema,
   type ManagedChatIdentity, type ManagedChatFinancialState,
 } from "@/features/ai-credits/accounting"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
@@ -19,7 +20,7 @@ import { composerContextReferenceSchema, type ComposerContextReference } from "@
 import { resolveRoadmapSections } from "@/lib/roadmap/sections"
 import { resolveCoreDocumentSource } from "@/lib/roadmap/core-document-source"
 import { nativeDocumentKnowledgeRecord } from "./knowledge-records"
-import { knowledgeFingerprint, researchContextFingerprint } from "./research-dependencies"
+import { knowledgeFingerprint } from "./research-dependencies"
 import { knowledgeDisclosure } from "./knowledge-evidence"
 import type { ManagedConversationConfiguration, ManagedNativeContextBinding, ManagedNativeContextPrepared, ManagedNativeContextDenied, ManagedNativeContextUnknown } from "../managed-conversation-types"
 
@@ -65,6 +66,7 @@ export async function prepareManagedNativeContext(input: {
     const section = resolveRoadmapSections({ roadmap: { sections: [snapshot.section] } }).find(value => value.id === sectionId)
     if (!section || snapshot.section.id !== sectionId || resolveCoreDocumentSource(section) !== "editor"
       || section.lastUpdated !== reference.data.revision) return deny("source_changed")
+    if (section.slug !== snapshot.section.slug) return deny("unsupported_source")
     const record = nativeDocumentKnowledgeRecord(section)
     if (!record.content.trim()) return deny("unsupported_source")
     // Keep the canonical reader's UTF-16 offsets without splitting a native surrogate pair.
@@ -77,7 +79,8 @@ export async function prepareManagedNativeContext(input: {
     const binding: ManagedNativeContextBinding = {
       profileHash: configuration.configurationHash, sourceId: record.id, sourceVersion: snapshot.sourceVersion,
       snapshotVersion: snapshot.snapshotVersion, disclosureHash: hash(disclosure),
-      dependencies: { version: 1, contextFingerprint: researchContextFingerprint(context),
+      dependencies: { version: 1, contextFingerprint: hash({ runtime: "managed_native_document_v1", organizationId: scope.organizationId,
+        actorId: scope.actorId, canvasId: context.canvasId, configurationHash: configuration.configurationHash }),
         records: [{ id: record.id, kind: "document", fingerprint: knowledgeFingerprint(record) }] },
       sources: [{ id: record.id, kind: "workspace", title: record.title, href: record.href, revision: record.revision,
         checkedAt: evidence.checkedAt, evidence: { version: 1, coverage: coverage.complete ? "complete" : "excerpt", scope: "record",
@@ -86,7 +89,7 @@ export async function prepareManagedNativeContext(input: {
             ranges: [{ start: 0, end: coverage.ranges[0].end }], complete: coverage.complete },
           location: { kind: "reader_text", start: 0, end: coverage.ranges[0].end } } }],
     }
-    return { state: "prepared", runId, binding, disclosure }
+    return { state: "prepared", runId, binding: managedChatNativeContextSchema.parse(binding), disclosure }
   } catch { return { state: "unknown", runId, reason: "native_context_unavailable", dispatch: false } }
 }
 const identitySchema = z.strictObject({
@@ -98,6 +101,8 @@ const authorizedSchema = z.strictObject({
   state: z.literal("authorized"), identity: identitySchema, canvasId: z.uuid().nullable(),
   providerSessionId: providerId.nullable(), rootTurnId: providerId.nullable(),
   previousRootTurnId: providerId.nullable(), knownRootTurnIds: z.array(providerId).max(12),
+  nativeContext: managedChatNativeContextSchema.optional(),
+  nativeContextProfileHash: digest.optional(),
 })
 const authoritySchema = z.union([authorizedSchema, z.strictObject({ state: z.literal("unavailable"), runId: z.uuid(),
   reason: z.enum(["access_denied", "conversation_changed", "sources_changed"]) }),
@@ -111,7 +116,7 @@ const financialSchema = z.strictObject({
 const unknown = (runId: string) => ({ state: "unknown" as const, runId, reason: "accounting_unavailable" as const })
 
 export class ManagedConversationUnavailable extends Error {
-  constructor(readonly reason: "unsupported_scope" | "conversation_changed" | "verification_unavailable") {
+  constructor(readonly reason: "unsupported_scope" | "profile_changed" | "conversation_changed" | "verification_unavailable") {
     super("Managed chat is unavailable. Reopen the chat and retry.")
   }
 }
@@ -131,9 +136,11 @@ async function bindStopReceipt(scope: Pick<ManagedChatIdentity, "runId" | "organ
   } catch { return unknown(scope.runId) }
 }
 
-function conversationPort({ identity, prompt, canvasId, authorize, reserve, claimInput, questions }: {
+function conversationPort({ identity, prompt, canvasId, authorize, reserve, claimInput, questions, nativeContext, nativeContextProfileHash }: {
   identity: Readonly<ManagedChatIdentity>; prompt: string; canvasId: string | null
   authorize?: () => Promise<void>; reserve: ManagedChatPort["reserve"]; claimInput: boolean; questions?: ManagedQuestionPort
+  nativeContext?: () => ManagedNativeContextBinding | undefined
+  nativeContextProfileHash?: () => string | undefined
 }): ManagedChatPort {
   const scope = { runId: identity.runId, organizationId: identity.organizationId, actorId: identity.actorId }
   async function readAuthority(): Promise<ManagedChatAuthority> {
@@ -143,6 +150,10 @@ function conversationPort({ identity, prompt, canvasId, authorize, reserve, clai
       const authority = authoritySchema.parse(await command("read", scope, { ...identity }))
       if (authority.state === "authorized" && (JSON.stringify(authority.identity) !== JSON.stringify(identity) || authority.canvasId !== canvasId))
         return { state: "unavailable", runId: scope.runId, reason: "conversation_changed" }
+      if (authority.state === "authorized" && JSON.stringify(authority.nativeContext) !== JSON.stringify(nativeContext?.()))
+        return { state: "unavailable", runId: scope.runId, reason: "sources_changed" }
+      if (authority.state === "authorized" && authority.nativeContextProfileHash !== nativeContextProfileHash?.())
+        return { state: "unavailable", runId: scope.runId, reason: "conversation_changed" }
       return authority
     } catch { return { state: "unavailable", runId: scope.runId, reason: "access_denied" } }
   }
@@ -151,7 +162,7 @@ function conversationPort({ identity, prompt, canvasId, authorize, reserve, clai
     if (authority.state !== "authorized") throw new ManagedConversationUnavailable("verification_unavailable")
     return authority
   }
-  return {
+  const port: ManagedChatPort = {
     identity, prompt, ...(questions ? { questions } : {}),
     reserve,
     readAuthority,
@@ -187,6 +198,12 @@ function conversationPort({ identity, prompt, canvasId, authorize, reserve, clai
       } catch { return unknown(scope.runId) }
     },
   }
+  if (nativeContext) Object.defineProperty(port, "nativeContext", { get: () => {
+    const value = nativeContext()
+    return value ? managedChatNativeContextSchema.parse(value) : undefined
+  }, enumerable: true })
+  if (nativeContextProfileHash) Object.defineProperty(port, "nativeContextProfileHash", { get: nativeContextProfileHash, enumerable: true })
+  return port
 }
 
 /** Only new plain-chat roots and their managed descendants enter this port.
@@ -198,33 +215,76 @@ export async function createManagedConversationPort(input: {
 }): Promise<ManagedChatPort> {
   const request = researchRequestSchema.parse(input.request), configurationHash = digest.parse(input.configurationHash)
   const { context } = input
-  if (input.nativeContext || request.target.mode !== "new_objective" || request.publicResearch || request.context?.length || request.embeddingApproval
+  if (request.target.mode !== "new_objective" || request.publicResearch || request.embeddingApproval
     || request.target.organizationId !== context.target.organizationId || request.target.canvasId !== context.canvasId
     || context.target.mode !== "new_objective") throw new ManagedConversationUnavailable("unsupported_scope")
   await assertResearchCanvasAccess(context)
   const scope = { runId: request.id, organizationId: request.target.organizationId, actorId: context.user.id }
+  const explicitNative = input.nativeContext !== undefined
+  let nativeContext = explicitNative ? managedChatNativeContextSchema.parse(input.nativeContext) : undefined
+  let nativeProfileHash = nativeContext?.profileHash
+  const references = request.context ?? []
+  if (references.length > 1 || (references.length && (!nativeContext || references[0].id !== nativeContext.sourceId
+    || references[0].revision !== nativeContext.sources[0].revision)) || (explicitNative && references.length !== 1))
+    throw new ManagedConversationUnavailable("unsupported_scope")
   let rootId = request.id, turn = 1
   if (request.parentRunId) {
     const parent = authorizedSchema.extend({ status: z.enum(["succeeded", "failed", "canceled"]), targetRevision: z.number().int().nonnegative() })
       .safeParse(await command("parent", { ...scope, runId: request.parentRunId }, { canvasId: context.canvasId }))
-    if (!parent.success || parent.data.identity.configurationHash !== configurationHash || parent.data.canvasId !== context.canvasId
-      || parent.data.targetRevision !== request.target.revision) throw new ManagedConversationUnavailable("conversation_changed")
+    if (!parent.success) throw new ManagedConversationUnavailable("conversation_changed")
+    if (parent.data.identity.configurationHash !== configurationHash) throw new ManagedConversationUnavailable("profile_changed")
+    if (parent.data.canvasId !== context.canvasId || parent.data.targetRevision !== request.target.revision)
+      throw new ManagedConversationUnavailable("conversation_changed")
     rootId = parent.data.identity.conversationId; turn = parent.data.identity.turn + 1
+    if (parent.data.nativeContextProfileHash) {
+      if (parent.data.nativeContextProfileHash !== configurationHash) throw new ManagedConversationUnavailable("profile_changed")
+      nativeProfileHash = parent.data.nativeContextProfileHash
+    } else if (nativeContext) throw new ManagedConversationUnavailable("conversation_changed")
+    if (parent.data.nativeContext) {
+      const retained = parent.data.nativeContext
+      if (nativeContext) {
+        if (retained.sourceId !== nativeContext.sourceId || retained.sourceVersion !== nativeContext.sourceVersion
+          || retained.profileHash !== nativeContext.profileHash || JSON.stringify(retained.dependencies) !== JSON.stringify(nativeContext.dependencies))
+          throw new ManagedConversationUnavailable("conversation_changed")
+        if (retained.sources[0].evidence.characters >= nativeContext.sources[0].evidence.characters)
+          nativeContext = { ...nativeContext, sources: retained.sources }
+      } else nativeContext = retained
+    }
   }
   const identity = Object.freeze(identitySchema.parse({ ...scope, conversationId: rootId, parentRunId: request.parentRunId ?? null,
     turn, draftRevision: 0, configurationHash,
     accessRevision: hash({ runtime: "managed_chat", organizationId: scope.organizationId, actorId: scope.actorId, canvasId: context.canvasId, rootId }),
-    inputHash: hash({ request, actorId: scope.actorId, canvasId: context.canvasId, rootId, turn, draftRevision: 0, configurationHash }),
+    inputHash: hash({ request, actorId: scope.actorId, canvasId: context.canvasId, rootId, turn, draftRevision: 0, configurationHash,
+      ...(nativeContext ? { nativeContext: { sourceId: nativeContext.sourceId, sourceVersion: nativeContext.sourceVersion,
+        fingerprint: nativeContext.dependencies.records[0].fingerprint, disclosureHash: explicitNative ? nativeContext.disclosureHash : null } } : {}) }),
   }))
   const questions = input.questionsEnabled ? questionPort(scope, { configurationHash, questionsEnabled: true }) : undefined
   return conversationPort({ identity, prompt: request.prompt, canvasId: context.canvasId,
     authorize: () => assertResearchCanvasAccess(context), claimInput: true, questions,
+    nativeContext: () => nativeContext, nativeContextProfileHash: () => nativeProfileHash,
     async reserve(configuration) {
       if (configuration.configurationHash !== identity.configurationHash || configuration.tariff.version !== request.tariffVersion
         || configuration.maxCredits !== request.maximumCredits
-        || (input.questionsEnabled ? configuration.questionProfileHash !== configurationHash : configuration.questionProfileHash != null)) return unknown(scope.runId)
-      return reserveManagedChatTurn({ ...identity, ...configuration,
-        conversation: { prompt: request.prompt, canvasId: context.canvasId, targetRevision: request.target.revision } })
+        || (input.questionsEnabled ? configuration.questionProfileHash !== configurationHash : configuration.questionProfileHash != null)
+        || (configuration.nativeContextProfileHash != null && configuration.nativeContextProfileHash !== configurationHash)
+        || ((nativeContext || nativeProfileHash) && configuration.nativeContextProfileHash !== configurationHash)) return unknown(scope.runId)
+      const conversation = { prompt: request.prompt, canvasId: context.canvasId, targetRevision: request.target.revision }
+      if (configuration.nativeContextProfileHash) {
+        if (configuration.generationEnabled !== true) return { state: "denied", runId: scope.runId, reason: "ai_disabled" }
+        try {
+          const ready = z.strictObject({ state: z.literal("native_ready"), runId: z.uuid(), nativeContextProfileHash: digest, nativeContext: managedChatNativeContextSchema.optional() })
+            .parse(await command("native_ready", scope, { ...identity, conversation, ...(configuration.staging ? { staging: configuration.staging } : {}),
+              ...(nativeContext ? { nativeContext } : {}), inheritNativeContext: !explicitNative }))
+          if (ready.runId !== scope.runId || ready.nativeContextProfileHash !== configurationHash
+            || Boolean(ready.nativeContext) !== Boolean(nativeContext)
+            || (nativeContext && JSON.stringify({ ...ready.nativeContext, snapshotVersion: nativeContext.snapshotVersion }) !== JSON.stringify(nativeContext))) return unknown(scope.runId)
+          nativeContext = ready.nativeContext
+          nativeProfileHash = ready.nativeContextProfileHash
+        } catch { return unknown(scope.runId) }
+      }
+      // The data profile is private adapter configuration, not a finance DTO field.
+      const { nativeContextProfileHash: _nativeProfile, ...financial } = configuration
+      return reserveManagedChatTurn({ ...identity, ...financial, ...(nativeContext ? { nativeContext } : {}), conversation })
     },
   })
 }
@@ -376,13 +436,15 @@ export async function loadManagedQuestionConversationPort(input: QuestionScope &
   const { runId, organizationId, actorId } = input, scope = { runId, organizationId, actorId }
   try {
     z.strictObject({ runId: z.uuid(), organizationId: z.uuid(), actorId: z.uuid(), configurationHash: digest, questionsEnabled: z.boolean() }).parse(input)
-    const schema = z.union([z.strictObject({ state: z.literal("loaded"), runId: z.uuid(), identity: identitySchema, canvasId: z.uuid().nullable(), prompt: z.string().min(1).max(2000) }), questionDeniedSchema, questionUnknownSchema])
+    const schema = z.union([z.strictObject({ state: z.literal("loaded"), runId: z.uuid(), identity: identitySchema, canvasId: z.uuid().nullable(), prompt: z.string().min(1).max(2000), nativeContext: managedChatNativeContextSchema.optional(), nativeContextProfileHash: digest.optional() }), questionDeniedSchema, questionUnknownSchema])
     const saved = schema.parse(await questionCommand("load", scope, { configurationHash: input.configurationHash, questionsEnabled: input.questionsEnabled }))
     if (saved.state !== "loaded") return saved
     if (saved.runId !== runId || saved.identity.runId !== runId || saved.identity.organizationId !== organizationId || saved.identity.actorId !== actorId) return questionUnknown(runId)
     const questions = questionPort(scope, input)
     const conversation = conversationPort({ identity: Object.freeze(saved.identity), prompt: saved.prompt, canvasId: saved.canvasId,
       claimInput: false, questions,
+      ...(saved.nativeContext ? { nativeContext: () => saved.nativeContext! } : {}),
+      ...(saved.nativeContextProfileHash ? { nativeContextProfileHash: () => saved.nativeContextProfileHash } : {}),
       reserve: async () => ({ state: "existing", runId, dispatch: false }),
     })
     return { state: "managed", conversation: { ...conversation, questions } }

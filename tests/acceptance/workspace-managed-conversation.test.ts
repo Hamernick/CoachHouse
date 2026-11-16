@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createManagedConversationPort, loadManagedConversationStopPort, loadManagedQuestionConversationPort, prepareManagedNativeContext } from "@/features/workspace-ai/server/managed-conversation"
 import type { ResearchContext } from "@/features/workspace-ai/server/research-context"
@@ -9,7 +9,9 @@ import type { ManagedConversationConfiguration, ManagedQuestionPort } from "@/fe
 const f = vi.hoisted(() => ({ rpc: vi.fn(), canvas: vi.fn(), reserve: vi.fn(), claim: vi.fn(), bind: vi.fn(), result: vi.fn(), cancel: vi.fn() }))
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: f.rpc }) }))
 vi.mock("@/features/workspace-ai/server/research-canvas-access", () => ({ assertResearchCanvasAccess: f.canvas }))
-vi.mock("@/features/ai-credits/accounting", () => ({ reserveManagedChatTurn: f.reserve, claimManagedChatTurn: f.claim,
+vi.mock("@/features/ai-credits/accounting", async original => ({
+  managedChatNativeContextSchema: (await original<typeof import("@/features/ai-credits/accounting")>()).managedChatNativeContextSchema,
+  reserveManagedChatTurn: f.reserve, claimManagedChatTurn: f.claim,
   correlateManagedChatTurn: f.bind, recordManagedChatResult: f.result, cancelManagedChatTurn: f.cancel }))
 
 const runId = "11111111-1111-4111-8111-111111111111", organizationId = "22222222-2222-4222-8222-222222222222"
@@ -32,7 +34,8 @@ const snapshot = () => ({ version: 1, id: runId, status: "succeeded", credits: 0
 beforeEach(() => { Object.values(f).forEach(fn => fn.mockReset()); f.canvas.mockResolvedValue(undefined) })
 
 const nativeContext = { ...context, graph: { particles: [], links: [] } } as unknown as ResearchContext
-const nativeConfiguration: ManagedConversationConfiguration = { ...configuration, generationEnabled: true,
+const nativeConfiguration: ManagedConversationConfiguration = { ...configuration, generationEnabled: true, maxCredits: 0,
+  tariff: { ...configuration.tariff, model: "gpt-6.1-sol" },
   nativeContextProfileHash: configuration.configurationHash,
   staging: { policyId: parentId, environment: "staging", providerProjectId: "proj_native_fixture" } }
 const nativeSection = { id: "native-guide", title: "Useful guide", slug: "useful-guide", content: "<p>PRIVATE_NATIVE_BODY</p>", lastUpdated: null, documentSource: "editor" }
@@ -41,6 +44,141 @@ const nativeSnapshot = (changes: Record<string, unknown> = {}) => ({ state: "nat
   sourceVersion: "d".repeat(64), snapshotVersion: "e".repeat(64), section: nativeSection, ...changes })
 const prepareNative = (overrides: Partial<Parameters<typeof prepareManagedNativeContext>[0]> = {}) => prepareManagedNativeContext({
   context: nativeContext, runId, reference: { id: "document:native-guide", revision: null }, configuration: nativeConfiguration, ...overrides })
+const nativeRequest = (overrides: Partial<ResearchRequest> = {}): ResearchRequest => ({ ...request, billingMode: "staging_allowance", maximumCredits: 0, ...overrides })
+async function nativeBinding() {
+  f.rpc.mockResolvedValueOnce(response(nativeSnapshot()))
+  const prepared = await prepareNative()
+  if (prepared.state !== "prepared") throw new Error("Expected native preparation")
+  return prepared.binding
+}
+async function nativeParent(binding?: Awaited<ReturnType<typeof nativeBinding>>) {
+  const initial = await make()
+  return { ...current({ ...initial.identity, runId: parentId, conversationId: parentId }),
+    status: "succeeded", targetRevision: 0, nativeContextProfileHash: configuration.configurationHash,
+    ...(binding ? { nativeContext: binding } : {}) }
+}
+
+describe("managed native conversation boundary", () => {
+  it("authorizes an empty native capability before reserving without inventing a source", async () => {
+    const port = await createManagedConversationPort({ context, request: nativeRequest(), configurationHash: configuration.configurationHash })
+    f.rpc.mockResolvedValueOnce(response({ state: "native_ready", runId, nativeContextProfileHash: configuration.configurationHash }))
+    f.reserve.mockResolvedValueOnce({ state: "reserved", runId, created: true, dispatch: false })
+    expect((await port.reserve(nativeConfiguration)).state).toBe("reserved")
+    expect(port.nativeContextProfileHash).toBe(configuration.configurationHash)
+    expect(port.nativeContext).toBeUndefined()
+    expect(f.reserve.mock.calls[0][0]).not.toHaveProperty("nativeContext")
+    expect(f.reserve.mock.calls[0][0]).not.toHaveProperty("nativeContextProfileHash")
+    f.rpc.mockResolvedValueOnce(response({ ...current(port.identity), nativeContextProfileHash: configuration.configurationHash }))
+    expect((await port.readAuthority()).state).toBe("authorized")
+  })
+  it("withholds finance and SDK admission when the forward gate is missing or generation is OFF", async () => {
+    const port = await createManagedConversationPort({ context, request: nativeRequest(), configurationHash: configuration.configurationHash })
+    f.rpc.mockRejectedValueOnce(new Error("Missing native forward contract"))
+    expect((await port.reserve(nativeConfiguration)).state).toBe("unknown")
+    expect(f.reserve).not.toHaveBeenCalled()
+    f.rpc.mockClear()
+    expect(await port.reserve({ ...nativeConfiguration, generationEnabled: false })).toMatchObject({ state: "denied", reason: "ai_disabled" })
+    expect(f.rpc).not.toHaveBeenCalled()
+  })
+  it("requires exact native provenance on every private authority read", async () => {
+    const binding = await nativeBinding()
+    const port = await createManagedConversationPort({ context, request: nativeRequest({ context: [{ id: binding.sourceId, revision: null }] }),
+      configurationHash: configuration.configurationHash, nativeContext: binding })
+    f.rpc.mockResolvedValueOnce(response({ ...current(port.identity), nativeContextProfileHash: configuration.configurationHash, nativeContext: binding }))
+    expect((await port.readAuthority()).state).toBe("authorized")
+    const copy = port.nativeContext!
+    copy.sources[0].title = "Caller changed its copy"
+    expect(port.nativeContext!.sources[0].title).toBe(binding.sources[0].title)
+    f.rpc.mockResolvedValueOnce(response({ ...current(port.identity), nativeContextProfileHash: configuration.configurationHash }))
+    expect(await port.readAuthority()).toMatchObject({ state: "unavailable", reason: "sources_changed" })
+  })
+  it("retains and refreshes inherited provenance after deselection without new disclosure", async () => {
+    const binding = await nativeBinding()
+    f.rpc.mockResolvedValueOnce(response(await nativeParent(binding)))
+    const port = await createManagedConversationPort({ context, request: nativeRequest({ parentRunId: parentId }), configurationHash: configuration.configurationHash })
+    expect(port.nativeContext).toEqual(binding)
+    const refreshed = { ...binding, snapshotVersion: "f".repeat(64) }
+    f.rpc.mockResolvedValueOnce(response({ state: "native_ready", runId, nativeContextProfileHash: configuration.configurationHash, nativeContext: refreshed }))
+    f.reserve.mockResolvedValueOnce({ state: "reserved", runId, created: true, dispatch: false })
+    expect((await port.reserve(nativeConfiguration)).state).toBe("reserved")
+    expect(port.nativeContext).toEqual(refreshed)
+    expect(f.rpc.mock.calls.at(-1)?.[1].p_payload).toMatchObject({ inheritNativeContext: true })
+    expect(f.reserve.mock.calls[0][0].nativeContext).toEqual(refreshed)
+  })
+  it("lets the first document join an already approved empty native conversation", async () => {
+    const binding = await nativeBinding()
+    f.rpc.mockResolvedValueOnce(response(await nativeParent()))
+    const port = await createManagedConversationPort({ context, request: nativeRequest({ parentRunId: parentId, context: [{ id: binding.sourceId, revision: null }] }),
+      configurationHash: configuration.configurationHash, nativeContext: binding })
+    expect(port.nativeContext).toEqual(binding)
+    expect(port.identity.conversationId).toBe(parentId)
+  })
+  it("preserves the strongest inherited disclosure when a newly fitted excerpt is smaller", async () => {
+    const retained = await nativeBinding(), source = retained.sources[0], evidence = source.evidence
+    const smaller = { ...retained, disclosureHash: "c".repeat(64), sources: [{ ...source, evidence: { ...evidence,
+      coverage: "excerpt", characters: 10, textCoverage: { ...evidence.textCoverage, complete: false, ranges: [{ start: 0, end: 10 }] },
+      location: { kind: "reader_text", start: 0, end: 10 } } }] } as typeof retained
+    f.rpc.mockResolvedValueOnce(response(await nativeParent(retained)))
+    const port = await createManagedConversationPort({ context, request: nativeRequest({ parentRunId: parentId, context: [{ id: retained.sourceId, revision: null }] }),
+      configurationHash: configuration.configurationHash, nativeContext: smaller })
+    expect(port.nativeContext!.sources).toEqual(retained.sources)
+    expect(port.nativeContext!.disclosureHash).toBe(smaller.disclosureHash)
+    expect(port.nativeContext!.dependencies).toEqual(retained.dependencies)
+  })
+  it("reports a typed profile transition while preserving old conversations", async () => {
+    const parent = await nativeParent()
+    f.rpc.mockResolvedValueOnce(response({ ...parent, identity: { ...parent.identity, configurationHash: "b".repeat(64) } }))
+    await expect(createManagedConversationPort({ context, request: nativeRequest({ parentRunId: parentId }), configurationHash: configuration.configurationHash }))
+      .rejects.toMatchObject({ reason: "profile_changed" })
+    expect(f.reserve).not.toHaveBeenCalled()
+  })
+})
+
+it.skipIf(!process.env.P01_NATIVE_WIRE_FIXTURE)("accepts actual native RPC snapshots and lifecycle readbacks through the real producer", async () => {
+  const fixturePath = process.env.P01_NATIVE_WIRE_FIXTURE!
+  if (fixturePath !== ".tmp/m1b-chat/m1c-native-wire.json") throw new Error("Only the owned native wire fixture is permitted")
+  const wire = JSON.parse(readFileSync(fixturePath, "utf8")) as {
+    source: unknown; configuration: ManagedConversationConfiguration; request: ResearchRequest; actorId: string
+    ready: unknown; reserved: unknown; authorityUnbound: unknown; claimed: unknown; bound: unknown; authorityBound: unknown
+    questionLoad: unknown; questionWork: unknown; terminal: unknown; snapshot: unknown
+  }
+  const nativeScope = { ...nativeContext, user: { id: wire.actorId }, target: wire.request.target } as ResearchContext
+  const preparedPath = ".tmp/m1b-chat/m1c-native-wire-prepared.json"
+  if (process.env.P01_NATIVE_WIRE_PHASE === "prepare") {
+    f.rpc.mockResolvedValueOnce(response(wire.source))
+    const prepared = await prepareManagedNativeContext({ context: nativeScope, runId: wire.request.id,
+      reference: wire.request.context![0], configuration: wire.configuration })
+    expect(prepared.state).toBe("prepared")
+    if (prepared.state !== "prepared") throw new Error("Native RPC snapshot was rejected")
+    const port = await createManagedConversationPort({ context: nativeScope, request: wire.request,
+      configurationHash: wire.configuration.configurationHash, questionsEnabled: true, nativeContext: prepared.binding })
+    writeFileSync(preparedPath, JSON.stringify({ ...prepared, identity: port.identity }, null, 2) + "\n", { flag: "wx", mode: 0o600 })
+    expect(f.reserve).not.toHaveBeenCalled(); expect(f.claim).not.toHaveBeenCalled()
+    return
+  }
+  const prepared = JSON.parse(readFileSync(preparedPath, "utf8")) as Extract<Awaited<ReturnType<typeof prepareManagedNativeContext>>, { state: "prepared" }>
+  const port = await createManagedConversationPort({ context: nativeScope, request: wire.request,
+    configurationHash: wire.configuration.configurationHash, questionsEnabled: true, nativeContext: prepared.binding })
+  f.rpc.mockResolvedValueOnce(response(wire.ready)); f.reserve.mockResolvedValueOnce(wire.reserved)
+  expect(await port.reserve(wire.configuration)).toEqual(wire.reserved)
+  f.rpc.mockResolvedValueOnce(response(wire.authorityUnbound))
+  expect(await port.readAuthority()).toEqual(wire.authorityUnbound)
+  f.rpc.mockResolvedValueOnce(response(wire.authorityUnbound)); f.claim.mockResolvedValueOnce(wire.claimed)
+  expect(await port.claim({ kind: "start" })).toEqual(wire.claimed)
+  f.bind.mockResolvedValueOnce(wire.bound)
+  expect(await port.bind({ providerSessionId: "native-wire-session", rootTurnId: "native-wire-root", providerRequestId: null, transport: "accepted" })).toEqual(wire.bound)
+  f.rpc.mockResolvedValueOnce(response(wire.questionLoad))
+  const recovered = await loadManagedQuestionConversationPort({ runId: wire.request.id, organizationId: wire.request.target.organizationId,
+    actorId: wire.actorId, configurationHash: wire.configuration.configurationHash, questionsEnabled: true })
+  if (recovered.state !== "managed") throw new Error("Native question reload was rejected")
+  expect(recovered.conversation.nativeContext).toEqual(prepared.binding)
+  f.rpc.mockResolvedValueOnce(response(wire.questionWork))
+  expect(await recovered.conversation.questions.readWork()).toEqual(wire.questionWork)
+  f.rpc.mockResolvedValueOnce(response(wire.authorityBound)); f.result.mockResolvedValueOnce(wire.terminal)
+  f.rpc.mockResolvedValueOnce(response(wire.snapshot))
+  expect(await port.complete({ ...success, providerSessionId: "native-wire-session", rootTurnId: "native-wire-root", summary: "Synthetic native wire answer" }))
+    .toMatchObject({ state: "recorded", snapshot: wire.snapshot })
+})
 
 describe("managed native snapshot producer ABI", () => {
   it("derives bounded disclosure and existing provenance from one authoritative snapshot", async () => {

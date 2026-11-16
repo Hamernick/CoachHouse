@@ -209,6 +209,9 @@ export type ManagedChatAuthority = {
   rootTurnId: string | null
   previousRootTurnId: string | null
   knownRootTurnIds: readonly string[]
+  /** Server-only provenance, never permission granted by the browser/model. */
+  nativeContext?: ManagedNativeContextBinding
+  nativeContextProfileHash?: string
 } | {
   state: "unavailable"
   runId: string
@@ -269,6 +272,8 @@ export type ManagedChatPort = {
   readonly questions?: ManagedQuestionPort
   /** Persisted disclosure dependencies; retained even after composer deselection. */
   readonly nativeContext?: ManagedNativeContextBinding
+  /** Native capability may precede the first explicit document disclosure. */
+  readonly nativeContextProfileHash?: string
   reserve(configuration: ManagedConversationConfiguration): Promise<ManagedChatAdmission>
   readAuthority(): Promise<ManagedChatAuthority>
   claim(input: { kind: "start" | "continue" }): Promise<ManagedChatClaim>
