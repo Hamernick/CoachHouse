@@ -406,6 +406,19 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
       expect(accounting).toHaveBeenCalledTimes(2)
       expect(stream.controller.signal.aborted).toBe(true)
     })
+  it("rejects an unsupported scope and matching authority changed between events", async () => {
+    const current = { ...scope }, f = fixture(current); f.bind()
+    f.respond(() => new Response(["first", "second"].map(event_id => `data: ${JSON.stringify({ type: "agent.session.idle",
+      event_id, session: { id: "sess_1" } })}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } }))
+    f.boundary.readEventAuthority = vi.fn(async () => ({ binding: f.dataBinding(), accessAllowed: true }))
+    const stream = await f.adapter.subscribe(current), iterator = stream[Symbol.asyncIterator]()
+    expect((await iterator.next()).value?.event_id).toBe("first")
+    current.configurationVersion = "unsupported"
+    expect(f.dataBinding().configurationVersion).toBe("unsupported")
+    await expect(iterator.next()).rejects.toThrow("Managed configuration changed")
+    expect(f.boundary.readEventAuthority).toHaveBeenCalledTimes(1)
+    expect(stream.controller.signal.aborted).toBe(true)
+  })
   it.each(["readDenied", "dataDenied", "combinedDenied", "memberRevoked", "closure", "revision", "session", "actor", "organization", "conversation", "configuration"])(
     "checks fresh event authority and aborts before disclosure on %s", async failure => {
       const f = fixture(); f.bind()

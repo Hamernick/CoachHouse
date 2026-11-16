@@ -54,8 +54,11 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
     actorId: scope.actorId, organizationId: scope.organizationId, conversationId: scope.conversationId,
     configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision, providerSessionId: sessionId,
   })
-  async function dataAccess(scope: ManagedSessionScope, sessionId: string | null) {
+  function assertDataConfiguration(scope: ManagedSessionScope) {
     if (!isManagedFullEvaluation(scope.configurationVersion) && scope.configurationVersion !== managedDocumentedCreate.version) throw new Error("Managed configuration changed")
+  }
+  async function dataAccess(scope: ManagedSessionScope, sessionId: string | null) {
+    assertDataConfiguration(scope)
     return assertManagedSyntheticAccess(dataBinding(scope, sessionId), await boundary.readDataAuthority(scope))
   }
   function requireFullEvaluation(scope: ManagedSessionScope) {
@@ -135,6 +138,7 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
           try {
             for await (const event of events) {
               if (boundary.readEventAuthority) {
+                assertDataConfiguration(scope)
                 assertManagedSyntheticAccess(dataBinding(scope, saved.sessionId), await boundary.readEventAuthority(scope))
               } else {
                 await boundary.authorize(scope, "read")
