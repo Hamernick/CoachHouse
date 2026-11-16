@@ -35,7 +35,7 @@ export type ManagedChatIdentity = {
 export type ManagedChatScope = Pick<ManagedChatIdentity, "runId" | "organizationId" | "actorId">
 export type ManagedChatUsage = { inputTokens: number | null; cachedInputTokens: number | null; outputTokens: number | null }
 export type ManagedChatAdmissionDenial = "ai_disabled" | "provider_exposure_unbounded" | "provider_exposure_unknown"
-  | "credits_unavailable" | "usage_limit" | "capacity_busy"
+  | "credits_unavailable" | "usage_limit" | "capacity_busy" | ManagedChatStagingDenial
 export type ManagedChatAccountingUnknown = { state: "unknown"; runId: string; reason: "accounting_unavailable" }
 export type ManagedChatExisting = { state: "existing"; runId: string; dispatch: false }
 export type ManagedChatReserveInput = ManagedChatIdentity & {
@@ -49,6 +49,8 @@ export type ManagedChatReserveInput = ManagedChatIdentity & {
   tariff: AiRateCard
   /** This build does not activate member billing. */
   memberBillingEnabled: false
+  /** Server-owned opt-in; SQL independently authorizes its reusable staging policy. */
+  staging?: ManagedChatStagingBinding
 }
 export type ManagedChatAdmission =
   | { state: "denied"; runId: string; reason: ManagedChatAdmissionDenial }
@@ -102,3 +104,51 @@ export type ManagedChatAccountingPorts = {
   readManagedChatFinancialState(input: ManagedChatScope): Promise<ManagedChatFinancialState>
   cancelManagedChatTurn(input: ManagedChatScope & { operationId: string }): Promise<ManagedChatCancel>
 }
+
+
+/** Application controls only. Neither grant balance nor these ceilings is a
+ * maximum provider bill; all missing/partial provider expense stays unknown. */
+export const MANAGED_CHAT_STAGING_LIMITS = Object.freeze({
+  maximumSubmissions: 20, windowMs: 86_400_000, maximumConcurrentNewTurns: 1,
+  model: "gpt-6.1-sol", requestTimeoutMs: 15_000, turnDeadlineMs: 120_000,
+  retries: 0, memberMaxCredits: 0,
+} as const)
+export type ManagedChatStagingBinding = {
+  policyId: string
+  environment: "staging"
+  /** Verified server credential configuration, never a browser project claim. */
+  providerProjectId: string
+}
+export type ManagedChatExternalLiabilityReference = {
+  ledgerReference: string
+  runId: string
+  authorizationId: string
+  configurationHash: string
+  wholeRowSha256: string
+  maximumProviderExposureMicrodollars: null
+  providerCostState: "unconfirmed"
+}
+export type ManagedChatStagingPolicy = ManagedChatStagingBinding & {
+  enabled: boolean
+  organizationId: string
+  actorIds: readonly string[]
+  approvalReference: string | null
+  /** Operating allowance chosen separately; never a hard provider expense cap. */
+  allowanceMicrodollars: number | null
+  startsAt: string | null
+  expiresAt: string | null
+  unknownExpenseAccepted: boolean
+  potentialConcurrentExpenseAccepted: boolean
+  retainedEvaluationLiabilities: readonly [ManagedChatExternalLiabilityReference, ManagedChatExternalLiabilityReference,
+    ManagedChatExternalLiabilityReference, ManagedChatExternalLiabilityReference, ManagedChatExternalLiabilityReference]
+  limits: typeof MANAGED_CHAT_STAGING_LIMITS
+}
+export type ManagedChatStagingReadinessInput = ManagedChatStagingBinding & { organizationId: string; actorId: string }
+export type ManagedChatStagingDenial = "staging_disabled" | "staging_not_authorized" | "staging_expired"
+  | "staging_quota_exhausted" | "staging_capacity_busy" | "staging_allowance_unapproved" | "staging_allowance_observed_exhausted"
+export type ManagedChatStagingReadiness =
+  | { state: "ready"; binding: ManagedChatStagingBinding; expiresAt: string; allowanceMicrodollars: number
+      submissionsUsed: number; remainingSubmissions: number; activeNewTurns: number; memberMaxCredits: 0
+      maximumProviderExposureMicrodollars: null; providerExpenseState: "unknown"; dispatch: false }
+  | { state: "denied"; policyId: string; reason: ManagedChatStagingDenial; dispatch: false }
+  | { state: "unknown"; policyId: string; reason: "accounting_unavailable"; dispatch: false }

@@ -38,3 +38,7 @@ export type {
 export { reserveManagedChatTurn, claimManagedChatTurn, correlateManagedChatTurn, recordManagedChatResult, readManagedChatFinancialState, cancelManagedChatTurn } from "./server/accounting"
 
 export { MANAGED_CHAT_RUNTIME } from "./types"
+
+export { MANAGED_CHAT_STAGING_LIMITS } from "./types"
+export type { ManagedChatStagingBinding, ManagedChatExternalLiabilityReference, ManagedChatStagingPolicy,
+  ManagedChatStagingReadinessInput, ManagedChatStagingDenial, ManagedChatStagingReadiness } from "./types"
