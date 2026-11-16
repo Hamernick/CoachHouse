@@ -7,10 +7,11 @@ import {
   type ManagedChatIdentity, type ManagedChatFinancialState,
 } from "@/features/ai-credits/accounting"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
-import { researchRequestSchema, type ResearchRequest } from "../research-types"
+import { researchRequestSchema, managedQuestionnaireSchema, managedQuestionDraftSchema, validateManagedQuestionDraft, type ResearchRequest } from "../research-types"
 import { researchSnapshotSchema } from "../lib/research-snapshot"
 import type {
   ManagedChatAuthority, ManagedChatPort, ManagedChatStopPort, ManagedChatCompletion, ManagedChatStopReceiptInput,
+  ManagedQuestionPort, ManagedQuestionUnknown, ManagedQuestionDenied,
 } from "../managed-conversation-types"
 import type { ResearchContext } from "./research-context"
 import { assertResearchCanvasAccess } from "./research-canvas-access"
@@ -60,38 +61,17 @@ async function bindStopReceipt(scope: Pick<ManagedChatIdentity, "runId" | "organ
   } catch { return unknown(scope.runId) }
 }
 
-/** Only new plain-chat roots and their managed descendants enter this port.
- * The provider receives this prompt and its own authorized session history;
- * selected sources, implicit canvas content and legacy sessions are excluded.
- */
-export async function createManagedConversationPort(input: {
-  context: ResearchContext; request: ResearchRequest; configurationHash: string
-}): Promise<ManagedChatPort> {
-  const request = researchRequestSchema.parse(input.request), configurationHash = digest.parse(input.configurationHash)
-  const { context } = input
-  if (request.target.mode !== "new_objective" || request.publicResearch || request.context?.length || request.embeddingApproval
-    || request.target.organizationId !== context.target.organizationId || request.target.canvasId !== context.canvasId
-    || context.target.mode !== "new_objective") throw new ManagedConversationUnavailable("unsupported_scope")
-  await assertResearchCanvasAccess(context)
-  const scope = { runId: request.id, organizationId: request.target.organizationId, actorId: context.user.id }
-  let rootId = request.id, turn = 1
-  if (request.parentRunId) {
-    const parent = authorizedSchema.extend({ status: z.enum(["succeeded", "failed", "canceled"]), targetRevision: z.number().int().nonnegative() })
-      .safeParse(await command("parent", { ...scope, runId: request.parentRunId }, { canvasId: context.canvasId }))
-    if (!parent.success || parent.data.identity.configurationHash !== configurationHash || parent.data.canvasId !== context.canvasId
-      || parent.data.targetRevision !== request.target.revision) throw new ManagedConversationUnavailable("conversation_changed")
-    rootId = parent.data.identity.conversationId; turn = parent.data.identity.turn + 1
-  }
-  const identity = Object.freeze(identitySchema.parse({ ...scope, conversationId: rootId, parentRunId: request.parentRunId ?? null,
-    turn, draftRevision: 0, configurationHash,
-    accessRevision: hash({ runtime: "managed_chat", organizationId: scope.organizationId, actorId: scope.actorId, canvasId: context.canvasId, rootId }),
-    inputHash: hash({ request, actorId: scope.actorId, canvasId: context.canvasId, rootId, turn, draftRevision: 0, configurationHash }),
-  }))
+function conversationPort({ identity, prompt, canvasId, authorize, reserve, claimInput, questions }: {
+  identity: Readonly<ManagedChatIdentity>; prompt: string; canvasId: string | null
+  authorize?: () => Promise<void>; reserve: ManagedChatPort["reserve"]; claimInput: boolean; questions?: ManagedQuestionPort
+}): ManagedChatPort {
+  const scope = { runId: identity.runId, organizationId: identity.organizationId, actorId: identity.actorId }
   async function readAuthority(): Promise<ManagedChatAuthority> {
     try {
-      await assertResearchCanvasAccess(context)
+      // SQL always rechecks current owner, canvas, closure and history authority.
+      await authorize?.()
       const authority = authoritySchema.parse(await command("read", scope, { ...identity }))
-      if (authority.state === "authorized" && (JSON.stringify(authority.identity) !== JSON.stringify(identity) || authority.canvasId !== context.canvasId))
+      if (authority.state === "authorized" && (JSON.stringify(authority.identity) !== JSON.stringify(identity) || authority.canvasId !== canvasId))
         return { state: "unavailable", runId: scope.runId, reason: "conversation_changed" }
       return authority
     } catch { return { state: "unavailable", runId: scope.runId, reason: "access_denied" } }
@@ -102,15 +82,11 @@ export async function createManagedConversationPort(input: {
     return authority
   }
   return {
-    identity, prompt: request.prompt,
-    async reserve(configuration) {
-      if (configuration.configurationHash !== identity.configurationHash || configuration.tariff.version !== request.tariffVersion
-        || configuration.maxCredits !== request.maximumCredits) return unknown(scope.runId)
-      return reserveManagedChatTurn({ ...identity, ...configuration,
-        conversation: { prompt: request.prompt, canvasId: context.canvasId, targetRevision: request.target.revision } })
-    },
+    identity, prompt, ...(questions ? { questions } : {}),
+    reserve,
     readAuthority,
     async claim({ kind }) {
+      if (!claimInput) return { state: "existing", runId: scope.runId, dispatch: false }
       try {
         const current = await authorized()
         return await claimManagedChatTurn({ ...identity, kind, providerSessionId: current.providerSessionId })
@@ -143,6 +119,46 @@ export async function createManagedConversationPort(input: {
   }
 }
 
+/** Only new plain-chat roots and their managed descendants enter this port.
+ * The provider receives this prompt and its own authorized session history;
+ * selected sources, implicit canvas content and legacy sessions are excluded.
+ */
+export async function createManagedConversationPort(input: {
+  context: ResearchContext; request: ResearchRequest; configurationHash: string; questionsEnabled?: boolean
+}): Promise<ManagedChatPort> {
+  const request = researchRequestSchema.parse(input.request), configurationHash = digest.parse(input.configurationHash)
+  const { context } = input
+  if (request.target.mode !== "new_objective" || request.publicResearch || request.context?.length || request.embeddingApproval
+    || request.target.organizationId !== context.target.organizationId || request.target.canvasId !== context.canvasId
+    || context.target.mode !== "new_objective") throw new ManagedConversationUnavailable("unsupported_scope")
+  await assertResearchCanvasAccess(context)
+  const scope = { runId: request.id, organizationId: request.target.organizationId, actorId: context.user.id }
+  let rootId = request.id, turn = 1
+  if (request.parentRunId) {
+    const parent = authorizedSchema.extend({ status: z.enum(["succeeded", "failed", "canceled"]), targetRevision: z.number().int().nonnegative() })
+      .safeParse(await command("parent", { ...scope, runId: request.parentRunId }, { canvasId: context.canvasId }))
+    if (!parent.success || parent.data.identity.configurationHash !== configurationHash || parent.data.canvasId !== context.canvasId
+      || parent.data.targetRevision !== request.target.revision) throw new ManagedConversationUnavailable("conversation_changed")
+    rootId = parent.data.identity.conversationId; turn = parent.data.identity.turn + 1
+  }
+  const identity = Object.freeze(identitySchema.parse({ ...scope, conversationId: rootId, parentRunId: request.parentRunId ?? null,
+    turn, draftRevision: 0, configurationHash,
+    accessRevision: hash({ runtime: "managed_chat", organizationId: scope.organizationId, actorId: scope.actorId, canvasId: context.canvasId, rootId }),
+    inputHash: hash({ request, actorId: scope.actorId, canvasId: context.canvasId, rootId, turn, draftRevision: 0, configurationHash }),
+  }))
+  const questions = input.questionsEnabled ? questionPort(scope, { configurationHash, questionsEnabled: true }) : undefined
+  return conversationPort({ identity, prompt: request.prompt, canvasId: context.canvasId,
+    authorize: () => assertResearchCanvasAccess(context), claimInput: true, questions,
+    async reserve(configuration) {
+      if (configuration.configurationHash !== identity.configurationHash || configuration.tariff.version !== request.tariffVersion
+        || configuration.maxCredits !== request.maximumCredits
+        || (input.questionsEnabled ? configuration.questionProfileHash !== configurationHash : configuration.questionProfileHash != null)) return unknown(scope.runId)
+      return reserveManagedChatTurn({ ...identity, ...configuration,
+        conversation: { prompt: request.prompt, canvasId: context.canvasId, targetRevision: request.target.revision } })
+    },
+  })
+}
+
 /** Reconstruct a stop capability after reload without loading private prose. */
 export async function loadManagedConversationStopPort(scope: {
   runId: string; organizationId: string; actorId: string
@@ -159,4 +175,135 @@ export async function loadManagedConversationStopPort(scope: {
       bindStopReceipt: receipt => bindStopReceipt(scope, receipt),
     }
   } catch { return unknown(scope.runId) }
+}
+
+const questionDeniedSchema = z.strictObject({ state: z.literal("denied"), runId: z.uuid(), dispatch: z.literal(false),
+  reason: z.enum(["access_denied", "question_changed", "invalid_answer", "admission_closed", "work_exhausted"]) })
+const questionUnknownSchema = z.strictObject({ state: z.literal("unknown"), runId: z.uuid(), questionId: z.uuid().nullable(),
+  operationId: z.uuid().nullable(), reason: z.literal("question_unavailable"), dispatch: z.literal(false) })
+const questionProjectionSchema = z.strictObject({ id: z.uuid(), revision: z.number().int().positive(),
+  draftRevision: z.number().int().nonnegative(), state: z.enum(["pending", "submitting", "unknown", "answered", "skipped", "canceled"]),
+  questionnaire: managedQuestionnaireSchema, draft: managedQuestionDraftSchema, canSubmit: z.boolean(), lastDraftOperationId: z.uuid().nullable(),
+  receipt: z.strictObject({ operationId: z.uuid(), kind: z.enum(["answer", "skip"]), state: z.enum(["claimed", "accepted", "unknown"]) }).nullable(),
+  cancellation: z.strictObject({ operationId: z.uuid(), state: z.literal("recorded") }).nullable(),
+})
+const questionReadSchema = z.union([z.strictObject({ state: z.literal("ready"), runId: z.uuid(), question: questionProjectionSchema.nullable() }), questionDeniedSchema, questionUnknownSchema])
+const questionWriteSchema = z.union([z.strictObject({ state: z.enum(["saved", "conflict", "existing"]), runId: z.uuid(), question: questionProjectionSchema, dispatch: z.literal(false) }), questionDeniedSchema, questionUnknownSchema])
+const questionRevisionSchema = z.strictObject({ questionId: z.uuid(), revision: z.number().int().positive(), draftRevision: z.number().int().nonnegative(), operationId: z.uuid() })
+const questionBindingSchema = z.strictObject({ providerSessionId: providerId, rootTurnId: providerId, callId: providerId, argumentsHash: digest, replyPrefix: z.string().max(1500) })
+const questionWorkSchema = z.strictObject({ segmentId: z.uuid(), remainingMilliseconds: z.number().int().min(0).max(120000), deadlineAt: z.iso.datetime({ offset: true }), humanDeadlineAt: z.iso.datetime({ offset: true }) })
+const questionWorkStartSchema = z.union([z.strictObject({ state: z.literal("working"), runId: z.uuid(), dispatch: z.literal(true), work: questionWorkSchema }).refine(value => value.work.remainingMilliseconds > 0),
+  z.strictObject({ state: z.literal("existing"), runId: z.uuid(), dispatch: z.literal(false) }), questionDeniedSchema, questionUnknownSchema])
+const questionWorkReadSchema = z.union([z.strictObject({ state: z.literal("known"), runId: z.uuid(), phase: z.enum(["active", "waiting", "closed"]),
+  work: questionWorkSchema.nullable(), replyPrefix: z.string().max(1500), pendingBinding: questionBindingSchema.nullable() }), questionDeniedSchema, questionUnknownSchema])
+const textHash = (text: string) => createHash("sha256").update(text, "utf8").digest("hex")
+const questionClaimSchema = z.union([z.strictObject({ state: z.literal("claimed"), runId: z.uuid(), questionId: z.uuid(), revision: z.number().int().positive(),
+  draftRevision: z.number().int().nonnegative(), operationId: z.uuid(), dispatch: z.literal(true), binding: questionBindingSchema,
+  responseText: z.string().min(1).max(16000), responseHash: digest, work: questionWorkSchema,
+}).refine(value => value.work.remainingMilliseconds > 0 && textHash(value.responseText) === value.responseHash),
+  z.strictObject({ state: z.literal("existing"), runId: z.uuid(), question: questionProjectionSchema, dispatch: z.literal(false) }), questionDeniedSchema, questionUnknownSchema])
+type QuestionScope = { runId: string; organizationId: string; actorId: string }
+type QuestionConfiguration = { configurationHash: string; questionsEnabled: boolean }
+const questionUnknown = (runId: string, questionId: string | null = null, operationId: string | null = null): ManagedQuestionUnknown =>
+  ({ state: "unknown", runId, questionId, operationId, reason: "question_unavailable", dispatch: false })
+const invalidAnswer = (runId: string): ManagedQuestionDenied => ({ state: "denied", runId, reason: "invalid_answer", dispatch: false })
+
+async function questionCommand(action: string, scope: QuestionScope, payload: unknown) {
+  const { data, error } = await createSupabaseAdminClient({ actorId: scope.actorId, requestTimeoutMs: 10000 }).rpc("manage_workspace_ai_managed_question", {
+    p_action: action, p_id: scope.runId, p_org_id: scope.organizationId, p_actor_id: scope.actorId, p_payload: z.json().parse(payload),
+  })
+  if (error) throw error
+  return data
+}
+
+function questionPort(scope: QuestionScope, configuration: QuestionConfiguration): ManagedQuestionPort {
+  async function execute<T extends { runId: string }>(action: string, payload: object, schema: z.ZodType<T>, questionId: string | null = null, operationId: string | null = null): Promise<T | ManagedQuestionUnknown> {
+    try {
+      const result = schema.parse(await questionCommand(action, scope, { ...configuration, ...payload }))
+      if (result.runId !== scope.runId) return questionUnknown(scope.runId, questionId, operationId)
+      if (questionId && "question" in result && result.question) {
+        const question = z.object({ id: z.uuid() }).safeParse(result.question)
+        if (!question.success || question.data.id !== questionId) return questionUnknown(scope.runId, questionId, operationId)
+      }
+      return result
+    } catch { return questionUnknown(scope.runId, questionId, operationId) }
+  }
+  const read = (questionId?: string) => execute("read", questionId ? { questionId } : {}, questionReadSchema, questionId)
+  return {
+    runId: scope.runId,
+    beginWork: () => configuration.questionsEnabled ? execute("begin_work", {}, questionWorkStartSchema)
+      : Promise.resolve({ state: "denied", runId: scope.runId, reason: "admission_closed", dispatch: false }),
+    readWork: () => execute("read_work", {}, questionWorkReadSchema),
+    async capture(input) {
+      if (!configuration.questionsEnabled) return { state: "denied", runId: scope.runId, reason: "admission_closed", dispatch: false }
+      try {
+        const parsed = questionBindingSchema.extend({ segmentId: z.uuid(), questionnaire: managedQuestionnaireSchema }).parse(input)
+        const argumentsText = JSON.stringify(parsed.questionnaire)
+        if (textHash(argumentsText) !== parsed.argumentsHash) return invalidAnswer(scope.runId)
+        return execute("capture", { ...parsed, argumentsText }, questionReadSchema)
+      } catch { return invalidAnswer(scope.runId) }
+    },
+    read: () => read(),
+    async saveDraft(input) {
+      const parsed = questionRevisionSchema.extend({ draft: managedQuestionDraftSchema }).safeParse(input)
+      if (!parsed.success) return invalidAnswer(scope.runId)
+      const current = await read(parsed.data.questionId)
+      if (current.state !== "ready") return { ...current, ...(current.state === "unknown" ? { operationId: input.operationId } : {}) }
+      if (!current.question) return { state: "denied", runId: scope.runId, reason: "question_changed", dispatch: false }
+      try {
+        const draft = validateManagedQuestionDraft(current.question.questionnaire, parsed.data.draft)
+        const { draft: _draft, ...revision } = parsed.data
+        const draftText = JSON.stringify(draft)
+        return execute("draft", { ...revision, draftText, draftHash: textHash(draftText) }, questionWriteSchema, input.questionId, input.operationId)
+      } catch { return invalidAnswer(scope.runId) }
+    },
+    async claimResponse(input) {
+      if (!configuration.questionsEnabled) return { state: "denied", runId: scope.runId, reason: "admission_closed", dispatch: false }
+      const parsed = questionRevisionSchema.extend({ kind: z.enum(["answer", "skip"]) }).safeParse(input)
+      if (!parsed.success) return invalidAnswer(scope.runId)
+      const current = await read(parsed.data.questionId)
+      if (current.state !== "ready") return { ...current, ...(current.state === "unknown" ? { operationId: input.operationId } : {}) }
+      if (!current.question) return { state: "denied", runId: scope.runId, reason: "question_changed", dispatch: false }
+      try {
+        if (input.kind === "skip" && current.question.questionnaire.items.some(item => item.required)) return invalidAnswer(scope.runId)
+        const answers = input.kind === "skip"
+          ? current.question.questionnaire.items.map(item => ({ name: item.name, values: [], text: null, skipped: true }))
+          : validateManagedQuestionDraft(current.question.questionnaire, current.question.draft, true)
+        const responseText = JSON.stringify({ status: input.kind === "skip" ? "skipped" : "answered", answers })
+        if (Buffer.byteLength(responseText, "utf8") > 16000) return invalidAnswer(scope.runId)
+        return execute("claim", { ...parsed.data, responseText, responseHash: textHash(responseText) }, questionClaimSchema, input.questionId, input.operationId)
+      } catch { return invalidAnswer(scope.runId) }
+    },
+    async bindResponse(input) {
+      const parsed = z.strictObject({ questionId: z.uuid(), revision: z.number().int().positive(), operationId: z.uuid(), responseHash: digest,
+        providerRequestId: providerId.nullable(), transport: z.enum(["accepted", "unknown"]) }).safeParse(input)
+      return parsed.success ? execute("bind", parsed.data, questionWriteSchema, input.questionId, input.operationId) : invalidAnswer(scope.runId)
+    },
+    async cancelQuestion(input) {
+      const parsed = questionRevisionSchema.safeParse(input)
+      if (!parsed.success) return invalidAnswer(scope.runId)
+      const schema = z.union([z.strictObject({ state: z.literal("canceled"), runId: z.uuid(), questionId: z.uuid(), operationId: z.uuid(), dispatch: z.literal(false) }), questionDeniedSchema, questionUnknownSchema])
+      return execute("cancel", parsed.data, schema, input.questionId, input.operationId)
+    },
+  }
+}
+
+/** Reload one server-owned turn. Recovered ports cannot reserve or claim input. */
+export async function loadManagedQuestionConversationPort(input: QuestionScope & QuestionConfiguration): Promise<{
+  state: "managed"; conversation: ManagedChatPort & { questions: ManagedQuestionPort }
+} | ManagedQuestionDenied | ManagedQuestionUnknown> {
+  const { runId, organizationId, actorId } = input, scope = { runId, organizationId, actorId }
+  try {
+    z.strictObject({ runId: z.uuid(), organizationId: z.uuid(), actorId: z.uuid(), configurationHash: digest, questionsEnabled: z.boolean() }).parse(input)
+    const schema = z.union([z.strictObject({ state: z.literal("loaded"), runId: z.uuid(), identity: identitySchema, canvasId: z.uuid().nullable(), prompt: z.string().min(1).max(2000) }), questionDeniedSchema, questionUnknownSchema])
+    const saved = schema.parse(await questionCommand("load", scope, { configurationHash: input.configurationHash, questionsEnabled: input.questionsEnabled }))
+    if (saved.state !== "loaded") return saved
+    if (saved.runId !== runId || saved.identity.runId !== runId || saved.identity.organizationId !== organizationId || saved.identity.actorId !== actorId) return questionUnknown(runId)
+    const questions = questionPort(scope, input)
+    const conversation = conversationPort({ identity: Object.freeze(saved.identity), prompt: saved.prompt, canvasId: saved.canvasId,
+      claimInput: false, questions,
+      reserve: async () => ({ state: "existing", runId, dispatch: false }),
+    })
+    return { state: "managed", conversation: { ...conversation, questions } }
+  } catch { return questionUnknown(runId) }
 }

@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { createManagedConversationPort, loadManagedConversationStopPort } from "@/features/workspace-ai/server/managed-conversation"
+import { createManagedConversationPort, loadManagedConversationStopPort, loadManagedQuestionConversationPort } from "@/features/workspace-ai/server/managed-conversation"
 import type { ResearchContext } from "@/features/workspace-ai/server/research-context"
 import type { ResearchRequest } from "@/features/workspace-ai/research-types"
 import type { ManagedConversationConfiguration } from "@/features/workspace-ai/managed-conversation-types"
@@ -130,5 +131,106 @@ describe("ownership-only managed stop after reload", () => {
     f.rpc.mockResolvedValueOnce(response({ state: "managed", runId: parentId }))
     expect(await loadManagedConversationStopPort(scope)).toEqual(unknown)
     expect(f.cancel).not.toHaveBeenCalled()
+  })
+})
+
+const operationId = "55555555-5555-4555-8555-555555555555", segmentId = "66666666-6666-4666-8666-666666666666"
+const questionnaire = { title: "Choose a direction", items: [{ name: "direction", prompt: "Which direction?", description: null,
+  required: true, multiple: true, choices: [{ value: "first", label: "First", description: null }, { value: "second", label: "Second", description: null }],
+  input: { label: "Another direction", placeholder: "Optional details" } }] }
+const question = { id: parentId, revision: 1, draftRevision: 0, state: "pending", questionnaire,
+  draft: [{ name: "direction", values: ["first"], text: null, skipped: false }], canSubmit: true,
+  lastDraftOperationId: null, receipt: null, cancellation: null }
+const work = { segmentId, remainingMilliseconds: 119000, deadlineAt: "2030-01-01T00:02:00Z", humanDeadlineAt: "2030-01-02T00:00:00Z" }
+const sha = (text: string) => createHash("sha256").update(text).digest("hex")
+const binding = { providerSessionId: "session-private", rootTurnId: "root-private", callId: "call-private",
+  argumentsHash: sha(JSON.stringify(questionnaire)), replyPrefix: "A private draft prefix" }
+const revision = { questionId: parentId, revision: 1, draftRevision: 0, operationId }
+async function recoveredQuestions(questionsEnabled = true) {
+  const original = await make()
+  f.rpc.mockImplementation(async (_rpc, args) => response(args.p_action === "load"
+    ? { state: "loaded", runId, identity: original.identity, canvasId: null, prompt: request.prompt }
+    : { state: "ready", runId, question }))
+  const loaded = await loadManagedQuestionConversationPort({ runId, organizationId, actorId,
+    configurationHash: configuration.configurationHash, questionsEnabled })
+  if (loaded.state !== "managed") throw new Error("Expected recovered question port")
+  return loaded.conversation
+}
+
+describe("managed question server producer", () => {
+  it("recovers stored identity and prompt without reserving or restarting a run", async () => {
+    const port = await recoveredQuestions()
+    expect(port.prompt).toBe(request.prompt)
+    expect(await port.reserve(configuration)).toEqual({ state: "existing", runId, dispatch: false })
+    expect(await port.claim({ kind: "start" })).toEqual({ state: "existing", runId, dispatch: false })
+    expect(f.reserve).not.toHaveBeenCalled(); expect(f.claim).not.toHaveBeenCalled()
+    expect(f.rpc.mock.calls[0][0]).toBe("manage_workspace_ai_managed_question")
+    f.rpc.mockResolvedValueOnce(response(current(port.identity)))
+    expect((await port.readAuthority()).state).toBe("authorized")
+    f.result.mockResolvedValueOnce({ state: "recorded", runId, memberBilling: "disabled", providerCostState: "unconfirmed" })
+    f.rpc.mockResolvedValueOnce(response(current(port.identity))).mockResolvedValueOnce(response(snapshot()))
+    expect(await port.complete(success)).toMatchObject({ state: "recorded", snapshot: { id: runId } })
+  })
+  it("canonicalizes drafts against the saved definition and keeps private fields off the projection", async () => {
+    const port = await recoveredQuestions()
+    f.rpc.mockResolvedValueOnce(response({ state: "ready", runId, question })).mockResolvedValueOnce(response({ state: "saved", runId, question: { ...question, draftRevision: 1, lastDraftOperationId: operationId }, dispatch: false }))
+    const result = await port.questions.saveDraft({ ...revision, draft: [{ name: "direction", values: ["second", "first"], text: "My wording", skipped: false }] })
+    expect(result.state).toBe("saved")
+    const payload = f.rpc.mock.calls.at(-1)?.[1].p_payload
+    expect(JSON.parse(payload.draftText)).toEqual([{ name: "direction", values: ["first", "second"], text: "My wording", skipped: false }])
+    expect(payload.draftHash).toBe(sha(payload.draftText))
+    expect(JSON.stringify(result)).not.toContain("session-private")
+    expect(f.result).not.toHaveBeenCalled()
+  })
+  it("rejects forged choices and implicit skips without a write or SDK claim", async () => {
+    const port = await recoveredQuestions()
+    const before = f.rpc.mock.calls.length
+    expect(await port.questions.saveDraft({ ...revision, draft: [{ name: "direction", values: ["foreign"], text: null, skipped: false }] })).toMatchObject({ state: "denied", reason: "invalid_answer", dispatch: false })
+    expect(f.rpc.mock.calls.slice(before).map(call => call[1].p_action)).toEqual(["read"])
+    expect(await port.questions.claimResponse({ ...revision, kind: "skip" })).toMatchObject({ state: "denied", reason: "invalid_answer", dispatch: false })
+    expect(f.rpc.mock.calls.filter(call => call[1].p_action === "claim")).toHaveLength(0)
+  })
+  it("builds the frozen tool response only from saved validated input", async () => {
+    const port = await recoveredQuestions(), responseText = JSON.stringify({ status: "answered", answers: question.draft })
+    f.rpc.mockResolvedValueOnce(response({ state: "ready", runId, question })).mockResolvedValueOnce(response({ state: "claimed", runId,
+      ...revision, dispatch: true, binding, responseText, responseHash: sha(responseText), work }))
+    expect(await port.questions.claimResponse({ ...revision, kind: "answer" })).toMatchObject({ state: "claimed", responseText, responseHash: sha(responseText), dispatch: true })
+    expect(f.rpc.mock.calls.at(-1)?.[1].p_payload).toMatchObject({ responseText, responseHash: sha(responseText), ...revision })
+    expect(f.reserve).not.toHaveBeenCalled(); expect(f.result).not.toHaveBeenCalled()
+  })
+  it("retains the question and operation UUID after a lost claim response", async () => {
+    const port = await recoveredQuestions()
+    f.rpc.mockResolvedValueOnce(response({ state: "ready", runId, question })).mockRejectedValueOnce(new Error("Lost claim"))
+    expect(await port.questions.claimResponse({ ...revision, kind: "answer" })).toEqual({ state: "unknown", runId, questionId: parentId,
+      operationId, reason: "question_unavailable", dispatch: false })
+    expect(f.rpc.mock.calls.filter(call => call[1].p_action === "claim")).toHaveLength(1)
+  })
+  it("persists a verified pending call and prefix without trusting a changed argument hash", async () => {
+    const port = await recoveredQuestions()
+    const before = f.rpc.mock.calls.length
+    expect(await port.questions.capture({ ...binding, argumentsHash: "b".repeat(64), segmentId, questionnaire })).toMatchObject({ state: "denied", dispatch: false })
+    expect(f.rpc).toHaveBeenCalledTimes(before)
+    expect((await port.questions.capture({ ...binding, segmentId, questionnaire })).state).toBe("ready")
+    expect(f.rpc.mock.calls.at(-1)?.[1].p_payload).toMatchObject({ replyPrefix: binding.replyPrefix, argumentsText: JSON.stringify(questionnaire), segmentId })
+    f.rpc.mockResolvedValueOnce(response({ state: "ready", runId, question, providerSessionId: "must-not-leak" }))
+    expect((await port.questions.read()).state).toBe("unknown")
+  })
+  it("allows read recovery with the feature off but never begins work or claims a response", async () => {
+    const port = await recoveredQuestions(false), before = f.rpc.mock.calls.length
+    expect(await port.questions.beginWork()).toMatchObject({ state: "denied", reason: "admission_closed", dispatch: false })
+    expect(await port.questions.claimResponse({ ...revision, kind: "answer" })).toMatchObject({ state: "denied", reason: "admission_closed", dispatch: false })
+    expect(f.rpc).toHaveBeenCalledTimes(before)
+    expect((await port.questions.read()).state).toBe("ready")
+  })
+  it("records cancellation separately and never aliases the existing owned Stop", async () => {
+    const port = await recoveredQuestions()
+    f.rpc.mockResolvedValueOnce(response({ state: "canceled", runId, questionId: parentId, operationId, dispatch: false }))
+    expect(await port.questions.cancelQuestion(revision)).toEqual({ state: "canceled", runId, questionId: parentId, operationId, dispatch: false })
+    expect(f.cancel).not.toHaveBeenCalled(); expect(f.result).not.toHaveBeenCalled()
+  })
+  it("fails closed if a reload returns another actor's identity", async () => {
+    const original = await make()
+    f.rpc.mockResolvedValueOnce(response({ state: "loaded", runId, identity: { ...original.identity, actorId: parentId }, canvasId: null, prompt: request.prompt }))
+    expect((await loadManagedQuestionConversationPort({ runId, organizationId, actorId, configurationHash: configuration.configurationHash, questionsEnabled: true })).state).toBe("unknown")
   })
 })
