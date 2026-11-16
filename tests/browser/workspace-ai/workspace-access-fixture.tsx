@@ -1,7 +1,7 @@
 import { Collapsible } from "@/components/ui/collapsible"
 import { WorkspaceManagementProvider, WorkspaceManagementBridge } from "@/features/workspace-management/components/workspace-management-context"
 import { WorkspaceSidebarActions } from "@/features/workspace-management/components/workspace-sidebar-actions"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { WorkspaceAccessDialog } from "@/features/workspace-management/components/workspace-access-dialog"
 import { DeletedWorkspacesDialog } from "@/features/workspace-management/components/deleted-workspaces-dialog"
@@ -34,6 +34,11 @@ function SidebarStabilityFixture() {
  const [canvasId, setCanvasId] = useState<string | null>(null)
  const [orgId, setOrgId] = useState(primaryOrg)
  const [viewerId, setViewerId] = useState(primaryViewer)
+ useEffect(() => {
+  const change = () => setCanvasId(planningCanvas)
+  window.addEventListener("fixture:workspace-source-changed", change)
+  return () => window.removeEventListener("fixture:workspace-source-changed", change)
+ }, [])
  return <SidebarProvider><WorkspaceManagementProvider><WorkspaceChatNavigationProvider>
   <aside aria-label="Stable app sidebar"><ul><NavMainWorkspaceItem item={{ title: "Workspace", href: "/workspace" }} isActive namedWorkspaceSelected={Boolean(canvasId)} showControls onPrefetch={() => undefined}/></ul><WorkspaceChatSidebarSlot/></aside>
   <main><Button onClick={() => setCanvasId(current => current ? null : planningCanvas)}>Switch fixture workspace</Button>

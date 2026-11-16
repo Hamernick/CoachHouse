@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, type ReactNode } from "react"
+import { useLayoutEffect, useState, type ReactNode } from "react"
 import { usePathname } from "next/navigation"
 import Link from "next/link"
 import PlusIcon from "lucide-react/dist/esm/icons/plus"
@@ -21,6 +21,8 @@ export function WorkspaceSidebarActions({ children }: { children?: ReactNode }) 
   const [dialog, setDialog] = useState<{ workspace: WorkspaceSummary | null; returnFocus: HTMLElement; kind: WorkspaceMenuAction } | null>(null)
   const scope = context?.scope
   const pending = context?.pending ?? false
+  const admission = context?.admission ?? 0
+  useLayoutEffect(() => { setDialog(null) }, [admission, pending, scope?.orgId])
   if (pathname !== "/workspace") return null
   if (!scope) return pending ? <CollapsibleContent aria-busy="true"><p role="status" className="px-[var(--shell-rail-item-padding,0.5rem)] py-2 text-sm text-muted-foreground">Loading workspaces…</p></CollapsibleContent> : null
   return <>
@@ -45,14 +47,14 @@ export function WorkspaceSidebarActions({ children }: { children?: ReactNode }) 
     {dialog?.kind === "deleted-access" && <DeletedWorkspacesDialog key={scope.orgId} orgId={scope.orgId} returnFocus={dialog.returnFocus} onClose={() => setDialog(null)} />}
     {dialog?.kind === "permissions" && dialog.workspace ? <WorkspaceAccessDialog key={`${scope.orgId}:${dialog.workspace.id ?? "default"}`} target={{ orgId: scope.orgId, canvasId: dialog.workspace.id }} returnFocus={dialog.returnFocus} onClose={() => setDialog(null)} /> : null}
     {dialog?.kind === "edit" ? <WorkspaceNameDialog key={`${scope.orgId}:${dialog.workspace?.id ?? "create"}`} orgId={scope.orgId} workspace={dialog.workspace} returnFocus={dialog.returnFocus} onClose={() => setDialog(null)} onSaved={(workspaces, id, created) => {
-      context?.setScope({ ...scope, workspaces })
+      if (!context?.updateCatalog(scope.orgId, admission, workspaces)) return
       setDialog(null)
       if (created && id) context?.navigate(`/workspace?workspace=${id}`)
     }} /> : null}
     {dialog?.kind === "delete" && dialog.workspace ? <WorkspaceDeleteDialog
       orgId={scope.orgId} workspace={dialog.workspace} returnFocus={dialog.returnFocus}
       onClose={() => setDialog(null)} onDeleted={(workspaces) => {
-        context?.setScope({ ...scope, workspaces })
+        if (!context?.updateCatalog(scope.orgId, admission, workspaces)) return
         setDialog(null)
         if (dialog.workspace?.id === scope.currentId) context?.navigate("/workspace")
       }}

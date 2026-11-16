@@ -60,3 +60,44 @@ for (const change of ["organization", "account"] as const) test(`pending ${chang
   await expect(page.getByRole("button", { name: "Open workspaces", exact: true })).toBeVisible()
   await expect(page.getByRole("link", { name: "Planning", exact: true })).toHaveCount(0)
 })
+
+test("late workspace creation cannot release a newer canvas admission or restore its old catalog", async ({ page }) => {
+  let admit: (() => Promise<void>) | undefined
+  let complete: (() => Promise<void>) | undefined
+  await page.route("**/__fixture/canvas-access", async route => {
+    const scope = route.request().postDataJSON()
+    const reply = () => route.fulfill({ json: { allowed: true, viewerId: viewer, role: "owner", canEdit: true } })
+    if (scope.canvasId) await new Promise<void>(resolve => { admit = async () => { await reply(); resolve() } })
+    else await reply()
+  })
+  await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [], turns: [] } }))
+  await page.route("**/__fixture/workspace-command", async route => {
+    const command = route.request().postDataJSON()
+    await new Promise<void>(resolve => { complete = async () => {
+      await route.fulfill({ json: { ok: true, id: command.id, workspaces: [{ id: null, name: "Main workspace" }, { id: command.id, name: "Late workspace" }] } })
+      resolve()
+    } })
+  })
+  await page.goto("/?workspace-access&sidebar-stability")
+  await page.getByRole("button", { name: "Create workspace", exact: true }).click()
+  const dialog = page.getByRole("dialog")
+  await dialog.getByLabel("Workspace name").fill("Late workspace")
+  await dialog.getByRole("button", { name: "Create workspace", exact: true }).click()
+  await expect.poll(() => Boolean(complete)).toBe(true)
+  // An external source/session change can arrive while a dialog save is pending.
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture:workspace-source-changed")))
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Create workspace", exact: true })).toBeDisabled()
+  await expect.poll(() => Boolean(admit)).toBe(true)
+  const response = page.waitForResponse("**/__fixture/workspace-command")
+  await complete!()
+  await (await response).finished()
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  await expect(page.getByRole("button", { name: "Create workspace", exact: true })).toBeDisabled()
+  await expect(page.getByRole("link", { name: "Late workspace", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("link", { name: "Planning", exact: true })).toBeVisible()
+  await admit!()
+  await expect(page.getByRole("button", { name: "Create workspace", exact: true })).toBeEnabled()
+  await expect(page.getByRole("link", { name: "Planning", exact: true })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Late workspace", exact: true })).toHaveCount(0)
+})
