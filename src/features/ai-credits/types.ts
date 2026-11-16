@@ -38,6 +38,42 @@ export type ManagedChatAdmissionDenial = "ai_disabled" | "provider_exposure_unbo
   | "credits_unavailable" | "usage_limit" | "capacity_busy" | ManagedChatStagingDenial
 export type ManagedChatAccountingUnknown = { state: "unknown"; runId: string; reason: "accounting_unavailable" }
 export type ManagedChatExisting = { state: "existing"; runId: string; dispatch: false }
+/** One authorized native snapshot; private source text never enters accounting. */
+export type ManagedChatNativeContext = {
+  profileHash: string
+  sourceId: string
+  sourceVersion: string
+  snapshotVersion: string
+  disclosureHash: string
+  dependencies: {
+    version: 1
+    contextFingerprint: string
+    records: [{ id: string; kind: "document"; fingerprint: string }]
+  }
+  sources: [{
+    id: string
+    kind: "workspace"
+    title: string
+    href: string
+    revision: string | null
+    checkedAt: string
+    evidence: {
+      version: 1
+      coverage: "complete" | "excerpt"
+      scope: "record"
+      checkedAt: string
+      readAt: string
+      characters: number
+      textCoverage: {
+        availableCharacters: number
+        totalCharacters: number
+        ranges: [{ start: 0; end: number }]
+        complete: boolean
+      }
+      location: { kind: "reader_text"; start: 0; end: number }
+    }
+  }]
+}
 export type ManagedChatReserveInput = ManagedChatIdentity & {
   /** P01 builds the durable target in the same reservation transaction. */
   conversation: { prompt: string; canvasId: string | null; targetRevision: number }
@@ -53,6 +89,8 @@ export type ManagedChatReserveInput = ManagedChatIdentity & {
   staging?: ManagedChatStagingBinding
   /** Present only for a separately authorized question-enabled profile. */
   questionProfileHash?: string | null
+  /** Absence keeps the plain profile; null is invalid. SQL authorizes disclosure. */
+  nativeContext?: ManagedChatNativeContext
 }
 export type ManagedChatAdmission =
   | { state: "denied"; runId: string; reason: ManagedChatAdmissionDenial }

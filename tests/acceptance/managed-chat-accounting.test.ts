@@ -120,6 +120,17 @@ describe("reusable internal staging policy is authoritative, scoped and default 
   const binding = { policyId: "44444444-4444-4444-8444-444444444444", environment: "staging" as const, providerProjectId: "proj_staging_fixture" }
   const staged = { ...reserve, staging: binding, maxCredits: 0, maximumProviderExposureMicrodollars: null, boundEvidence: null,
     tariff: { ...reserve.tariff, model: "gpt-6.1-sol" } }
+  const nativeContext = (): NonNullable<ManagedChatReserveInput["nativeContext"]> => ({
+    profileHash: staged.configurationHash, sourceId: "document:synthetic", sourceVersion: "c".repeat(64),
+    snapshotVersion: "d".repeat(64), disclosureHash: "e".repeat(64),
+    dependencies: { version: 1, contextFingerprint: "f".repeat(64),
+      records: [{ id: "document:synthetic", kind: "document", fingerprint: "1".repeat(64) }] },
+    sources: [{ id: "document:synthetic", kind: "workspace", title: "Synthetic document", href: "/workspace/document/synthetic", revision: null,
+      checkedAt: "2026-11-16T00:00:00.000Z", evidence: { version: 1, coverage: "complete", scope: "record",
+        checkedAt: "2026-11-16T00:00:00.000Z", readAt: "2026-11-16T00:00:00.000Z", characters: 10,
+        textCoverage: { availableCharacters: 10, totalCharacters: 10, ranges: [{ start: 0, end: 10 }], complete: true },
+        location: { kind: "reader_text", start: 0, end: 10 } } }],
+  })
   const readinessInput = { ...binding, organizationId: identity.organizationId, actorId: identity.actorId }
   const ready = () => ({ state: "ready", binding, expiresAt: new Date(Date.now() + 60_000).toISOString(), allowanceMicrodollars: 1_000_000,
     submissionsUsed: 2, remainingSubmissions: 18, activeNewTurns: 0, memberMaxCredits: 0, maximumProviderExposureMicrodollars: null,
@@ -188,5 +199,45 @@ describe("reusable internal staging policy is authoritative, scoped and default 
     const data = { state: "denied", policyId: binding.policyId, reason: "staging_allowance_unapproved", dispatch: false }
     rpc.mockResolvedValueOnce({ data, error: null }); expect(await readManagedChatStagingPolicy(readinessInput)).toEqual(data)
     rpc.mockRejectedValueOnce(new Error("Unavailable")); expect(await readManagedChatStagingPolicy(readinessInput)).toMatchObject({ state: "unknown", dispatch: false })
+  })
+  it.each(["complete", "excerpt"] as const)("forwards one native context %s snapshot through the existing reservation", async coverage => {
+    const context = nativeContext()
+    if (coverage === "excerpt") {
+      context.sources[0].evidence.coverage = "excerpt"
+      context.sources[0].evidence.textCoverage = { availableCharacters: 20, totalCharacters: 30, ranges: [{ start: 0, end: 10 }], complete: false }
+    }
+    const data = { state: "reserved", runId: identity.runId, created: true, dispatch: false }
+    rpc.mockResolvedValueOnce({ data, error: null })
+    expect(await reserveManagedChatTurn({ ...staged, nativeContext: context })).toEqual(data)
+    expect(rpc).toHaveBeenCalledTimes(1)
+    expect(rpc.mock.calls[0][0]).toBe("manage_workspace_ai_conversation")
+    expect(rpc.mock.calls[0][1]).toMatchObject({ p_action: "reserve", p_id: identity.runId,
+      p_payload: { nativeContext: context, staging: binding, maxCredits: 0, maximumProviderExposureMicrodollars: null } })
+    expect(rpc.mock.calls[0][1].p_payload.staging).not.toHaveProperty("nativeContext")
+  })
+  it("rejects a native context outside staging before any reservation", async () => {
+    expect(await reserveManagedChatTurn({ ...reserve, nativeContext: nativeContext() })).toMatchObject({ state: "denied", reason: "staging_not_authorized" })
+    expect(rpc).not.toHaveBeenCalled()
+  })
+  it.each(["null", "profile", "source", "extra source", "raw text", "range", "coverage", "timestamp", "limit"])(
+    "rejects native context %s corruption before any reservation", async corruption => {
+      const context = nativeContext()
+      let candidate: unknown = context
+      if (corruption === "null") candidate = null
+      if (corruption === "profile") context.profileHash = "0".repeat(64)
+      if (corruption === "source") context.dependencies.records[0].id = "document:other"
+      if (corruption === "extra source") candidate = { ...context, sources: [...context.sources, context.sources[0]] }
+      if (corruption === "raw text") candidate = { ...context, text: "Private bytes must not enter accounting" }
+      if (corruption === "range") context.sources[0].evidence.textCoverage.ranges[0].end = 9
+      if (corruption === "coverage") context.sources[0].evidence.coverage = "excerpt"
+      if (corruption === "timestamp") context.sources[0].checkedAt = "2026-11-16T00:00:01.000Z"
+      if (corruption === "limit") context.sources[0].evidence.location.end = 6001
+      expect(await reserveManagedChatTurn({ ...staged, nativeContext: candidate } as ManagedChatReserveInput)).toMatchObject({ state: "denied", reason: "staging_not_authorized" })
+      expect(rpc).not.toHaveBeenCalled()
+    })
+  it("preserves native context disclosure denial from the authoritative transaction", async () => {
+    rpc.mockResolvedValueOnce({ data: { state: "denied", runId: identity.runId, reason: "staging_not_authorized" }, error: null })
+    expect(await reserveManagedChatTurn({ ...staged, nativeContext: nativeContext() })).toEqual({ state: "denied", runId: identity.runId, reason: "staging_not_authorized" })
+    expect(rpc).toHaveBeenCalledTimes(1)
   })
 })
