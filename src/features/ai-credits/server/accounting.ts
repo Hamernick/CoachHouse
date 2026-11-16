@@ -246,7 +246,7 @@ const chatNativeEvidence = z.object({
     && coverage.complete === (evidence.characters === coverage.availableCharacters && coverage.availableCharacters === coverage.totalCharacters)
     && evidence.coverage === (coverage.complete ? "complete" : "excerpt") && evidence.checkedAt === evidence.readAt
 })
-const chatNativeContext = z.object({
+export const managedChatNativeContextSchema = z.object({
   profileHash: chatHash, sourceId: chatNativeSourceId, sourceVersion: chatHash, snapshotVersion: chatHash, disclosureHash: chatHash,
   dependencies: z.object({ version: z.literal(1), contextFingerprint: chatHash,
     records: z.tuple([z.object({ id: chatNativeSourceId, kind: z.literal("document"), fingerprint: chatHash }).strict()]) }).strict(),
@@ -255,7 +255,7 @@ const chatNativeContext = z.object({
     evidence: chatNativeEvidence }).strict()]),
 }).strict().refine(context => context.sourceId === context.dependencies.records[0].id && context.sourceId === context.sources[0].id
   && context.sources[0].checkedAt === context.sources[0].evidence.readAt)
-const chatReserveCommon = chatIdentity.extend({ questionProfileHash: chatHash.nullable().optional(), nativeContext: chatNativeContext.optional(), conversation: z.object({ prompt: z.string().min(1).max(2000), canvasId: z.uuid().nullable(), targetRevision: z.number().int().nonnegative() }).strict(),
+const chatReserveCommon = chatIdentity.extend({ questionProfileHash: chatHash.nullable().optional(), nativeContext: managedChatNativeContextSchema.optional(), conversation: z.object({ prompt: z.string().min(1).max(2000), canvasId: z.uuid().nullable(), targetRevision: z.number().int().nonnegative() }).strict(),
   generationEnabled: z.literal(true), memberBillingEnabled: z.literal(false),
   tariff: z.object({ version: chatText, model: chatText, inputMicrodollarsPerMillion: chatAmount,
     cachedMicrodollarsPerMillion: chatAmount, outputMicrodollarsPerMillion: chatAmount, microdollarsPerCredit: chatAmount.positive() }).strict(),

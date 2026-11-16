@@ -44,3 +44,4 @@ export type { ManagedChatStagingBinding, ManagedChatExternalLiabilityReference, 
   ManagedChatStagingReadinessInput, ManagedChatStagingDenial, ManagedChatStagingReadiness } from "./types"
 
 export { readManagedChatStagingPolicy } from "./server/accounting"
+export { managedChatNativeContextSchema } from "./server/accounting"
