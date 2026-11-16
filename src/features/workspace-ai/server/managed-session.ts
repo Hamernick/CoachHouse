@@ -1,7 +1,10 @@
 import "server-only"
 import OpenAI from "openai"
+import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
+import type { SessionCreateParamsStreaming } from "openai/resources/beta/agents/sessions/sessions"
+import { isManagedTurnEvent } from "../managed-types"
 import { createHash } from "node:crypto"
-import type { ManagedEventDiagnostic, ManagedEventDiagnosticPort, ManagedApplicationBoundary, ManagedCleanupApproval, ManagedFunctionCall, ManagedProviderObservation, ManagedSessionBinding, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
+import type { ManagedNormalChatStopInput, ManagedNormalChatStopResult, ManagedNormalChatInput, ManagedNormalChatResult, ManagedEventDiagnostic, ManagedEventDiagnosticPort, ManagedApplicationBoundary, ManagedCleanupApproval, ManagedFunctionCall, ManagedProviderObservation, ManagedSessionBinding, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
 import { assertManagedSyntheticAccess, executeManagedSyntheticProbe, type ManagedDataBinding } from "./managed-data-boundary"
 import { managedCancellationRequalification, isManagedFullEvaluation, managedDocumentedQualification, managedDocumentedCreate, managedEvaluationInput, managedEvaluationRequest } from "./managed-evaluation"
 
@@ -333,5 +336,211 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
         events: [{ type: "agent.session.input.cancel" }],
       }, options).withResponse(), requestId => diagnostics?.({ phase: "cancel_accepted", requestId, sessionId: saved.sessionId }))
     },
+  }
+}
+
+
+const normalChatAgent: SessionCreateParamsStreaming["agent"] = {
+  model: "gpt-6.1-sol",
+  instructions: "Answer the user's message in plain text, in at most 1500 characters. Ask a concise clarifying question when needed. Do not use tools, access files, research the web, or change application data.",
+  service_tier: "default", reasoning: { effort: "low" }, text: { verbosity: "low" },
+  multi_agent: { enabled: false }, compaction: { async: false }, tools: [],
+}
+
+/** Pure deployment configuration, computed before admission or credential access. */
+export function managedNormalChatConfigurationHash(providerProjectId: string) {
+  return hash({ version: "managed-plain-chat-v1", providerProjectId, agent: normalChatAgent,
+    environment: { type: "none" }, review: "none", vault_ids: [], maximumInputCharacters: 2000, maximumReplyCharacters: 1500 })
+}
+
+/** Deployment selection is server-only. This build has no qualified provider
+ * maximum and cannot activate generation or member billing by a browser flag. */
+export function managedNormalChatDeployment() {
+  const providerProjectId = process.env.OPENAI_PROJECT_ID ?? ""
+  return {
+    selected: process.env.WORKSPACE_AI_CHAT_BACKEND === "managed",
+    providerProjectId,
+    configuration: {
+      configurationHash: managedNormalChatConfigurationHash(providerProjectId),
+      generationEnabled: process.env.WORKSPACE_AI_MANAGED_CHAT_ENABLED === "1",
+      maximumProviderExposureMicrodollars: null, boundEvidence: null, maxCredits: 1, memberBillingEnabled: false as const,
+      tariff: { version: "managed-plain-chat-v1-proposed", model: "gpt-6.1-sol", inputMicrodollarsPerMillion: 2_000_000,
+        cachedMicrodollarsPerMillion: 100_000, outputMicrodollarsPerMillion: 10_000_000, microdollarsPerCredit: 2_000 },
+    },
+  }
+}
+
+/** Credential loading is deliberately separate from pure policy/configuration. */
+export async function loadManagedNormalChatClient(providerProjectId: string) {
+  const apiKey = process.env.OPENAI_API_KEY
+  if (!apiKey || !providerProjectId) throw new Error("Managed chat credentials unavailable")
+  return new OpenAI({ apiKey, project: providerProjectId, organization: null, baseURL: "https://api.openai.com/v1",
+    maxRetries: 0, timeout: 15_000, logLevel: "off", fetchOptions: { redirect: "error" } })
+}
+
+function normalChatUsage(value: unknown) {
+  if (!value || typeof value !== "object") return null
+  const token = (input: unknown) => typeof input === "number" && Number.isSafeInteger(input) && input >= 0 ? input : null
+  const inputTokens = token("input_tokens" in value ? value.input_tokens : null)
+  const outputTokens = token("output_tokens" in value ? value.output_tokens : null)
+  const details = "input_tokens_details" in value ? value.input_tokens_details : null
+  const cachedInputTokens = token(details && typeof details === "object" && "cached_tokens" in details ? details.cached_tokens : null)
+  if (inputTokens !== null && cachedInputTokens !== null && cachedInputTokens > inputTokens) return null
+  return { inputTokens, outputTokens, cachedInputTokens }
+}
+
+/** One production message through the official managed session, using P01's
+ * composite transaction port. It never uses the evaluation ledger or loop. */
+export async function runManagedNormalChatTurn(input: ManagedNormalChatInput): Promise<ManagedNormalChatResult> {
+  const { port } = input, identity = { ...port.identity }, runId = identity.runId, prompt = port.prompt
+  const denied = (reason: Extract<ManagedNormalChatResult, { state: "denied" }>["reason"], reserved = false): ManagedNormalChatResult =>
+    ({ state: "denied", runId, reason, reserved })
+  const unknown = (reserved: boolean): ManagedNormalChatResult => ({ state: "unknown", runId,
+    failure: reserved ? "run_interrupted" : "reservation_uncertain", reserved: true })
+  if (!prompt.trim() || prompt.length > 2000 || input.configuration.configurationHash !== managedNormalChatConfigurationHash(input.providerProjectId))
+    return denied("invalid_request")
+  let reserved = false, claimed = false, sessionId: string | null = null, rootTurnId: string | null = null, requestId: string | null = null
+  let client: OpenAI | undefined, controller: AbortController | undefined, timer: ReturnType<typeof setTimeout> | undefined
+  const stop = new AbortController()
+  const read = async () => {
+    const authority = await port.readAuthority()
+    if (authority.state !== "authorized" || Object.entries(identity).some(([key, value]) => authority.identity[key as keyof typeof identity] !== value)
+      || authority.identity.configurationHash !== input.configuration.configurationHash || (sessionId && authority.providerSessionId !== sessionId)
+      || (rootTurnId && authority.rootTurnId !== rootTurnId)) throw new Error("Managed chat authority changed")
+    return authority
+  }
+  const cancel = async () => {
+    if (!client || client.project !== input.providerProjectId || client.baseURL !== "https://api.openai.com/v1") return
+    await stopManagedNormalChatTurn({ port: { state: "managed", runId, cancel: value => port.cancel(value),
+      bindStopReceipt: value => port.bindStopReceipt(value) }, operationId: `${runId}-stop`, providerProjectId: input.providerProjectId,
+      loadClient: async () => client! })
+  }
+
+  try {
+    if (input.signal?.aborted) return denied("admission_closed")
+    const admission = await port.reserve(input.configuration)
+    if (admission.runId !== runId) return unknown(false)
+    if (admission.state === "denied") return denied(admission.reason)
+    if (admission.state === "existing") return { state: "existing", runId, reserved: true }
+    if (admission.state !== "reserved") return unknown(false)
+    reserved = true
+    const authority = await read()
+    sessionId = authority.providerSessionId
+    if (authority.rootTurnId !== null) return unknown(true)
+    const knownRoots = new Set("knownRootTurnIds" in authority && Array.isArray(authority.knownRootTurnIds) ? authority.knownRootTurnIds : [])
+    const previousRoot = "previousRootTurnId" in authority ? authority.previousRootTurnId : null
+    if (identity.parentRunId && (sessionId === null || typeof previousRoot !== "string")) return denied("conversation_changed", true)
+    if (!identity.parentRunId && sessionId !== null) return denied("conversation_changed", true)
+    if (typeof previousRoot === "string") knownRoots.add(previousRoot)
+    if (input.signal?.aborted) return denied("admission_closed", true)
+    const claim = await port.claim({ kind: sessionId ? "continue" : "start" })
+    if (claim.runId !== runId || claim.state === "unknown") return unknown(true)
+    if (claim.state === "existing") return { state: "existing", runId, reserved: true }
+    if (claim.state === "denied") return denied(claim.reason, true)
+    if (!claim.dispatch) return unknown(true)
+    claimed = true
+    // A disconnected browser does not reset, replay or cancel an admitted turn.
+    timer = setTimeout(() => stop.abort(), 120_000)
+    client = await input.loadClient()
+    if (!input.providerProjectId || client.project !== input.providerProjectId || client.baseURL !== "https://api.openai.com/v1")
+      throw new Error("Managed provider project unavailable")
+    await read()
+    const options = { maxRetries: 0, timeout: 15_000, signal: stop.signal }
+    const api = client.beta.agents.sessions
+    let events: AsyncIterable<AgentSessionEvent>
+    if (sessionId) {
+      const stream = await api.events.stream(sessionId, options)
+      controller = stream.controller; events = stream
+      await read()
+      const sent = await api.events.create(sessionId, { "Idempotency-Key": runId,
+        events: [{ type: "agent.session.input.message", input: [{ role: "user", content: [{ type: "input_text", text: prompt }] }] }],
+      }, options).withResponse()
+      requestId = safeRequestId(sent.request_id)
+      if ((await port.bind({ providerSessionId: sessionId, rootTurnId: null, providerRequestId: requestId, transport: "accepted" })).state !== "recorded")
+        throw new Error("Managed submission receipt unknown")
+    } else {
+      const created = await api.create({ agent: normalChatAgent, environment: { type: "none" }, input: prompt,
+        review: "none", vault_ids: [], stream: true }, { ...options, headers: { "Idempotency-Key": runId } }).withResponse()
+      requestId = safeRequestId(created.request_id); controller = created.data.controller; events = created.data
+    }
+    let text = "", terminal: "completed" | "failed" | "cancelled" | undefined, usage: ReturnType<typeof normalChatUsage> = null
+    for await (const event of events) {
+      if (stop.signal.aborted) break
+      await read()
+      if (event.type === "agent.session.created") {
+        if (sessionId && event.session.id !== sessionId) throw new Error("Managed session mismatch")
+        sessionId = id(event.session.id)
+        if ((await port.bind({ providerSessionId: sessionId, rootTurnId, providerRequestId: requestId, transport: "accepted" })).state !== "recorded")
+          throw new Error("Managed session receipt unknown")
+      }
+      if (!sessionId || ("session_id" in event && event.session_id !== sessionId) || ("session" in event && event.session.id !== sessionId))
+        throw new Error("Managed event session mismatch")
+      if ("turn" in event && event.turn.subagent_id === null && !knownRoots.has(event.turn.id) && event.type === "agent.session.turn.created") {
+        if (event.turn.session_id !== sessionId || (rootTurnId && rootTurnId !== event.turn.id)) throw new Error("Managed root mismatch")
+        rootTurnId = id(event.turn.id)
+        if ((await port.bind({ providerSessionId: sessionId, rootTurnId, providerRequestId: requestId, transport: "accepted" })).state !== "recorded")
+          throw new Error("Managed root receipt unknown")
+      }
+      if (!rootTurnId || !isManagedTurnEvent(event, sessionId, rootTurnId)) continue
+      if (event.type === "agent.session.turn.output_text.delta") {
+        if (text.length + event.delta.length > 1500) { await cancel(); return denied("output_too_large", true) }
+        text += event.delta
+      }
+      if (event.type === "agent.session.turn.completed" || event.type === "agent.session.turn.failed" || event.type === "agent.session.turn.cancelled") {
+        if (event.turn.session_id !== sessionId) throw new Error("Managed terminal mismatch")
+        const expected = event.type === "agent.session.turn.completed" ? "completed" : event.type === "agent.session.turn.cancelled" ? "cancelled" : "failed"
+        if (event.turn.status !== expected) throw new Error("Managed terminal status mismatch")
+        terminal = expected
+        usage = normalChatUsage(event.turn.usage)
+        break
+      }
+    }
+    controller?.abort()
+    if (!sessionId || !rootTurnId || !terminal || stop.signal.aborted) throw new Error("Managed turn outcome unknown")
+    await read()
+    const result = await port.complete(terminal === "completed" && text.trim() ? {
+      outcome: "succeeded", replyKind: "answer", summary: text, usage, observationSequence: 1, providerSessionId: sessionId, rootTurnId,
+    } : { outcome: terminal === "cancelled" ? "canceled" : "failed", replyKind: null, summary: null, usage,
+      observationSequence: 1, providerSessionId: sessionId, rootTurnId })
+    if (result.runId !== runId || result.state === "unknown") return unknown(true)
+    if (result.state === "existing") return { state: "existing", runId, reserved: true }
+    return { state: "recorded", runId, snapshot: result.snapshot }
+  } catch (error) {
+    requestId ??= safeRequestId(error instanceof OpenAI.APIError ? error.requestID : null)
+    if (claimed) {
+      try { await port.bind({ providerSessionId: sessionId, rootTurnId, providerRequestId: requestId, transport: "unknown" }) } catch { /* Retain the same app UUID. */ }
+      try { await cancel() } catch { /* Unknown is never permission to retry. */ }
+    }
+    return unknown(reserved)
+  } finally { clearTimeout(timer); controller?.abort() }
+}
+
+/** Ownership-only cancellation after reload/disconnect; no prompt or source read.
+ * An existing/unknown claim never permits a second provider stop submission. */
+export async function stopManagedNormalChatTurn(input: ManagedNormalChatStopInput): Promise<ManagedNormalChatStopResult> {
+  const { port } = input, runId = port.runId
+  let sessionId: string | null = null, requestId: string | null = null
+  try {
+    const claim = await port.cancel({ operationId: input.operationId })
+    if (claim.runId !== runId || claim.state === "unknown") return { state: "unknown", runId }
+    if (claim.state === "existing" || claim.state === "unbound") return { state: claim.state, runId }
+    if (!claim.dispatch) return { state: "unknown", runId }
+    sessionId = claim.providerSessionId
+    const client = await input.loadClient()
+    if (!input.providerProjectId || client.project !== input.providerProjectId || client.baseURL !== "https://api.openai.com/v1")
+      throw new Error("Managed stop project unavailable")
+    const response = await client.beta.agents.sessions.events.create(sessionId, { "Idempotency-Key": input.operationId,
+      events: [{ type: "agent.session.input.cancel" }] }, { maxRetries: 0, timeout: 15_000 }).withResponse()
+    requestId = safeRequestId(response.request_id)
+    const receipt = await port.bindStopReceipt({ operationId: input.operationId, providerSessionId: sessionId,
+      providerRequestId: requestId, transport: "accepted" })
+    return receipt.state === "recorded" && receipt.runId === runId ? { state: "requested", runId } : { state: "unknown", runId }
+  } catch (error) {
+    requestId ??= safeRequestId(error instanceof OpenAI.APIError ? error.requestID : null)
+    if (sessionId) {
+      try { await port.bindStopReceipt({ operationId: input.operationId, providerSessionId: sessionId, providerRequestId: requestId, transport: "unknown" }) }
+      catch { /* The original claimed stop remains unresolved. */ }
+    }
+    return { state: "unknown", runId }
   }
 }

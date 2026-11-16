@@ -1,3 +1,5 @@
+import { createManagedConversationPort } from "./managed-conversation"
+import { managedNormalChatDeployment, loadManagedNormalChatClient, runManagedNormalChatTurn } from "./managed-session"
 import { assertResearchCanvasAccess } from "./research-canvas-access"
 import "server-only"
 import { isResearchReply } from "../lib/research-response"
@@ -132,6 +134,49 @@ export async function readResearchRun(id:string,target:ResearchTarget) {
   return researchSnapshotSchema.parse({version:1,id:run.id,status:run.status,credits:run.charged_credits,...processing,result,
     resultRevision:result?1:null,applicability:result?(isResearchReply(result)?"read_only":"review_required"):"unavailable"})
 }
+/** The existing transport and saved-run protocol also present managed plain replies.
+ * Selecting managed chat never falls back to the legacy generation path. */
+async function handleManagedWorkspaceChat(request: Request, input: import("../research-types").ResearchRequest,
+  deployment: ReturnType<typeof managedNormalChatDeployment>) {
+  const headers = { "Cache-Control": "no-store" }
+  if (!deployment.configuration.generationEnabled) return Response.json({ error: "Chat is unavailable.", failure: { code: "ai_disabled" }, reserved: false }, { status: 409, headers })
+  let port: Awaited<ReturnType<typeof createManagedConversationPort>>
+  try {
+    const context = await loadResearchContext(input.target, false)
+    port = await createManagedConversationPort({ context, request: input, configurationHash: deployment.configuration.configurationHash })
+    const execute = async () => {
+      try {
+      const result = await runManagedNormalChatTurn({ port, configuration: deployment.configuration, providerProjectId: deployment.providerProjectId,
+        loadClient: () => loadManagedNormalChatClient(deployment.providerProjectId), signal: request.signal })
+      if (result.state === "recorded") {
+        const snapshot = researchSnapshotSchema.parse(result.snapshot)
+        if (snapshot.id !== input.id || (snapshot.result && JSON.stringify(snapshot.result.target) !== JSON.stringify(input.target)))
+          return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("run_interrupted")), reserved: true }, { status: 409, headers })
+        return Response.json({ run: snapshot }, { headers })
+      }
+      if (result.state === "existing") {
+        try { return Response.json({ run: await readResearchRun(input.id, input.target) }, { headers }) }
+        catch { return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("run_interrupted")), reserved: true }, { status: 409, headers }) }
+      }
+      if (result.state === "unknown") return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError(result.failure)), reserved: true }, { status: 409, headers })
+      return Response.json({ error: "Chat is unavailable.", failure: { code: result.reason }, reserved: result.reserved }, { status: 409, headers })
+      } catch {
+        return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("run_interrupted")), reserved: true }, { status: 409, headers })
+      }
+    }
+    // Failed admission stays JSON so the current transport receives its typed
+    // denial. Successful final replies reuse the existing app-identity envelope.
+    const response = await execute()
+    if (!response.ok) return response
+    if (process.env.WORKSPACE_AI_PROGRESS_STREAM === "1" && request.headers.get("x-coach-house-chat") === "1")
+      return researchChatStream({ runId: input.id, requestId: input.id, target: input.target,
+        scope: { organizationId: input.target.organizationId, canvasId: context.canvasId, userId: context.user.id } }, async () => response)
+    return response
+  } catch {
+    return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("verification_unavailable")), reserved: false }, { status: 409, headers })
+  }
+}
+
 export async function handleWorkspaceResearch(request:Request) {
   const headers={"Cache-Control":"no-store"}
   if(request.headers.get("origin")!==new URL(request.url).origin) return Response.json({error:"Request origin not allowed."},{status:403,headers})
@@ -141,6 +186,8 @@ export async function handleWorkspaceResearch(request:Request) {
       try { return researchRequestSchema.parse(await readAiRequestBody(request)) }
       catch { throw new ResearchRecoveryError("invalid_request") }
     })()
+    const managed = managedNormalChatDeployment()
+    if (managed.selected) return handleManagedWorkspaceChat(request, input, managed)
     const context=await loadResearchContext(input.target), {config,documentEmbedding}=resolveDocumentEmbeddingConfig(researchConfig(input.publicResearch),configuredDocumentEmbedding())
     if(input.tariffVersion!==config.tariff.version || input.maximumCredits!==config.maxCredits
       || (config.embedding ? input.embeddingApproval!==config.tariff.version : input.embeddingApproval!==undefined)) throw new ResearchRecoveryError("pricing_changed")

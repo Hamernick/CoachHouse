@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from "vitest"
 import OpenAI from "openai"
 import { createHash } from "node:crypto"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
-import { createManagedEventDiagnostics, createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
+import { stopManagedNormalChatTurn, managedNormalChatConfigurationHash, runManagedNormalChatTurn, createManagedEventDiagnostics, createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
 import { createManagedEvaluationHarness } from "../../src/features/workspace-ai/server/managed-boundary"
 import { observeManagedQualificationTurn } from "../../src/features/workspace-ai/server/managed-qualification"
 import { managedCancellationRequalification, managedDocumentedQualification, managedDocumentedCreate, managedEvaluation, managedEvaluationInput, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationSequence } from "../../src/features/workspace-ai/server/managed-evaluation"
 import { executeManagedSyntheticProbe, type ManagedDataBinding } from "../../src/features/workspace-ai/server/managed-data-boundary"
-import { isManagedTurnEvent, type ManagedEventDiagnosticPort, type ManagedApplicationBoundary, type ManagedFunctionResult, type ManagedSessionBinding, type ManagedSessionScope } from "../../src/features/workspace-ai/managed-types"
+import { isManagedTurnEvent, type ManagedNormalChatInput, type ManagedChatAuthority, type ManagedEventDiagnosticPort, type ManagedApplicationBoundary, type ManagedFunctionResult, type ManagedSessionBinding, type ManagedSessionScope } from "../../src/features/workspace-ai/managed-types"
 
 vi.mock("server-only", () => ({}))
 const scope: ManagedSessionScope = {
@@ -590,5 +590,123 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
     await expect(f.adapter.cleanup(scope, { purpose: "delete_saved_synthetic_session", approvalReference: "cleanup",
       runId: scope.runId, sessionId: "sess_1" })).rejects.toThrow("verification unavailable")
     expect(f.calls.filter(r => r.method === "DELETE")).toHaveLength(1)
+  })
+})
+
+function normalChatFixture(continuation = false) {
+  const project = "proj_normal_fixture", configurationHash = managedNormalChatConfigurationHash(project)
+  const identity = { runId: scope.runId, actorId: scope.actorId, organizationId: scope.organizationId, conversationId: scope.conversationId,
+    parentRunId: continuation ? "55555555-5555-4555-8555-555555555555" : null, turn: continuation ? 2 : 1, draftRevision: 0,
+    configurationHash, accessRevision: "access-1", inputHash: "server-input-hash" }
+  let sessionId: string | null = continuation ? "sess_normal" : null, rootTurnId: string | null = null, revoked = false, loseCreate = false
+  let reply = "A normal reply", foreign = false
+  const http: Array<{ url: string; method: string; body: unknown }> = []
+  const authority = (): ManagedChatAuthority & { previousRootTurnId: string | null; knownRootTurnIds: string[] } => ({ state: "authorized",
+    identity, canvasId: null, providerSessionId: sessionId, rootTurnId,
+    previousRootTurnId: continuation ? "turn_prior" : null, knownRootTurnIds: continuation ? ["turn_prior", "turn_older"] : [] })
+  const port: ManagedNormalChatInput["port"] = {
+    identity, prompt: "Hello", reserve: vi.fn<ManagedNormalChatInput["port"]["reserve"]>(async () => ({ state: "reserved", runId: identity.runId, created: true, dispatch: false })),
+    readAuthority: vi.fn<ManagedNormalChatInput["port"]["readAuthority"]>(async () => revoked ? { state: "unavailable", runId: identity.runId, reason: "sources_changed" } : authority()),
+    claim: vi.fn<ManagedNormalChatInput["port"]["claim"]>(async () => ({ state: "claimed", runId: identity.runId, dispatch: true })),
+    bind: vi.fn<ManagedNormalChatInput["port"]["bind"]>(async value => { sessionId = value.providerSessionId; rootTurnId = value.rootTurnId; return { state: "recorded", runId: identity.runId } }),
+    complete: vi.fn<ManagedNormalChatInput["port"]["complete"]>(async value => ({ state: "recorded", runId: identity.runId, memberBilling: "disabled", providerCostState: "unconfirmed",
+      snapshot: { version: 1, id: identity.runId, status: value.outcome, credits: null,
+        result: value.outcome === "succeeded" ? { responseKind: value.replyKind, runId: identity.runId,
+          target: { mode: "new_objective", organizationId: identity.organizationId, canvasId: null, revision: 0 },
+          title: "Answer", summary: value.summary, questions: [], items: [], sources: [] } : null,
+        resultRevision: value.outcome === "succeeded" ? 1 : null, applicability: value.outcome === "succeeded" ? "read_only" : "unavailable" } })),
+    cancel: vi.fn<ManagedNormalChatInput["port"]["cancel"]>(async () => sessionId ? { state: "claimed", runId: identity.runId, dispatch: true, providerSessionId: sessionId }
+      : { state: "unbound", runId: identity.runId, dispatch: false }),
+    bindStopReceipt: vi.fn<ManagedNormalChatInput["port"]["bindStopReceipt"]>(async () => ({ state: "recorded", runId: identity.runId })),
+    observeUsage: vi.fn<ManagedNormalChatInput["port"]["observeUsage"]>(async () => ({ state: "unknown", runId: identity.runId, reason: "accounting_unavailable" })),
+  }
+  const client = new OpenAI({ apiKey: "offline", project, maxRetries: 0, fetch: async (url, options) => {
+    const method = options?.method ?? "GET", body = options?.body ? JSON.parse(String(options.body)) : null
+    http.push({ url: String(url), method, body })
+    if (loseCreate) throw new Error("Private transport secret")
+    if (method === "POST" && String(url).endsWith("/events")) return new Response(null, { status: 202, headers: { "x-request-id": "req_normal" } })
+    const root = (id: string) => ({ ...turn(null), id, session_id: "sess_normal", subagent_id: null })
+    const frames = [
+      ...(!continuation ? [{ type: "agent.session.created", event_id: "event_session", session: { id: "sess_normal" } }] : []),
+      ...(continuation ? [{ type: "agent.session.turn.created", event_id: "old", session_id: "sess_normal", turn_id: "turn_older", turn: root("turn_older") },
+        { type: "agent.session.turn.output_text.delta", event_id: "old_text", session_id: "sess_normal", turn_id: "turn_older", delta: "Old hidden reply" }] : []),
+      { type: "agent.session.turn.created", event_id: "created", session_id: "sess_normal", turn_id: "turn_normal", turn: root("turn_normal") },
+      { type: "agent.session.turn.output_text.delta", event_id: "text", session_id: foreign ? "sess_foreign" : "sess_normal", turn_id: "turn_normal", delta: reply },
+      { type: "agent.session.turn.completed", event_id: "done", session_id: "sess_normal", turn_id: "turn_normal", turn: root("turn_normal"), usage: null },
+    ]
+    return new Response(frames.map(event => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n",
+      { headers: { "content-type": "text/event-stream", "x-request-id": "req_normal" } })
+  } })
+  const input: ManagedNormalChatInput = { port, providerProjectId: project, loadClient: vi.fn(async () => client),
+    configuration: { configurationHash, generationEnabled: false, memberBillingEnabled: false, maximumProviderExposureMicrodollars: null,
+      boundEvidence: null, maxCredits: 1, tariff: { model: "gpt-6.1-sol", version: "test", inputMicrodollarsPerMillion: 1,
+        cachedMicrodollarsPerMillion: 0, outputMicrodollarsPerMillion: 1, microdollarsPerCredit: 1 } } }
+  return { input, port, http, revoke: () => { revoked = true }, lost: () => { loseCreate = true },
+    foreign: () => { foreign = true }, reply: (text: string) => { reply = text } }
+}
+
+describe("production normal-message adapter with controlled ports", () => {
+  it.each([false, true])("persists a bounded reply and fences old roots; continuation=%s", async continuation => {
+    const f = normalChatFixture(continuation)
+    expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "recorded", runId: scope.runId,
+      snapshot: { id: scope.runId, result: { responseKind: "answer", summary: "A normal reply" } } })
+    expect(f.port.claim).toHaveBeenCalledWith({ kind: continuation ? "continue" : "start" })
+    expect(f.input.loadClient).toHaveBeenCalledTimes(1)
+    expect(f.port.complete).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "succeeded", summary: "A normal reply", usage: null }))
+    expect(f.http.map(call => call.method)).toEqual(continuation ? ["GET", "POST"] : ["POST"])
+    expect(JSON.stringify(f.http)).not.toContain("Old hidden reply")
+    expect(f.port.readAuthority).toHaveBeenCalled()
+  })
+  it.each(["denied", "existing", "unknown"] as const)("never loads credentials on %s admission", async state => {
+    const f = normalChatFixture()
+    vi.mocked(f.port.reserve).mockResolvedValue(state === "denied" ? { state, runId: scope.runId, reason: "provider_exposure_unbounded" }
+      : state === "existing" ? { state, runId: scope.runId, dispatch: false } : { state, runId: scope.runId, reason: "accounting_unavailable" })
+    expect((await runManagedNormalChatTurn(f.input)).state).toBe(state)
+    expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toHaveLength(0); expect(f.port.claim).not.toHaveBeenCalled()
+  })
+  it("checks the actual project before SDK transport or consuming stop authority", async () => {
+    const f = normalChatFixture()
+    f.input.loadClient = vi.fn(async () => new OpenAI({ apiKey: "offline", project: "other_project", maxRetries: 0,
+      fetch: async () => { throw new Error("Unexpected network") } }))
+    expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "unknown", runId: scope.runId })
+    expect(f.port.cancel).not.toHaveBeenCalled(); expect(f.http).toHaveLength(0)
+  })
+  it.each(["prompt", "configuration"])("rejects changed or over-limit %s before admission without truncation", async field => {
+    const f = normalChatFixture()
+    if (field === "prompt") Object.assign(f.port, { prompt: "x".repeat(2001) })
+    else f.input.configuration.configurationHash = "untrusted"
+    expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "denied", reason: "invalid_request", reserved: false })
+    expect(f.port.reserve).not.toHaveBeenCalled(); expect(f.input.loadClient).not.toHaveBeenCalled()
+  })
+  it("stops after reload without reading content, and never repeats a claimed stop", async () => {
+    const f = normalChatFixture(true), port = { state: "managed" as const, runId: scope.runId,
+      cancel: f.port.cancel, bindStopReceipt: f.port.bindStopReceipt }
+    const input = { port, operationId: `${scope.runId}-stop`, providerProjectId: f.input.providerProjectId, loadClient: f.input.loadClient }
+    expect(await stopManagedNormalChatTurn(input)).toMatchObject({ state: "requested", runId: scope.runId })
+    expect(f.port.bindStopReceipt).toHaveBeenCalledWith(expect.objectContaining({ transport: "accepted", providerSessionId: "sess_normal" }))
+    vi.mocked(f.port.cancel).mockResolvedValue({ state: "existing", runId: scope.runId, dispatch: false })
+    expect(await stopManagedNormalChatTurn(input)).toMatchObject({ state: "existing" })
+    expect(f.http).toHaveLength(1); expect(f.input.loadClient).toHaveBeenCalledTimes(1)
+    expect(f.port.readAuthority).not.toHaveBeenCalled(); expect(f.port.reserve).not.toHaveBeenCalled()
+  })
+  it("never dispatches an existing claim or retries a lost create", async () => {
+    const duplicate = normalChatFixture()
+    vi.mocked(duplicate.port.claim).mockResolvedValue({ state: "existing", runId: scope.runId, dispatch: false })
+    expect(await runManagedNormalChatTurn(duplicate.input)).toMatchObject({ state: "existing", runId: scope.runId })
+    expect(duplicate.input.loadClient).not.toHaveBeenCalled()
+    const lost = normalChatFixture(); lost.lost()
+    expect(await runManagedNormalChatTurn(lost.input)).toMatchObject({ state: "unknown", runId: scope.runId, reserved: true })
+    expect(lost.http).toHaveLength(1); expect(lost.port.complete).not.toHaveBeenCalled()
+  })
+  it.each(["revoked", "foreign", "overflow"])("withholds assistant persistence after %s", async failure => {
+    const f = normalChatFixture()
+    if (failure === "revoked") {
+      const bind = vi.mocked(f.port.bind).getMockImplementation()!
+      vi.mocked(f.port.bind).mockImplementation(async value => { const result = await bind(value); if (value.rootTurnId) f.revoke(); return result })
+    }
+    if (failure === "foreign") f.foreign()
+    if (failure === "overflow") f.reply("x".repeat(1501))
+    expect((await runManagedNormalChatTurn(f.input)).state).toBe(failure === "overflow" ? "denied" : "unknown")
+    expect(f.port.complete).not.toHaveBeenCalled(); expect(f.port.cancel).toHaveBeenCalledTimes(1)
   })
 })

@@ -94,7 +94,7 @@ export function isManagedTurnEvent(event: AgentSessionEvent, sessionId: string, 
 // Production chat uses the existing application conversation/run protocol. These
 // ports are distinct from the synthetic evaluation boundary above.
 export type { ManagedChatPort, ManagedChatAuthority, ManagedChatCompleteInput, ManagedChatCompletion,
-  ManagedChatUsageObservation, ManagedConversationConfiguration } from "./managed-conversation-types"
+  ManagedChatUsageObservation, ManagedChatStopPort, ManagedChatStopReceiptInput, ManagedConversationConfiguration } from "./managed-conversation-types"
 
 export type ManagedNormalChatInput = {
   port: import("./managed-conversation-types").ManagedChatPort
@@ -103,6 +103,7 @@ export type ManagedNormalChatInput = {
   providerProjectId: string
   /** Called only after authoritative admission AND the sole durable claim. */
   loadClient: () => Promise<import("openai").default>
+  /** Pre-dispatch cancellation only; browser disconnect never replays or cancels an admitted turn. */
   signal?: AbortSignal
 }
 
@@ -129,3 +130,14 @@ export type ManagedNormalChatResult = {
   failure: "reservation_uncertain" | "run_interrupted"
   reserved: true
 }
+
+export type ManagedNormalChatStopInput = {
+  port: Extract<import("./managed-conversation-types").ManagedChatStopPort, { state: "managed" }>
+  operationId: string
+  providerProjectId: string
+  loadClient: () => Promise<import("openai").default>
+}
+export type ManagedNormalChatStopResult = {
+  state: "requested" | "existing" | "unbound"
+  runId: string
+} | { state: "unknown"; runId: string }
