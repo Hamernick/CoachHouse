@@ -262,7 +262,7 @@ describe("default-off fixed managed evaluation operator", () => {
     const result = await task
     expect(result).toMatchObject({ state: "cancellation_observed", httpCounts: { create: 1, input: 0, function: 0, cancel: 1,
       events: 1, root_list: 1, session: 0, history: 0, usage: 6, total: 10 }, eventDiagnostics: {
-        source: "SDK_decoded_not_wire_arrival", counts: { decoded: 1, authorized: 1, observer_matched: 1 } } })
+        source: "SDK_decoded_not_wire_arrival", counts: { decoded: 1, authorized: 1, observer_matched: 1, stream_abort: 1 } } })
     expect(f.http).toHaveLength(10)
     expect(f.http[0].body).toMatchObject({ agent: { tools: [] } })
     expect(createHash("sha256").update(JSON.stringify(f.http[0].body)).digest("hex")).toBe(managedCancellationRequalification.configurationHash)

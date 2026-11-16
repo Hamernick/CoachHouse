@@ -167,6 +167,7 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
       requireObservation(scope)
       const saved = await binding(scope, "read")
       const { data: events, request_id: requestId } = await api.events.stream(saved.sessionId, options).withResponse()
+      if (diagnostics) events.controller.signal.addEventListener("abort", () => diagnostics({ phase: "stream_abort", sessionId: saved.sessionId }), { once: true })
       try { await boundary.authorize(scope, "read"); await dataAccess(scope, saved.sessionId) } catch (error) { events.controller.abort(); throw error }
       diagnostics?.({ phase: "stream_open", sessionId: saved.sessionId, requestId })
       return {
@@ -194,7 +195,7 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
               yield event
             }
             diagnostics?.({ phase: "stream_end", sessionId: saved.sessionId })
-          } finally { events.controller.abort(); diagnostics?.({ phase: "stream_abort", sessionId: saved.sessionId }) }
+          } finally { events.controller.abort() }
         },
       }
     },
