@@ -13,6 +13,7 @@ vi.mock("server-only", () => ({}))
 const chatRpc = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: chatRpc }) }))
 import { cancelManagedChatTurn } from "@/features/ai-credits/accounting"
+import { managedQuestionnaireSchema, validateManagedQuestionDraft } from "@/features/workspace-ai/research-types"
 const scope: ManagedSessionScope = {
   organizationId: "11111111-1111-4111-8111-111111111111", actorId: "22222222-2222-4222-8222-222222222222",
   conversationId: "33333333-3333-4333-8333-333333333333", runId: "44444444-4444-4444-8444-444444444444",
@@ -750,5 +751,47 @@ describe("production normal-message adapter with controlled ports", () => {
     if (failure === "overflow") f.reply("x".repeat(1501))
     expect((await runManagedNormalChatTurn(f.input)).state).toBe(failure === "overflow" ? "denied" : "unknown")
     expect(f.port.complete).not.toHaveBeenCalled(); expect(f.port.cancel).toHaveBeenCalledExactlyOnceWith({ operationId: managedNormalChatStopOperationId(scope.runId) })
+  })
+})
+
+
+describe("managed questionnaire public contract", () => {
+  const questionnaire = { title: "A few questions", items: [
+    { name: "direction", prompt: "Which direction?", description: null, required: true, multiple: false,
+      choices: [{ value: "first", label: "First", description: null }, { value: "second", label: "Second", description: null }],
+      input: { label: "Another direction", placeholder: "Describe it" } },
+    { name: "detail", prompt: "Any details?", description: null, required: false, multiple: true,
+      choices: [{ value: "brief", label: "Brief", description: null }, { value: "careful", label: "Careful", description: null }],
+      input: { label: "More detail", placeholder: "Optional detail" } },
+  ] }
+  const required = { name: "direction", values: ["first"], text: null, skipped: false }
+  const skipped = { name: "detail", values: [], text: null, skipped: true }
+  it("preserves partial input and canonicalizes item/choice order before answer hashing", () => {
+    expect(validateManagedQuestionDraft(questionnaire, [])).toEqual([])
+    const draft = [{ name: "detail", values: ["careful", "brief"], text: "Keep my wording", skipped: false }, required]
+    expect(validateManagedQuestionDraft(questionnaire, draft, true)).toEqual([required,
+      { name: "detail", values: ["brief", "careful"], text: "Keep my wording", skipped: false }])
+    expect(draft[0].values).toEqual(["careful", "brief"])
+    expect(validateManagedQuestionDraft(questionnaire, [required, skipped], true)).toEqual([required, skipped])
+  })
+  it.each([
+    [{ ...required, values: ["foreign"] }, skipped],
+    [{ ...required, values: [], skipped: true }, skipped],
+    [{ ...required, text: "Alternative" }, skipped],
+    [{ ...required, values: ["first", "second"] }, skipped],
+    [required],
+    [skipped],
+    [required, { ...skipped, name: "foreign" }],
+    [required, { ...skipped, skipped: false }],
+    [required, { ...skipped, text: "not skipped" }],
+    [{ ...required, values: [], text: "x".repeat(2001) }, skipped],
+  ])("rejects mismatched, incomplete or implicit-skip answer %j", draft => {
+    expect(() => validateManagedQuestionDraft(questionnaire, draft, true)).toThrow()
+  })
+  it("rejects duplicate identities and extra provider/authority data in public question input", () => {
+    expect(managedQuestionnaireSchema.safeParse({ ...questionnaire, session_id: "private" }).success).toBe(false)
+    expect(managedQuestionnaireSchema.safeParse({ ...questionnaire, items: [questionnaire.items[0], questionnaire.items[0]] }).success).toBe(false)
+    expect(managedQuestionnaireSchema.safeParse({ ...questionnaire, items: [{ ...questionnaire.items[0],
+      choices: [questionnaire.items[0].choices[0], questionnaire.items[0].choices[0]] }] }).success).toBe(false)
   })
 })

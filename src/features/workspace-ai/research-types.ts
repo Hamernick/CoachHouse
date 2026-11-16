@@ -34,6 +34,51 @@ export const researchRequestSchema = researchRequestBaseSchema.extend({
 }).refine(value => value.billingMode === "staging_allowance"
   ? value.maximumCredits === 0 && value.target.mode === "new_objective" && !value.publicResearch && !value.context?.length && !value.embeddingApproval
   : value.maximumCredits > 0, { path: ["maximumCredits"], message: "Approve the current chat allowance or credit quote." })
+/** Structured questions carry presentation and answers, never action approval. */
+const managedQuestionKeySchema = z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/)
+export const managedQuestionnaireSchema = z.strictObject({
+  title: z.string().trim().min(1).max(240),
+  items: z.array(z.strictObject({
+    name: managedQuestionKeySchema, prompt: z.string().trim().min(1).max(300), description: z.string().max(300).nullable(),
+    required: z.boolean(), multiple: z.boolean(),
+    choices: z.array(z.strictObject({ value: managedQuestionKeySchema, label: z.string().trim().min(1).max(120), description: z.string().max(300).nullable() })).max(6),
+    input: z.strictObject({ label: z.string().trim().min(1).max(120), placeholder: z.string().max(200) }).nullable(),
+  }).superRefine((item, context) => {
+    if ((!item.choices.length && !item.input) || new Set(item.choices.map(choice => choice.value)).size !== item.choices.length)
+      context.addIssue({ code: "custom", message: "Questions need distinct choices or a freeform input." })
+  })).min(1).max(5),
+}).superRefine((value, context) => {
+  if (new Set(value.items.map(item => item.name)).size !== value.items.length || new TextEncoder().encode(JSON.stringify(value)).byteLength > 16000)
+    context.addIssue({ code: "custom", message: "Question identifiers or size are invalid." })
+})
+export const managedQuestionDraftSchema = z.array(z.strictObject({
+  name: managedQuestionKeySchema, values: z.array(managedQuestionKeySchema).max(6), text: z.string().max(2000).nullable(), skipped: z.boolean(),
+})).max(5).superRefine((draft, context) => {
+  if (new Set(draft.map(answer => answer.name)).size !== draft.length || draft.reduce((total, answer) => total + (answer.text?.length ?? 0), 0) > 2000
+    || draft.some(answer => new Set(answer.values).size !== answer.values.length))
+    context.addIssue({ code: "custom", message: "Answers need distinct identifiers and at most 2000 text characters." })
+})
+/** Canonical order is stable across UI order, reload and JSONB key ordering.
+ * Partial drafts may be incomplete; submitting requires an explicit disposition
+ * for every item. Skipping is allowed only for optional questions. */
+export function validateManagedQuestionDraft(questionnaire: unknown, draft: unknown, complete = false) {
+  const definition = managedQuestionnaireSchema.parse(questionnaire), answers = managedQuestionDraftSchema.parse(draft)
+  const items = new Map(definition.items.map(item => [item.name, item]))
+  for (const answer of answers) {
+    const item = items.get(answer.name)
+    if (!item || answer.values.some(value => !item.choices.some(choice => choice.value === value))
+      || (answer.text !== null && !item.input) || (!item.multiple && (answer.values.length > 1 || (answer.values.length > 0 && Boolean(answer.text))))
+      || (answer.skipped && (item.required || answer.values.length > 0 || answer.text !== null)))
+      throw new Error("The answer does not match the current question.")
+  }
+  return definition.items.flatMap(item => {
+    const answer = answers.find(value => value.name === item.name)
+    if (complete && (!answer || (!answer.skipped && !answer.values.length && !answer.text?.trim())))
+      throw new Error("Answer each question or explicitly skip optional questions.")
+    return answer ? [{ ...answer, values: item.choices.filter(choice => answer.values.includes(choice.value)).map(choice => choice.value) }] : []
+  })
+}
+
 export const knowledgePdfWindowSchema = z.strictObject({ id: z.string().regex(/^file:.+/).max(200), startPage: z.number().int().positive().max(2147483647) })
 export const knowledgeSearchSchema = z.strictObject({ query: z.string().trim().min(1).max(160), kinds: z.array(knowledgeKindSchema).min(1).max(6),
   documentMode: z.enum(["keyword", "hybrid"]).nullable().optional(), uploadCursor: z.uuid().nullable().optional(), pdfWindow: knowledgePdfWindowSchema.nullable().optional() })
