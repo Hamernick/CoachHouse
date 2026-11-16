@@ -310,6 +310,7 @@ export async function runManagedQuestionResponse(input: import("../managed-types
     const sent = await api.events.create(binding.sessionId, { "Idempotency-Key": claim.operationId,
       events: [{ type: "agent.session.input.tool_result", turn_id: binding.rootTurnId, call_id: claim.binding.callId, success: true, output: claim.responseText }] }, options).withResponse()
     binding.requestId = safeRequestId(sent.request_id)
+    if (sent.response.status !== 202) throw new Error("Managed answer acceptance unconfirmed")
     const saved = await questions.bindResponse({ questionId: claim.questionId, revision: claim.revision, operationId: claim.operationId,
       responseHash: claim.responseHash, providerRequestId: binding.requestId, transport: "accepted" })
     if (!["saved", "existing"].includes(saved.state) || saved.runId !== runId) throw new Error("Managed answer receipt unknown")

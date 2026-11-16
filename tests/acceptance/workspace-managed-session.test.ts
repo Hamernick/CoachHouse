@@ -815,7 +815,7 @@ function questionChatFixture() {
   const questionnaire = { title: "Choose a direction", items: [{ name: "direction", prompt: "Which direction?", description: null,
     required: true, multiple: false, choices: [{ value: "small", label: "Small", description: null }], input: null }] }
   let phase: "active" | "waiting" = "active", replyPrefix = "", binding: ManagedQuestionCallBinding | null = null, claimed = false
-  let foreign = false, lost = false
+  let foreign = false, lost = false, unexpectedSuccess = false
   const humanDeadlineAt = new Date(Date.now() + 86400000).toISOString()
   const lease = (remainingMilliseconds: number): ManagedQuestionWorkLease => ({ segmentId: "77777777-7777-4777-8777-777777777777", remainingMilliseconds,
     deadlineAt: new Date(Date.now() + remainingMilliseconds).toISOString(), humanDeadlineAt })
@@ -859,6 +859,7 @@ function questionChatFixture() {
     if (request.method === "POST" && request.url.endsWith("/events")) {
       const inputEvents = request.body?.events
       if (lost && Array.isArray(inputEvents) && inputEvents[0]?.type === "agent.session.input.tool_result") throw new Error("Private lost transport")
+      if (unexpectedSuccess && Array.isArray(inputEvents) && inputEvents[0]?.type === "agent.session.input.tool_result") return json({}, 200)
       return new Response(null, { status: 202, headers: { "x-request-id": "req_question" } })
     }
     if (request.method === "GET" && !request.url.endsWith("/events")) return json(pendingSession())
@@ -876,7 +877,7 @@ function questionChatFixture() {
   const response = () => ({ ...f.input, request: { id: scope.runId, target: { mode: "new_objective" as const, organizationId: scope.organizationId, canvasId: null, revision: 0 },
     kind: "managed_question_response" as const, questionId: projection.id, revision: 1, draftRevision: 0,
     operationId: "99999999-9999-4999-8999-999999999999", mode: "answer" as const } })
-  return { ...f, questions, requests, response, output, foreign: () => { foreign = true }, lost: () => { lost = true } }
+  return { ...f, questions, requests, response, output, foreign: () => { foreign = true }, lost: () => { lost = true }, unexpectedSuccess: () => { unexpectedSuccess = true } }
 }
 
 describe("managed question SDK transport with controlled ports", () => {
@@ -890,6 +891,7 @@ describe("managed question SDK transport with controlled ports", () => {
     expect(f.requests.map(request => request.method)).toEqual(["POST", "GET", "GET", "GET", "POST"])
     expect(f.requests.at(-1)?.body).toMatchObject({ events: [{ type: "agent.session.input.tool_result", call_id: "question_call", output: f.output }] })
     expect(f.requests.at(-1)?.headers.get("Idempotency-Key")).toBe(f.response().request.operationId)
+    expect(f.questions.bindResponse).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ transport: "accepted", operationId: f.response().request.operationId }))
     expect(f.questions.beginWork).toHaveBeenCalledTimes(1); expect(f.questions.claimResponse).toHaveBeenCalledTimes(1)
     expect(f.port.reserve).toHaveBeenCalledTimes(1); expect(f.port.claim).toHaveBeenCalledTimes(1)
     expect(f.questions.readWork).toHaveReturned()
@@ -902,7 +904,7 @@ describe("managed question SDK transport with controlled ports", () => {
     expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "denied", reason: "admission_closed", reserved: true })
     expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.requests).toHaveLength(0)
   })
-  it.each(["unknown", "expired", "foreign action", "lost response"])("does not repost a function result after %s", async failure => {
+  it.each(["unknown", "expired", "foreign action", "lost response", "unexpected 200"])("does not repost a function result after %s", async failure => {
     const f = questionChatFixture()
     expect((await runManagedNormalChatTurn(f.input)).state).toBe("waiting")
     if (failure === "unknown") vi.mocked(f.questions.claimResponse).mockResolvedValue({ state: "unknown", runId: scope.runId, questionId: f.response().request.questionId,
@@ -914,10 +916,15 @@ describe("managed question SDK transport with controlled ports", () => {
     }
     if (failure === "foreign action") f.foreign()
     if (failure === "lost response") f.lost()
+    if (failure === "unexpected 200") f.unexpectedSuccess()
     expect((await runManagedQuestionResponse(f.response())).state).toBe("unknown")
     const functionPosts = () => f.requests.filter(request => request.method === "POST" && Array.isArray(request.body?.events)
       && (request.body!.events as Array<{ type: string }>)[0]?.type === "agent.session.input.tool_result")
-    expect(functionPosts()).toHaveLength(failure === "lost response" ? 1 : 0)
+    expect(functionPosts()).toHaveLength(["lost response", "unexpected 200"].includes(failure) ? 1 : 0)
+    if (failure === "unexpected 200") {
+      expect(f.questions.bindResponse).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ transport: "unknown", operationId: f.response().request.operationId }))
+      expect(f.questions.bindResponse).not.toHaveBeenCalledWith(expect.objectContaining({ transport: "accepted" }))
+    }
     const count = f.requests.length
     expect((await runManagedQuestionResponse({ ...f.response(), request: { ...f.response().request, operationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" } })).state)
       .toBe(failure === "unknown" ? "unknown" : "existing")
