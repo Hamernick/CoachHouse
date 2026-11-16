@@ -164,6 +164,38 @@ integration and shared checkpoint/log updates. Reused unchanged evidence avoided
 unnecessary SQL/browser reruns; the timings above are check durations, not a
 measured speedup.
 
+### November15 send-denial continuation checkpoint
+
+P10 allocated this README, `server/service.ts`,
+`tests/acceptance/google-mail.test.ts` and `tests/browser/google-mail/mail.spec.ts`.
+All four source blobs matched integration `675f8f39` before edits; the existing
+lane/private receipts remain intact.
+
+Change → preserve known authority-denial errors from the postclaim identity
+check and accepted/unknown receipt persistence. Existing client handling then
+hides retrieved mail, draft and history. A denied settlement leaves the durable
+claim locked; generic transport/storage failures still report `send_unknown`.
+Restored access and absent Sent evidence never permit another dispatch.
+
+Affected evidence → nine new service cases fail before the fix; 109 service/route
+cases pass (1.59s), and scoped ESLint/diff checks pass. Eighteen unchanged dependency
+hashes match the prior receipt, retaining SQL/OAuth/provider/private-chat proof
+and unaffected browser evidence with their original limitations.
+
+Required checks → P10 released the browser slot after P01/P02 live work closed.
+The one controlled send-denial browser case passes (8.5s total, 5.3s case), proving
+private UI removal and locked receipt recovery without another send. Its fixture
+server PID/cwd was verified; localhost3193 is stopped with no listener. Integrated
+affected types and graph remain P10-coordinated. Controlled evidence does not
+establish live provider acceptance or delivery. No provider/SQL/OAuth/shared-AI
+changes or real sends.
+
+Recovery → `.tmp/p05/send-denial-verification.json`, matching logs/browser report
+and `send-denial.playwright.config.ts`;
+original `.tmp/p05/managed-disclosure-verification.json` is untouched. P10 owns
+shared logs and integration. Focused service duration is measured; no speedup
+claim. Resource waiting is separate from check execution.
+
 Source references: [send](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send),
 [draft lifecycle](https://developers.google.com/workspace/gmail/api/guides/drafts),
 [threads](https://developers.google.com/workspace/gmail/api/guides/threads),

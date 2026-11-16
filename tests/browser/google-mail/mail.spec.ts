@@ -128,6 +128,40 @@ test("lost send reply disables retry and reload recovers without a second send",
   expect(state.sends).toBe(1); expect(state.external).toEqual([]); expect(state.errors).toEqual([])
 })
 
+test("send authority denial hides private mail and restores only locked receipt recovery", async ({ page }) => {
+  const state = await fixture(page)
+  await open(page); await create(page)
+  await page.getByRole("button", { name: "Approve reviewed email", exact: true }).click()
+  await page.getByLabel("Search Gmail", { exact: true }).fill("private send context")
+  await page.getByRole("button", { name: "Search", exact: true }).click()
+  await page.getByRole("button", { name: "Open email bb22", exact: true }).click()
+  await expect(page.getByText("Full original body", { exact: true })).toBeVisible()
+  // Controlled receipt-write denial after the durable dispatch claim.
+  await page.route("**/api/integrations/google-mail/send**", route => {
+    const body = route.request().postDataJSON(), record = state.records.get(body.id)!
+    expect(body.digest).toBe(record.digest); expect(body.revision).toBe(record.revision)
+    record.state = "dispatching"; state.sends++; state.denied = true
+    return route.fulfill({ status: 403, json: { code: "forbidden" } })
+  })
+  await page.getByRole("button", { name: "Send reviewed email", exact: true }).click()
+  await expect(page.getByRole("alert")).toContainText("Your access changed")
+  await expect(page.getByRole("region", { name: "Retrieved email", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("region", { name: "Saved drafts and receipts", exact: true })).toHaveCount(0)
+  await expect(page.getByLabel("Message", { exact: true })).toHaveCount(0)
+  await expect(page.getByText(identity.email, { exact: true })).toHaveCount(0)
+  expect([...state.records.values()][0].state).toBe("dispatching")
+  state.denied = false
+  await page.getByRole("button", { name: "Refresh connection", exact: true }).click()
+  await expect(page.getByLabel("Search Gmail", { exact: true })).toHaveValue("")
+  await expect(page.getByRole("region", { name: "Retrieved email", exact: true })).toHaveCount(0)
+  await page.getByRole("button", { name: /Saved subject.*Send pending/ }).click()
+  await expect(page.getByLabel("Message", { exact: true })).toBeDisabled()
+  await expect(page.getByRole("button", { name: "Send reviewed email", exact: true })).toHaveCount(0)
+  await page.getByRole("button", { name: "Check provider receipt", exact: true }).click()
+  await expect(page.getByText(/Confirmed in Sent\. Recipient delivery is not confirmed/)).toBeVisible()
+  expect(state.sends).toBe(1); expect(state.external).toEqual([]); expect(state.errors).toEqual([])
+})
+
 test("lost draft reply reuses identity; stale edit retains text and revocation clears retrieved data", async ({ page }) => {
   const state = await fixture(page); state.loseCreate = true
   await open(page)

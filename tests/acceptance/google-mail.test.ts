@@ -213,6 +213,32 @@ describe("Gmail reviewed service and recovery", () => {
     await sendMail(actor, record.id, 1, approved.digest!)
     expect(mocks.provider.sendMailMessage).toHaveBeenCalledTimes(1)
   })
+  describe.each(["forbidden", "connection_changed", "reconnect_required"])("send authority failure %s", code => {
+    it.each(["postclaim", "accepted receipt", "unknown receipt"])("preserves denial at %s and keeps recovery locked", async stage => {
+      const approved = await approveMail(actor, record.id, 1)
+      const denial = new GoogleMailError(code, code === "forbidden" ? 403 : 409)
+      if (stage === "postclaim") {
+        mocks.store.claimMailRecord.mockImplementationOnce(async () => {
+          record.state = "dispatching"
+          mocks.store.getMailConnection.mockRejectedValue(denial)
+          return { claimed: true, record: structuredClone(record) }
+        })
+      } else if (stage === "unknown receipt") {
+        mocks.provider.sendMailMessage.mockRejectedValue(new GoogleMailError("send_unknown", 409))
+      }
+      mocks.store.settleMailRecord.mockRejectedValue(denial)
+      await expect(sendMail(actor, record.id, 1, approved.digest!)).rejects.toBe(denial)
+      expect(record.state).toBe("dispatching")
+      expect(mocks.store.settleMailRecord).toHaveBeenCalledOnce()
+      expect(mocks.store.settleMailRecord.mock.calls[0][3].state).toBe(stage === "accepted receipt" ? "accepted" : "unknown")
+      // Restored authority and absent Sent evidence cannot authorize another send.
+      mocks.store.getMailConnection.mockImplementation(async () => structuredClone(connection))
+      mocks.provider.listMailMessages.mockResolvedValue({ messages: [] })
+      expect((await recoverMail(actor, record.id)).state).toBe("dispatching")
+      expect((await sendMail(actor, record.id, 1, approved.digest!)).state).toBe("dispatching")
+      expect(mocks.provider.sendMailMessage).toHaveBeenCalledTimes(stage === "postclaim" ? 0 : 1)
+    })
+  })
   it.each([{ messages: [] }, { messages: [{ id: "a" }, { id: "b" }] }, { messages: [{ id: "a" }], nextPageToken: "more" }])("keeps absent/ambiguous/incomplete recovery unknown (%j)", async found => {
     Object.assign(record, composeMail(record.draft, identity.email, record.messageId), { state: "unknown" })
     mocks.provider.listMailMessages.mockResolvedValue(found)

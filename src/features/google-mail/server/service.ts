@@ -80,6 +80,9 @@ export async function approveMail(actor: Actor, id: string, revision: number) {
   await recheck(identity)
   return approved
 }
+function isMailAuthorityError(error: unknown): error is GoogleMailError {
+  return error instanceof GoogleMailError && ["unauthorized", "forbidden", "workspace_changed", "connection_changed", "reconnect_required", "permission_required"].includes(error.code)
+}
 export async function sendMail(actor: Actor, id: string, revision: number, digest: string, signal?: AbortSignal) {
   const { identity, connection } = await currentMailIdentity(actor)
   const token = await mailAccessToken(connection)
@@ -96,14 +99,19 @@ export async function sendMail(actor: Actor, id: string, revision: number, diges
     await recheck(identity)
     if (!claim.record.raw) throw new GoogleMailError("invalid_approval")
     sent = await sendMailMessage(token, claim.record.raw, claim.record.draft.threadId, signal)
-  } catch {
-    await settleMailRecord(identity, id, digest, { state: "unknown" }).catch(() => {})
-    throw new GoogleMailError("send_unknown", 409)
+  } catch (error) {
+    let failure = error
+    try { await settleMailRecord(identity, id, digest, { state: "unknown" }) }
+    catch (settlementError) {
+      if (!isMailAuthorityError(failure) && isMailAuthorityError(settlementError)) failure = settlementError
+    }
+    // Authority denial hides retained client content; it never releases the claim.
+    throw isMailAuthorityError(failure) ? failure : new GoogleMailError("send_unknown", 409)
   }
   // Lost persistence response leaves dispatching, not a retryable draft.
   let record: MailRecord
   try { record = await settleMailRecord(identity, id, digest, { state: "accepted", providerMessageId: sent.id, providerThreadId: sent.threadId }) }
-  catch { throw new GoogleMailError("send_unknown", 409) }
+  catch (error) { throw isMailAuthorityError(error) ? error : new GoogleMailError("send_unknown", 409) }
   // Disclosure denial must not rewrite a persisted receipt or hide access loss
   // behind send_unknown: the client must clear its private mailbox view.
   await recheck(identity)
