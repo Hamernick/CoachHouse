@@ -642,6 +642,113 @@ test("structured questions preserve drafts and scope, reconcile one answer and r
   expect(stops).toBe(1); expect(responses).toHaveLength(1)
 })
 
+test("native context capability bounds selection and preserves plain chat and explicit profile transitions", async ({ page }) => {
+  const old = "00000000-0000-4000-8000-000000000901"
+  const requests: ResearchRequest[] = []
+  const turns: { request: ResearchRequest; rootId: string; summary: string }[] = []
+  const items = [
+    { id: "document:mission", revision: null, title: "Mission", group: "Documents", available: true },
+    { id: "document:budget", revision: "2", title: "Budget", group: "Documents", available: true },
+    { id: "document:drive-policy", revision: "3", title: "Drive policy", group: "Documents", detail: "Google Drive", available: true },
+    { id: "file:upload", revision: "4", title: "Uploaded policy", group: "Documents", detail: "Uploaded file", available: true },
+    { id: "document:linked", revision: "5", title: "Linked file", group: "Documents", available: true },
+  ]
+  await page.route("**/__fixture/quote", route => route.fulfill({ json: {
+    billingMode: "staging_allowance", maximumCredits: 0, tariffVersion: "native-fixture-v1", provider: "OpenAI", model: "gpt-6.1-sol",
+    nativeContext: { sourceKind: "native_document", maximumSources: 1, maximumCharacters: 6000 },
+    stagingAllowance: { maximumSubmissions: 20, remainingSubmissions: 20, expiresAt: "2030-01-15T18:00:00Z", memberBilling: "disabled" },
+  } }))
+  await page.route("**/__fixture/composer-context", route => route.fulfill({ json: { items, unavailable: [] } }))
+  const oldEntry = { id: old, rootId: old, turn: 1, status: "succeeded", title: "Earlier plain chat", createdAt: "2026-11-05T11:00:00Z" }
+  await page.route("**/__fixture/conversation", route => {
+    const { rootId } = route.request().postDataJSON()
+    const entries = turns.map((turn, index) => ({ id: turn.request.id, rootId: turn.rootId, turn: turns.filter(value => value.rootId === turn.rootId).indexOf(turn) + 1,
+      status: "succeeded", title: "Native-capable chat", createdAt: `2026-11-05T12:00:0${index}Z` }))
+    const selected = rootId === old ? [oldEntry] : entries.filter(entry => entry.rootId === rootId)
+    return route.fulfill({ json: rootId ? { entries: selected, turns: selected.map(entry => ({ ...entry,
+      prompt: entry.id === old ? "Earlier question" : turns.find(turn => turn.request.id === entry.id)!.request.prompt,
+      summary: entry.id === old ? "Earlier saved answer." : turns.find(turn => turn.request.id === entry.id)!.summary,
+      applied: false, unavailable: false })) } : { entries: [oldEntry, ...entries.filter(entry => !entries.some(later => later.rootId === entry.rootId && later.turn > entry.turn))] } })
+  })
+  const snapshot = (id: string, target: ResearchRequest["target"], summary: string) => ({ version: 1, id, status: "succeeded", credits: null,
+    resultRevision: 1, applicability: "read_only", result: { runId: id, target, responseKind: "answer", title: "Native-capable chat", summary,
+      questions: [], decisions: [], removeReferences: [], sources: [], items: [] } })
+  await page.route("**/__fixture/revision-read", route => {
+    const { id, target } = route.request().postDataJSON()
+    return route.fulfill({ json: { run: snapshot(id, target, id === old ? "Earlier saved answer." : turns.find(turn => turn.request.id === id)!.summary) } })
+  })
+  await page.route("**/api/workspace-ai/research", route => {
+    const request = route.request().postDataJSON() as ResearchRequest
+    requests.push(request)
+    if (request.parentRunId === old) return route.fulfill({ status: 409, json: { reserved: false, failure: { code: "managed_profile_changed" },
+      error: "Start a new chat to use the updated AI capabilities. Your previous chat is saved." } })
+    if (request.context?.some(reference => reference.id === "document:linked")) return route.fulfill({ status: 409, json: { reserved: false,
+      failure: { code: "native_source_unavailable" }, error: "This document has no native text. Choose a Coach House native document." } })
+    const parent = turns.find(turn => turn.request.id === request.parentRunId)
+    const turn = { request, rootId: parent?.rootId ?? request.id,
+      summary: request.context?.length ? "Native document reply." : parent ? "Earlier document context remains access-checked." : "A plain reply without selected sources." }
+    turns.push(turn)
+    return route.fulfill({ json: { run: snapshot(request.id, request.target, turn.summary) } })
+  })
+  await page.goto("/?revisions&new-objective&staging-quote")
+  const sidebar = page.getByRole("complementary", { name: "App sidebar" })
+  const newChat = sidebar.getByRole("button", { name: "New chat", exact: true })
+  const input = page.getByRole("textbox", { name: "Plan an objective or search Particles" })
+  const generate = page.getByRole("button", { name: "Generate plan", exact: true })
+  const select = async (title: string) => {
+    await page.getByRole("button", { name: "Add files and more", exact: true }).click()
+    await page.getByRole("option", { name: new RegExp(title) }).click()
+  }
+  const remove = (title: string) => input.getByRole("button", { name: `Remove ${title} from context`, exact: true }).click()
+  await newChat.click()
+  await expect(page.getByText(/Native document context: at most 1 Coach House document/)).toBeVisible()
+  await expect(page.getByText(/Linked files and Google Drive are not supported/)).toBeVisible()
+  await input.fill("Give me a planning tip"); await generate.click()
+  await expect(page.getByText("A plain reply without selected sources.", { exact: true })).toBeVisible()
+  expect(requests[0]).not.toHaveProperty("context")
+
+  await newChat.click()
+  await input.fill("Use a document")
+  await select("Mission"); await select("Budget")
+  await generate.click()
+  const unsupported = page.getByText("Select at most one Coach House native document. Uploaded files, Google Drive and other context are not supported.", { exact: true })
+  await expect(unsupported).toBeVisible(); expect(requests).toHaveLength(1)
+  await remove("Budget"); await remove("Mission")
+  await select("Drive policy"); await generate.click()
+  await expect(unsupported).toBeVisible(); expect(requests).toHaveLength(1)
+  await remove("Drive policy")
+  await select("Uploaded policy"); await generate.click()
+  await expect(unsupported).toBeVisible(); expect(requests).toHaveLength(1)
+  await remove("Uploaded policy")
+  await select("Linked file"); await generate.click()
+  await expect(page.getByText("This document has no native text. Choose a Coach House native document.", { exact: true })).toBeVisible()
+  expect(turns).toHaveLength(1)
+  await input.fill("Use the native Mission document"); await select("Mission"); await generate.click()
+  await expect(page.getByText("Native document reply.", { exact: true })).toBeVisible()
+  expect(requests[2].context).toEqual([{ id: "document:mission", revision: null }])
+  await input.fill("Continue without another selection"); await input.press("Enter")
+  await expect(page.getByText("Earlier document context remains access-checked.", { exact: true })).toBeVisible()
+  expect(requests[3]).toMatchObject({ parentRunId: requests[2].id })
+  expect(requests[3]).not.toHaveProperty("context")
+
+  await sidebar.getByRole("button", { name: "Earlier plain chat", exact: true }).click()
+  await input.fill("Use native context here"); await select("Mission"); await input.press("Enter")
+  await expect(page.getByText("Start a new chat to use the updated AI capabilities. Your previous chat is saved.", { exact: true })).toBeVisible()
+  expect(requests[4].parentRunId).toBe(old)
+  await expect(sidebar.getByRole("button", { name: "Earlier plain chat", exact: true })).toBeVisible()
+  await newChat.click(); await input.fill("Start clean"); await generate.click()
+  await expect(page.getByText("A plain reply without selected sources.", { exact: true })).toBeVisible()
+  expect(requests).toHaveLength(6)
+  expect(requests[5]).not.toHaveProperty("parentRunId")
+  expect(requests[5]).not.toHaveProperty("context")
+  for (const request of requests) {
+    expect(request).not.toHaveProperty("contextDetails")
+    expect(request).not.toHaveProperty("nativeContext")
+    for (const reference of request.context ?? []) expect(Object.keys(reference).sort()).toEqual(["id", "revision"])
+  }
+  expect(JSON.stringify(await storedComposerDrafts(page))).not.toMatch(/document:mission|Google Drive|Uploaded file/)
+})
+
 test("staging allowance stays truthful through quote, usage and submission while ordinary credits remain unchanged", async ({ page }) => {
   const requests: ResearchRequest[] = []
   let staging = true

@@ -8,7 +8,7 @@ import type { ManagedQuestionProjection } from "../managed-conversation-types"
 import { ResearchBoardAddButton } from "./research-board-drop"
 import type { ResearchPlacement } from "../lib/research-placement"
 import { useAiUsageRequest } from "@/features/ai-credits/client"
-import type { ComposerContextReference } from "@/lib/workspace/composer-context"
+import type { ComposerContextReference, ComposerContextItem } from "@/lib/workspace/composer-context"
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
 import { ResearchPublicOptions } from "./research-public-brief"
 import { useResearchPublicBrief, type ResearchQuote } from "./use-research-public-brief"
@@ -41,7 +41,7 @@ export type ResearchComposer = {
   followup?: { id: string; prepare: () => Promise<boolean> }
   pending: boolean; inputDisabled: boolean; submitDisabled: boolean; submit: () => Promise<void>
 }
-type Props = { parentRunId?: string; restoreRunId?: string; autoStart?: boolean; onRunChange?: (id: string, status: string) => void; context?: ComposerContextReference[]; children?: (composer: ResearchComposer) => ReactNode; target: ResearchTarget; userId: string; planContext?: ResearchPlanContext; stale?: boolean; initialPrompt?: string; onPromptChange?: (prompt: string) => void; onProposal: (result: ResearchResult, draft?: ResearchDraft, placement?: ResearchPlacement) => Promise<boolean>; onClose: () => void }
+type Props = { parentRunId?: string; restoreRunId?: string; autoStart?: boolean; onRunChange?: (id: string, status: string) => void; context?: ComposerContextReference[]; contextDetails?: readonly Pick<ComposerContextItem, "id" | "detail">[]; children?: (composer: ResearchComposer) => ReactNode; target: ResearchTarget; userId: string; planContext?: ResearchPlanContext; stale?: boolean; initialPrompt?: string; onPromptChange?: (prompt: string) => void; onProposal: (result: ResearchResult, draft?: ResearchDraft, placement?: ResearchPlacement) => Promise<boolean>; onClose: () => void }
 type RunResponse = { run?: unknown; error?: string; failure?: { code?: unknown } }
 const scopeIdentity = (target: ResearchTarget) => target.mode === "new_objective" ? `${target.organizationId}:new_objective:${target.canvasId ?? "default"}` : `${target.organizationId}:${target.objectiveId}:${target.plan?.id ?? "new"}${target.proposalId ? `:proposal:${target.proposalId}` : ""}`
 const identity = (target: ResearchTarget) => `${scopeIdentity(target)}:${target.revision}:${target.plan?.revision ?? ""}`
@@ -51,7 +51,7 @@ export function WorkspaceResearch(props: Props) {
   // A target change owns a new session; late responses cannot reach its state or storage.
   return <ResearchSession key={`${props.userId}:${identity(props.target)}`} {...props} />
 }
-function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, context, children, target, userId, planContext, stale: targetStale, initialPrompt = "", onPromptChange, onProposal, onClose }: Props) {
+function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, context, contextDetails, children, target, userId, planContext, stale: targetStale, initialPrompt = "", onPromptChange, onProposal, onClose }: Props) {
   const sendChat = useResearchChatStream(userId)
   const [prompt, setPrompt] = useState(initialPrompt), [skill, setSkill] = useState<ResearchRequest["skill"]>(initialResearchSkill(target))
   const [quote, setQuote] = useState<Quote | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false)
@@ -164,7 +164,7 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
   const embeddingApproved = !quote?.embedding || approvedEmbeddingTariff === quote.tariffVersion
   const start = async () => {
     if (!quote || researchSubmitDisabled({ quote, embeddingApproved, busy: working.current, checking: false, runId, result, stale: Boolean(targetStale), prompt, failure })) return
-    const contextError = stagingContextError(quote, context)
+    const contextError = stagingContextError(quote, context, contextDetails)
     if (contextError) {
       setError(contextError)
       return
@@ -349,6 +349,7 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
   const panel = <form aria-label={target.mode === "new_objective" ? "Plan a new objective" : target.plan ? "Revise plan with AI" : "Research objective"} inert={Boolean(children) ? checking : undefined} className="particle-ui min-w-0 space-y-3 p-1 text-left [&_button]:touch-manipulation [@media(pointer:coarse)]:[&_button]:min-h-11" onSubmit={event => { event.preventDefault(); void start() }}>
     {!result && <>{!children && <Textarea aria-label="Research request" placeholder={target.mode === "new_objective" ? "What do you want to accomplish?" : target.plan ? "What should change in this plan?" : "What should we find or develop?"} value={prompt} onChange={event => { setPrompt(event.target.value); onPromptChange?.(event.target.value) }} maxLength={2000} required rows={3} disabled={busy || Boolean(runId)} className="rounded-xl px-3 py-2" />}
       {!children && target.mode !== "new_objective" && <ParticleSelect aria-label="Research approach" value={skill} onChange={event => setSkill(event.target.value as ResearchRequest["skill"])} disabled={busy || Boolean(runId)}><option value="research">Research</option><option value="partnerships">Find partners &amp; resources</option><option value="planning">Develop the plan</option></ParticleSelect>}
+      {nativeContextNotice(quote)}
       <ResearchPublicOptions available={publicAvailable} disabled={busy || Boolean(runId)} quote={quote} embeddingApproved={embeddingApproved} onApproveEmbedding={()=>setApprovedEmbeddingTariff(quote?.tariffVersion ?? null)} publicResearch={publicResearch} hasRun={Boolean(runId)} onChange={(value,awaitingReview)=>void updatePublicResearch(value,awaitingReview)} /></>}
     {showVerifiedPreview(Boolean(preview), stale, checking, Boolean(children)) && <>
       {editing && draft ? <ResearchDraftEditor result={result!} draft={draft.value} disabled={busy || attempted || (recovery.busy && !autosaving) || recovery.uncertain || !recovery.ready} onChange={value => setDraft({ ...draft, value })} />
@@ -421,9 +422,17 @@ function renderQuestionPanel(props: {
 
 function questionInputBusy(busy: boolean, question: ManagedQuestionProjection | null) { return busy || Boolean(question) }
 
-function stagingContextError(quote: Quote, context: ComposerContextReference[] | undefined) {
-  return quote.billingMode === "staging_allowance" && context?.length
-    ? "Staging chat supports messages without attachments. Remove the attached context and try again." : null
+function stagingContextError(quote: Quote, context: ComposerContextReference[] | undefined, details: Props["contextDetails"]) {
+  if (quote.billingMode !== "staging_allowance" || !context?.length) return null
+  if (!quote.nativeContext) return "Staging chat supports messages without attachments. Remove the attached context and try again."
+  return context.length > quote.nativeContext.maximumSources || context.some(reference => !/^document:[\w-]+$/.test(reference.id)
+    || ["Google Drive", "Uploaded file"].includes(details?.find(item => item.id === reference.id)?.detail ?? ""))
+    ? "Select at most one Coach House native document. Uploaded files, Google Drive and other context are not supported." : null
+}
+
+function nativeContextNotice(quote: Quote | null) {
+  if (quote?.billingMode !== "staging_allowance" || !quote.nativeContext) return null
+  return <p className="text-xs text-muted-foreground">Native document context: at most {quote.nativeContext.maximumSources} Coach House document, up to {quote.nativeContext.maximumCharacters.toLocaleString()} characters of native text. Linked files and Google Drive are not supported. Removing a selection keeps earlier chat context; access is checked before use.</p>
 }
 
 function quoteForUsage(quote: Quote | null, runId: string | null, organizationId: string) {
