@@ -105,6 +105,21 @@ describe("bounded M1a qualification observer", () => {
     expect(f.cancel).not.toHaveBeenCalled(); expect(f.stream.controller.signal.aborted).toBe(true); expect(vi.getTimerCount()).toBe(0)
   })
 
+  it.each(["matching", "missing", "foreignTurn", "foreignSession", "child"])(
+    "distinguishes cancelled metadata from a %s cancellation event", async variant => {
+      const f = fixture()
+      f.observeUsage.mockImplementation(async () => ({ retrieved: true, snapshot: { ...f.snapshot(), status: "cancelled" } }))
+      const task = observeManagedQualificationTurn(f.input)
+      if (variant !== "missing") f.emit({ ...terminal(variant === "foreignSession" ? "other_session" : "sess_1",
+        variant === "foreignTurn" ? "other_turn" : "turn_1", variant === "child" ? "child" : null),
+        type: "agent.session.turn.cancelled" } as AgentSessionEvent)
+      await vi.advanceTimersByTimeAsync(137_000)
+      expect(await task).toMatchObject({ trigger: variant === "matching" ? "terminal_event" : "deadline",
+        terminalStatus: "cancelled", observationEnd: "limit", reconciliationRequired: true })
+      expect(f.cancel).toHaveBeenCalledTimes(variant === "matching" ? 0 : 1)
+      expect(f.observeUsage).toHaveBeenCalledTimes(6); expect(f.stream.controller.signal.aborted).toBe(true)
+    })
+
   it("keeps unknown cancellation and null/revised usage without claiming zero liability", async () => {
     const f = fixture()
     f.input.turnStartedAt = new Date(epoch - 120_000).toISOString()

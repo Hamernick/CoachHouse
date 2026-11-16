@@ -3,6 +3,7 @@ import OpenAI from "openai"
 import { createHash } from "node:crypto"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
 import { createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
+import { observeManagedQualificationTurn } from "../../src/features/workspace-ai/server/managed-qualification"
 import { managedDocumentedQualification, managedDocumentedCreate, managedEvaluation, managedEvaluationInput, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationSequence } from "../../src/features/workspace-ai/server/managed-evaluation"
 import { executeManagedSyntheticProbe, type ManagedDataBinding } from "../../src/features/workspace-ai/server/managed-data-boundary"
 import { isManagedTurnEvent, type ManagedApplicationBoundary, type ManagedFunctionResult, type ManagedSessionBinding, type ManagedSessionScope } from "../../src/features/workspace-ai/managed-types"
@@ -329,6 +330,46 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
     await f.adapter.cancel(scope, "cancel-1")
     expect(f.calls.filter(c => c.method === "POST").map(c => c.body)).toEqual([{ events: [{ type: "agent.session.input.cancel" }] }])
     expect(f.boundary.executeFunction).not.toHaveBeenCalled()
+  })
+  it.each([0, 800])("diagnoses buffered cancellation behind 80 deltas with %sms per authority check", async authorityMs => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] })
+    try {
+      const f = fixture(); f.bind()
+      const started = Date.now(), delivered: string[] = [], checks: number[] = []
+      // Synthetic diagnostic parameters, not measurements of the live stream.
+      const frames = [...Array.from({ length: 80 }, (_, index) => ({ type: "agent.session.turn.output_text.delta",
+        event_id: `delta_${index}`, session_id: "sess_1", turn_id: "turn_1", item_id: "item_1", content_index: 0, delta: "x" })),
+        { type: "agent.session.turn.cancelled", event_id: "cancelled", session_id: "sess_1", turn_id: "turn_1", turn: turn(usage, "cancelled"), usage }]
+      f.respond(() => new Response(new ReadableStream({ start(controller) {
+        controller.enqueue(new TextEncoder().encode(frames.map(event => `data: ${JSON.stringify(event)}\n\n`).join("")))
+      } }), { headers: { "content-type": "text/event-stream" } }))
+      const stream = await f.adapter.subscribe(scope)
+      vi.mocked(f.boundary.authorize).mockImplementation(async () => {
+        checks.push(Date.now() - started)
+        if (authorityMs) await new Promise(resolve => setTimeout(resolve, authorityMs))
+      })
+      vi.mocked(f.boundary.readDataAuthority).mockImplementation(async () => {
+        if (authorityMs) await new Promise(resolve => setTimeout(resolve, authorityMs))
+        return { binding: f.dataBinding(), accessAllowed: true }
+      })
+      const cancel = vi.fn(async () => {}), observeUsage = vi.fn(async () => ({ retrieved: true,
+        snapshot: { sessionId: "sess_1", turnId: "turn_1", status: "cancelled", retrievedAt: new Date().toISOString(), usage, certainty: "provisional" as const } }))
+      const task = observeManagedQualificationTurn({ scope, sessionId: "sess_1", turnId: "turn_1", attemptId: "burst-turn",
+        turnStartedAt: new Date(started).toISOString(), cancelId: "burst-cancel", observationIds: ["o1", "o2", "o3", "o4", "o5", "o6"],
+        harness: { cancel, observeUsage, subscribe: async () => ({ controller: stream.controller, async *[Symbol.asyncIterator]() {
+          for await (const event of stream) { delivered.push(event.type); yield event }
+        } }) } })
+      await vi.advanceTimersByTimeAsync(119_999)
+      expect(cancel).not.toHaveBeenCalled()
+      if (authorityMs) expect(delivered.filter(type => type.endsWith(".delta"))).toHaveLength(74)
+      await vi.advanceTimersByTimeAsync(18_001)
+      expect(await task).toMatchObject({ trigger: authorityMs ? "deadline" : "terminal_event", terminalStatus: "cancelled", observationEnd: "limit" })
+      expect(observeUsage).toHaveBeenCalledTimes(6)
+      expect(cancel).toHaveBeenCalledTimes(authorityMs ? 1 : 0)
+      expect(delivered.includes("agent.session.turn.cancelled")).toBe(!authorityMs)
+      expect(delivered.filter(type => type.endsWith(".delta"))).toHaveLength(authorityMs ? 75 : 80)
+      expect(checks[0]).toBe(0); expect(stream.controller.signal.aborted).toBe(true)
+    } finally { vi.clearAllTimers(); vi.useRealTimers() }
   })
   it("checks current access before yielding each streamed event", async () => {
     const f = fixture(); f.bind(); const stream = await f.adapter.subscribe(scope); f.deny()
