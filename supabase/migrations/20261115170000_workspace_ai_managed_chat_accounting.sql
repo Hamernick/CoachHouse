@@ -38,7 +38,7 @@ begin
  if public.workspace_ai_provider_exposure(null) is null or public.workspace_ai_provider_exposure(p_org_id) is null then
    return jsonb_build_object('state','denied','runId',p_id,'reason','provider_exposure_unknown'); end if;
  begin
-   result:=public.reserve_workspace_ai_plan_run(p_id,p_org_id,p_actor_id,p_payload->>'inputHash',p_payload->'target',
+   result:=public.reserve_workspace_ai_research_run(p_id,p_org_id,p_actor_id,p_payload->>'inputHash',p_payload->'target',
      p_payload->>'prompt',p_payload->'tariff',(p_payload->>'maxCredits')::integer,maximum::integer);
  exception when raise_exception then
    reason:=case sqlerrm when 'Not enough AI credits' then 'credits_unavailable'

@@ -19,7 +19,7 @@ insert into finance_payload values(jsonb_build_object('generationEnabled',true,'
  'maximumProviderExposureMicrodollars',1000,'boundEvidence','synthetic-native-proof-only','inputHash',repeat('a',64),'maxCredits',10,'prompt','A synthetic question',
  'tariff',jsonb_build_object('version','fixture','model','fixture','inputMicrodollarsPerMillion',1000000,'cachedMicrodollarsPerMillion',0,'outputMicrodollarsPerMillion',2000000,'microdollarsPerCredit',10),
  'target',jsonb_build_object('runtime','managed_chat','kind','particle_research','mode','new_objective','userId','00000000-0000-0000-0000-000000000002',
- 'organizationId','00000000-0000-0000-0000-000000000001','canvasId',null,'revision',null,
+ 'organizationId','00000000-0000-0000-0000-000000000001','canvasId',null,'revision',0,
  'conversation',jsonb_build_object('id','fa100000-0000-4000-8000-000000000001','parentId',null,'turn',1,'draftRevision',0))));
 create function pg_temp.finance_admit(payload jsonb) returns jsonb language sql as $$
  select public.workspace_ai_managed_chat_admit_locked('fa100000-0000-4000-8000-000000000001',
