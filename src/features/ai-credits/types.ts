@@ -16,3 +16,83 @@ export type AiCreditAccount = {
   lots: Array<{ kind: "included" | "purchased" | "adjustment"; expiresAt: string | null; expired?: boolean; restricted?: boolean; credits: number; spent: number; reserved: number }>
   history: Array<{ id: string; status: string; created_at: string; charged_credits: number | null; max_credits: number; settled_at: string | null }>
 }
+
+/** Production chat identities come from verified server state, never operator fixtures. */
+export type ManagedChatIdentity = {
+  runId: string
+  organizationId: string
+  actorId: string
+  conversationId: string
+  parentRunId: string | null
+  draftRevision: number
+  turn: number
+  configurationHash: string
+  accessRevision: string
+  inputHash: string
+}
+export type ManagedChatScope = Pick<ManagedChatIdentity, "runId" | "organizationId" | "actorId">
+export type ManagedChatUsage = { inputTokens: number | null; cachedInputTokens: number | null; outputTokens: number | null }
+export type ManagedChatAdmissionDenial = "ai_disabled" | "provider_exposure_unbounded" | "provider_exposure_unknown"
+  | "credits_unavailable" | "usage_limit" | "capacity_busy"
+export type ManagedChatAccountingUnknown = { state: "unknown"; runId: string; reason: "accounting_unavailable" }
+export type ManagedChatExisting = { state: "existing"; runId: string; dispatch: false }
+export type ManagedChatReserveInput = ManagedChatIdentity & {
+  /** Trusted deployment policy. Omission keeps generation OFF. */
+  generationEnabled?: boolean
+  maximumProviderExposureMicrodollars: number | null
+  boundEvidence: string | null
+  maxCredits: number
+  tariff: AiRateCard
+  /** This build does not activate member billing. */
+  memberBillingEnabled: false
+}
+export type ManagedChatAdmission =
+  | { state: "denied"; runId: string; reason: ManagedChatAdmissionDenial }
+  | { state: "reserved"; runId: string; created: true; dispatch: false }
+  | ManagedChatExisting | ManagedChatAccountingUnknown
+export type ManagedChatClaimInput = ManagedChatIdentity & { kind: "start" | "continue"; providerSessionId: string | null }
+export type ManagedChatClaim =
+  | { state: "claimed"; runId: string; dispatch: true }
+  | { state: "denied"; runId: string; reason: "admission_closed" | "conversation_changed" }
+  | ManagedChatExisting | ManagedChatAccountingUnknown
+export type ManagedChatCorrelationInput = ManagedChatIdentity & {
+  providerSessionId: string | null
+  rootTurnId: string | null
+  providerRequestId: string | null
+  transport: "accepted" | "unknown"
+}
+export type ManagedChatRecorded = { state: "recorded"; runId: string } | ManagedChatAccountingUnknown
+export type ManagedChatMemberBilling = "disabled" | "pending_usage" | "zero" | "settled"
+export type ManagedChatResultInput = ManagedChatIdentity & {
+  outcome: "succeeded" | "failed" | "canceled"
+  replyKind: "answer" | "clarify" | null
+  usage: ManagedChatUsage | null
+  /** Durable retrieval order; not a fabricated provider revision. */
+  observationSequence: number
+  providerSessionId: string
+  rootTurnId: string
+}
+export type ManagedChatResult =
+  | { state: "recorded"; runId: string; memberBilling: ManagedChatMemberBilling; providerCostState: "unconfirmed" }
+  | ManagedChatExisting | ManagedChatAccountingUnknown
+export type ManagedChatFinancialState =
+  | { state: "known"; runId: string; memberBilling: ManagedChatMemberBilling; memberChargedCredits: number | null
+      providerCostState: "unconfirmed" | "measured"; maximumProviderExposureMicrodollars: number | null
+      observedHighWaterMicrodollars: number; estimatedMicrodollars: number | null }
+  | ManagedChatAccountingUnknown
+export type ManagedChatCancel =
+  | { state: "claimed"; runId: string; dispatch: true; providerSessionId: string }
+  | { state: "unbound"; runId: string; dispatch: false }
+  | ManagedChatExisting | ManagedChatAccountingUnknown
+
+/** P01 owns conversation binding/content authority and atomic publication.
+ * Accounting uncertainty always retains the same run identity; only a new
+ * durable claim permits dispatch. No synthetic evaluation mode is accepted. */
+export type ManagedChatAccountingPorts = {
+  reserveManagedChatTurn(input: ManagedChatReserveInput): Promise<ManagedChatAdmission>
+  claimManagedChatTurn(input: ManagedChatClaimInput): Promise<ManagedChatClaim>
+  correlateManagedChatTurn(input: ManagedChatCorrelationInput): Promise<ManagedChatRecorded>
+  recordManagedChatResult(input: ManagedChatResultInput): Promise<ManagedChatResult>
+  readManagedChatFinancialState(input: ManagedChatScope): Promise<ManagedChatFinancialState>
+  cancelManagedChatTurn(input: ManagedChatScope & { operationId: string }): Promise<ManagedChatCancel>
+}

@@ -27,3 +27,11 @@ export type { ManagedDocumentedQualificationAuthorization, ManagedDocumentedQual
 export { evaluateCancellationRequalificationAdmission } from "./server/managed-accounting"
 export { MANAGED_CANCELLATION_REQUALIFICATION_LIMITS } from "./managed-types"
 export type { ManagedCancellationRequalificationAuthorization, ManagedCancellationRequalificationBinding, ManagedCancellationRequalificationExposure } from "./managed-types"
+
+export type {
+  ManagedChatIdentity, ManagedChatScope, ManagedChatUsage, ManagedChatAdmissionDenial,
+  ManagedChatAccountingUnknown, ManagedChatExisting, ManagedChatReserveInput, ManagedChatAdmission,
+  ManagedChatClaimInput, ManagedChatClaim, ManagedChatCorrelationInput, ManagedChatRecorded,
+  ManagedChatMemberBilling, ManagedChatResultInput, ManagedChatResult, ManagedChatFinancialState,
+  ManagedChatCancel, ManagedChatAccountingPorts,
+} from "./types"
