@@ -56,6 +56,19 @@ export interface ManagedApplicationBoundary {
   executeFunction(binding: ManagedSessionBinding, call: ManagedFunctionCall, attemptId: string): Promise<ManagedFunctionResult>
 }
 
+/** Metadata only. SDK decoded time is not network arrival time. Never pass text,
+ * arguments, outputs, payloads or error messages through this callback. */
+export type ManagedEventDiagnostic = {
+  phase: "decoded" | "authorized" | "discarded" | "observer_matched" | "observer_rejected" | "stream_open" | "stream_end" | "stream_abort" | "cancel_accepted"
+  type?: string
+  eventId?: string
+  requestId?: string | null
+  sessionId?: string
+  turnId?: string
+  root?: boolean
+}
+export type ManagedEventDiagnosticPort = (event: ManagedEventDiagnostic) => void
+
 export type ManagedUsageSnapshot = {
   sessionId: string
   turnId: string

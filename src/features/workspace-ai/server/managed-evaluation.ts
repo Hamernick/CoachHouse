@@ -2,7 +2,7 @@ import "server-only"
 import { createHash } from "node:crypto"
 import type { ManagedEvaluationPolicy } from "@/features/ai-credits/accounting"
 import type { SessionCreateParamsNonStreaming } from "openai/resources/beta/agents/sessions/sessions"
-import { MANAGED_SYNTHETIC_BOUNDARY_VERSION, MANAGED_SYNTHETIC_FUNCTION_NAME, prepareManagedSyntheticTurn, type ManagedDataAuthority, type ManagedDataBinding } from "./managed-data-boundary"
+import { MANAGED_SYNTHETIC_BOUNDARY_VERSION, MANAGED_SYNTHETIC_FUNCTION_NAME, prepareManagedSyntheticTurn, prepareManagedCancellationTurn, type ManagedDataAuthority, type ManagedDataBinding } from "./managed-data-boundary"
 
 /** Proposed configuration only. This module performs no provider or database I/O. */
 export const managedEvaluation = {
@@ -32,6 +32,11 @@ export const managedDocumentedCreate = Object.freeze({
 })
 
 export const managedDocumentedQualification = Object.freeze({ ...managedDocumentedCreate, version: "m1a-documented-qualification-v1" })
+export const managedCancellationRequalification = Object.freeze({
+  ...managedDocumentedCreate, version: "m1a-cancellation-requalification-v1",
+  configurationHash: "6c85bc1a588f5c71c431c4f9e2a21b271138ac8c927d2a3d6df94b04a8d39f93",
+})
+
 export const isManagedFullEvaluation = (version: string) => version === managedEvaluation.version || version === managedDocumentedQualification.version
 
 /** P10-reviewed standard pricing. Cache-write charges are not separately observable
@@ -56,6 +61,16 @@ export function managedEvaluationInput(binding: ManagedDataBinding, authority: M
 }
 
 export function managedEvaluationRequest(binding: ManagedDataBinding, authority: ManagedDataAuthority): SessionCreateParamsNonStreaming {
+  if (binding.configurationVersion === managedCancellationRequalification.version) return {
+    agent: {
+      model: managedEvaluation.model,
+      instructions: "This is a synthetic cancellation test. No customer data, files, tools, external research, or application changes.",
+      service_tier: "default", reasoning: { effort: "low" }, text: { verbosity: "low" },
+      multi_agent: { enabled: false }, compaction: { async: false }, tools: [],
+    },
+    environment: { type: "none" }, input: prepareManagedCancellationTurn(binding, authority),
+    review: "none", vault_ids: [], stream: false,
+  }
   return {
     agent: {
       model: managedEvaluation.model,

@@ -94,6 +94,14 @@ const probeSchema = z.strictObject({
   arguments: z.strictObject({ fixture: z.literal("m1a-fixed-probe-v1") }),
 })
 
+/** Separate one-turn cancellation fixture; no tool capability or customer input. */
+export function prepareManagedCancellationTurn(binding: ManagedDataBinding, authority: ManagedDataAuthority) {
+  if (binding.configurationVersion !== "m1a-cancellation-requalification-v1" || binding.providerSessionId !== null)
+    throw new ManagedDataBoundaryError()
+  assertManagedSyntheticAccess(binding, authority)
+  return fixtureInputs.cancellation
+}
+
 /** P02 must first match the current required action's session/turn/call identity.
  * Historical function-call items are not dispatch authority. This fixed handler
  * reads no customer source and has no database, network or accounting effect.

@@ -2,11 +2,11 @@ import "server-only"
 import { z } from "zod"
 import { createHash } from "node:crypto"
 import type OpenAI from "openai"
-import { managedAiAccounting, type ManagedAccountingCommand, type ManagedUsageObservation, type ManagedEvaluationException, type ManagedDocumentedCreateAuthorization, type ManagedDocumentedQualificationAuthorization, MANAGED_DOCUMENTED_QUALIFICATION_LIMITS } from "@/features/ai-credits/accounting"
+import { MANAGED_CANCELLATION_REQUALIFICATION_LIMITS, type ManagedCancellationRequalificationAuthorization, managedAiAccounting, type ManagedAccountingCommand, type ManagedUsageObservation, type ManagedEvaluationException, type ManagedDocumentedCreateAuthorization, type ManagedDocumentedQualificationAuthorization, MANAGED_DOCUMENTED_QUALIFICATION_LIMITS } from "@/features/ai-credits/accounting"
 import type { AiRateCard } from "@/features/ai-credits"
-import type { ManagedApplicationBoundary, ManagedCleanupApproval, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
+import type { ManagedEventDiagnosticPort, ManagedApplicationBoundary, ManagedCleanupApproval, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
 import { executeManagedSyntheticProbe, type ManagedDataBinding } from "./managed-data-boundary"
-import { managedDocumentedCreate, managedDocumentedQualification, managedEvaluation } from "./managed-evaluation"
+import { managedCancellationRequalification, managedDocumentedCreate, managedDocumentedQualification, managedEvaluation } from "./managed-evaluation"
 import { createManagedSessionAdapter } from "./managed-session"
 
 const storedBinding = z.object({
@@ -23,10 +23,21 @@ const retainedRuns = z.object({ original: retainedReference, diagnostic: retaine
 const qualificationLimits = z.custom<typeof MANAGED_DOCUMENTED_QUALIFICATION_LIMITS>(value => typeof value === "object" && value !== null
   && Object.keys(value).length === Object.keys(MANAGED_DOCUMENTED_QUALIFICATION_LIMITS).length
   && Object.entries(MANAGED_DOCUMENTED_QUALIFICATION_LIMITS).every(([key, expected]) => (value as Record<string, unknown>)[key] === expected))
+const hashedReference = retainedReference.extend({ wholeRowSha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict()
+const retainedFour = z.object({ original: hashedReference, diagnostic: hashedReference,
+  documentedCreate: hashedReference.extend({ providerSessionId: z.string().min(1) }).strict(),
+  fullQualification: hashedReference.extend({ providerSessionId: z.string().min(1) }).strict(),
+  acceptedAggregateUnknownExposure: z.literal(true), acceptedPotentialConcurrentExpense: z.literal(true) }).strict()
+const cancellationLimits = z.custom<typeof MANAGED_CANCELLATION_REQUALIFICATION_LIMITS>(value => typeof value === "object" && value !== null
+  && Object.keys(value).length === Object.keys(MANAGED_CANCELLATION_REQUALIFICATION_LIMITS).length
+  && Object.entries(MANAGED_CANCELLATION_REQUALIFICATION_LIMITS).every(([key, expected]) => (value as Record<string, unknown>)[key] === expected))
 const authorizationBase = z.object({ id: z.string(), approvalReference: z.string().nullable(),
   providerProjectId: z.string().nullable(), deadlineAt: z.string() })
 const legacyAuthorization = authorizationBase.extend({ absentSessionThresholdAccepted: z.never().optional(), retainedPair: z.never().optional(), retainedRuns: z.never().optional(), limits: z.never().optional() })
 const authorization = z.discriminatedUnion("mode", [
+  authorizationBase.extend({ mode: z.literal("synthetic_cancellation_requalification_once"), sessionSpendThresholdCents: z.null(),
+    absentSessionThresholdAccepted: z.literal(true), retainedRuns: retainedFour, limits: cancellationLimits,
+    diagnostic: z.never().optional(), retainedPair: z.never().optional() }),
   legacyAuthorization.extend({ mode: z.literal("proven_bound"), diagnostic: z.never().optional() }),
   legacyAuthorization.extend({ mode: z.literal("synthetic_one_test_exception"), diagnostic: diagnosticProfile.optional() }),
   authorizationBase.extend({ mode: z.literal("synthetic_documented_create_once"), sessionSpendThresholdCents: z.null(),
@@ -34,7 +45,8 @@ const authorization = z.discriminatedUnion("mode", [
   authorizationBase.extend({ mode: z.literal("synthetic_documented_qualification_once"), sessionSpendThresholdCents: z.null(),
     absentSessionThresholdAccepted: z.literal(true), retainedRuns, limits: qualificationLimits, diagnostic: z.never().optional(), retainedPair: z.never().optional() }),
 ])
-type ExpectedAuthorization = Pick<ManagedDocumentedQualificationAuthorization, "mode" | "id" | "approvalReference" | "providerProjectId" | "deadlineAt" | "sessionSpendThresholdCents" | "absentSessionThresholdAccepted" | "retainedRuns" | "limits">
+type ExpectedAuthorization = Pick<ManagedCancellationRequalificationAuthorization, "mode" | "id" | "approvalReference" | "providerProjectId" | "deadlineAt" | "sessionSpendThresholdCents" | "absentSessionThresholdAccepted" | "retainedRuns" | "limits">
+  | Pick<ManagedDocumentedQualificationAuthorization, "mode" | "id" | "approvalReference" | "providerProjectId" | "deadlineAt" | "sessionSpendThresholdCents" | "absentSessionThresholdAccepted" | "retainedRuns" | "limits">
   | Pick<ManagedEvaluationException, "id" | "approvalReference" | "providerProjectId" | "deadlineAt" | "diagnostic">
   | Pick<ManagedDocumentedCreateAuthorization, "mode" | "id" | "approvalReference" | "providerProjectId" | "deadlineAt" | "sessionSpendThresholdCents" | "absentSessionThresholdAccepted" | "retainedPair">
 
@@ -42,6 +54,12 @@ type ExpectedAuthorization = Pick<ManagedDocumentedQualificationAuthorization, "
 export function matchesManagedEvaluationAuthorization(actual: z.infer<typeof authorization> | undefined, expected: ExpectedAuthorization) {
   if (!actual || actual.id !== expected.id || actual.approvalReference !== expected.approvalReference
     || actual.providerProjectId !== expected.providerProjectId || Date.parse(actual.deadlineAt) !== expected.deadlineAt) return false
+  if ("mode" in expected && expected.mode === "synthetic_cancellation_requalification_once") {
+    return actual.mode === expected.mode && actual.sessionSpendThresholdCents === null && expected.sessionSpendThresholdCents === null
+      && actual.absentSessionThresholdAccepted === true && expected.absentSessionThresholdAccepted === true
+      && cancellationLimits.safeParse(expected.limits).success
+      && JSON.stringify(actual.retainedRuns) === JSON.stringify(retainedFour.parse(expected.retainedRuns))
+  }
   if ("mode" in expected && expected.mode === "synthetic_documented_qualification_once") {
     return actual.mode === expected.mode && actual.sessionSpendThresholdCents === null && expected.sessionSpendThresholdCents === null
       && actual.absentSessionThresholdAccepted === true && expected.absentSessionThresholdAccepted === true
@@ -88,10 +106,11 @@ export function createManagedEvaluationLedger(input: LedgerInput, accounting: Ma
 /** One qualification's HTTP ceilings. Durable SQL tickets remain authoritative;
  * this transport guard never retries, starts work, or creates a second ledger. */
 export function createManagedQualificationTransport(input: LedgerInput & {
-  accounting: ManagedAccountingPort; authorization: ManagedDocumentedQualificationAuthorization
+  accounting: ManagedAccountingPort; authorization: ManagedDocumentedQualificationAuthorization | ManagedCancellationRequalificationAuthorization
 }) {
   const ledger = createManagedEvaluationLedger(input, input.accounting)
-  const limits = MANAGED_DOCUMENTED_QUALIFICATION_LIMITS
+  const cancellation = input.authorization.mode === "synthetic_cancellation_requalification_once"
+  const limits = cancellation ? MANAGED_CANCELLATION_REQUALIFICATION_LIMITS : MANAGED_DOCUMENTED_QUALIFICATION_LIMITS
   const caps = { create: limits.maximumCreates, input: limits.maximumUserInputs, function: limits.maximumFunctionOutputs,
     cancel: limits.maximumCancels, events: limits.maximumEventStreams, root_list: limits.maximumRootLists,
     session: limits.maximumSessionGets, history: limits.maximumHistoryGets, usage: limits.maximumUsageGetsPerTurn * limits.maximumAdmittedTurns }
@@ -131,7 +150,7 @@ export function createManagedQualificationTransport(input: LedgerInput & {
         } else if (method === "GET" && sessionId && body === null) {
           if (url.pathname === base && !url.search) kind = "session"
           else if (url.pathname === `${base}/events` && !url.search) kind = "events"
-          else if (url.pathname === `${base}/turns` && url.searchParams.get("limit") === "4" && url.searchParams.get("order") === "asc"
+          else if (url.pathname === `${base}/turns` && url.searchParams.get("limit") === (cancellation ? "2" : "4") && url.searchParams.get("order") === "asc"
             && [...url.searchParams.keys()].sort().join(",") === "limit,order") kind = "root_list"
           else if (url.pathname === `${base}/items` && url.searchParams.get("limit") === "100" && url.searchParams.get("order") === "asc"
             && [...url.searchParams.keys()].sort().join(",") === "limit,order") kind = "history"
@@ -172,6 +191,7 @@ type ManagedHarnessInput = {
   accounting?: ManagedAccountingPort
   /** Used only by the separately approved local operator. */
   exception?: ExpectedAuthorization
+  eventDiagnostics?: ManagedEventDiagnosticPort
   authorizeCleanup?: (scope: ManagedSessionScope, approval: ManagedCleanupApproval) => Promise<void>
 }
 
@@ -190,13 +210,16 @@ export function createManagedEvaluationHarness(input: ManagedHarnessInput) {
         || input.client.project !== actual?.providerProjectId || input.client.baseURL !== "https://api.openai.com/v1")
         throw new Error("Managed provider project or exception binding mismatch")
     }
+    const cancellation = result.authorization?.mode === "synthetic_cancellation_requalification_once"
+    if (cancellation && (!input.exception || !("mode" in input.exception) || input.exception.mode !== "synthetic_cancellation_requalification_once"))
+      throw new Error("Cancellation qualification requires its exact operator authorization")
     const qualification = result.authorization?.mode === "synthetic_documented_qualification_once"
     if (qualification && (!input.exception || !("mode" in input.exception) || input.exception.mode !== "synthetic_documented_qualification_once"))
       throw new Error("Documented qualification requires its exact operator authorization")
     const documented = result.authorization?.mode === "synthetic_documented_create_once"
     if (documented && (!input.exception || !("mode" in input.exception) || input.exception.mode !== "synthetic_documented_create_once"))
       throw new Error("Documented create requires its exact operator authorization")
-    if (input.scope.configurationVersion !== (qualification ? managedDocumentedQualification.version : documented ? managedDocumentedCreate.version : managedEvaluation.version))
+    if (input.scope.configurationVersion !== (cancellation ? managedCancellationRequalification.version : qualification ? managedDocumentedQualification.version : documented ? managedDocumentedCreate.version : managedEvaluation.version))
       throw new Error("Managed authorization configuration mismatch")
     return result
   }
@@ -253,7 +276,7 @@ export function createManagedEvaluationHarness(input: ManagedHarnessInput) {
       return { success: true, output }
     },
   }
-  const adapter = createManagedSessionAdapter(input.client, boundary)
+  const adapter = createManagedSessionAdapter(input.client, boundary, input.eventDiagnostics)
   return {
     subscribe: adapter.subscribe,
     continue: adapter.continue,

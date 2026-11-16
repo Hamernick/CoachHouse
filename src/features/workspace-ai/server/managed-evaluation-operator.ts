@@ -8,14 +8,14 @@ import { dirname, isAbsolute } from "node:path"
 import { fileURLToPath } from "node:url"
 import { z } from "zod"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
-import { evaluateDocumentedQualificationAdmission, MANAGED_DOCUMENTED_QUALIFICATION_LIMITS, type ManagedDocumentedQualificationAuthorization, type ManagedDocumentedQualificationExposure, evaluateDocumentedCreateAdmission, evaluateManagedExceptionAdmission, type ManagedDocumentedCreateAuthorization, type ManagedDocumentedCreateExposure, type ManagedEvaluationException, type ManagedExposureSnapshot } from "@/features/ai-credits/accounting"
+import { evaluateCancellationRequalificationAdmission, MANAGED_CANCELLATION_REQUALIFICATION_LIMITS, type ManagedCancellationRequalificationAuthorization, type ManagedCancellationRequalificationExposure, evaluateDocumentedQualificationAdmission, MANAGED_DOCUMENTED_QUALIFICATION_LIMITS, type ManagedDocumentedQualificationAuthorization, type ManagedDocumentedQualificationExposure, evaluateDocumentedCreateAdmission, evaluateManagedExceptionAdmission, type ManagedDocumentedCreateAuthorization, type ManagedDocumentedCreateExposure, type ManagedEvaluationException, type ManagedExposureSnapshot } from "@/features/ai-credits/accounting"
 import type { AiRateCard } from "@/features/ai-credits"
 import type { ManagedCleanupApproval, ManagedSessionScope } from "../managed-types"
 import { createManagedQualificationTransport, createManagedEvaluationHarness, createManagedEvaluationLedger, type ManagedAccountingPort, matchesManagedEvaluationAuthorization } from "./managed-boundary"
-import { managedDocumentedQualification, managedDocumentedCreate, managedEvaluation, managedEvaluationPolicy, managedEvaluationTariff } from "./managed-evaluation"
+import { managedCancellationRequalification, managedDocumentedQualification, managedDocumentedCreate, managedEvaluation, managedEvaluationPolicy, managedEvaluationTariff } from "./managed-evaluation"
 import { executeManagedSyntheticProbe } from "./managed-data-boundary"
 import { observeManagedQualificationTurn } from "./managed-qualification"
-import { ManagedSessionFailure } from "./managed-session"
+import { createManagedEventDiagnostics, ManagedSessionFailure } from "./managed-session"
 
 type Harness = ReturnType<typeof createManagedEvaluationHarness>
 type Stream = Awaited<ReturnType<Harness["subscribe"]>>
@@ -56,9 +56,12 @@ type QualificationApproval = {
   exposure: ManagedDocumentedQualificationExposure
   tariffSources: readonly string[]
 }
-type Approval = LegacyApproval | DocumentedApproval | QualificationApproval
+type CancellationApproval = { purpose: "execute_one_paid_synthetic_cancellation_requalification";
+  authorization: ManagedCancellationRequalificationAuthorization; authorizationConsumed: boolean;
+  exposure: ManagedCancellationRequalificationExposure; tariffSources: readonly string[] }
+type Approval = LegacyApproval | DocumentedApproval | QualificationApproval | CancellationApproval
 type OperatorInput = {
-  mode?: "prepare" | "execute" | "create-diagnostic" | "documented-create" | "documented-qualification"
+  mode?: "prepare" | "execute" | "create-diagnostic" | "documented-create" | "documented-qualification" | "cancellation-requalification"
   diagnosticContract?: typeof managedCreateDiagnosticContract
   documentedContract?: typeof managedDocumentedCreateContract
   scope: ManagedSessionScope
@@ -141,11 +144,61 @@ async function finishCreateDiagnostic(input: { harness: Harness; scope: ManagedS
   return result
 }
 
+/** One fresh root; this is the existing qualification observer, with no tool or continuation. */
+async function finishCancellationRequalification(input: { harness: Harness; scope: ManagedSessionScope; sessionId: string;
+  receipt: Awaited<ReturnType<typeof openReceipt>>; signal: AbortSignal; diagnostics: ReturnType<typeof createManagedEventDiagnostics> }) {
+  const { harness, scope, sessionId, receipt, signal, diagnostics } = input, ids = fixedIds(scope.runId, 0)
+  const metadata = await harness.readMetadata(), attempt = metadata.attempts?.find(entry => entry.attemptId === ids.attemptId)
+  const started = Date.parse(attempt?.startedAt ?? "")
+  if (!Number.isFinite(started) || started > Date.now()) throw new Error("Original attempt timestamp unavailable")
+  const stream = await harness.subscribe(scope), iterator = stream[Symbol.asyncIterator]()
+  try {
+    const turns = await harness.listRootTurns(scope)
+    let root = turns[0]
+    while (!root) {
+      const remaining = started + MANAGED_CANCELLATION_REQUALIFICATION_LIMITS.turnDeadlineMs - Date.now()
+      if (remaining <= 0 || signal.aborted) throw new Error("Cancellation root deadline reached")
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const item = await Promise.race([iterator.next(), new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Cancellation root deadline reached")), remaining)
+        })])
+        if (item.done) throw new Error("Cancellation root transport ended")
+        const event = item.value
+        if ("turn" in event && event.turn.session_id === sessionId && event.turn.subagent_id === null)
+          root = { turnId: event.turn.id, status: event.turn.status }
+      } finally { clearTimeout(timer) }
+    }
+    if (!["queued", "in_progress", "waiting"].includes(root.status)) throw new Error("Turn ended before cancellation; inconclusive")
+    await harness.bindTurn(ids.attemptId, root.turnId)
+    await receipt.save({ phase: "turn_bound", ...ids, sessionId, turnId: root.turnId, startedAt: attempt!.startedAt })
+    const observing = observeManagedQualificationTurn({ harness: { ...harness, subscribe: async () => ({ controller: stream.controller,
+      async *[Symbol.asyncIterator]() { for (;;) { const item = await iterator.next(); if (item.done) return; yield item.value } },
+    }) }, scope, sessionId, turnId: root.turnId, ...ids, turnStartedAt: attempt!.startedAt!, signal, eventDiagnostics: diagnostics.record })
+    await receipt.save({ phase: "cancel_planned", cancelId: ids.cancelId, turnId: root.turnId, at: new Date().toISOString() })
+    try { await harness.cancel(scope, ids.cancelId); await receipt.save({ phase: "cancel_submitted", at: new Date().toISOString() }) }
+    catch { await receipt.save({ phase: "cancel_transport_unknown", at: new Date().toISOString() }) }
+    const observed = await observing
+    await receipt.save({ phase: "observed", turnId: root.turnId, ...observed, eventDiagnostics: diagnostics.snapshot() })
+    const usage = observed.observations.at(-1)?.snapshot.usage
+    if (observed.interrupted || observed.trigger !== "terminal_event" || observed.observationEnd !== "limit"
+      || observed.terminalStatus !== "cancelled" || !usage || usage.input_tokens === null || usage.output_tokens === null
+      || usage.input_tokens_details.cached_tokens === null) throw new Error("Managed cancellation qualification inconclusive")
+    return { state: "cancellation_observed" as const, sessionId, turnId: root.turnId, reconciliationRequired: true,
+      eventDiagnostics: diagnostics.snapshot(), cleanup: "separate_approval_required" as const }
+  } finally { stream.controller.abort() }
+}
+
+function usesQualificationTransport(authorization: Approval["authorization"]): authorization is ManagedDocumentedQualificationAuthorization | ManagedCancellationRequalificationAuthorization {
+  return authorization.mode === "synthetic_documented_qualification_once" || authorization.mode === "synthetic_cancellation_requalification_once"
+}
+
 function validateOperatorMode(input: OperatorInput, approval: Approval | null) {
+  const cancellation = input.mode === "cancellation-requalification"
   const qualification = input.mode === "documented-qualification"
   const documented = input.mode === "documented-create"
   const diagnostic = documented || input.mode === "create-diagnostic"
-  if (!approval || approval.purpose !== (qualification ? "execute_one_paid_synthetic_documented_qualification" : documented ? "execute_one_paid_synthetic_documented_create"
+  if (!approval || approval.purpose !== (cancellation ? "execute_one_paid_synthetic_cancellation_requalification" : qualification ? "execute_one_paid_synthetic_documented_qualification" : documented ? "execute_one_paid_synthetic_documented_create"
     : diagnostic ? "execute_one_paid_synthetic_create_diagnostic" : "execute_one_paid_synthetic_evaluation"))
     throw new Error("Separate paid execution approval required")
   if (documented ? !matchesDocumentedContract(input.documentedContract)
@@ -153,21 +206,21 @@ function validateOperatorMode(input: OperatorInput, approval: Approval | null) {
     : diagnostic && (!matchesDiagnosticContract(input.diagnosticContract)
       || !("diagnosticContract" in approval) || !matchesDiagnosticContract(approval.diagnosticContract)))
     throw new Error("Exact create diagnostic limits must be separately approved")
-  if (input.scope.configurationVersion !== (qualification ? managedDocumentedQualification.version : documented ? managedDocumentedCreate.version : managedEvaluation.version))
+  if (input.scope.configurationVersion !== (cancellation ? managedCancellationRequalification.version : qualification ? managedDocumentedQualification.version : documented ? managedDocumentedCreate.version : managedEvaluation.version))
     throw new Error("Managed operator configuration mismatch")
-  return { qualification, documented, diagnostic }
+  return { cancellation, qualification, documented, diagnostic }
 }
 
 /** No package CLI, route, environment switch, credential read or DB action by default.
  * Full M1a has exactly three prescribed turns. Create-only requires its distinct
  * approval plus SQL admission and session-metadata tickets preserving the unknown predecessor. */
 export async function runManagedEvaluationOperator(input?: OperatorInput) {
-  if (!input || (input.mode !== "execute" && input.mode !== "create-diagnostic" && input.mode !== "documented-create" && input.mode !== "documented-qualification"))
+  if (!input || (input.mode !== "execute" && input.mode !== "create-diagnostic" && input.mode !== "documented-create" && input.mode !== "documented-qualification" && input.mode !== "cancellation-requalification"))
     return { state: "prepared" as const, dispatchAllowed: false, maximumExposureMicrodollars: null }
   if (input.signal?.aborted) throw new Error("Managed operator stopped")
   const approval = await input.readPaidApproval()
   if (!approval) throw new Error("Separate paid execution approval required")
-  const { qualification, documented, diagnostic } = validateOperatorMode(input, approval)
+  const { cancellation, qualification, documented, diagnostic } = validateOperatorMode(input, approval)
   const scope = input.scope
   const binding = { actorId: scope.actorId, organizationId: scope.organizationId, conversationId: scope.conversationId,
     configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision, providerSessionId: null }
@@ -177,9 +230,12 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
     providerProjectId: authz.providerProjectId, configurationHash, tariff: input.tariff,
     scope: { conversationId: scope.conversationId, configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision } }
   if ((documented || qualification) && configurationHash !== managedDocumentedCreate.configurationHash) throw new Error("Managed documented request changed")
-  if (!documented && !qualification && (authz.mode !== "synthetic_one_test_exception" || diagnostic !== (authz.diagnostic?.purpose === "create_only")))
+  if (!documented && !qualification && !cancellation && (authz.mode !== "synthetic_one_test_exception" || diagnostic !== (authz.diagnostic?.purpose === "create_only")))
     throw new Error("Managed diagnostic authorization mode mismatch")
-  const decision = approval.purpose === "execute_one_paid_synthetic_documented_qualification"
+  const decision = approval.purpose === "execute_one_paid_synthetic_cancellation_requalification"
+    ? evaluateCancellationRequalificationAdmission({ authorization: approval.authorization, authorizationConsumed: approval.authorizationConsumed,
+      exposure: approval.exposure, now: Date.now(), binding: { ...exceptionBinding, retainedRuns: approval.authorization.retainedRuns, limits: approval.authorization.limits } })
+    : approval.purpose === "execute_one_paid_synthetic_documented_qualification"
     ? evaluateDocumentedQualificationAdmission({ authorization: approval.authorization, authorizationConsumed: approval.authorizationConsumed,
       exposure: approval.exposure, now: Date.now(), binding: { ...exceptionBinding, retainedRuns: approval.authorization.retainedRuns, limits: approval.authorization.limits } })
     : approval.purpose === "execute_one_paid_synthetic_documented_create"
@@ -194,6 +250,7 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
   const accounting: ManagedAccountingPort = async command => { await input.localLedger.assertTarget(); return input.localLedger.accounting(command) }
   const ledgerInput = { scope, configurationHash, tariff: input.tariff }
   const ledger = createManagedEvaluationLedger(ledgerInput, accounting)
+  const diagnostics = createManagedEventDiagnostics()
   let transport: ReturnType<typeof createManagedQualificationTransport> | undefined
   let harness: Harness | undefined, sessionId: string | undefined, currentIndex = 0
   const diagnosticBudget: DiagnosticBudget = { started: false, cancellationAttempted: false }
@@ -205,8 +262,8 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
   try {
     await receipt.save({ phase: "reservation_planned", runId: scope.runId, configurationHash, approvalReference: authz.approvalReference,
       authorizationId: authz.id, deadlineAt: authz.deadlineAt, maximumExposureMicrodollars: null,
-      ...((documented || qualification) ? { sessionSpendThresholdCents: null, sessionSpendThreshold: "ABSENT", maximumExpense: "UNKNOWN",
-        ...(qualification ? { qualificationLimits: MANAGED_DOCUMENTED_QUALIFICATION_LIMITS } : { documentedContract: managedDocumentedCreateContract }) } : {}),
+      ...((documented || qualification || cancellation) ? { sessionSpendThresholdCents: null, sessionSpendThreshold: "ABSENT", maximumExpense: "UNKNOWN",
+        ...(cancellation ? { qualificationLimits: MANAGED_CANCELLATION_REQUALIFICATION_LIMITS } : qualification ? { qualificationLimits: MANAGED_DOCUMENTED_QUALIFICATION_LIMITS } : { documentedContract: managedDocumentedCreateContract }) } : {}),
       tariff: input.tariff, tariffSources: approval.tariffSources, estimateCompleteness: "excludes_unobservable_cache_write_charges",
       ids: [0, 1, 2].map(index => fixedIds(scope.runId, index)), functionId: `${scope.runId}-function` })
     await ledger.reserve()
@@ -217,23 +274,29 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
       throw new Error("Authoritative one-shot binding unavailable")
     if (signal.aborted || Date.now() >= authz.deadlineAt) throw new Error("Managed operator stopped")
     // No credentials are touched before the separate approval AND atomic DB reservation.
-    if (authz.mode === "synthetic_documented_qualification_once") transport = createManagedQualificationTransport({ ...ledgerInput, accounting, authorization: authz })
+    if (usesQualificationTransport(authz)) transport = createManagedQualificationTransport({ ...ledgerInput, accounting, authorization: authz })
     const client = await input.loadClient(transport?.wrapFetch)
     transport?.assertAttached()
     if (client.project !== actual?.providerProjectId || client.baseURL !== "https://api.openai.com/v1")
       throw new Error("Actual provider project mismatch")
-    harness = createManagedEvaluationHarness({ ...ledgerInput, accounting, client, exception: authz })
+    harness = createManagedEvaluationHarness({ ...ledgerInput, accounting, client, exception: authz, ...(cancellation ? { eventDiagnostics: diagnostics.record } : {}) })
     const admittedHarness = harness
     function checkDeadline() {
       if (signal.aborted || Date.now() >= authz.deadlineAt) throw new Error("Managed operator stopped")
     }
     checkDeadline()
     await receipt.save({ phase: "create_planned", attemptId: fixedIds(scope.runId, 0).attemptId })
-    sessionId = (await harness.start(scope, fixedIds(scope.runId, 0).attemptId, diagnostic
-      ? transport => receipt.save({ phase: "diagnostic_create_accepted", ...transport }) : undefined)).id
+    sessionId = (await harness.start(scope, fixedIds(scope.runId, 0).attemptId, (diagnostic || cancellation)
+      ? transport => receipt.save({ phase: cancellation ? "cancellation_create_accepted" : "diagnostic_create_accepted", ...transport }) : undefined)).id
     await receipt.save({ phase: "session_bound", sessionId })
     if (diagnostic) return await finishCreateDiagnostic({ harness, scope, sessionId, receipt,
       deadlineAt: authz.deadlineAt, documented, budget: diagnosticBudget })
+    if (cancellation) {
+      const result = await finishCancellationRequalification({ harness, scope, sessionId, receipt, signal, diagnostics })
+      const completed = { ...result, eventDiagnostics: diagnostics.snapshot(), httpCounts: transport!.counts() }
+      await receipt.save({ phase: "cancellation_observed", ...completed })
+      return completed
+    }
     const seenTurns = new Set<string>()
     const proofs: Array<{ turnId: string; status: string; valueMatched: boolean }> = []
 
@@ -367,6 +430,7 @@ export async function runManagedEvaluationOperator(input?: OperatorInput) {
     }
     await receipt.save({ phase: "reconciliation_required", sessionId: sessionId ?? null, maximumExposureMicrodollars: null,
       ...(transport ? { httpCounts: transport.counts() } : {}),
+      ...(cancellation ? { eventDiagnostics: diagnostics.snapshot() } : {}),
       ...(error instanceof ManagedSessionFailure ? { failure: error.failure } : {}) })
     return { state: "reconciliation_required" as const, sessionId: sessionId ?? null, reconciliationRequired: true }
   } finally { clearTimeout(timer); stream?.controller.abort(); await receipt.close() }

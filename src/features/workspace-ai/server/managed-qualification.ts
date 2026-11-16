@@ -1,8 +1,8 @@
 import "server-only"
-import type { ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
+import type { ManagedEventDiagnosticPort, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
 import { isManagedTurnEvent } from "../managed-types"
 import type { createManagedEvaluationHarness } from "./managed-boundary"
-import { isManagedFullEvaluation, managedEvaluation } from "./managed-evaluation"
+import { managedCancellationRequalification, isManagedFullEvaluation, managedEvaluation } from "./managed-evaluation"
 
 type Harness = Pick<ReturnType<typeof createManagedEvaluationHarness>, "subscribe" | "cancel" | "observeUsage">
 type Trigger = "terminal_event" | "deadline" | "transport_unavailable" | "operator_stop"
@@ -20,6 +20,7 @@ type Input = {
   /** Saved once by the evaluator; never replace these to retry a claimed effect. */
   cancelId: string
   observationIds: readonly string[]
+  eventDiagnostics?: ManagedEventDiagnosticPort
   signal?: AbortSignal
 }
 
@@ -58,9 +59,14 @@ function waitForTurn(input: Input, remaining: number): Promise<Trigger> {
           if ((event.type === "agent.session.turn.completed" || event.type === "agent.session.turn.failed" || event.type === "agent.session.turn.cancelled")
             && event.session_id === input.sessionId && event.turn_id === input.turnId
             && event.turn.session_id === input.sessionId && isManagedTurnEvent(event, input.sessionId, input.turnId)) {
+            input.eventDiagnostics?.({ phase: "observer_matched", type: event.type, eventId: event.event_id,
+              sessionId: event.session_id, turnId: event.turn_id, root: true })
             finish("terminal_event")
             return
           }
+          if (event.type === "agent.session.turn.completed" || event.type === "agent.session.turn.failed" || event.type === "agent.session.turn.cancelled")
+            input.eventDiagnostics?.({ phase: "observer_rejected", type: event.type, eventId: event.event_id,
+              sessionId: event.session_id, turnId: event.turn_id, root: event.turn.subagent_id === null })
         }
         finish("transport_unavailable")
       } catch { finish("transport_unavailable") }
@@ -90,7 +96,7 @@ export async function observeManagedQualificationTurn(input: Input) {
   const started = timestamp(input.turnStartedAt, wallStart)
   const originalObservation = input.observationStartedAt === undefined ? undefined : timestamp(input.observationStartedAt, wallStart)
   const identity = /^[a-zA-Z0-9_-]{1,100}$/
-  if (!isManagedFullEvaluation(input.scope.configurationVersion) || typeof input.attemptId !== "string" || !identity.test(input.attemptId)
+  if ((!isManagedFullEvaluation(input.scope.configurationVersion) && input.scope.configurationVersion !== managedCancellationRequalification.version) || typeof input.attemptId !== "string" || !identity.test(input.attemptId)
     || typeof input.cancelId !== "string" || !identity.test(input.cancelId) || input.attemptId === input.cancelId
     || !Array.isArray(input.observationIds) || input.observationIds.length !== 6
     || input.observationIds.some(id => typeof id !== "string" || !identity.test(id)) || new Set(input.observationIds).size !== 6

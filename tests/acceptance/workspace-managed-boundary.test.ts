@@ -1,11 +1,11 @@
-import { MANAGED_DOCUMENTED_QUALIFICATION_LIMITS, type ManagedDocumentedQualificationAuthorization, type ManagedAccountingCommand } from "../../src/features/ai-credits/accounting"
+import { MANAGED_CANCELLATION_REQUALIFICATION_LIMITS, type ManagedCancellationRequalificationAuthorization, MANAGED_DOCUMENTED_QUALIFICATION_LIMITS, type ManagedDocumentedQualificationAuthorization, type ManagedAccountingCommand } from "../../src/features/ai-credits/accounting"
 import { spawn } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import OpenAI from "openai"
 import { createManagedQualificationTransport, createManagedEvaluationHarness, createManagedEvaluationLedger, managedUsageObservation } from "../../src/features/workspace-ai/server/managed-boundary"
-import { managedDocumentedQualification, managedEvaluationRequest, managedEvaluation, managedEvaluationPolicy } from "../../src/features/workspace-ai/server/managed-evaluation"
+import { managedCancellationRequalification, managedDocumentedQualification, managedEvaluationRequest, managedEvaluation, managedEvaluationPolicy } from "../../src/features/workspace-ai/server/managed-evaluation"
 import type { ManagedSessionScope } from "../../src/features/workspace-ai/managed-types"
 
 vi.mock("server-only", () => ({}))
@@ -62,10 +62,10 @@ function nativeDatabase() {
   } }
 }
 
-function qualificationTransportFixture() {
-  const next = { ...scope, configurationVersion: managedDocumentedQualification.version }
+function qualificationTransportFixture(cancellation = false) {
+  const next = { ...scope, configurationVersion: cancellation ? managedCancellationRequalification.version : managedDocumentedQualification.version }
   const reference = { runId: "prior", authorizationId: "prior-auth", configurationHash: "prior-hash" }
-  const authorization: ManagedDocumentedQualificationAuthorization = { mode: "synthetic_documented_qualification_once", id: "approval",
+  let authorization: ManagedDocumentedQualificationAuthorization | ManagedCancellationRequalificationAuthorization = { mode: "synthetic_documented_qualification_once", id: "approval",
     approvalReference: "paid", providerProjectId: "proj_fixture", deadlineAt: Date.now() + 360000, evaluationId: next.runId,
     organizationId: next.organizationId, actorId: next.actorId, configurationHash: managedDocumentedQualification.configurationHash,
     model: "gpt-6.1-sol", tariff, scope: { conversationId: next.conversationId, configurationVersion: next.configurationVersion, accessRevision: next.accessRevision },
@@ -73,6 +73,13 @@ function qualificationTransportFixture() {
     boundEvidence: null, accountQualified: true, processingQualified: true, limits: MANAGED_DOCUMENTED_QUALIFICATION_LIMITS,
     retainedRuns: { original: reference, diagnostic: { ...reference, runId: "diagnostic", authorizationId: "diagnostic-auth" },
       documentedCreate: { ...reference, runId: "documented", authorizationId: "documented-auth", providerSessionId: "sess_previous" },
+      acceptedAggregateUnknownExposure: true, acceptedPotentialConcurrentExpense: true } }
+  if (cancellation) authorization = { ...authorization, mode: "synthetic_cancellation_requalification_once",
+    configurationHash: managedCancellationRequalification.configurationHash, limits: MANAGED_CANCELLATION_REQUALIFICATION_LIMITS,
+    retainedRuns: { original: { ...reference, wholeRowSha256: "a".repeat(64) },
+      diagnostic: { ...reference, runId: "diagnostic", authorizationId: "diagnostic-auth", wholeRowSha256: "b".repeat(64) },
+      documentedCreate: { ...reference, runId: "documented", authorizationId: "documented-auth", providerSessionId: "sess_previous", wholeRowSha256: "c".repeat(64) },
+      fullQualification: { ...reference, runId: "full", authorizationId: "full-auth", providerSessionId: "sess_prior_full", wholeRowSha256: "d".repeat(64) },
       acceptedAggregateUnknownExposure: true, acceptedPotentialConcurrentExpense: true } }
   let sessionId: string | null = null, admissionOpen = true, ticketAllowed = true
   const accounting = vi.fn(async (command: ManagedAccountingCommand) => command.action === "read_claim"
@@ -91,6 +98,23 @@ function qualificationTransportFixture() {
 }
 
 describe("managed durable application boundary", () => {
+  it("limits cancellation qualification to ten HTTP slots with no content or tool requests", async () => {
+    const f = qualificationTransportFixture(true)
+    await f.send("", "POST", f.request); f.bind()
+    for (const route of ["/sess_1", "/sess_1/items?limit=100&order=asc"])
+      await expect(f.send(route)).rejects.toThrow("ceiling")
+    for (const type of ["agent.session.input.message", "agent.session.input.tool_result"])
+      await expect(f.send("/sess_1/events", "POST", { events: [{ type }] })).rejects.toThrow("ceiling")
+    await f.send("/sess_1/events"); await f.send("/sess_1/turns?limit=2&order=asc")
+    for (let n = 0; n < 6; n++) await f.send("/sess_1/turns/turn_1")
+    expect(f.guard.counts().total).toBe(9)
+    await expect(f.send("/sess_1/turns/turn_1")).rejects.toThrow("ceiling")
+    f.closeAdmission(); f.authorization.deadlineAt = Date.now() - 1
+    await f.send("/sess_1/events", "POST", { events: [{ type: "agent.session.input.cancel" }] })
+    expect(f.guard.counts().total).toBe(10)
+    expect(f.accounting.mock.calls.filter(([c]) => c.action === "read_claim")).toHaveLength(2)
+    await expect(f.send("/sess_1/events", "POST", { events: [{ type: "agent.session.input.cancel" }] })).rejects.toThrow("ceiling")
+  })
   it("enforces all41 qualification HTTP slots with durable reads and a reserved stop", async () => {
     const f = qualificationTransportFixture()
     await f.send("", "POST", f.request); f.bind()

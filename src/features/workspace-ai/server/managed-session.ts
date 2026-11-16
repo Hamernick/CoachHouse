@@ -1,9 +1,9 @@
 import "server-only"
 import OpenAI from "openai"
 import { createHash } from "node:crypto"
-import type { ManagedApplicationBoundary, ManagedCleanupApproval, ManagedFunctionCall, ManagedProviderObservation, ManagedSessionBinding, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
+import type { ManagedEventDiagnostic, ManagedEventDiagnosticPort, ManagedApplicationBoundary, ManagedCleanupApproval, ManagedFunctionCall, ManagedProviderObservation, ManagedSessionBinding, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
 import { assertManagedSyntheticAccess, executeManagedSyntheticProbe, type ManagedDataBinding } from "./managed-data-boundary"
-import { isManagedFullEvaluation, managedDocumentedQualification, managedDocumentedCreate, managedEvaluationInput, managedEvaluationRequest } from "./managed-evaluation"
+import { managedCancellationRequalification, isManagedFullEvaluation, managedDocumentedQualification, managedDocumentedCreate, managedEvaluationInput, managedEvaluationRequest } from "./managed-evaluation"
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
 const turnStatuses = new Set(["queued", "in_progress", "waiting", "completed", "failed", "cancelled"])
@@ -44,10 +44,42 @@ export class ManagedSessionFailure extends Error {
   }
 }
 
+const diagnosticEventTypes = ["agent.session.turn.created", "agent.session.turn.in_progress", "agent.session.turn.completed",
+  "agent.session.turn.cancelled", "agent.session.turn.failed", "agent.session.turn.output_text.delta", "agent.session.turn.output_text.done",
+  "agent.session.idle", "agent.session.in_progress", "agent.session.requires_action", "agent.session.error"] as const
+
+/** Bounded counters and lifecycle metadata, never one persisted record per delta. */
+export function createManagedEventDiagnostics(now: () => number = () => performance.now()) {
+  const origin = now()
+  const counts = { decoded: 0, authorized: 0, discarded: 0, observer_matched: 0, observer_rejected: 0,
+    stream_open: 0, stream_end: 0, stream_abort: 0, cancel_accepted: 0 }
+  const types = Object.fromEntries([...diagnosticEventTypes, "unknown"].map(type => [type, { decoded: 0, authorized: 0, discarded: 0 }]))
+  const records: Array<{ phase: ManagedEventDiagnostic["phase"]; atMs: number; type: string; eventId: string | null;
+    requestId: string | null; sessionId: string | null; turnId: string | null; root: boolean | null }> = []
+  let firstDecodedAtMs: number | null = null, lastDecodedAtMs: number | null = null, authorizationStart = 0, maximumAuthorizationMs = 0, omittedRecords = 0
+  const identifier = (value: unknown) => typeof value === "string" && /^[a-zA-Z0-9_-]{1,200}$/.test(value) && !/^sk[-_]/i.test(value) ? value : null
+  const record: ManagedEventDiagnosticPort = event => {
+    const atMs = Math.max(0, now() - origin)
+    counts[event.phase]++
+    const type = diagnosticEventTypes.includes(event.type as typeof diagnosticEventTypes[number]) ? event.type! : "unknown"
+    if (event.phase === "decoded" || event.phase === "authorized" || event.phase === "discarded") types[type]![event.phase]++
+    if (event.phase === "decoded") {
+      firstDecodedAtMs ??= atMs; lastDecodedAtMs = atMs; authorizationStart = atMs
+    }
+    if (event.phase === "authorized" || event.phase === "discarded") maximumAuthorizationMs = Math.max(maximumAuthorizationMs, atMs - authorizationStart)
+    if (type.endsWith(".delta")) return
+    if (records.length >= 16) { omittedRecords++; records.shift() }
+    records.push({ phase: event.phase, atMs, type, eventId: identifier(event.eventId), requestId: safeRequestId(event.requestId), sessionId: identifier(event.sessionId),
+      turnId: identifier(event.turnId), root: typeof event.root === "boolean" ? event.root : null })
+  }
+  return { record, snapshot: () => ({ source: "SDK_decoded_not_wire_arrival" as const, counts: { ...counts },
+    types: structuredClone(types), records: structuredClone(records), omittedRecords, firstDecodedAtMs, lastDecodedAtMs, maximumAuthorizationMs }) }
+}
+
 /** Uses the official managed harness. No model loop, automatic dispatch retry,
  * tool scheduler, compactor, application writer, or settlement policy lives here.
  */
-export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApplicationBoundary) {
+export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApplicationBoundary, diagnostics?: ManagedEventDiagnosticPort) {
   const api = client.beta.agents.sessions
   const options = { maxRetries: 0, timeout: 15_000 } as const
   const dataBinding = (scope: ManagedSessionScope, sessionId: string | null): ManagedDataBinding => ({
@@ -55,7 +87,7 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
     configurationVersion: scope.configurationVersion, accessRevision: scope.accessRevision, providerSessionId: sessionId,
   })
   function assertDataConfiguration(scope: ManagedSessionScope) {
-    if (!isManagedFullEvaluation(scope.configurationVersion) && scope.configurationVersion !== managedDocumentedCreate.version) throw new Error("Managed configuration changed")
+    if (!isManagedFullEvaluation(scope.configurationVersion) && scope.configurationVersion !== managedDocumentedCreate.version && scope.configurationVersion !== managedCancellationRequalification.version) throw new Error("Managed configuration changed")
   }
   async function dataAccess(scope: ManagedSessionScope, sessionId: string | null) {
     assertDataConfiguration(scope)
@@ -63,6 +95,9 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
   }
   function requireFullEvaluation(scope: ManagedSessionScope) {
     if (!isManagedFullEvaluation(scope.configurationVersion)) throw new Error("Documented create permits only start, metadata and cancellation")
+  }
+  function requireObservation(scope: ManagedSessionScope) {
+    if (scope.configurationVersion !== managedCancellationRequalification.version) requireFullEvaluation(scope)
   }
   async function admit(scope: ManagedSessionScope, operation: Parameters<ManagedApplicationBoundary["admit"]>[1]) {
     const decision = await boundary.admit(scope, operation)
@@ -85,12 +120,13 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
     return saved
   }
   async function dispatch(scope: ManagedSessionScope, operationId: string, sessionId: string | null,
-    send: () => Promise<{ request_id: string | null }>) {
+    send: () => Promise<{ request_id: string | null }>, onAccepted?: (requestId: string | null) => void) {
     let requestId: string | null = null
     try {
       const response = await send()
       requestId = response.request_id
       await boundary.observe(scope, { operationId, sessionId, requestId: response.request_id, state: "accepted" })
+      onAccepted?.(safeRequestId(response.request_id))
     } catch (error) {
       // Keep the reservation and operation identity: transmission/persistence may
       // have succeeded. Retrieve/reconcile; never infer no cost or retry here.
@@ -128,27 +164,37 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
       }
     },
     async subscribe(scope: ManagedSessionScope) {
-      requireFullEvaluation(scope)
+      requireObservation(scope)
       const saved = await binding(scope, "read")
-      const events = await api.events.stream(saved.sessionId, options)
+      const { data: events, request_id: requestId } = await api.events.stream(saved.sessionId, options).withResponse()
       try { await boundary.authorize(scope, "read"); await dataAccess(scope, saved.sessionId) } catch (error) { events.controller.abort(); throw error }
+      diagnostics?.({ phase: "stream_open", sessionId: saved.sessionId, requestId })
       return {
         controller: events.controller,
         async *[Symbol.asyncIterator]() {
           try {
             for await (const event of events) {
-              if (boundary.readEventAuthority) {
-                assertDataConfiguration(scope)
-                assertManagedSyntheticAccess(dataBinding(scope, saved.sessionId), await boundary.readEventAuthority(scope))
-              } else {
-                await boundary.authorize(scope, "read")
-                await dataAccess(scope, saved.sessionId)
-              }
-              if (("session_id" in event && event.session_id !== saved.sessionId) || ("session" in event && event.session.id !== saved.sessionId))
-                throw new Error("Managed event session mismatch")
+              const metadata = { type: event.type, eventId: event.event_id,
+                sessionId: "session_id" in event ? event.session_id : "session" in event ? event.session.id : undefined,
+                turnId: "turn_id" in event ? event.turn_id : undefined,
+                root: "turn" in event ? event.turn.subagent_id === null : undefined }
+              diagnostics?.({ phase: "decoded", ...metadata })
+              try {
+                if (boundary.readEventAuthority) {
+                  assertDataConfiguration(scope)
+                  assertManagedSyntheticAccess(dataBinding(scope, saved.sessionId), await boundary.readEventAuthority(scope))
+                } else {
+                  await boundary.authorize(scope, "read")
+                  await dataAccess(scope, saved.sessionId)
+                }
+                if (("session_id" in event && event.session_id !== saved.sessionId) || ("session" in event && event.session.id !== saved.sessionId))
+                  throw new Error("Managed event session mismatch")
+              } catch (error) { diagnostics?.({ phase: "discarded", ...metadata }); throw error }
+              diagnostics?.({ phase: "authorized", ...metadata })
               yield event
             }
-          } finally { events.controller.abort() }
+            diagnostics?.({ phase: "stream_end", sessionId: saved.sessionId })
+          } finally { events.controller.abort(); diagnostics?.({ phase: "stream_abort", sessionId: saved.sessionId }) }
         },
       }
     },
@@ -201,7 +247,7 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
       return { session, items: items.data, hasMore: items.has_more, lastId }
     },
     async retrieveTurn(scope: ManagedSessionScope, turnId: string): Promise<ManagedUsageSnapshot & { status: string }> {
-      requireFullEvaluation(scope)
+      requireObservation(scope)
       const saved = await binding(scope, "usage")
       const turn = await api.turns.retrieve(id(turnId), { session_id: saved.sessionId }, options)
       if (turn.session_id !== saved.sessionId || turn.id !== turnId || turn.subagent_id !== null) throw new Error("Managed turn response mismatch")
@@ -220,10 +266,11 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
     },
     /** One bounded metadata page. Overflow/children fail closed; no auto-pagination. */
     async listRootTurns(scope: ManagedSessionScope) {
-      requireFullEvaluation(scope)
+      requireObservation(scope)
       const saved = await binding(scope, "usage")
-      const page = await api.turns.list(saved.sessionId, { limit: 4, order: "asc" }, options)
-      if (page.has_more || page.data.length > 3 || page.data.some(turn => turn.session_id !== saved.sessionId || turn.subagent_id !== null || !turnStatuses.has(turn.status)))
+      const maximum = scope.configurationVersion === managedCancellationRequalification.version ? 1 : 3
+      const page = await api.turns.list(saved.sessionId, { limit: maximum + 1, order: "asc" }, options)
+      if (page.has_more || page.data.length > maximum || page.data.some(turn => turn.session_id !== saved.sessionId || turn.subagent_id !== null || !turnStatuses.has(turn.status)))
         throw new Error("Unexpected managed turn inventory")
       await boundary.authorize(scope, "usage")
       return page.data.map(turn => ({ turnId: id(turn.id), status: turn.status }))
@@ -283,7 +330,7 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
       await admit(scope, { operationId: id(operationId), kind: "cancel", payloadHash: hash({ sessionId: saved.sessionId, action: "cancel" }) })
       await dispatch(scope, id(operationId), saved.sessionId, () => api.events.create(saved.sessionId, {
         events: [{ type: "agent.session.input.cancel" }],
-      }, options).withResponse())
+      }, options).withResponse(), requestId => diagnostics?.({ phase: "cancel_accepted", requestId, sessionId: saved.sessionId }))
     },
   }
 }

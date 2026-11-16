@@ -107,7 +107,8 @@ describe("bounded M1a qualification observer", () => {
 
   it.each(["matching", "missing", "foreignTurn", "foreignSession", "child"])(
     "distinguishes cancelled metadata from a %s cancellation event", async variant => {
-      const f = fixture()
+      const f = fixture(), diagnostics = vi.fn()
+      f.input.eventDiagnostics = diagnostics
       f.observeUsage.mockImplementation(async () => ({ retrieved: true, snapshot: { ...f.snapshot(), status: "cancelled" } }))
       const task = observeManagedQualificationTurn(f.input)
       if (variant !== "missing") f.emit({ ...terminal(variant === "foreignSession" ? "other_session" : "sess_1",
@@ -117,6 +118,8 @@ describe("bounded M1a qualification observer", () => {
       expect(await task).toMatchObject({ trigger: variant === "matching" ? "terminal_event" : "deadline",
         terminalStatus: "cancelled", observationEnd: "limit", reconciliationRequired: true })
       expect(f.cancel).toHaveBeenCalledTimes(variant === "matching" ? 0 : 1)
+      if (variant === "missing") expect(diagnostics).not.toHaveBeenCalled()
+      else expect(diagnostics).toHaveBeenCalledWith(expect.objectContaining({ phase: variant === "matching" ? "observer_matched" : "observer_rejected" }))
       expect(f.observeUsage).toHaveBeenCalledTimes(6); expect(f.stream.controller.signal.aborted).toBe(true)
     })
 

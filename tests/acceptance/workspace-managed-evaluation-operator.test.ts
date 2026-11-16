@@ -4,9 +4,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createHash } from "node:crypto"
 import OpenAI from "openai"
-import { MANAGED_DOCUMENTED_QUALIFICATION_LIMITS, type ManagedDocumentedQualificationAuthorization, type ManagedDocumentedQualificationExposure, type ManagedDocumentedCreateAuthorization, type ManagedDocumentedCreateExposure, type ManagedAccountingCommand } from "../../src/features/ai-credits/accounting"
+import { MANAGED_CANCELLATION_REQUALIFICATION_LIMITS, type ManagedCancellationRequalificationAuthorization, type ManagedCancellationRequalificationExposure, MANAGED_DOCUMENTED_QUALIFICATION_LIMITS, type ManagedDocumentedQualificationAuthorization, type ManagedDocumentedQualificationExposure, type ManagedDocumentedCreateAuthorization, type ManagedDocumentedCreateExposure, type ManagedAccountingCommand } from "../../src/features/ai-credits/accounting"
 import { runManagedEvaluationOperator, runManagedEvaluationOperatorFromConfig, cleanupManagedEvaluation, managedDocumentedCreateContract, managedCreateDiagnosticContract } from "../../src/features/workspace-ai/server/managed-evaluation-operator"
-import { managedDocumentedQualification, managedDocumentedCreate, managedEvaluation, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationTariff } from "../../src/features/workspace-ai/server/managed-evaluation"
+import { managedCancellationRequalification, managedDocumentedQualification, managedDocumentedCreate, managedEvaluation, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationTariff } from "../../src/features/workspace-ai/server/managed-evaluation"
 
 vi.mock("server-only", () => ({}))
 const directories: string[] = []
@@ -49,7 +49,7 @@ async function fixture(diagnostic = false, scope = diagnostic ? { ...defaultScop
   const claims = new Set<string>()
   let boundSession: string | null = null, active = 1, sequence = 0, access = true, admission = true
   let lostCreate = false, timestampMissing = false, unknownUsage = false, neverFinish = false, revokeAtFunction = false, revokeAtCreate = false
-  let rejectedCreate = false, failedObservation = false, missingPending = false
+  let rejectedCreate = false, failedObservation = false, missingPending = false, silentCancel = false
   let rejectedParameter: unknown = "private-param", rejectedCode = "forbidden", rejectedStatus = 403
   let metadataFailure = false, cancelFailure = false, ticketDenied = false, diagnosticExpired = false, mismatchedDiagnostic = false
   let streamController: ReadableStreamDefaultController<Uint8Array> | undefined
@@ -121,7 +121,7 @@ async function fixture(diagnostic = false, scope = diagnostic ? { ...defaultScop
         if (type === "agent.session.input.cancel") {
           if (cancelFailure) return new Response(JSON.stringify({ error: { code: "internal_error", message: "private cancel error" } }),
             { status: 500, headers: { "content-type": "application/json", "x-request-id": "req_cancel_unknown" } })
-          statuses.set(active, "cancelled"); emit("agent.session.turn.cancelled", active)
+          statuses.set(active, "cancelled"); if (!silentCancel) emit("agent.session.turn.cancelled", active)
         }
         return new Response(null, { status: 202 })
       }
@@ -150,6 +150,7 @@ async function fixture(diagnostic = false, scope = diagnostic ? { ...defaultScop
     rejectCreateWithParameter: (parameter: unknown) => { rejectedCreate = true; rejectedCode = "unknown_parameter"; rejectedStatus = 400; rejectedParameter = parameter },
     failMetadata: () => { metadataFailure = true }, failCancel: () => { cancelFailure = true }, denyTicket: () => { ticketDenied = true },
     expireAtCreate: () => { diagnosticExpired = true }, mismatchDiagnostic: () => { mismatchedDiagnostic = true },
+    cancellationOnly: () => { statuses.set(1, "in_progress") }, silentCancellation: () => { silentCancel = true },
     alreadyIdle: () => { statuses.set(1, "completed") },
     receipt: async () => (await readFile(input.receiptPath, "utf8")).trim().split("\n").map(line => JSON.parse(line)) }
 }
@@ -215,12 +216,84 @@ async function qualificationFixture() {
     readPaidApproval: vi.fn(async () => approval), localLedger: { ...f.input.localLedger, accounting } } }
 }
 
+async function cancellationFixture() {
+  const f = await qualificationFixture(), previous = f.approval.authorization
+  f.cancellationOnly()
+  const scope = { ...f.input.scope, runId: "88888888-8888-4888-8888-888888888888", configurationVersion: managedCancellationRequalification.version }
+  const reference = (value: { runId: string; authorizationId: string; configurationHash: string }) => ({ ...value, wholeRowSha256: "a".repeat(64) })
+  const authorization: ManagedCancellationRequalificationAuthorization = { ...previous, mode: "synthetic_cancellation_requalification_once",
+    id: "cancel-approval", evaluationId: scope.runId, deadlineAt: Date.now() + 180_000, configurationHash: managedCancellationRequalification.configurationHash,
+    scope: { ...previous.scope, configurationVersion: scope.configurationVersion }, limits: MANAGED_CANCELLATION_REQUALIFICATION_LIMITS,
+    retainedRuns: { original: reference(previous.retainedRuns.original), diagnostic: reference(previous.retainedRuns.diagnostic),
+      documentedCreate: { ...reference(previous.retainedRuns.documentedCreate), providerSessionId: previous.retainedRuns.documentedCreate.providerSessionId },
+      fullQualification: { ...reference({ runId: previous.evaluationId, authorizationId: previous.id, configurationHash: previous.configurationHash }), providerSessionId: "sess_prior_full" },
+      acceptedAggregateUnknownExposure: true, acceptedPotentialConcurrentExpense: true } }
+  const { qualificationAlreadyReserved: _used, ...old } = f.approval.exposure
+  const { retainedPair: _pair, ...oldRun } = old.documentedCreate
+  const exposure: ManagedCancellationRequalificationExposure = { ...old, activeEvaluations: 4, unresolvedOperations: 4, admittedAttempts: 6,
+    requalificationAlreadyReserved: false, original: { ...old.original, wholeRowSha256: "a".repeat(64) }, diagnostic: { ...old.diagnostic, wholeRowSha256: "a".repeat(64) },
+    documentedCreate: { ...old.documentedCreate, wholeRowSha256: "a".repeat(64) },
+    fullQualification: { ...oldRun, mode: "synthetic_documented_qualification_once", runId: previous.evaluationId, authorizationId: previous.id,
+      providerSessionId: "sess_prior_full", admittedContinues: 2, functionCalls: 1, wholeRowSha256: "a".repeat(64), retainedRuns: previous.retainedRuns } }
+  const approval = { purpose: "execute_one_paid_synthetic_cancellation_requalification" as const, authorization, authorizationConsumed: false,
+    exposure, tariffSources: managedEvaluationTariff.sources }
+  const authoritative = structuredClone(authorization)
+  const accounting = async (command: ManagedAccountingCommand) => {
+    const result = await f.input.localLedger.accounting(command)
+    if (command.action === "read" || command.action === "read_stop") return { ...result,
+      binding: { ...scope, configurationHash: authorization.configurationHash, sessionId: result.binding!.sessionId },
+      authorization: { ...authoritative, deadlineAt: new Date(authorization.deadlineAt).toISOString() } }
+    return result
+  }
+  return { ...f, approval, authoritative, input: { ...f.input, mode: "cancellation-requalification" as const, scope,
+    readPaidApproval: vi.fn(async () => approval), localLedger: { ...f.input.localLedger, accounting } } }
+}
+
 async function finishObservation(f: { input: { scope: { runId: string } }; tickets: Map<string, number> }, index: number) {
   await vi.waitFor(() => expect(f.tickets.get(`${f.input.scope.runId}-turn-${index}`)).toBe(1))
   await vi.advanceTimersByTimeAsync(16_001)
 }
 
 describe("default-off fixed managed evaluation operator", () => {
+  it("requalifies cancellation with one fresh counting turn and exactly ten requests", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "performance"] })
+    const f = await cancellationFixture(), task = runManagedEvaluationOperator(f.input)
+    await finishObservation(f, 0)
+    const result = await task
+    expect(result).toMatchObject({ state: "cancellation_observed", httpCounts: { create: 1, input: 0, function: 0, cancel: 1,
+      events: 1, root_list: 1, session: 0, history: 0, usage: 6, total: 10 }, eventDiagnostics: {
+        source: "SDK_decoded_not_wire_arrival", counts: { decoded: 1, authorized: 1, observer_matched: 1 } } })
+    expect(f.http).toHaveLength(10)
+    expect(f.http[0].body).toMatchObject({ agent: { tools: [] } })
+    expect(createHash("sha256").update(JSON.stringify(f.http[0].body)).digest("hex")).toBe(managedCancellationRequalification.configurationHash)
+    expect(f.commands.filter(c => c.action === "read_claim")).toHaveLength(2)
+    expect(f.commands.filter(c => c.action === "retrieve")).toHaveLength(6)
+    expect(f.commands.filter(c => c.action === "claim")).toMatchObject([{ kind: "start" }])
+    expect(f.commands.some(c => c.action === "function_result")).toBe(false)
+    expect(f.streamSignals.every(signal => signal.aborted)).toBe(true)
+  })
+  it("retains cancellation-only exposure when metadata cancels but no terminal event arrives", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "performance"] })
+    const f = await cancellationFixture(); f.silentCancellation()
+    const task = runManagedEvaluationOperator(f.input)
+    await vi.waitFor(() => expect(f.http.filter(r => r.method === "POST")).toHaveLength(2))
+    await vi.advanceTimersByTimeAsync(137_000)
+    expect(await task).toMatchObject({ state: "reconciliation_required" })
+    expect(f.http).toHaveLength(10)
+    expect(f.http.filter(r => r.method === "POST")).toHaveLength(2)
+    const observed = (await f.receipt()).find(r => r.phase === "observed")
+    expect(observed).toMatchObject({ trigger: "deadline", terminalStatus: "cancelled" })
+  })
+  it.each(["limits", "snapshot", "priorCount", "consent", "consumed"])("denies cancellation qualification before credentials: %s", async invalid => {
+    const f = await cancellationFixture()
+    if (invalid === "limits") Object.assign(f.approval.authorization, { limits: { ...MANAGED_CANCELLATION_REQUALIFICATION_LIMITS, maximumHttpRequests: 11 } })
+    if (invalid === "snapshot") f.approval.exposure.fullQualification.wholeRowSha256 = "b".repeat(64)
+    if (invalid === "priorCount") f.approval.exposure.admittedAttempts = 4
+    if (invalid === "consent") Object.assign(f.approval.authorization.retainedRuns, { acceptedPotentialConcurrentExpense: false })
+    if (invalid === "consumed") f.approval.authorizationConsumed = true
+    await expect(runManagedEvaluationOperator(f.input)).rejects.toThrow()
+    expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.commands).toHaveLength(0)
+  })
   it("runs complete documented qualification through durable read tickets and the HTTP guard", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "performance"] })
     const f = await qualificationFixture(), running = runManagedEvaluationOperator(f.input)

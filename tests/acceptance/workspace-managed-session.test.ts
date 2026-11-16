@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from "vitest"
 import OpenAI from "openai"
 import { createHash } from "node:crypto"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
-import { createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
+import { createManagedEventDiagnostics, createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
 import { createManagedEvaluationHarness } from "../../src/features/workspace-ai/server/managed-boundary"
 import { observeManagedQualificationTurn } from "../../src/features/workspace-ai/server/managed-qualification"
-import { managedDocumentedQualification, managedDocumentedCreate, managedEvaluation, managedEvaluationInput, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationSequence } from "../../src/features/workspace-ai/server/managed-evaluation"
+import { managedCancellationRequalification, managedDocumentedQualification, managedDocumentedCreate, managedEvaluation, managedEvaluationInput, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationSequence } from "../../src/features/workspace-ai/server/managed-evaluation"
 import { executeManagedSyntheticProbe, type ManagedDataBinding } from "../../src/features/workspace-ai/server/managed-data-boundary"
-import { isManagedTurnEvent, type ManagedApplicationBoundary, type ManagedFunctionResult, type ManagedSessionBinding, type ManagedSessionScope } from "../../src/features/workspace-ai/managed-types"
+import { isManagedTurnEvent, type ManagedEventDiagnosticPort, type ManagedApplicationBoundary, type ManagedFunctionResult, type ManagedSessionBinding, type ManagedSessionScope } from "../../src/features/workspace-ai/managed-types"
 
 vi.mock("server-only", () => ({}))
 const scope: ManagedSessionScope = {
@@ -25,7 +25,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 type RecordedRequest = { url: string; method: string; body: Record<string, unknown> | null; headers: Headers }
 
 const defaultScope = scope
-function fixture(scope: ManagedSessionScope = defaultScope) {
+function fixture(scope: ManagedSessionScope = defaultScope, diagnostics?: ManagedEventDiagnosticPort) {
   let saved: ManagedSessionBinding | null = null
   let allowed = true
   const calls: RecordedRequest[] = []
@@ -61,13 +61,49 @@ function fixture(scope: ManagedSessionScope = defaultScope) {
     calls.push(request)
     return respond(request)
   } })
-  return { adapter: createManagedSessionAdapter(client, boundary), boundary, calls, dataBinding, receipts,
+  return { adapter: createManagedSessionAdapter(client, boundary, diagnostics), boundary, calls, dataBinding, receipts,
     effects: () => effects, deny: () => { allowed = false }, respond: (handler: typeof respond) => { respond = handler },
     bind: () => { saved = { ...scope, sessionId: "sess_1" } },
   }
 }
 
 describe("official managed session adapter (offline HTTP fixtures)", () => {
+  it("bounds SDK metadata without retaining unknown types, text, keys or per-delta records", () => {
+    let now = 0
+    const diagnostics = createManagedEventDiagnostics(() => now)
+    for (let i = 0; i < 1000; i++) {
+      diagnostics.record({ phase: "decoded", type: "agent.session.turn.output_text.delta", eventId: `event_${i}` })
+      now += 2; diagnostics.record({ phase: "authorized", type: "agent.session.turn.output_text.delta" })
+    }
+    for (let i = 0; i < 20; i++) diagnostics.record({ phase: "decoded", type: "private raw text", eventId: "sk-proj-private", sessionId: "x".repeat(201) })
+    diagnostics.record({ phase: "decoded", type: "agent.session.turn.cancelled", eventId: "event_terminal", sessionId: "sess_1", turnId: "turn_1", root: true })
+    const snapshot = diagnostics.snapshot()
+    expect(snapshot).toMatchObject({ source: "SDK_decoded_not_wire_arrival", counts: { decoded: 1021, authorized: 1000 },
+      maximumAuthorizationMs: 2, types: { unknown: { decoded: 20 } } })
+    expect(snapshot.records.some(record => record.type.endsWith(".delta"))).toBe(false)
+    expect(snapshot.records).toHaveLength(16)
+    expect(snapshot.records.at(-1)).toMatchObject({ type: "agent.session.turn.cancelled", eventId: "event_terminal" })
+    expect(JSON.stringify(snapshot)).not.toMatch(/private raw text|sk-proj-private|x{201}/)
+    snapshot.records.length = 0
+    expect(diagnostics.snapshot().records).toHaveLength(16)
+  })
+  it("records decoded and discarded event metadata when current authority denies disclosure", async () => {
+    const diagnostics = createManagedEventDiagnostics(), f = fixture(scope, diagnostics.record); f.bind()
+    const stream = await f.adapter.subscribe(scope); f.deny()
+    await expect(stream[Symbol.asyncIterator]().next()).rejects.toThrow("Denied")
+    expect(diagnostics.snapshot().counts).toMatchObject({ decoded: 1, discarded: 1, authorized: 0, stream_abort: 1 })
+  })
+  it("pins the independent cancellation-only wire with no tool capability", () => {
+    const binding = { ...fixture().dataBinding(), configurationVersion: managedCancellationRequalification.version }
+    const request = managedEvaluationRequest(binding, { binding, accessAllowed: true })
+    const raw = JSON.stringify(request)
+    expect(Buffer.byteLength(raw)).toBe(498)
+    expect(createHash("sha256").update(raw).digest("hex")).toBe(managedCancellationRequalification.configurationHash)
+    expect(request).toMatchObject({ agent: { tools: [] } })
+    expect(request).not.toHaveProperty("spend_control")
+    expect(request.input).toBe("Count upward from one in words until this synthetic evaluation is canceled. Do not call tools.")
+    expect(() => managedEvaluationRequest({ ...binding, providerSessionId: "old_session" }, { binding, accessAllowed: true })).toThrow()
+  })
   it("uses the same documented wire for full qualification and forbids deletion", async () => {
     const next = { ...scope, configurationVersion: managedDocumentedQualification.version }, f = fixture(next)
     await f.adapter.start(next, "qualification-start")
