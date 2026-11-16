@@ -3,6 +3,7 @@ import OpenAI from "openai"
 import { createHash } from "node:crypto"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
 import { createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
+import { createManagedEvaluationHarness } from "../../src/features/workspace-ai/server/managed-boundary"
 import { observeManagedQualificationTurn } from "../../src/features/workspace-ai/server/managed-qualification"
 import { managedDocumentedQualification, managedDocumentedCreate, managedEvaluation, managedEvaluationInput, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationSequence } from "../../src/features/workspace-ai/server/managed-evaluation"
 import { executeManagedSyntheticProbe, type ManagedDataBinding } from "../../src/features/workspace-ai/server/managed-data-boundary"
@@ -331,7 +332,8 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
     expect(f.calls.filter(c => c.method === "POST").map(c => c.body)).toEqual([{ events: [{ type: "agent.session.input.cancel" }] }])
     expect(f.boundary.executeFunction).not.toHaveBeenCalled()
   })
-  it.each([0, 800])("diagnoses buffered cancellation behind 80 deltas with %sms per authority check", async authorityMs => {
+  it.each([[0, false], [800, false], [800, true]] as const)(
+    "diagnoses buffered cancellation behind 80 deltas with %sms authority and combined=%s", async (authorityMs, combined) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] })
     try {
       const f = fixture(); f.bind()
@@ -352,6 +354,8 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
         if (authorityMs) await new Promise(resolve => setTimeout(resolve, authorityMs))
         return { binding: f.dataBinding(), accessAllowed: true }
       })
+      if (combined) f.boundary.readEventAuthority = vi.fn(async current => f.boundary.readDataAuthority(current))
+      const delayed = authorityMs > 0 && !combined
       const cancel = vi.fn(async () => {}), observeUsage = vi.fn(async () => ({ retrieved: true,
         snapshot: { sessionId: "sess_1", turnId: "turn_1", status: "cancelled", retrievedAt: new Date().toISOString(), usage, certainty: "provisional" as const } }))
       const task = observeManagedQualificationTurn({ scope, sessionId: "sess_1", turnId: "turn_1", attemptId: "burst-turn",
@@ -361,16 +365,72 @@ describe("official managed session adapter (offline HTTP fixtures)", () => {
         } }) } })
       await vi.advanceTimersByTimeAsync(119_999)
       expect(cancel).not.toHaveBeenCalled()
-      if (authorityMs) expect(delivered.filter(type => type.endsWith(".delta"))).toHaveLength(74)
+      if (delayed) expect(delivered.filter(type => type.endsWith(".delta"))).toHaveLength(74)
       await vi.advanceTimersByTimeAsync(18_001)
-      expect(await task).toMatchObject({ trigger: authorityMs ? "deadline" : "terminal_event", terminalStatus: "cancelled", observationEnd: "limit" })
+      expect(await task).toMatchObject({ trigger: delayed ? "deadline" : "terminal_event", terminalStatus: "cancelled", observationEnd: "limit" })
       expect(observeUsage).toHaveBeenCalledTimes(6)
-      expect(cancel).toHaveBeenCalledTimes(authorityMs ? 1 : 0)
-      expect(delivered.includes("agent.session.turn.cancelled")).toBe(!authorityMs)
-      expect(delivered.filter(type => type.endsWith(".delta"))).toHaveLength(authorityMs ? 75 : 80)
-      expect(checks[0]).toBe(0); expect(stream.controller.signal.aborted).toBe(true)
+      expect(cancel).toHaveBeenCalledTimes(delayed ? 1 : 0)
+      expect(delivered.includes("agent.session.turn.cancelled")).toBe(!delayed)
+      expect(delivered.filter(type => type.endsWith(".delta"))).toHaveLength(delayed ? 75 : 80)
+      if (combined) {
+        expect(checks).toHaveLength(0)
+        expect(f.boundary.readEventAuthority).toHaveBeenCalledTimes(81)
+      } else expect(checks[0]).toBe(0)
+      expect(stream.controller.signal.aborted).toBe(true)
     } finally { vi.clearAllTimers(); vi.useRealTimers() }
   })
+  it.each(["memberRevoked", "closure", "project", "scope"])(
+    "uses one fresh concrete ledger read per event and rejects changed %s", async failure => {
+      let changed = false
+      const deadlineAt = Date.now() + 60_000
+      const exception = { id: "approval", approvalReference: "paid", providerProjectId: "proj_fixture", deadlineAt }
+      const accounting = vi.fn(async () => {
+        if (changed && ["memberRevoked", "closure"].includes(failure)) throw new Error("Current SQL read denied")
+        return { binding: { ...scope, configurationHash: "hash", sessionId: "sess_1",
+          ...(changed && failure === "scope" ? { accessRevision: "changed" } : {}) },
+          authorization: { ...exception, mode: "synthetic_one_test_exception", deadlineAt: new Date(deadlineAt).toISOString(),
+            ...(changed && failure === "project" ? { providerProjectId: "other_project" } : {}) } }
+      })
+      const client = new OpenAI({ apiKey: "offline", project: "proj_fixture", maxRetries: 0, fetch: async () =>
+        new Response(["first", "second"].map(event_id => `data: ${JSON.stringify({ type: "agent.session.idle", event_id,
+          session: { id: "sess_1" } })}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } }) })
+      const harness = createManagedEvaluationHarness({ scope, configurationHash: "hash", exception, accounting, client,
+        tariff: { model: "gpt-6.1-sol", version: "fixture", inputMicrodollarsPerMillion: 1, cachedMicrodollarsPerMillion: 0,
+          outputMicrodollarsPerMillion: 1, microdollarsPerCredit: 1 } })
+      const stream = await harness.subscribe(scope), iterator = stream[Symbol.asyncIterator]()
+      accounting.mockClear()
+      expect((await iterator.next()).value?.event_id).toBe("first")
+      expect(accounting).toHaveBeenCalledTimes(1)
+      changed = true
+      await expect(iterator.next()).rejects.toThrow()
+      expect(accounting).toHaveBeenCalledTimes(2)
+      expect(stream.controller.signal.aborted).toBe(true)
+    })
+  it.each(["readDenied", "dataDenied", "combinedDenied", "memberRevoked", "closure", "revision", "session", "actor", "organization", "conversation", "configuration"])(
+    "checks fresh event authority and aborts before disclosure on %s", async failure => {
+      const f = fixture(); f.bind()
+      const events = [{ type: "agent.session.idle", event_id: "first", session: { id: "sess_1" } },
+        { type: "agent.session.idle", event_id: "second", session: { id: "sess_1" } }]
+      f.respond(() => new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""),
+        { headers: { "content-type": "text/event-stream" } }))
+      const stream = await f.adapter.subscribe(scope), iterator = stream[Symbol.asyncIterator]()
+      const combined = !["readDenied", "dataDenied"].includes(failure)
+      if (combined) f.boundary.readEventAuthority = vi.fn(async () => ({ binding: f.dataBinding(), accessAllowed: true }))
+      expect((await iterator.next()).value?.event_id).toBe("first")
+      if (failure === "readDenied") f.deny() // data authority remains allowed.
+      else if (failure === "dataDenied") vi.mocked(f.boundary.readDataAuthority).mockRejectedValue(new Error("Data denied"))
+      else if (["combinedDenied", "memberRevoked", "closure"].includes(failure))
+        vi.mocked(f.boundary.readEventAuthority!).mockRejectedValue(new Error("Current read denied"))
+      else {
+        const fields: Record<string, keyof ManagedDataBinding> = { revision: "accessRevision", session: "providerSessionId", actor: "actorId",
+          organization: "organizationId", conversation: "conversationId", configuration: "configurationVersion" }
+        vi.mocked(f.boundary.readEventAuthority!).mockResolvedValue({ binding: { ...f.dataBinding(), [fields[failure]!]: "changed" }, accessAllowed: true })
+      }
+      await expect(iterator.next()).rejects.toThrow()
+      expect(stream.controller.signal.aborted).toBe(true)
+      if (combined) expect(f.boundary.readEventAuthority).toHaveBeenCalledTimes(2)
+      expect(f.calls).toHaveLength(1)
+    })
   it("checks current access before yielding each streamed event", async () => {
     const f = fixture(); f.bind(); const stream = await f.adapter.subscribe(scope); f.deny()
     await expect(stream[Symbol.asyncIterator]().next()).rejects.toThrow("Denied")

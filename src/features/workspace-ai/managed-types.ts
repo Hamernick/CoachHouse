@@ -41,6 +41,10 @@ export type ManagedCleanupApproval = Readonly<{
 export interface ManagedApplicationBoundary {
   authorize(scope: ManagedSessionScope, purpose: ManagedPurpose): Promise<void>
   readDataAuthority(scope: ManagedSessionScope): Promise<ManagedDataAuthority>
+  /** Optional combined read-purpose authorization AND current data authority for
+   * one event disclosure. Must recheck on every call; no cached permission or
+   * data snapshot. Without it, the adapter retains both independent checks. */
+  readEventAuthority?(scope: ManagedSessionScope): Promise<ManagedDataAuthority>
   readBinding(scope: ManagedSessionScope, purpose: "read" | "cancel" | "usage"): Promise<ManagedSessionBinding>
   admit(scope: ManagedSessionScope, operation: ManagedAdmissionOperation): Promise<{ dispatch: boolean }>
   bind(scope: ManagedSessionScope, observation: ManagedProviderObservation & { sessionId: string }): Promise<void>

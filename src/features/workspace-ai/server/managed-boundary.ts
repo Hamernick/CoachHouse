@@ -215,6 +215,12 @@ export function createManagedEvaluationHarness(input: ManagedHarnessInput) {
       const current = await read()
       return { binding: dataBinding(current.binding), accessAllowed: true }
     },
+    async readEventAuthority() {
+      // read(false) is the same current read-purpose authorization used by
+      // authorize("read") and readDataAuthority, including project/scope checks.
+      const current = await read()
+      return { binding: dataBinding(current.binding), accessAllowed: true }
+    },
     async readBinding(_scope, purpose) {
       const { binding } = await read(purpose === "cancel" || purpose === "usage")
       if (!binding.sessionId) throw new Error("Managed provider session not bound")

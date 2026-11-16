@@ -134,8 +134,12 @@ export function createManagedSessionAdapter(client: OpenAI, boundary: ManagedApp
         async *[Symbol.asyncIterator]() {
           try {
             for await (const event of events) {
-              await boundary.authorize(scope, "read")
-              await dataAccess(scope, saved.sessionId)
+              if (boundary.readEventAuthority) {
+                assertManagedSyntheticAccess(dataBinding(scope, saved.sessionId), await boundary.readEventAuthority(scope))
+              } else {
+                await boundary.authorize(scope, "read")
+                await dataAccess(scope, saved.sessionId)
+              }
               if (("session_id" in event && event.session_id !== saved.sessionId) || ("session" in event && event.session.id !== saved.sessionId))
                 throw new Error("Managed event session mismatch")
               yield event
