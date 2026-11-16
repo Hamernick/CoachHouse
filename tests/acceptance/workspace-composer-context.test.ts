@@ -1,10 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
-const mocks = vi.hoisted(() => ({ load: vi.fn(), context: vi.fn(), provider: vi.fn(), team: vi.fn() }))
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+const mocks = vi.hoisted(() => ({ native: vi.fn(), drive: vi.fn(), personalMemory: vi.fn(), organizationMemory: vi.fn(), load: vi.fn(), context: vi.fn(), provider: vi.fn(), team: vi.fn() }))
 vi.mock("openai",()=>({default:class {responses={create:mocks.provider}}}))
 vi.mock("@/features/workspace-ai/server/knowledge-records",async original => ({...await original<typeof import("@/features/workspace-ai/server/knowledge-records")>(),knowledgeLoader:()=>mocks.load}))
 vi.mock("@/features/workspace-ai/server/research-context",()=>({loadResearchContext:mocks.context}))
 vi.mock("@/features/workspace-particles/server",()=>({loadParticleAssigneesAction:mocks.team}))
-import { prepareComposerContext, listComposerContext } from "@/features/workspace-ai/server/composer-context"
+vi.mock("@/features/workspace-ai/server/managed-conversation", () => ({ prepareManagedNativeContext: mocks.native }))
+vi.mock("@/features/workspace-ai/server/knowledge-drive", async original => ({ ...await original<typeof import("@/features/workspace-ai/server/knowledge-drive")>(), readKnowledgeDrive: mocks.drive }))
+vi.mock("@/features/workspace-ai/server/personal-memory", async original => ({ ...await original<typeof import("@/features/workspace-ai/server/personal-memory")>(),
+ readPersonalMemory: mocks.personalMemory, readOrganizationMemory: mocks.organizationMemory }))
+import { prepareComposerContext, prepareManagedNativeComposerContext, listComposerContext } from "@/features/workspace-ai/server/composer-context"
 import { runResearchProvider } from "@/features/workspace-ai/server/research-provider"
 import { planKnowledgeRecords } from "@/features/workspace-ai/server/knowledge-context-records"
 import { composerContextReferencesSchema } from "@/lib/workspace/composer-context"
@@ -16,7 +20,8 @@ import { revalidateWorkspaceComposerContext } from "@/features/workspace-ai/cont
 const target={organizationId:WORKSPACE,mode:"new_objective" as const,canvasId:null,revision:0}
 const context={user:{id:ID(90)},canvasId:null,target,graph:graph()} as ResearchContext
 const document: KnowledgeRecord={id:"document:mission",kind:"document",title:"Mission",content:"The selected plan must support neighborhood gardens.",revision:"1",href:"/workspace",contentAvailable:true}
-beforeEach(()=>{vi.clearAllMocks();mocks.context.mockResolvedValue(context);mocks.load.mockImplementation(async kind=>kind==="document"?[document]:[]);mocks.team.mockResolvedValue([])})
+beforeEach(()=>{vi.clearAllMocks();vi.stubEnv("WORKSPACE_AI_PERSONAL_MEMORY_ENABLED","0");vi.stubEnv("WORKSPACE_AI_ORGANIZATION_MEMORY_ENABLED","0");mocks.context.mockResolvedValue(context);mocks.load.mockImplementation(async kind=>kind==="document"?[document]:[]);mocks.team.mockResolvedValue([])})
+afterEach(()=>vi.unstubAllEnvs())
 describe("composer context evidence",()=>{
  it("revalidates exact selected IDs with current actor context and returns references only",async()=>{
   mocks.load.mockImplementation(async (_kind, query, exact) => {
@@ -101,6 +106,65 @@ describe("composer context evidence",()=>{
   expect(listed.items[0]).toMatchObject({title:"Alice",avatarUrl:"https://example.test/alice.webp"})
   expect(JSON.stringify(listed)).not.toContain("avatarSource")
   expect(JSON.stringify(listed)).not.toContain(document.content)
+ })
+})
+describe("managed native composer preparation",()=>{
+ const configuration={configurationHash:"a".repeat(64),nativeContextProfileHash:"a".repeat(64),generationEnabled:true,
+  maximumProviderExposureMicrodollars:null,boundEvidence:null,maxCredits:0,memberBillingEnabled:false as const,
+  staging:{policyId:ID(70),environment:"staging" as const,providerProjectId:"proj_native_fixture"},
+  tariff:{version:"native-fixture",model:"fixture",inputMicrodollarsPerMillion:1,cachedMicrodollarsPerMillion:0,outputMicrodollarsPerMillion:1,microdollarsPerCredit:2000}}
+ const input={context,runId:ID(71),configuration,references:[{id:document.id,revision:document.revision}]}
+ beforeEach(()=>{
+  vi.stubEnv("WORKSPACE_AI_PERSONAL_MEMORY_ENABLED","1");vi.stubEnv("WORKSPACE_AI_ORGANIZATION_MEMORY_ENABLED","1")
+  mocks.personalMemory.mockResolvedValue({enabled:true,organizationId:WORKSPACE,userId:context.user.id,revision:1,entries:[{value:"Personal private guidance"}]})
+  mocks.organizationMemory.mockResolvedValue({enabled:true,organizationId:WORKSPACE,actorId:context.user.id,revision:2,entries:[{value:"Organization private guidance"}]})
+ })
+ it("reads no automatic Memory or implicit sources when nothing is selected",async()=>{
+  expect(await prepareManagedNativeComposerContext({...input,references:[]})).toEqual({state:"empty",runId:input.runId})
+  expect(mocks.native).not.toHaveBeenCalled();expect(mocks.load).not.toHaveBeenCalled()
+  expect(mocks.personalMemory).not.toHaveBeenCalled();expect(mocks.organizationMemory).not.toHaveBeenCalled();expect(mocks.provider).not.toHaveBeenCalled();expect(mocks.drive).not.toHaveBeenCalled()
+ })
+ it.each(["1",null])("passes the exact selected reference (revision %j) to the producer without generic reads or Memory",async revision=>{
+  const prepared={state:"prepared",runId:input.runId,binding:{sourceVersion:"snapshot-cas"},disclosure:{content:"Actual native snapshot"}}
+  const reference={id:document.id,revision}
+  mocks.native.mockResolvedValue(prepared)
+  expect(await prepareManagedNativeComposerContext({...input,references:[reference]})).toBe(prepared)
+  expect(mocks.native).toHaveBeenCalledExactlyOnceWith({context,runId:input.runId,configuration,reference})
+  expect(mocks.load).not.toHaveBeenCalled();expect(mocks.personalMemory).not.toHaveBeenCalled();expect(mocks.organizationMemory).not.toHaveBeenCalled()
+  expect(mocks.provider).not.toHaveBeenCalled();expect(mocks.drive).not.toHaveBeenCalled()
+ })
+ it.each([
+  {state:"denied",runId:input.runId,reason:"source_changed",dispatch:false},
+  {state:"denied",runId:input.runId,reason:"unsupported_source",dispatch:false},
+  {state:"denied",runId:input.runId,reason:"access_denied",dispatch:false},
+  {state:"denied",runId:input.runId,reason:"admission_closed",dispatch:false},
+  {state:"unknown",runId:input.runId,reason:"native_context_unavailable",dispatch:false},
+ ])("preserves producer $state/$reason without a generic or Memory fallback",async result=>{
+  mocks.native.mockResolvedValue(result)
+  expect(await prepareManagedNativeComposerContext(input)).toBe(result)
+  expect(mocks.load).not.toHaveBeenCalled();expect(mocks.personalMemory).not.toHaveBeenCalled();expect(mocks.organizationMemory).not.toHaveBeenCalled()
+  expect(mocks.provider).not.toHaveBeenCalled();expect(mocks.drive).not.toHaveBeenCalled()
+ })
+ it.each([
+  {references:[{id:"file:upload",revision:"1"}]}, {references:[{id:"person:contact",revision:"1"}]}, {references:[{id:"particle:objective",revision:"1"}]},
+  {references:[...input.references,{id:"document:second",revision:"1"}]},
+ ])("rejects an unsupported selection before any source or Memory read: %j",async ({references})=>{
+  await expect(prepareManagedNativeComposerContext({...input,references})).rejects.toMatchObject({code:"invalid_request"})
+  expect(mocks.native).not.toHaveBeenCalled();expect(mocks.load).not.toHaveBeenCalled()
+  expect(mocks.personalMemory).not.toHaveBeenCalled();expect(mocks.organizationMemory).not.toHaveBeenCalled();expect(mocks.drive).not.toHaveBeenCalled()
+ })
+ it("rejects supplied source content or authority instead of passing it to the producer",async()=>{
+  await expect(prepareManagedNativeComposerContext({...input,references:[{...input.references[0],content:"Injected text"} as never]})).rejects.toThrow()
+  expect(mocks.native).not.toHaveBeenCalled();expect(mocks.load).not.toHaveBeenCalled()
+  expect(mocks.personalMemory).not.toHaveBeenCalled();expect(mocks.organizationMemory).not.toHaveBeenCalled();expect(mocks.drive).not.toHaveBeenCalled()
+ })
+ it("keeps the existing legacy automatic Memory behavior when both scopes are enabled",async()=>{
+  const prepared=await prepareComposerContext(context,[])
+  expect(mocks.personalMemory).toHaveBeenCalledExactlyOnceWith(context,WORKSPACE)
+  expect(mocks.organizationMemory).toHaveBeenCalledExactlyOnceWith(context,WORKSPACE)
+  expect(JSON.stringify(prepared.records)).toContain("Personal private guidance")
+  expect(JSON.stringify(prepared.records)).toContain("Organization private guidance")
+  expect(mocks.native).not.toHaveBeenCalled()
  })
 })
 describe("composer typed menu tokens",()=>{

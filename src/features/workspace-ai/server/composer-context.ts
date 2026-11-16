@@ -10,6 +10,21 @@ import { knowledgeReadResultSchema } from "../lib/knowledge-tool-contract"
 import { ResearchRecoveryError } from "./research-recovery"
 import type { ResearchContext } from "./research-context"
 import { assertPersonalMemoryCurrent, personalMemoryEnabled, readPersonalMemory, assertOrganizationMemoryCurrent, organizationMemoryEnabled, readOrganizationMemory } from "./personal-memory"
+import { prepareManagedNativeContext } from "./managed-conversation"
+
+/** Trusted managed preparation uses P01's single authoritative snapshot. It
+ * never constructs generic tools or consults automatic personal/shared Memory.
+ * Dispatch still requires the producer's separate atomic admission/CAS.
+ */
+export async function prepareManagedNativeComposerContext(input: Omit<Parameters<typeof prepareManagedNativeContext>[0], "reference"> & {
+  references?: readonly ComposerContextReference[]
+}) {
+  const references = composerContextReferencesSchema.parse(input.references ?? [])
+  if (references.length > 1 || references.some(reference => !reference.id.startsWith("document:")))
+    throw new ResearchRecoveryError("invalid_request")
+  if (!references.length) return { state: "empty" as const, runId: input.runId }
+  return prepareManagedNativeContext({ context: input.context, runId: input.runId, configuration: input.configuration, reference: references[0] })
+}
 
 /** Exact authorized reads, not the bounded picker search. No content leaves this check. */
 export async function revalidateComposerContext(context: ResearchContext, references: readonly ComposerContextReference[]) {
