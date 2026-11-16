@@ -3,7 +3,7 @@ import type {
   ManagedChatAccountingUnknown, ManagedChatAdmission, ManagedChatCancel, ManagedChatClaim,
   ManagedChatExisting, ManagedChatFinancialState, ManagedChatIdentity, ManagedChatMemberBilling,
   ManagedChatRecorded, ManagedChatReserveInput, ManagedChatUsage,
-} from "@/features/ai-credits/types"
+} from "@/features/ai-credits/accounting"
 import type { researchSnapshotSchema } from "./lib/research-snapshot"
 
 /** Deployment-owned configuration; never accepted from a browser request. */
@@ -17,6 +17,8 @@ export type ManagedChatAuthority = {
   canvasId: string | null
   providerSessionId: string | null
   rootTurnId: string | null
+  previousRootTurnId: string | null
+  knownRootTurnIds: readonly string[]
 } | {
   state: "unavailable"
   runId: string
@@ -51,6 +53,21 @@ export type ManagedChatCompletion = {
 
 export type ManagedChatUsageObservation = ManagedChatObservation
 
+export type ManagedChatStopReceiptInput = {
+  operationId: string
+  providerSessionId: string
+  providerRequestId: string | null
+  transport: "accepted" | "unknown"
+}
+
+/** Ownership-only expense stop; this capability never returns conversation text. */
+export type ManagedChatStopPort = {
+  state: "managed"
+  runId: string
+  cancel(input: { operationId: string }): Promise<ManagedChatCancel>
+  bindStopReceipt(input: ManagedChatStopReceiptInput): Promise<ManagedChatRecorded>
+} | { state: "not_managed" } | ManagedChatAccountingUnknown
+
 /** One server-owned conversation boundary. Every authority read is fresh;
  * only a durable claim with dispatch:true permits a provider submission.
  * An existing or unknown receipt never authorizes another submission.
@@ -69,5 +86,6 @@ export type ManagedChatPort = {
   }): Promise<ManagedChatRecorded>
   complete(input: ManagedChatCompleteInput): Promise<ManagedChatCompletion>
   cancel(input: { operationId: string }): Promise<ManagedChatCancel>
+  bindStopReceipt(input: ManagedChatStopReceiptInput): Promise<ManagedChatRecorded>
   observeUsage(input: ManagedChatUsageObservation): Promise<ManagedChatFinancialState>
 }
