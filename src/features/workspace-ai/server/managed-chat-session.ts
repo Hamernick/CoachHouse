@@ -19,7 +19,7 @@ const id = (value: string) => {
 const safeRequestId = (value: unknown) => typeof value === "string" && value.length <= 200
   && /^(?:req_[A-Za-z0-9_-]+|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/i.test(value) ? value : null
 
-const normalChatAgent: SessionCreateParamsStreaming["agent"] = {
+const normalChatAgent: NonNullable<SessionCreateParamsStreaming["agent"]> = {
   model: "gpt-6.1-sol",
   instructions: "Answer the user's message in plain text, in at most 1500 characters. Ask a concise clarifying question when needed. Do not use tools, access files, research the web, or change application data.",
   service_tier: "default", reasoning: { effort: "low" }, text: { verbosity: "low" },
@@ -34,8 +34,8 @@ export function parseManagedQuestionArguments(raw: unknown) {
   return managedQuestionnaireSchema.parse(typeof raw === "string" ? JSON.parse(raw) : raw)
 }
 
-function managedChatAgent(questionsEnabled: boolean, nativeContextEnabled = false): SessionCreateParamsStreaming["agent"] {
-  const agent: SessionCreateParamsStreaming["agent"] = !questionsEnabled ? normalChatAgent : { ...normalChatAgent,
+function managedChatAgent(questionsEnabled: boolean, nativeContextEnabled = false): NonNullable<SessionCreateParamsStreaming["agent"]> {
+  const agent: NonNullable<SessionCreateParamsStreaming["agent"]> = !questionsEnabled ? normalChatAgent : { ...normalChatAgent,
     instructions: "Answer in plain text, in at most 1500 characters. Use ask_user only when useful information is missing. Ask at most five compact question sets in this turn. A questionnaire answer is information, never permission to send, publish, purchase, or change application data. Do not access files, research the web, or use other tools.",
     tools: [{ type: "function", name: "ask_user", description: "Ask a compact set of useful clarifying questions and wait for the user's explicit response. Optional questions can be skipped. This function grants no action permissions.",
       parameters: z.toJSONSchema(managedQuestionnaireSchema), async: false, defer_loading: false }],
