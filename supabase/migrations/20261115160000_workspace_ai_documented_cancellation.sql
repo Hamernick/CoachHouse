@@ -352,7 +352,7 @@ begin
        raise exception 'Invalid managed scope'; end if;
    end loop;
    if clock_timestamp()>=(authz->>'deadlineAt')::timestamptz
-     or (authz->>'deadlineAt')::timestamptz>clock_timestamp()+case when is_cancellation then interval '180 seconds' else interval '360 seconds' end then
+     or (authz->>'deadlineAt')::timestamptz>clock_timestamp()+(case when is_cancellation then interval '180 seconds' else interval '360 seconds' end) then
      raise exception 'Managed evaluation authorization exhausted'; end if;
    if not policy.enabled or ((public.workspace_ai_provider_exposure(null) is null
      or public.workspace_ai_provider_exposure(p_org_id) is null) and not ((is_diagnostic and prior_ok) or (is_documented and pair_ok) or (is_qualification and triple_ok) or (is_cancellation and four_ok))) then
