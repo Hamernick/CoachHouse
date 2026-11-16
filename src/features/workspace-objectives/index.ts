@@ -22,3 +22,5 @@ export type {
 } from "./types"
 
 export { handleWorkspaceAiPlan } from "./routes"
+
+export { isMissingTableError } from "./server/read-errors"

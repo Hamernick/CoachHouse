@@ -2,9 +2,9 @@
 
 import { ResearchBoardDropProvider } from "@/features/workspace-ai/client"
 
+import { useWorkspaceTutorialRestartAccountMenuAction } from "./use-workspace-tutorial-restart-account-menu-action"
 import { useSearchParams } from "next/navigation"
 import { useCallback, useMemo, useState, type DragEvent } from "react"
-import RotateCcwIcon from "lucide-react/dist/esm/icons/rotate-ccw"
 import {
   Background,
   BackgroundVariant,
@@ -17,7 +17,6 @@ import {
 
 import {
   useRegisterAppShellAccountMenuAction,
-  type AppShellAccountMenuAction,
 } from "@/components/app-shell/account-menu-actions-context"
 import { WorkspaceReactFlowErrorBootstrap } from "@/components/workspace/workspace-reactflow-error-bootstrap"
 import { WorkspaceLoadingIndicator } from "@/components/workspace/workspace-page-loading"
@@ -58,29 +57,6 @@ const CONNECTION_LINE_STYLE = {
 }
 
 const WORKSPACE_CANVAS_V2_PRO_OPTIONS = Object.freeze({ hideAttribution: true })
-
-function useWorkspaceTutorialRestartAccountMenuAction({
-  showTutorialRestart,
-  onTutorialRestart,
-}: {
-  showTutorialRestart: boolean
-  onTutorialRestart: () => void
-}) {
-  return useMemo<AppShellAccountMenuAction | null>(
-    () =>
-      showTutorialRestart
-        ? {
-            id: "workspace-tutorial-restart",
-            label: "Restart guide",
-            icon: RotateCcwIcon,
-            onSelect: onTutorialRestart,
-            priority: 20,
-            visibility: "platform-admin",
-          }
-        : null,
-    [onTutorialRestart, showTutorialRestart]
-  )
-}
 
 function WorkspaceCanvasEmptyState({ visible, message }: {
   visible: boolean

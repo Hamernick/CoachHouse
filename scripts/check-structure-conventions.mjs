@@ -77,7 +77,10 @@ function validateKebabCaseFilename(relativePath) {
   const parsed = path.parse(relativePath)
   if (parsed.name === "index") return null
   if (parsed.name === "types") return null
-  if (KEBAB_CASE_FILENAME.test(parsed.name)) return null
+  const basename = parsed.ext === ".css" && parsed.name.endsWith(".module")
+    ? parsed.name.slice(0, -".module".length)
+    : parsed.name
+  if (KEBAB_CASE_FILENAME.test(basename)) return null
   return `Use kebab-case filename: ${relativePath}`
 }
 

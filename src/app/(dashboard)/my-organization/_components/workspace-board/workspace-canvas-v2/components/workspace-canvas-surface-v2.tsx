@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { type ReactFlowInstance } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
+import { useWorkspaceCanvasSurfaceTutorialState } from "./use-workspace-canvas-surface-tutorial-state"
 import { useWorkspaceAcceleratorDrawer } from "./use-workspace-accelerator-drawer"
 import { useWorkspaceOntologyActionRequest } from "./use-workspace-ontology-action-request"
 import type { WorkspaceCanvasSurfaceV2Props } from "./workspace-canvas-surface-v2-types"
@@ -161,42 +162,15 @@ function WorkspaceCanvasSurfaceV2Session({
     onTutorialNext,
     onTutorialShortcutOpened,
   })
-  const {
-    tutorialActive,
-    tutorialSelectedCardId,
-    tutorialNodeData,
-    tutorialEdgeTargetId,
-    tutorialSceneCardPositionOverrides,
-    tutorialScenePrimaryCardId,
-    tutorialSceneGuideGap,
-    tutorialSceneBreakpoint,
-    tutorialSceneCameraViewport,
-    tutorialSceneNodeIds,
-    tutorialPresentationMaskLayout,
-    tutorialSceneSignature,
-    tutorialLayoutAnimating,
-    emptyStateMessage,
-    handleTutorialNodeDragStop,
-  } = Runtime.useWorkspaceCanvasTutorialScene({
+  const tutorial = useWorkspaceCanvasSurfaceTutorialState({
     boardState,
     onPrevious: onTutorialPrevious,
     onNext: onTutorialNext,
     acceleratorModuleViewerOpen:
       acceleratorRuntimeSnapshot?.isModuleViewerOpen === true,
   })
-  const {
-    tutorialCardMeasuredHeights,
-    handleCardMeasuredHeightChange,
-    tutorialShellMeasuredHeight,
-    handleCurrentTutorialShellMeasuredHeightChange,
-  } = Runtime.useWorkspaceTutorialMeasurements({ tutorialSceneSignature })
-  const { tutorialCardPositionOverrides, setTutorialCardPositionOverrides } =
-    Runtime.useWorkspaceTutorialCardPositionOverrides({
-      tutorialActive,
-      tutorialSceneSignature,
-    })
   const visibleCardIds = Runtime.useWorkspaceCanvasVisibleCardIds({
-    tutorialActive,
+    tutorialActive: tutorial.scene.tutorialActive,
     hiddenCardIds: boardState.hiddenCardIds,
     tutorialStepIndex: boardState.onboardingFlow.tutorialStepIndex,
     openedTutorialStepIds: boardState.onboardingFlow.openedTutorialStepIds,
@@ -211,7 +185,7 @@ function WorkspaceCanvasSurfaceV2Session({
     organizationEditorData,
     visibleCardIds,
     personPlacements: workspacePersonPlacements,
-    cardMeasuredHeights: tutorialCardMeasuredHeights,
+    cardMeasuredHeights: tutorial.measurements.tutorialCardMeasuredHeights,
     enabled: WORKSPACE_LIVE_CANVAS_ONTOLOGY_ENABLED && !tutorialActiveFromBoard,
     zoom: viewportZoom,
     onFocusRoot: onFocusCard,
@@ -221,8 +195,8 @@ function WorkspaceCanvasSurfaceV2Session({
   const shortcutItems = Runtime.useWorkspaceTutorialAwareShortcutItems({
     boardState,
     visibleCardIds,
-    tutorialActive,
-    tutorialSelectedCardId,
+    tutorialActive: tutorial.scene.tutorialActive,
+    tutorialSelectedCardId: tutorial.scene.tutorialSelectedCardId,
     focusCardRequest,
     onToggleCardVisibility,
     onFocusCard,
@@ -230,7 +204,7 @@ function WorkspaceCanvasSurfaceV2Session({
   })
   const { tutorialCallout, handleTutorialActionComplete, handleOpenCard } =
     Runtime.useWorkspaceTutorialActionHandlers({
-      tutorialActive,
+      tutorialActive: tutorial.scene.tutorialActive,
       tutorialStepIndex: boardState.onboardingFlow.tutorialStepIndex,
       openedTutorialStepIds: boardState.onboardingFlow.openedTutorialStepIds,
       hiddenCardIds: boardState.hiddenCardIds,
@@ -279,11 +253,11 @@ function WorkspaceCanvasSurfaceV2Session({
     journeyGuideState,
     onFocusCard,
     onOpenCard: handleOpenCard,
-    onCardMeasuredHeightChange: handleCardMeasuredHeightChange,
+    onCardMeasuredHeightChange: tutorial.measurements.handleCardMeasuredHeightChange,
     organizationShortcutItems: shortcutItems,
     organizationMapButtonCallout,
     onOrganizationMapButtonTutorialComplete,
-    tutorialActive,
+    tutorialActive: tutorial.scene.tutorialActive,
     tutorialStepIndex: boardState.onboardingFlow.tutorialStepIndex,
     ontologyRootControls: undefined,
     ontologyActionRequest,
@@ -296,31 +270,31 @@ function WorkspaceCanvasSurfaceV2Session({
     tutorialSceneNodeIds: resolvedTutorialSceneNodeIds,
     tutorialSceneCameraViewport: resolvedTutorialSceneCameraViewport,
   } = Runtime.useWorkspaceTutorialNodeState({
-    tutorialActive,
+    tutorialActive: tutorial.scene.tutorialActive,
     tutorialStepIndex: boardState.onboardingFlow.tutorialStepIndex,
-    tutorialSceneSignature,
+    tutorialSceneSignature: tutorial.scene.tutorialSceneSignature,
     openedStepIds: boardState.onboardingFlow.openedTutorialStepIds,
     cardDataLookup,
-    tutorialNodeData,
-    tutorialBreakpoint: tutorialSceneBreakpoint,
-    tutorialSceneCardPositionOverrides,
-    tutorialScenePrimaryCardId,
-    tutorialSceneGuideGap,
-    tutorialSceneNodeIds,
-    tutorialSceneCameraViewport,
-    cardMeasuredHeights: tutorialCardMeasuredHeights,
-    tutorialShellMeasuredHeight,
-    tutorialPresentationMaskLayout,
+    tutorialNodeData: tutorial.scene.tutorialNodeData,
+    tutorialBreakpoint: tutorial.scene.tutorialSceneBreakpoint,
+    tutorialSceneCardPositionOverrides: tutorial.scene.tutorialSceneCardPositionOverrides,
+    tutorialScenePrimaryCardId: tutorial.scene.tutorialScenePrimaryCardId,
+    tutorialSceneGuideGap: tutorial.scene.tutorialSceneGuideGap,
+    tutorialSceneNodeIds: tutorial.scene.tutorialSceneNodeIds,
+    tutorialSceneCameraViewport: tutorial.scene.tutorialSceneCameraViewport,
+    cardMeasuredHeights: tutorial.measurements.tutorialCardMeasuredHeights,
+    tutorialShellMeasuredHeight: tutorial.measurements.tutorialShellMeasuredHeight,
+    tutorialPresentationMaskLayout: tutorial.scene.tutorialPresentationMaskLayout,
     acceleratorRuntimeSnapshot,
     onTutorialShellMeasuredHeightChange:
-      handleCurrentTutorialShellMeasuredHeightChange,
+      tutorial.measurements.handleCurrentTutorialShellMeasuredHeightChange,
   })
   const { resolvedTutorialCardPositionOverrides, setTutorialUndockedCardIds } =
     Runtime.useWorkspaceTutorialDockingState({
-      tutorialActive,
-      tutorialSceneSignature,
-      tutorialCardPositionOverrides,
-      tutorialSceneCardPositionOverrides,
+      tutorialActive: tutorial.scene.tutorialActive,
+      tutorialSceneSignature: tutorial.scene.tutorialSceneSignature,
+      tutorialCardPositionOverrides: tutorial.positions.tutorialCardPositionOverrides,
+      tutorialSceneCardPositionOverrides: tutorial.scene.tutorialSceneCardPositionOverrides,
       tutorialDockTargets,
     })
   const visibleCardIdSet = Runtime.useVisibleWorkspaceCanvasCardIdSet({
@@ -335,7 +309,7 @@ function WorkspaceCanvasSurfaceV2Session({
       cardDataLookup,
       allowEditing,
       allowPeopleCanvasInteraction,
-      tutorialActive,
+      tutorialActive: tutorial.scene.tutorialActive,
       acceleratorStepNodeData,
       tutorialNodeData: tutorialNodeWithPresentation,
       workspacePersonPlacements,
@@ -345,7 +319,7 @@ function WorkspaceCanvasSurfaceV2Session({
       tutorialDraggableCardIds,
       orgNodePositionFromBoard,
       tutorialSceneNodeIds: resolvedTutorialSceneNodeIds,
-      tutorialSceneSignature,
+      tutorialSceneSignature: tutorial.scene.tutorialSceneSignature,
       tutorialSceneCameraViewport: resolvedTutorialSceneCameraViewport,
       tutorialSceneRequestSeed: tutorialRestartRequestKey,
     })
@@ -358,14 +332,14 @@ function WorkspaceCanvasSurfaceV2Session({
   })
   const handleNodeDragStop = Runtime.useWorkspaceCanvasNodeDragStop({
     allowEditing,
-    tutorialActive,
+    tutorialActive: tutorial.scene.tutorialActive,
     boardNodeLookup,
     onPersistNodePosition,
     setAcceleratorStepNodePositionOverride,
-    setTutorialCardPositionOverrides,
+    setTutorialCardPositionOverrides: tutorial.positions.setTutorialCardPositionOverrides,
     setTutorialUndockedCardIds,
     tutorialDockTargets,
-    onTutorialNodeDragStop: handleTutorialNodeDragStop,
+    onTutorialNodeDragStop: tutorial.scene.handleTutorialNodeDragStop,
   })
   const { handleCanvasNodeDragStop, handleCanvasSelectionDragStop } =
     Runtime.useWorkspaceCanvasSurfaceDragHandlers({
@@ -375,7 +349,7 @@ function WorkspaceCanvasSurfaceV2Session({
     })
   const ontologyInteractions = Runtime.useWorkspaceCanvasOntologyInteractions({
     ontology,
-    tutorialActive,
+    tutorialActive: tutorial.scene.tutorialActive,
     renderNodes,
     onNodesChange,
     onNodeDragStop: handleCanvasNodeDragStop,
@@ -407,9 +381,9 @@ function WorkspaceCanvasSurfaceV2Session({
     renderNodes: ontologyInteractions.nodes,
     setIsFlowReady,
     suppressInitialFit,
-    tutorialActive,
+    tutorialActive: tutorial.scene.tutorialActive,
     tutorialCompletionExitRequest,
-    tutorialEdgeTargetId,
+    tutorialEdgeTargetId: tutorial.scene.tutorialEdgeTargetId,
     tutorialSceneFitRequest,
     visibleCardIdSet,
     visibleNodeIds: ontologyInteractions.visibleNodeIds,
@@ -425,9 +399,9 @@ function WorkspaceCanvasSurfaceV2Session({
     peopleCanvasInteractionEnabled: allowPeopleCanvasInteraction,
     workspaceDataDrawerCanEdit,
     nodesDraggable:
-      allowEditing || allowPeopleCanvasInteraction || tutorialActive,
-    tutorialActive,
-    layoutAnimating: tutorialLayoutAnimating || ontology.layoutAnimating,
+      allowEditing || allowPeopleCanvasInteraction || tutorial.scene.tutorialActive,
+    tutorialActive: tutorial.scene.tutorialActive,
+    layoutAnimating: tutorial.scene.tutorialLayoutAnimating || ontology.layoutAnimating,
     presentationMode,
     workspaceDataDrawerPeople,
     placedWorkspacePersonIds,
@@ -440,7 +414,7 @@ function WorkspaceCanvasSurfaceV2Session({
     edgeContextMenuState: flowState.edgeContextMenuState,
     shortcutItems,
     tutorialCalendarButtonCallout,
-    emptyStateMessage,
+    emptyStateMessage: tutorial.scene.emptyStateMessage,
     showTutorialRestart,
     onNodesChange: ontologyInteractions.onNodesChange,
     onNodeClick: ontologyInteractions.onNodeClick,

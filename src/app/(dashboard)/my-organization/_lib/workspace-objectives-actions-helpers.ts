@@ -1,4 +1,4 @@
-export { isMissingTableError } from "@/features/workspace-objectives/server/read-errors"
+export { isMissingTableError } from "@/features/workspace-objectives"
 import { resolveActiveOrganization } from "@/lib/organization/active-org"
 import { isSupabaseAuthSessionMissingError } from "@/lib/supabase/auth-errors"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
