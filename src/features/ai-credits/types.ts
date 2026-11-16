@@ -89,7 +89,7 @@ export type ManagedChatReserveInput = ManagedChatIdentity & {
   staging?: ManagedChatStagingBinding
   /** Present only for a separately authorized question-enabled profile. */
   questionProfileHash?: string | null
-  /** Absence keeps the plain profile; null is invalid. SQL authorizes disclosure. */
+  /** Omission adds no source; null is invalid. Profile/disclosure approval is separate. */
   nativeContext?: ManagedChatNativeContext
 }
 export type ManagedChatAdmission =
@@ -193,6 +193,8 @@ export type ManagedChatStagingReadiness =
       submissionsUsed: number; remainingSubmissions: number; activeNewTurns: number; memberMaxCredits: 0
       /** Optional for compatibility with the old plain readiness RPC. */
       questionProfileHash?: string | null
+      /** SQL emits only with native policy/processing approval; not source access. */
+      nativeContextProfileHash?: string | null
       maximumProviderExposureMicrodollars: null; providerExpenseState: "unknown"; dispatch: false }
   | { state: "denied"; policyId: string; reason: ManagedChatStagingDenial; dispatch: false }
   | { state: "unknown"; policyId: string; reason: "accounting_unavailable"; dispatch: false }

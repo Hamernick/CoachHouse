@@ -195,6 +195,21 @@ describe("reusable internal staging policy is authoritative, scoped and default 
     expect(await readManagedChatStagingPolicy(readinessInput)).toEqual(data)
     expect(data.dispatch).toBe(false)
   })
+  it.each([undefined, null, "e".repeat(64)])("reads native profile readiness metadata without granting dispatch %s", async nativeContextProfileHash => {
+    const data = { ...ready(), ...(nativeContextProfileHash === undefined ? {} : { nativeContextProfileHash }) }
+    rpc.mockResolvedValueOnce({ data, error: null })
+    expect(await readManagedChatStagingPolicy(readinessInput)).toEqual(data)
+    expect(data.dispatch).toBe(false)
+  })
+  it("never infers native profile readiness from question approval", async () => {
+    const data = { ...ready(), questionProfileHash: "e".repeat(64) }
+    rpc.mockResolvedValueOnce({ data, error: null })
+    expect(await readManagedChatStagingPolicy(readinessInput)).not.toHaveProperty("nativeContextProfileHash")
+  })
+  it("keeps native profile readiness unknown for a malformed hash", async () => {
+    rpc.mockResolvedValueOnce({ data: { ...ready(), nativeContextProfileHash: "unapproved" }, error: null })
+    expect(await readManagedChatStagingPolicy(readinessInput)).toMatchObject({ state: "unknown", reason: "accounting_unavailable", dispatch: false })
+  })
   it("keeps an exhausted or missing policy closed without manufacturing allowance", async () => {
     const data = { state: "denied", policyId: binding.policyId, reason: "staging_allowance_unapproved", dispatch: false }
     rpc.mockResolvedValueOnce({ data, error: null }); expect(await readManagedChatStagingPolicy(readinessInput)).toEqual(data)

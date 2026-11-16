@@ -324,6 +324,7 @@ export async function readManagedChatStagingPolicy(input: ManagedChatStagingRead
       z.object({ state: z.literal("ready"), binding: chatStagingBinding, expiresAt: z.string().datetime({ offset: true }), allowanceMicrodollars: chatAmount.positive(),
         submissionsUsed: chatAmount.max(20), remainingSubmissions: chatAmount.max(20), activeNewTurns: chatAmount.max(1), memberMaxCredits: z.literal(0),
         questionProfileHash: chatHash.nullable().optional(),
+        nativeContextProfileHash: chatHash.nullable().optional(),
         maximumProviderExposureMicrodollars: z.null(), providerExpenseState: z.literal("unknown"), dispatch: z.literal(false) }).strict(),
       z.object({ state: z.literal("denied"), policyId: z.uuid(), reason: z.enum(["staging_disabled", "staging_not_authorized", "staging_expired", "staging_quota_exhausted",
         "staging_capacity_busy", "staging_allowance_unapproved", "staging_allowance_observed_exhausted"]), dispatch: z.literal(false) }).strict(),
