@@ -132,6 +132,8 @@ export type ManagedNormalChatInput = {
   providerProjectId: string
   /** Separate default-OFF tool profile; never inferred from provider output. */
   questionsEnabled?: boolean
+  /** Exact bounded current disclosure from P01; absent never clears retained sources. */
+  nativeDisclosure?: import("./managed-conversation-types").ManagedNativeContextPrepared["disclosure"]
   /** Called only after authoritative admission AND the sole durable claim. */
   loadClient: () => Promise<import("openai").default>
   /** Pre-dispatch cancellation only; browser disconnect never replays or cancels an admitted turn. */

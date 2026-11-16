@@ -32,7 +32,8 @@ export const researchRequestSchema = researchRequestBaseSchema.extend({
   billingMode: z.literal("staging_allowance").optional(),
   maximumCredits: z.number().int().nonnegative().max(125),
 }).refine(value => value.billingMode === "staging_allowance"
-  ? value.maximumCredits === 0 && value.target.mode === "new_objective" && !value.publicResearch && !value.context?.length && !value.embeddingApproval
+  ? value.maximumCredits === 0 && value.target.mode === "new_objective" && !value.publicResearch && !value.embeddingApproval
+    && (value.context?.length ?? 0) <= 1 && (value.context ?? []).every(reference => reference.id.startsWith("document:"))
   : value.maximumCredits > 0, { path: ["maximumCredits"], message: "Approve the current chat allowance or credit quote." })
 /** Structured questions carry presentation and answers, never action approval. */
 const managedQuestionKeySchema = z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/)

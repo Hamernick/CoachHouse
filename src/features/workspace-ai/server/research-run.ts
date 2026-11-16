@@ -1,4 +1,4 @@
-import { managedChatRequestDeployment } from "./managed-chat-session"
+import { managedChatRequestDeployment, managedChatRequestFits } from "./managed-chat-session"
 import type { ManagedNormalChatResult } from "../managed-types"
 import { managedQuestionResponseRequestSchema, type ManagedQuestionResponseRequest } from "../research-types"
 import { createManagedConversationPort, loadManagedQuestionConversationPort } from "./managed-conversation"
@@ -11,6 +11,8 @@ import { researchConversationLinkSchema } from "../lib/research-conversation"
 import { prepareResearchConversation } from "./research-conversation"
 import { prepareComposerContext } from "./composer-context"
 import { fitSelectedDocumentContext } from "./composer-context-budget"
+import { prepareManagedNativeComposerContext, fitManagedNativeComposerContext } from "./composer-context"
+import type { ManagedNativeContextPrepared } from "../managed-conversation-types"
 import { createHash } from "node:crypto"
 import { z } from "zod"
 import { AiAdmissionDenied, reserveAiRun,claimAiRun,settleAiRun,correlateAiResearchResponse,reconcileAiRun,readAiRun } from "@/features/ai-credits"
@@ -176,12 +178,23 @@ async function handleManagedWorkspaceChat(request: Request, input: import("../re
     return Response.json({ error: "Chat is unavailable.", failure: { code: "staging_not_authorized" }, reserved: false }, { status: 409, headers })
   if (deployment.questionsEnabled && !deployment.configuration.staging)
     return Response.json({ error: "Chat is unavailable.", failure: { code: "staging_not_authorized" }, reserved: false }, { status: 409, headers })
+  if ((input.context?.length && !deployment.nativeContextEnabled) || (deployment.nativeContextEnabled && !deployment.configuration.staging))
+    return Response.json({ error: "Selected context is unavailable. Remove it or start a new chat.", failure: { code: "staging_not_authorized" }, reserved: false }, { status: 409, headers })
   if (input.maximumCredits !== deployment.configuration.maxCredits || input.tariffVersion !== deployment.configuration.tariff.version)
     return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("pricing_changed")), reserved: false }, { status: 409, headers })
   let port: Awaited<ReturnType<typeof createManagedConversationPort>>
+  let native: ManagedNativeContextPrepared | undefined
   try {
     const context = await loadResearchContext(input.target, false)
-    port = await createManagedConversationPort({ context, request: input, configurationHash: deployment.configuration.configurationHash, questionsEnabled: deployment.questionsEnabled })
+    if (deployment.nativeContextEnabled) {
+      const prepared = await prepareManagedNativeComposerContext({ context, runId: input.id, configuration: deployment.configuration, references: input.context })
+      if (prepared.state === "denied" || prepared.state === "unknown")
+        throw new ResearchRecoveryError(prepared.state === "denied" && prepared.reason === "source_changed" ? "sources_changed" : "verification_unavailable")
+      if (prepared.state === "prepared") native = fitManagedNativeComposerContext(prepared, records => managedChatRequestFits({ runId: input.id, prompt: input.prompt,
+        questionsEnabled: deployment.questionsEnabled, nativeContextEnabled: true, continuation: Boolean(input.parentRunId), disclosure: records[0] as ManagedNativeContextPrepared["disclosure"] }))
+    }
+    port = await createManagedConversationPort({ context, request: input, configurationHash: deployment.configuration.configurationHash, questionsEnabled: deployment.questionsEnabled,
+      ...(native ? { nativeContext: native.binding } : {}) })
     if (request.signal.aborted) return Response.json({ error: "Chat is unavailable.", failure: { code: "admission_closed" }, reserved: false }, { status: 409, headers })
     // Reserve before opening the stream so admission denials retain their JSON
     // contract. Only this internal, one-use receipt crosses into the SDK driver.
@@ -200,7 +213,8 @@ async function handleManagedWorkspaceChat(request: Request, input: import("../re
     const execute = async () => {
       try {
       const result = await runManagedNormalChatTurn({ port: admittedPort, configuration: deployment.configuration, providerProjectId: deployment.providerProjectId,
-        loadClient: () => loadManagedNormalChatClient(deployment.providerProjectId), questionsEnabled: deployment.questionsEnabled, localSurface: deployment.localSurface })
+        loadClient: () => loadManagedNormalChatClient(deployment.providerProjectId), questionsEnabled: deployment.questionsEnabled, localSurface: deployment.localSurface,
+        ...(native ? { nativeDisclosure: native.disclosure } : {}) })
       return await managedChatResponse(result, input.id, input.target)
       } catch {
         return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("run_interrupted")), reserved: true }, { status: 409, headers })
@@ -215,8 +229,11 @@ async function handleManagedWorkspaceChat(request: Request, input: import("../re
           try { return await execute() } finally { clearInterval(heartbeat) }
         })
     return execute()
-  } catch {
-    return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("verification_unavailable")), reserved: false }, { status: 409, headers })
+  } catch (error) {
+    if (error instanceof Error && "reason" in error && error.reason === "profile_changed")
+      return Response.json({ error: "Start a new chat to use the updated AI capabilities. Your previous chat is saved.",
+        failure: { code: "managed_profile_changed" }, reserved: false }, { status: 409, headers })
+    return Response.json({ ...researchRecoveryResponse(error, "verification_unavailable"), reserved: false }, { status: 409, headers })
   }
 }
 

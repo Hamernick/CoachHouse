@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-const mocks = vi.hoisted(() => ({ actionHeaders:vi.fn(),localSupabaseUrl:undefined as string|undefined,questionRun:vi.fn(),questionPort:vi.fn(),stagingPolicy:vi.fn(),managedPort:vi.fn(),managedRun:vi.fn(),managedClient:vi.fn(),managedStopPort:vi.fn(),managedStop:vi.fn(),auth:vi.fn(),embedding:vi.fn(),canvas:vi.fn(), context:vi.fn(), config:vi.fn(), reserve:vi.fn(), claim:vi.fn(), settle:vi.fn(), correlate:vi.fn(), reconcile:vi.fn(), read:vi.fn(), provider:vi.fn(), load:vi.fn(),file:vi.fn(),history:vi.fn(),account:vi.fn(),chat:vi.fn() }))
+const mocks = vi.hoisted(() => ({ nativePrepare:vi.fn(),actionHeaders:vi.fn(),localSupabaseUrl:undefined as string|undefined,questionRun:vi.fn(),questionPort:vi.fn(),stagingPolicy:vi.fn(),managedPort:vi.fn(),managedRun:vi.fn(),managedClient:vi.fn(),managedStopPort:vi.fn(),managedStop:vi.fn(),auth:vi.fn(),embedding:vi.fn(),canvas:vi.fn(), context:vi.fn(), config:vi.fn(), reserve:vi.fn(), claim:vi.fn(), settle:vi.fn(), correlate:vi.fn(), reconcile:vi.fn(), read:vi.fn(), provider:vi.fn(), load:vi.fn(),file:vi.fn(),history:vi.fn(),account:vi.fn(),chat:vi.fn() }))
 vi.mock("next/headers", async original => ({ ...await original<typeof import("next/headers")>(), headers: mocks.actionHeaders }))
 vi.mock("@/lib/env", async original => {
  const originalEnv = await original<typeof import("@/lib/env")>()
@@ -18,7 +18,7 @@ vi.mock("@/features/workspace-ai/server/document-embedding-config",async origina
 }))
 vi.mock("@/features/ai-credits/accounting", async original => ({ ...await original<typeof import("@/features/ai-credits/accounting")>(),
  readManagedChatStagingPolicy: mocks.stagingPolicy }))
-vi.mock("@/features/workspace-ai/server/managed-conversation", () => ({ createManagedConversationPort: mocks.managedPort, loadManagedQuestionConversationPort: mocks.questionPort, loadManagedConversationStopPort: mocks.managedStopPort }))
+vi.mock("@/features/workspace-ai/server/managed-conversation", () => ({ prepareManagedNativeContext: mocks.nativePrepare, createManagedConversationPort: mocks.managedPort, loadManagedQuestionConversationPort: mocks.questionPort, loadManagedConversationStopPort: mocks.managedStopPort }))
 vi.mock("@/features/workspace-ai/server/managed-session", async original => ({ ...await original<typeof import("@/features/workspace-ai/server/managed-session")>(),
   runManagedNormalChatTurn: mocks.managedRun, runManagedQuestionResponse: mocks.questionRun, loadManagedNormalChatClient: mocks.managedClient, stopManagedNormalChatTurn: mocks.managedStop }))
 vi.mock("@/lib/auth/request-context", () => ({ resolveAuthenticatedAppContext: mocks.auth }))
@@ -27,6 +27,8 @@ import { AiAdmissionDenied } from "@/features/ai-credits/server/admission-error"
 import { knowledgeFingerprint, researchContextFingerprint } from "@/features/workspace-ai/server/research-dependencies"
 import type { ResearchContext } from "@/features/workspace-ai/server/research-context"
 import type { ManagedNormalChatInput } from "@/features/workspace-ai/managed-types"
+import { knowledgeDisclosure } from "@/features/workspace-ai/server/knowledge-evidence"
+import { managedChatNativeContextSchema } from "@/features/ai-credits/accounting"
 import { researchRequestSchema, type ResearchResult } from "@/features/workspace-ai/research-types"
 import { readManagedWorkspaceQuestion, saveManagedWorkspaceQuestionDraft, cancelManagedWorkspaceQuestion, getWorkspaceResearch, quoteWorkspaceResearch, listWorkspaceResearch, stopWorkspaceResearch } from "@/features/workspace-ai/research-actions"
 import { researchProviderRequest } from "@/features/workspace-ai/server/research-provider-request"
@@ -144,6 +146,93 @@ describe("default-off managed message route and existing stop action", () => {
   expiresAt: "2026-11-17T00:00:00.000Z", allowanceMicrodollars: 1_000_000, submissionsUsed: 3, remainingSubmissions: 17,
   activeNewTurns: 0, memberMaxCredits: 0, maximumProviderExposureMicrodollars: null, providerExpenseState: "unknown", dispatch: false })
  const stagingInput = () => ({ ...chatInput, maximumCredits: 0, billingMode: "staging_allowance", tariffVersion: "managed-plain-chat-staging-v1" })
+ const selectNative = () => {
+  selectStaging();vi.stubEnv("WORKSPACE_AI_MANAGED_NATIVE_CONTEXT_ENABLED","1")
+  return managedNormalChatDeployment()
+ }
+ const nativePrepared = (configurationHash:string) => {
+  const disclosure=knowledgeDisclosure({id:"document:mission",kind:"document",title:"Mission",href:"/workspace",revision:null,
+   content:"Authorized native text",contentAvailable:true},"read",6000)
+  const binding=managedChatNativeContextSchema.parse({profileHash:configurationHash,sourceId:disclosure.id,sourceVersion:"b".repeat(64),snapshotVersion:"c".repeat(64),
+   disclosureHash:createHash("sha256").update(JSON.stringify(disclosure)).digest("hex"),
+   dependencies:{version:1,contextFingerprint:"d".repeat(64),records:[{id:disclosure.id,kind:"document",fingerprint:"e".repeat(64)}]},
+   sources:[{id:disclosure.id,kind:"workspace",title:disclosure.title,href:disclosure.href,revision:disclosure.revision,checkedAt:disclosure.evidence.checkedAt,evidence:disclosure.evidence}]})
+  return {state:"prepared" as const,runId:chatInput.id,binding,disclosure}
+ }
+ const nativeInput = (deployment:ReturnType<typeof selectNative>,context=[{id:"document:mission",revision:null as string|null}]) =>
+  ({...stagingInput(),tariffVersion:deployment.configuration.tariff.version,context})
+ it("managed native route advertises capability only for the exact policy profile and passes one authoritative disclosure",async()=>{
+  const deployment=selectNative(), prepared=nativePrepared(deployment.configuration.configurationHash), port=admitted()
+  mocks.stagingPolicy.mockResolvedValue({...ready(),nativeContextProfileHash:deployment.configuration.configurationHash})
+  expect(await quoteWorkspaceResearch(chatTarget)).toMatchObject({nativeContext:{sourceKind:"native_document",maximumSources:1,maximumCharacters:6000}})
+  mocks.nativePrepare.mockResolvedValue(prepared);mocks.managedRun.mockResolvedValue({state:"recorded",runId:chatInput.id,snapshot:snapshot()})
+  expect((await handleWorkspaceResearch(request(nativeInput(deployment)))).ok).toBe(true)
+  expect(mocks.nativePrepare).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({runId:chatInput.id,reference:{id:"document:mission",revision:null},configuration:deployment.configuration}))
+  expect(mocks.managedPort).toHaveBeenCalledWith(expect.objectContaining({nativeContext:prepared.binding}))
+  expect(mocks.managedRun).toHaveBeenCalledWith(expect.objectContaining({nativeDisclosure:prepared.disclosure}))
+  expect(port.reserve).toHaveBeenCalledTimes(1)
+  expect(mocks.load).not.toHaveBeenCalled();expect(mocks.file).not.toHaveBeenCalled();expect(mocks.config).not.toHaveBeenCalled();expect(mocks.provider).not.toHaveBeenCalled()
+ })
+ it.each([undefined,null,"f".repeat(64)])("managed native route withholds capability on missing/null/foreign native policy hash: %j",async nativeContextProfileHash=>{
+  const deployment=selectNative()
+  mocks.stagingPolicy.mockResolvedValue({...ready(),questionProfileHash:deployment.configuration.configurationHash,nativeContextProfileHash})
+  expect(await quoteWorkspaceResearch(chatTarget)).toHaveProperty("error")
+  expect(mocks.nativePrepare).not.toHaveBeenCalled();expect(mocks.managedClient).not.toHaveBeenCalled()
+ })
+ it.each([undefined,ID(50)])("managed native route keeps a zero-source root/continuation on the capability profile (parent %j)",async parentRunId=>{
+  const deployment=selectNative(), port=admitted()
+  mocks.managedRun.mockResolvedValue({state:"recorded",runId:chatInput.id,snapshot:snapshot()})
+  const response=await handleWorkspaceResearch(request({...nativeInput(deployment,[]),...(parentRunId?{parentRunId}:{})}))
+  expect(response.ok).toBe(true)
+  expect(mocks.nativePrepare).not.toHaveBeenCalled()
+  expect(mocks.managedPort).toHaveBeenCalledWith(expect.not.objectContaining({nativeContext:expect.anything()}))
+  expect(mocks.managedPort.mock.calls.every(([input])=>input.configurationHash===deployment.configuration.configurationHash)).toBe(true)
+  expect(port.reserve).toHaveBeenCalledTimes(1)
+  expect(mocks.load).not.toHaveBeenCalled();expect(mocks.file).not.toHaveBeenCalled()
+ })
+ it("managed native route rejects selected context when capability is OFF before authentication/admission",async()=>{
+  selectStaging()
+  mocks.stagingPolicy.mockResolvedValue({...ready(),nativeContextProfileHash:"f".repeat(64)})
+  expect(await quoteWorkspaceResearch(chatTarget)).not.toHaveProperty("nativeContext")
+  mocks.context.mockClear()
+  const body={...stagingInput(),context:[{id:"document:mission",revision:null}]}
+  expect(researchRequestSchema.safeParse(body).success).toBe(true)
+  expect((await handleWorkspaceResearch(request(body))).ok).toBe(false)
+  expect(mocks.context).not.toHaveBeenCalled();expect(mocks.nativePrepare).not.toHaveBeenCalled();expect(mocks.managedPort).not.toHaveBeenCalled();expect(mocks.managedClient).not.toHaveBeenCalled()
+ })
+ it("managed native route preserves the old chat and requests an explicit new thread on profile transition",async()=>{
+  const deployment=selectNative()
+  mocks.managedPort.mockRejectedValue(Object.assign(new Error("Private profile detail"),{reason:"profile_changed"}))
+  const response=await handleWorkspaceResearch(request({...nativeInput(deployment,[]),parentRunId:ID(50)}))
+  expect(await response.json()).toEqual({error:"Start a new chat to use the updated AI capabilities. Your previous chat is saved.",failure:{code:"managed_profile_changed"},reserved:false})
+  expect(mocks.managedRun).not.toHaveBeenCalled();expect(mocks.managedClient).not.toHaveBeenCalled();expect(mocks.reserve).not.toHaveBeenCalled()
+ })
+ it.each(["denied","unknown"])("managed native route preserves %s producer failure without reservation/fallback",async state=>{
+  const deployment=selectNative()
+  mocks.nativePrepare.mockResolvedValue({state,runId:chatInput.id,reason:state==="denied"?"source_changed":"native_context_unavailable",dispatch:false})
+  expect((await handleWorkspaceResearch(request(nativeInput(deployment)))).ok).toBe(false)
+  expect(mocks.managedPort).not.toHaveBeenCalled();expect(mocks.managedRun).not.toHaveBeenCalled();expect(mocks.managedClient).not.toHaveBeenCalled()
+  expect(mocks.load).not.toHaveBeenCalled();expect(mocks.file).not.toHaveBeenCalled();expect(mocks.provider).not.toHaveBeenCalled()
+ })
+ it.each([
+  {context:[{id:"document:one",revision:null},{id:"document:two",revision:null}]},
+  {context:[{id:"file:upload",revision:null}]},{context:[{id:"person:contact",revision:null}]},{context:[{id:"particle:objective",revision:null}]},
+  {context:[{id:"document:one",revision:null,content:"Injected source"}]},
+ ])("managed native schema rejects unsupported references without weakening positive-credit requests: %j",async value=>{
+  selectNative()
+  expect(researchRequestSchema.safeParse({...stagingInput(),...value}).success).toBe(false)
+  expect((await handleWorkspaceResearch(request({...stagingInput(),...value}))).ok).toBe(false)
+  expect(mocks.context).not.toHaveBeenCalled();expect(mocks.nativePrepare).not.toHaveBeenCalled();expect(mocks.managedPort).not.toHaveBeenCalled()
+ })
+ it("managed native schema retains other staging restrictions and existing positive-credit multisource parsing",()=>{
+  const references=[{id:"file:upload",revision:null},{id:"person:contact",revision:null}]
+  expect(researchRequestSchema.safeParse({...chatInput,maximumCredits:1,context:references}).success).toBe(true)
+  expect(researchRequestSchema.safeParse({...stagingInput(),context:[]}).success).toBe(true)
+  expect(researchRequestSchema.safeParse({...stagingInput(),context:[{id:"document:mission",revision:null}]}).success).toBe(true)
+  expect(researchRequestSchema.safeParse({...stagingInput(),embeddingApproval:"approved"}).success).toBe(false)
+  expect(researchRequestSchema.safeParse({...stagingInput(),publicResearch:{version:1,destination:"openai_web_search",brief:"Public community garden planning",approved:true}}).success).toBe(false)
+  expect(researchRequestSchema.safeParse({...stagingInput(),maximumCredits:1}).success).toBe(false)
+ })
  const localProject = "proj_9fuec1Uk2s9xPos2mrUzloNn", localPolicy = "e9c195b3-cc4e-53f1-90e3-92e413111c28"
  const localScope = { origin: "http://localhost:3190", host: "localhost:3190", urlOrigin: "http://localhost:3190", resolvedSupabaseUrl: "https://zsgpmivauqfsnrqbrgqb.supabase.co" }
  const localRequest = (body: unknown = stagingInput(), origin = localScope.origin, host = localScope.host, url = localScope.origin) =>

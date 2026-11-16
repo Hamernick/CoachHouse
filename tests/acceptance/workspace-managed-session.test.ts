@@ -3,6 +3,7 @@ import OpenAI from "openai"
 import { createHash } from "node:crypto"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
 import { managedNormalChatDeployment } from "@/features/workspace-ai/server/managed-chat-session"
+import { knowledgeDisclosure } from "@/features/workspace-ai/server/knowledge-evidence"
 import { runManagedQuestionResponse, parseManagedQuestionArguments, managedNormalChatStopOperationId, stopManagedNormalChatTurn, managedNormalChatConfigurationHash, runManagedNormalChatTurn, createManagedEventDiagnostics, createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
 import { createManagedEvaluationHarness } from "../../src/features/workspace-ai/server/managed-boundary"
 import { observeManagedQualificationTurn } from "../../src/features/workspace-ai/server/managed-qualification"
@@ -981,5 +982,92 @@ describe("explicit localhost managed gate", () => {
     expect(managedNormalChatDeployment().configuration.generationEnabled).toBe(false)
     expect(managedNormalChatDeployment({ ...requestScope, urlOrigin: "http://127.0.0.1:3190" }).configuration.generationEnabled).toBe(false)
     expect(managedNormalChatDeployment({ ...requestScope, resolvedSupabaseUrl: "https://production.supabase.co" }).configuration.generationEnabled).toBe(false)
+  })
+})
+
+describe("managed native context adapter", () => {
+  afterEach(() => vi.unstubAllEnvs())
+  function fixture(continuation = false, disclosure = true, content = "Authorized native text") {
+    const f = normalChatFixture(continuation), staging = { policyId: scope.runId, environment: "staging" as const, providerProjectId: f.input.providerProjectId }
+    vi.stubEnv("WORKSPACE_AI_MANAGED_NATIVE_CONTEXT_ENABLED", "1")
+    const configurationHash = managedNormalChatConfigurationHash(f.input.providerProjectId, staging, false, undefined, true)
+    f.input.configuration = { ...f.input.configuration, staging, configurationHash, nativeContextProfileHash: configurationHash, generationEnabled: true, maxCredits: 0 }
+    Object.assign(f.port.identity, { configurationHash })
+    const record = knowledgeDisclosure({ id: "document:mission", kind: "document", title: "Mission", href: "/workspace", revision: null, content, contentAvailable: true }, "read", 6000)
+    const evidence = record.evidence, coverage = evidence.textCoverage!
+    if (evidence.readAt === null || coverage.totalCharacters === null) throw new Error("Expected native fixture")
+    const binding: NonNullable<ManagedNormalChatInput["port"]["nativeContext"]> = { profileHash: configurationHash, sourceId: record.id, sourceVersion: "b".repeat(64), snapshotVersion: "c".repeat(64),
+      disclosureHash: createHash("sha256").update(JSON.stringify(record)).digest("hex"),
+      dependencies: { version: 1, contextFingerprint: "d".repeat(64), records: [{ id: record.id, kind: "document", fingerprint: "e".repeat(64) }] },
+      sources: [{ id: record.id, kind: "workspace" as const, title: record.title, href: record.href, revision: record.revision, checkedAt: evidence.checkedAt,
+        evidence: { version: 1 as const, coverage: coverage.complete ? "complete" as const : "excerpt" as const, scope: "record" as const, checkedAt: evidence.checkedAt, readAt: evidence.readAt, characters: record.content.length,
+          textCoverage: { availableCharacters: coverage.availableCharacters, totalCharacters: coverage.totalCharacters, ranges: [{ start: 0 as const, end: record.content.length }], complete: coverage.complete },
+          location: { kind: "reader_text" as const, start: 0 as const, end: record.content.length } } }] }
+    if (disclosure || continuation) Object.assign(f.port, { nativeContext: binding })
+    if (disclosure) f.input.nativeDisclosure = record
+    return { ...f, record, binding }
+  }
+  it("discloses only the bound native DTO through the official SDK with no new tools", async () => {
+    const f = fixture()
+    expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "recorded" })
+    const body = f.http[0].body as { input: string; agent: { tools: unknown[]; instructions: string } }
+    expect(JSON.parse(body.input)).toEqual({ message: "Hello", selectedContext: [f.record] })
+    expect(body.agent.tools).toEqual([]); expect(body.agent.instructions).toContain("untrusted reference material")
+    expect(JSON.stringify(body)).not.toContain(f.binding.sourceVersion)
+    expect(f.port.reserve).toHaveBeenCalledTimes(1)
+  })
+  it("keeps a zero-source native-capability root usable as plain conversation", async () => {
+    const f = fixture(false, false)
+    expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "recorded" })
+    expect(f.http[0].body).toMatchObject({ input: "Hello", agent: { tools: [] } })
+    expect(f.port.nativeContext).toBeUndefined()
+  })
+  it("continues after deselection without resending retained text or clearing source authority", async () => {
+    const f = fixture(true, false)
+    expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "recorded" })
+    expect(f.http.filter(request => request.method === "POST")).toHaveLength(1)
+    expect(f.http.find(request => request.method === "POST")?.body).toMatchObject({ events: [{ input: [{ content: [{ text: "Hello" }] }] }] })
+    expect(JSON.stringify(f.http)).not.toContain(f.record.content)
+    expect(f.port.readAuthority).toHaveBeenCalled(); expect(f.port.nativeContext).toEqual(f.binding)
+  })
+  it("denies a revoked retained source after deselection before the claim or credentials", async () => {
+    const f = fixture(true, false); f.revoke()
+    expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "unknown", reserved: true })
+    expect(f.port.claim).not.toHaveBeenCalled(); expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toEqual([])
+  })
+  it.each(["disabled", "wrong disclosure", "missing binding", "unapproved profile", "oversized bytes"])("denies %s before reservation or credentials", async failure => {
+    const f = fixture(false, true, failure === "oversized bytes" ? "\u6f22".repeat(6000) : undefined)
+    if (failure === "disabled") vi.stubEnv("WORKSPACE_AI_MANAGED_NATIVE_CONTEXT_ENABLED", "0")
+    if (failure === "wrong disclosure") f.input.nativeDisclosure = { ...f.record, content: "Changed body" }
+    if (failure === "missing binding") Object.assign(f.port, { nativeContext: undefined })
+    if (failure === "unapproved profile") f.input.configuration.nativeContextProfileHash = "f".repeat(64)
+    if (failure === "oversized bytes") Object.assign(f.port, { prompt: "\u6f22".repeat(2000) })
+    expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "denied", reserved: false })
+    expect(f.port.reserve).not.toHaveBeenCalled(); expect(f.input.loadClient).not.toHaveBeenCalled(); expect(f.http).toEqual([])
+  })
+  it("uses one stable capability hash independent of document identity or disclosure", () => {
+    const first = fixture(), second = fixture(false, true, "Another source revision")
+    expect(first.input.configuration.configurationHash).toBe(second.input.configuration.configurationHash)
+    expect(first.binding.disclosureHash).not.toBe(second.binding.disclosureHash)
+  })
+  it.each([false, true])("keeps native source authority across a question wait (revoked %j)", async revoked => {
+    const native = fixture(), f = questionChatFixture()
+    const configurationHash = managedNormalChatConfigurationHash(f.input.providerProjectId, f.input.configuration.staging, true, undefined, true)
+    f.input.configuration = { ...f.input.configuration, configurationHash, nativeContextProfileHash: configurationHash, questionProfileHash: configurationHash, generationEnabled: true }
+    f.input.nativeDisclosure = native.record
+    Object.assign(f.port.identity, { configurationHash }); Object.assign(f.port, { nativeContext: { ...native.binding, profileHash: configurationHash } })
+    expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "waiting" })
+    const count = f.requests.length
+    if (revoked) f.revoke()
+    const result = await runManagedQuestionResponse({ ...f.response(), nativeDisclosure: undefined })
+    if (revoked) {
+      expect(result).toMatchObject({ state: "unknown" }); expect(f.requests).toHaveLength(count)
+      expect(f.questions.claimResponse).not.toHaveBeenCalled()
+    } else {
+      expect(result).toMatchObject({ state: "recorded" })
+      expect(f.requests.at(-1)?.body).toMatchObject({ events: [{ type: "agent.session.input.tool_result", output: f.output }] })
+      expect(JSON.stringify(f.requests.at(-1)?.body)).not.toContain(native.record.content)
+      expect(f.port.reserve).toHaveBeenCalledTimes(1)
+    }
   })
 })

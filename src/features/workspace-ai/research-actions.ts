@@ -54,8 +54,10 @@ export async function quoteWorkspaceResearch(target:ResearchTarget, publicBrief?
       if (policy.state !== "ready" || policy.binding.policyId !== binding.policyId || policy.binding.environment !== binding.environment
         || policy.binding.providerProjectId !== managed.providerProjectId) return unavailable("admission_unavailable")
       if (managed.questionsEnabled && policy.questionProfileHash !== managed.configuration.configurationHash) return unavailable("staging_not_authorized")
+      if (managed.nativeContextEnabled && policy.nativeContextProfileHash !== managed.configuration.configurationHash) return unavailable("staging_not_authorized")
       const quote: ManagedStagingChatQuote = { billingMode: "staging_allowance", maximumCredits: 0,
         tariffVersion: managed.configuration.tariff.version, provider: "OpenAI", model: MANAGED_CHAT_STAGING_LIMITS.model,
+        ...(managed.nativeContextEnabled ? { nativeContext: { sourceKind: "native_document" as const, maximumSources: 1 as const, maximumCharacters: 6000 as const } } : {}),
         stagingAllowance: { maximumSubmissions: MANAGED_CHAT_STAGING_LIMITS.maximumSubmissions,
           remainingSubmissions: policy.remainingSubmissions, expiresAt: policy.expiresAt, memberBilling: "disabled" } }
       return quote

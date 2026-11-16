@@ -6,6 +6,7 @@ import { createHash } from "node:crypto"
 import { z } from "zod"
 import type { ManagedChatStagingBinding } from "@/features/ai-credits/accounting"
 import { managedQuestionnaireSchema } from "../research-types"
+import { knowledgeDisclosedRecordSchema } from "../lib/knowledge-tool-contract"
 import { isManagedTurnEvent } from "../managed-types"
 import type { ManagedNormalChatInput, ManagedNormalChatResult, ManagedNormalChatStopInput, ManagedNormalChatStopResult } from "../managed-types"
 import type { ManagedNativeContextPrepared, ManagedQuestionClaim, ManagedQuestionWorkLease } from "../managed-conversation-types"
@@ -82,12 +83,14 @@ function localProfileApproved(configurationHash: string, surface: ManagedLocalSu
 }
 
 /** Pure deployment configuration, computed before admission or credential access. */
-export function managedNormalChatConfigurationHash(providerProjectId: string, staging?: ManagedChatStagingBinding, questionsEnabled = false, localSurface?: ManagedLocalSurface) {
-  const baseConfigurationHash = hash({ version: questionsEnabled ? "managed-questionnaire-chat-v1" : "managed-plain-chat-v1", providerProjectId, agent: managedChatAgent(questionsEnabled),
+export function managedNormalChatConfigurationHash(providerProjectId: string, staging?: ManagedChatStagingBinding, questionsEnabled = false, localSurface?: ManagedLocalSurface, nativeContextEnabled = false) {
+  const baseConfigurationHash = hash({ version: nativeContextEnabled ? questionsEnabled ? "managed-native-questionnaire-chat-v1" : "managed-native-chat-v1" : questionsEnabled ? "managed-questionnaire-chat-v1" : "managed-plain-chat-v1", providerProjectId, agent: managedChatAgent(questionsEnabled, nativeContextEnabled),
     environment: { type: "none" }, review: "none", vault_ids: [], maximumInputCharacters: 2000, maximumReplyCharacters: 1500,
     ...(staging ? { staging } : {}),
-    ...(questionsEnabled ? { questionLimits: { maximumCalls: 5, activeWorkMilliseconds: 120000, humanWaitMilliseconds: 86400000, maximumArgumentsBytes: 16000, maximumDraftCharacters: 2000 } } : {}) })
-  return localSurface ? hash({ version: "managed-local-plain-v1", baseConfigurationHash, executionSurface: localSurface }) : baseConfigurationHash
+    ...(questionsEnabled ? { questionLimits: { maximumCalls: 5, activeWorkMilliseconds: 120000, humanWaitMilliseconds: 86400000, maximumArgumentsBytes: 16000, maximumDraftCharacters: 2000 } } : {}),
+    ...(nativeContextEnabled ? { nativeContext: { version: "native-section-v1", reader: "nativeDocumentKnowledgeRecord", maximumSources: 1, maximumCharacters: 6000,
+      maximumRequestBytes: 20000, automaticMemory: false, drive: false, retainedSources: "revalidate-ever-disclosed" } } : {}) })
+  return localSurface ? hash({ version: nativeContextEnabled ? "managed-local-native-v1" : "managed-local-plain-v1", baseConfigurationHash, executionSurface: localSurface }) : baseConfigurationHash
 }
 
 /** Staging selection requires the trusted custom deployment environment plus
@@ -107,21 +110,23 @@ export function managedNormalChatDeployment(request?: ManagedLocalRequest) {
     && /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(policyId)
     ? { policyId, environment: "staging", providerProjectId } : undefined
   const questionsEnabled = process.env.WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED === "1"
-  const configurationHash = managedNormalChatConfigurationHash(providerProjectId, staging, questionsEnabled, localSurface)
+  const nativeContextEnabled = process.env.WORKSPACE_AI_MANAGED_NATIVE_CONTEXT_ENABLED === "1"
+  const configurationHash = managedNormalChatConfigurationHash(providerProjectId, staging, questionsEnabled, localSurface, nativeContextEnabled)
   return {
     selected: process.env.WORKSPACE_AI_CHAT_BACKEND === "managed",
-    providerProjectId, stagingRequested, questionsEnabled, localRequested, localSurface,
+    providerProjectId, stagingRequested, questionsEnabled, nativeContextEnabled, localRequested, localSurface,
     localRequestAllowed: !localRequested || Boolean(localSurface),
     // The database still enforces its existing financial policy, not this local hash.
     localApproved: Boolean(localSurface && localProfileApproved(configurationHash, localSurface)),
     configuration: {
       configurationHash,
       ...(questionsEnabled ? { questionProfileHash: configurationHash } : {}),
+      ...(nativeContextEnabled ? { nativeContextProfileHash: configurationHash } : {}),
       generationEnabled: process.env.WORKSPACE_AI_MANAGED_CHAT_ENABLED === "1"
         && (!localRequested || Boolean(localSurface && localProfileApproved(configurationHash, localSurface))),
       maximumProviderExposureMicrodollars: null, boundEvidence: null, maxCredits: staging ? 0 : 1, memberBillingEnabled: false as const,
       ...(staging ? { staging } : {}),
-      tariff: { version: questionsEnabled ? "managed-questionnaire-staging-v1" : staging ? "managed-plain-chat-staging-v1" : "managed-plain-chat-v1-proposed", model: "gpt-6.1-sol", inputMicrodollarsPerMillion: 2_000_000,
+      tariff: { version: nativeContextEnabled ? questionsEnabled ? "managed-native-questionnaire-staging-v1" : "managed-native-chat-staging-v1" : questionsEnabled ? "managed-questionnaire-staging-v1" : staging ? "managed-plain-chat-staging-v1" : "managed-plain-chat-v1-proposed", model: "gpt-6.1-sol", inputMicrodollarsPerMillion: 2_000_000,
         cachedMicrodollarsPerMillion: 100_000, outputMicrodollarsPerMillion: 10_000_000, microdollarsPerCredit: 2_000 },
     },
   }
@@ -263,12 +268,23 @@ async function consumeManagedChatTurn(input: ManagedNormalChatInput, client: Ope
 
 export async function runManagedNormalChatTurn(input: ManagedNormalChatInput & { localSurface?: ManagedLocalSurface }): Promise<ManagedNormalChatResult> {
   const { port } = input, runId = port.identity.runId, prompt = port.prompt, questionsEnabled = input.questionsEnabled === true
+  const nativeContextEnabled = input.configuration.nativeContextProfileHash !== undefined
   if ((localChatRequested() || input.localSurface) && (!input.localSurface || questionsEnabled || !localProfileApproved(input.configuration.configurationHash, input.localSurface)))
     return deniedChat(runId, "ai_disabled", false)
+  if (nativeContextEnabled && (process.env.WORKSPACE_AI_MANAGED_NATIVE_CONTEXT_ENABLED !== "1" || !input.configuration.staging
+    || input.configuration.nativeContextProfileHash !== input.configuration.configurationHash)) return deniedChat(runId, "ai_disabled", false)
+  const disclosure = input.nativeDisclosure === undefined ? undefined : knowledgeDisclosedRecordSchema.safeParse(input.nativeDisclosure)
+  if ((!nativeContextEnabled && (input.nativeDisclosure !== undefined || port.nativeContext))
+    || (disclosure && (!disclosure.success || !port.nativeContext || port.nativeContext.profileHash !== input.configuration.configurationHash
+      || port.nativeContext.sourceId !== disclosure.data.id || port.nativeContext.disclosureHash !== hash(disclosure.data))))
+    return deniedChat(runId, "invalid_request", false)
+  const nativeDisclosure = disclosure?.success ? disclosure.data : undefined
   if (!prompt.trim() || prompt.length > 2000 || (input.configuration.staging && input.configuration.staging.providerProjectId !== input.providerProjectId)
-    || input.configuration.configurationHash !== managedNormalChatConfigurationHash(input.providerProjectId, input.configuration.staging, questionsEnabled, input.localSurface)
+    || input.configuration.configurationHash !== managedNormalChatConfigurationHash(input.providerProjectId, input.configuration.staging, questionsEnabled, input.localSurface, nativeContextEnabled)
     || (questionsEnabled ? !port.questions || input.configuration.questionProfileHash !== input.configuration.configurationHash || !input.configuration.staging
-      : Boolean(input.configuration.questionProfileHash))) return deniedChat(runId, "invalid_request", false)
+      : Boolean(input.configuration.questionProfileHash))
+    || (nativeContextEnabled && !managedChatRequestFits({ runId, prompt, questionsEnabled, nativeContextEnabled, disclosure: nativeDisclosure, continuation: Boolean(port.identity.parentRunId) })))
+    return deniedChat(runId, "invalid_request", false)
   let reserved = false, claimed = false, client: OpenAI | undefined, controller: AbortController | undefined
   let timer: ReturnType<typeof setTimeout> | undefined, work: ManagedQuestionWorkLease | undefined
   const binding: ManagedTurnBinding = { sessionId: null, rootTurnId: null, requestId: null }, stop = new AbortController()
@@ -312,12 +328,12 @@ export async function runManagedNormalChatTurn(input: ManagedNormalChatInput & {
       const stream = await api.events.stream(binding.sessionId, options)
       controller = stream.controller; events = stream
       await read()
-      const sent = await api.events.create(binding.sessionId, managedChatContinuationRequest(runId, prompt), options).withResponse()
+      const sent = await api.events.create(binding.sessionId, managedChatContinuationRequest(runId, prompt, nativeDisclosure), options).withResponse()
       binding.requestId = safeRequestId(sent.request_id)
       if ((await port.bind({ providerSessionId: binding.sessionId, rootTurnId: null, providerRequestId: binding.requestId, transport: "accepted" })).state !== "recorded")
         throw new Error("Managed submission receipt unknown")
     } else {
-      const created = await api.create(managedChatCreateRequest(prompt, questionsEnabled), { ...options, headers: { "Idempotency-Key": runId } }).withResponse()
+      const created = await api.create(managedChatCreateRequest(prompt, questionsEnabled, nativeContextEnabled, nativeDisclosure), { ...options, headers: { "Idempotency-Key": runId } }).withResponse()
       binding.requestId = safeRequestId(created.request_id); controller = created.data.controller; events = created.data
     }
     return await consumeManagedChatTurn(input, client, binding, events, knownRoots, stop.signal, read, () => controller?.abort(), work)
@@ -333,8 +349,11 @@ export async function runManagedNormalChatTurn(input: ManagedNormalChatInput & {
 
 export async function runManagedQuestionResponse(input: import("../managed-types").ManagedQuestionResponseInput): Promise<ManagedNormalChatResult> {
   const { port, request } = input, runId = port.identity.runId, questions = port.questions
+  const nativeContextEnabled = input.configuration.nativeContextProfileHash !== undefined
   if (!input.questionsEnabled || !questions || request.id !== runId || input.configuration.questionProfileHash !== input.configuration.configurationHash
-    || input.configuration.configurationHash !== managedNormalChatConfigurationHash(input.providerProjectId, input.configuration.staging, true)
+    || input.nativeDisclosure !== undefined || (!nativeContextEnabled && port.nativeContext)
+    || (nativeContextEnabled && (process.env.WORKSPACE_AI_MANAGED_NATIVE_CONTEXT_ENABLED !== "1" || input.configuration.nativeContextProfileHash !== input.configuration.configurationHash))
+    || input.configuration.configurationHash !== managedNormalChatConfigurationHash(input.providerProjectId, input.configuration.staging, true, undefined, nativeContextEnabled)
     || input.configuration.staging?.providerProjectId !== input.providerProjectId) return deniedChat(runId, "admission_closed", true)
   let claim: Extract<ManagedQuestionClaim, { state: "claimed" }> | undefined, client: OpenAI | undefined, controller: AbortController | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
