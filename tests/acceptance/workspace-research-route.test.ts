@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-const mocks = vi.hoisted(() => ({ stagingPolicy:vi.fn(),managedPort:vi.fn(),managedRun:vi.fn(),managedClient:vi.fn(),managedStopPort:vi.fn(),managedStop:vi.fn(),auth:vi.fn(),embedding:vi.fn(),canvas:vi.fn(), context:vi.fn(), config:vi.fn(), reserve:vi.fn(), claim:vi.fn(), settle:vi.fn(), correlate:vi.fn(), reconcile:vi.fn(), read:vi.fn(), provider:vi.fn(), load:vi.fn(),file:vi.fn(),history:vi.fn(),account:vi.fn(),chat:vi.fn() }))
+const mocks = vi.hoisted(() => ({ questionPort:vi.fn(),stagingPolicy:vi.fn(),managedPort:vi.fn(),managedRun:vi.fn(),managedClient:vi.fn(),managedStopPort:vi.fn(),managedStop:vi.fn(),auth:vi.fn(),embedding:vi.fn(),canvas:vi.fn(), context:vi.fn(), config:vi.fn(), reserve:vi.fn(), claim:vi.fn(), settle:vi.fn(), correlate:vi.fn(), reconcile:vi.fn(), read:vi.fn(), provider:vi.fn(), load:vi.fn(),file:vi.fn(),history:vi.fn(),account:vi.fn(),chat:vi.fn() }))
 vi.mock("@/lib/supabase/admin",()=>({createSupabaseAdminClient:()=>({rpc:(name:string,args:unknown)=>name==="read_workspace_canvas_projection"?mocks.canvas(args):mocks.chat(name,args)})}))
 vi.mock("@/features/workspace-ai/server/knowledge-file",()=>({readKnowledgeFile:mocks.file}))
 vi.mock("@/features/workspace-ai/server/knowledge-records",async original=>({...await original<typeof import("@/features/workspace-ai/server/knowledge-records")>(),knowledgeLoader:()=>mocks.load}))
@@ -13,7 +13,7 @@ vi.mock("@/features/workspace-ai/server/document-embedding-config",async origina
 }))
 vi.mock("@/features/ai-credits/accounting", async original => ({ ...await original<typeof import("@/features/ai-credits/accounting")>(),
  readManagedChatStagingPolicy: mocks.stagingPolicy }))
-vi.mock("@/features/workspace-ai/server/managed-conversation", () => ({ createManagedConversationPort: mocks.managedPort, loadManagedConversationStopPort: mocks.managedStopPort }))
+vi.mock("@/features/workspace-ai/server/managed-conversation", () => ({ createManagedConversationPort: mocks.managedPort, loadManagedQuestionConversationPort: mocks.questionPort, loadManagedConversationStopPort: mocks.managedStopPort }))
 vi.mock("@/features/workspace-ai/server/managed-session", async original => ({ ...await original<typeof import("@/features/workspace-ai/server/managed-session")>(),
   runManagedNormalChatTurn: mocks.managedRun, loadManagedNormalChatClient: mocks.managedClient, stopManagedNormalChatTurn: mocks.managedStop }))
 vi.mock("@/lib/auth/request-context", () => ({ resolveAuthenticatedAppContext: mocks.auth }))
@@ -23,7 +23,7 @@ import { knowledgeFingerprint, researchContextFingerprint } from "@/features/wor
 import type { ResearchContext } from "@/features/workspace-ai/server/research-context"
 import type { ManagedNormalChatInput } from "@/features/workspace-ai/managed-types"
 import { researchRequestSchema, type ResearchResult } from "@/features/workspace-ai/research-types"
-import { getWorkspaceResearch, quoteWorkspaceResearch, listWorkspaceResearch, stopWorkspaceResearch } from "@/features/workspace-ai/research-actions"
+import { readManagedWorkspaceQuestion, saveManagedWorkspaceQuestionDraft, cancelManagedWorkspaceQuestion, getWorkspaceResearch, quoteWorkspaceResearch, listWorkspaceResearch, stopWorkspaceResearch } from "@/features/workspace-ai/research-actions"
 import { researchProviderRequest } from "@/features/workspace-ai/server/research-provider-request"
 import { researchPrompt } from "@/features/workspace-ai/server/research-prompt"
 import { researchInstructions } from "@/features/workspace-ai/lib/research-skills"
@@ -47,6 +47,7 @@ beforeEach(()=>{
  mocks.load.mockResolvedValue([])
  mocks.auth.mockResolvedValue({ user: { id: ID(90) }, activeOrg: { orgId: WORKSPACE } })
  mocks.managedStopPort.mockResolvedValue({ state: "not_managed" })
+ mocks.questionPort.mockResolvedValue({ state: "denied", runId: ID(2), reason: "access_denied", dispatch: false })
  mocks.account.mockResolvedValue({enabled:true,paymentReview:false,lots:[]})
  mocks.context.mockResolvedValue({user:{id:ID(90)},canvasId:null,graph:graph(),objective:particle(1,"objective"),target})
  mocks.config.mockReturnValue({tariff:{version:"test",model:"fixture"},maxRounds:3,maxOutputTokens:1500,maxCredits:20,maxCost:40000,maxInputBytes:20000})
@@ -70,6 +71,34 @@ describe("default-off managed message route and existing stop action", () => {
   vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", "managed"); vi.stubEnv("OPENAI_PROJECT_ID", "proj_fixture")
   mocks.context.mockResolvedValue({ user: { id: ID(90) }, canvasId: null, graph: graph(), target: chatTarget })
  }
+ it("reads and saves through the scoped question port without a new quote/reservation", async () => {
+  selectManaged()
+  const projection = { id: ID(50), revision: 1, draftRevision: 2 }
+  const questions = { read: vi.fn(async () => ({ state: "ready", runId: chatInput.id, question: projection })),
+   saveDraft: vi.fn(async () => ({ state: "conflict", runId: chatInput.id, question: projection, dispatch: false })) }
+  mocks.questionPort.mockResolvedValue({ state: "managed", conversation: { questions } })
+  expect(await readManagedWorkspaceQuestion({ id: chatInput.id, target: chatTarget })).toMatchObject({ state: "ready", question: projection })
+  const command = { id: chatInput.id, target: chatTarget, questionId: ID(50), revision: 1, draftRevision: 1, operationId: ID(52), draft: [] }
+  expect(await saveManagedWorkspaceQuestionDraft(command)).toMatchObject({ state: "conflict", question: projection })
+  expect(questions.saveDraft).toHaveBeenCalledExactlyOnceWith({ questionId: ID(50), revision: 1, draftRevision: 1, operationId: ID(52), draft: [] })
+  expect(mocks.questionPort).toHaveBeenCalledWith(expect.objectContaining({ runId: chatInput.id, organizationId: WORKSPACE, actorId: ID(90), questionsEnabled: false }))
+  expect(mocks.stagingPolicy).not.toHaveBeenCalled(); expect(mocks.reserve).not.toHaveBeenCalled(); expect(mocks.managedClient).not.toHaveBeenCalled()
+ })
+ it.each(["stale", "revoked", "transport", "invalid question operation"])("keeps independent owned Stop available after %s question cancellation", async failure => {
+  const cancelQuestion = vi.fn()
+  if (failure === "transport") cancelQuestion.mockRejectedValue(new Error("Private failure"))
+  else cancelQuestion.mockResolvedValue({ state: "denied", runId: chatInput.id, reason: "question_changed", dispatch: false })
+  mocks.questionPort.mockResolvedValue(failure === "revoked" ? { state: "denied", runId: chatInput.id, reason: "access_denied", dispatch: false }
+   : { state: "managed", conversation: { questions: { cancelQuestion } } })
+  mocks.managedStopPort.mockResolvedValue({ state: "managed", runId: chatInput.id })
+  mocks.managedStop.mockResolvedValue({ state: "requested", runId: chatInput.id })
+  mocks.context.mockRejectedValue(new Error("Revoked content"))
+  const result = await cancelManagedWorkspaceQuestion({ id: chatInput.id, target: chatTarget, questionId: ID(50), revision: 1, draftRevision: 2,
+   operationId: failure === "invalid question operation" ? "invalid" : ID(52) })
+  expect(result).toEqual({ ok: true, requested: true, questionCanceled: false })
+  expect(mocks.managedStop).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ operationId: managedNormalChatStopOperationId(chatInput.id) }))
+  expect(mocks.context).not.toHaveBeenCalled(); expect(mocks.reserve).not.toHaveBeenCalled()
+ })
  it("carries durable waiting through the existing stream without inventing completion", async () => {
   const pendingQuestion = { id: ID(50), revision: 1, draftRevision: 2, state: "pending", canSubmit: true,
    questionnaire: { title: "A question", items: [{ name: "direction", prompt: "Which direction?", description: null,

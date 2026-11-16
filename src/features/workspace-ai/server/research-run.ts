@@ -143,12 +143,14 @@ async function handleManagedWorkspaceChat(request: Request, input: import("../re
   if ((deployment.stagingRequested && !deployment.configuration.staging)
     || Boolean(deployment.configuration.staging) !== (input.billingMode === "staging_allowance"))
     return Response.json({ error: "Chat is unavailable.", failure: { code: "staging_not_authorized" }, reserved: false }, { status: 409, headers })
+  if (deployment.questionsEnabled && !deployment.configuration.staging)
+    return Response.json({ error: "Chat is unavailable.", failure: { code: "staging_not_authorized" }, reserved: false }, { status: 409, headers })
   if (input.maximumCredits !== deployment.configuration.maxCredits || input.tariffVersion !== deployment.configuration.tariff.version)
     return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("pricing_changed")), reserved: false }, { status: 409, headers })
   let port: Awaited<ReturnType<typeof createManagedConversationPort>>
   try {
     const context = await loadResearchContext(input.target, false)
-    port = await createManagedConversationPort({ context, request: input, configurationHash: deployment.configuration.configurationHash })
+    port = await createManagedConversationPort({ context, request: input, configurationHash: deployment.configuration.configurationHash, questionsEnabled: deployment.questionsEnabled })
     if (request.signal.aborted) return Response.json({ error: "Chat is unavailable.", failure: { code: "admission_closed" }, reserved: false }, { status: 409, headers })
     // Reserve before opening the stream so admission denials retain their JSON
     // contract. Only this internal, one-use receipt crosses into the SDK driver.
@@ -167,11 +169,16 @@ async function handleManagedWorkspaceChat(request: Request, input: import("../re
     const execute = async () => {
       try {
       const result = await runManagedNormalChatTurn({ port: admittedPort, configuration: deployment.configuration, providerProjectId: deployment.providerProjectId,
-        loadClient: () => loadManagedNormalChatClient(deployment.providerProjectId) })
+        loadClient: () => loadManagedNormalChatClient(deployment.providerProjectId), questionsEnabled: deployment.questionsEnabled })
       if (result.state === "recorded") {
         const snapshot = researchSnapshotSchema.parse(result.snapshot)
         if (snapshot.id !== input.id || (snapshot.result && JSON.stringify(snapshot.result.target) !== JSON.stringify(input.target)))
           return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("run_interrupted")), reserved: true }, { status: 409, headers })
+        return Response.json({ run: snapshot }, { headers })
+      }
+      if (result.state === "waiting") {
+        const snapshot = await readResearchRun(input.id, input.target)
+        if (!snapshot.pendingQuestion || snapshot.pendingQuestion.id !== result.question.id) throw new Error("Question recovery required")
         return Response.json({ run: snapshot }, { headers })
       }
       if (result.state === "existing") {

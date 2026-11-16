@@ -123,6 +123,8 @@ export type ManagedNormalChatInput = {
   configuration: import("./managed-conversation-types").ManagedConversationConfiguration
   /** Trusted server project; it is included in the pure configuration hash. */
   providerProjectId: string
+  /** Separate default-OFF tool profile; never inferred from provider output. */
+  questionsEnabled?: boolean
   /** Called only after authoritative admission AND the sole durable claim. */
   loadClient: () => Promise<import("openai").default>
   /** Pre-dispatch cancellation only; browser disconnect never replays or cancels an admitted turn. */
@@ -137,6 +139,11 @@ export type ManagedNormalChatResult = {
   runId: string
   snapshot: Extract<import("./managed-conversation-types").ManagedChatCompletion, { state: "recorded" }>["snapshot"]
 } | {
+  state: "waiting"
+  runId: string
+  question: import("./managed-conversation-types").ManagedQuestionProjection
+  reserved: true
+} | {
   state: "existing"
   runId: string
   reserved: true
@@ -144,6 +151,7 @@ export type ManagedNormalChatResult = {
   state: "denied"
   runId: string
   reason: import("@/features/ai-credits/types").ManagedChatAdmissionDenial
+    | import("./managed-conversation-types").ManagedQuestionDenied["reason"]
     | "admission_closed" | "conversation_changed" | "access_denied" | "sources_changed" | "invalid_request" | "output_too_large"
   reserved: boolean
 } | {
@@ -163,3 +171,8 @@ export type ManagedNormalChatStopResult = {
   state: "requested" | "existing" | "unbound"
   runId: string
 } | { state: "unknown"; runId: string }
+
+/** Resumes the existing claimed function call, never a new application turn. */
+export type ManagedQuestionResponseInput = Omit<ManagedNormalChatInput, "signal"> & {
+  request: import("./research-types").ManagedQuestionResponseRequest
+}

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import OpenAI from "openai"
 import { createHash } from "node:crypto"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
-import { managedNormalChatStopOperationId, stopManagedNormalChatTurn, managedNormalChatConfigurationHash, runManagedNormalChatTurn, createManagedEventDiagnostics, createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
+import { parseManagedQuestionArguments, managedNormalChatStopOperationId, stopManagedNormalChatTurn, managedNormalChatConfigurationHash, runManagedNormalChatTurn, createManagedEventDiagnostics, createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
 import { createManagedEvaluationHarness } from "../../src/features/workspace-ai/server/managed-boundary"
 import { observeManagedQualificationTurn } from "../../src/features/workspace-ai/server/managed-qualification"
 import { managedCancellationRequalification, managedDocumentedQualification, managedDocumentedCreate, managedEvaluation, managedEvaluationInput, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationSequence } from "../../src/features/workspace-ai/server/managed-evaluation"
@@ -766,6 +766,18 @@ describe("managed questionnaire public contract", () => {
   ] }
   const required = { name: "direction", values: ["first"], text: null, skipped: false }
   const skipped = { name: "detail", values: [], text: null, skipped: true }
+  it("preserves the exact plain profile hash while the questionnaire profile is OFF", () => {
+    const project = "proj_9fuec1Uk2s9xPos2mrUzloNn", staging = { policyId: "e9c195b3-cc4e-53f1-90e3-92e413111c28", environment: "staging" as const, providerProjectId: project }
+    expect(managedNormalChatConfigurationHash(project, staging, false)).toBe("129f4cfa0b4dcfd1855420d6b2aac5fb42c89802193ac8049c10cdcceb5cfa83")
+    expect(managedNormalChatConfigurationHash(project, staging, true)).not.toBe(managedNormalChatConfigurationHash(project, staging, false))
+  })
+  it("rejects raw oversized tool arguments before nested JSON parsing or normalization", () => {
+    const parse = vi.spyOn(JSON, "parse")
+    try { expect(() => parseManagedQuestionArguments(" ".repeat(16001) + "{}")).toThrow(); expect(parse).not.toHaveBeenCalled() }
+    finally { parse.mockRestore() }
+    expect(parseManagedQuestionArguments(JSON.stringify(questionnaire))).toEqual(questionnaire)
+    expect(() => parseManagedQuestionArguments({ ...questionnaire, unexpected: "x".repeat(16001) })).toThrow()
+  })
   it("preserves partial input and canonicalizes item/choice order before answer hashing", () => {
     expect(validateManagedQuestionDraft(questionnaire, [])).toEqual([])
     const draft = [{ name: "detail", values: ["careful", "brief"], text: "Keep my wording", skipped: false }, required]

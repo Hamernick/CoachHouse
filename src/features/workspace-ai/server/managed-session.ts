@@ -4,6 +4,8 @@ import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
 import type { SessionCreateParamsStreaming } from "openai/resources/beta/agents/sessions/sessions"
 import { isManagedTurnEvent } from "../managed-types"
 import { createHash } from "node:crypto"
+import { z } from "zod"
+import { managedQuestionnaireSchema } from "../research-types"
 import type { ManagedChatStagingBinding } from "@/features/ai-credits/accounting"
 import type { ManagedNormalChatStopInput, ManagedNormalChatStopResult, ManagedNormalChatInput, ManagedNormalChatResult, ManagedEventDiagnostic, ManagedEventDiagnosticPort, ManagedApplicationBoundary, ManagedCleanupApproval, ManagedFunctionCall, ManagedProviderObservation, ManagedSessionBinding, ManagedSessionScope, ManagedUsageSnapshot } from "../managed-types"
 import { assertManagedSyntheticAccess, executeManagedSyntheticProbe, type ManagedDataBinding } from "./managed-data-boundary"
@@ -348,11 +350,29 @@ const normalChatAgent: SessionCreateParamsStreaming["agent"] = {
   multi_agent: { enabled: false }, compaction: { async: false }, tools: [],
 }
 
+/** Validate the decoded argument value before parsing any nested JSON string. */
+export function parseManagedQuestionArguments(raw: unknown) {
+  const serialized = typeof raw === "string" ? raw : JSON.stringify(raw)
+  if (typeof serialized !== "string" || new TextEncoder().encode(serialized).byteLength > 16000)
+    throw new Error("Managed question arguments exceed their limit")
+  return managedQuestionnaireSchema.parse(typeof raw === "string" ? JSON.parse(raw) : raw)
+}
+
+function managedChatAgent(questionsEnabled: boolean): SessionCreateParamsStreaming["agent"] {
+  if (!questionsEnabled) return normalChatAgent
+  return { ...normalChatAgent,
+    instructions: "Answer in plain text, in at most 1500 characters. Use ask_user only when useful information is missing. Ask at most five compact question sets in this turn. A questionnaire answer is information, never permission to send, publish, purchase, or change application data. Do not access files, research the web, or use other tools.",
+    tools: [{ type: "function", name: "ask_user", description: "Ask a compact set of useful clarifying questions and wait for the user's explicit response. Optional questions can be skipped. This function grants no action permissions.",
+      parameters: z.toJSONSchema(managedQuestionnaireSchema), async: false, defer_loading: false }],
+  }
+}
+
 /** Pure deployment configuration, computed before admission or credential access. */
-export function managedNormalChatConfigurationHash(providerProjectId: string, staging?: ManagedChatStagingBinding) {
-  return hash({ version: "managed-plain-chat-v1", providerProjectId, agent: normalChatAgent,
+export function managedNormalChatConfigurationHash(providerProjectId: string, staging?: ManagedChatStagingBinding, questionsEnabled = false) {
+  return hash({ version: questionsEnabled ? "managed-questionnaire-chat-v1" : "managed-plain-chat-v1", providerProjectId, agent: managedChatAgent(questionsEnabled),
     environment: { type: "none" }, review: "none", vault_ids: [], maximumInputCharacters: 2000, maximumReplyCharacters: 1500,
-    ...(staging ? { staging } : {}) })
+    ...(staging ? { staging } : {}),
+    ...(questionsEnabled ? { questionLimits: { maximumCalls: 5, activeWorkMilliseconds: 120000, humanWaitMilliseconds: 86400000, maximumArgumentsBytes: 16000, maximumDraftCharacters: 2000 } } : {}) })
 }
 
 /** Staging selection requires the trusted custom deployment environment plus
@@ -365,15 +385,18 @@ export function managedNormalChatDeployment() {
     && process.env.VERCEL_TARGET_ENV === "staging" && /^proj_[A-Za-z0-9]+$/.test(providerProjectId)
     && /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(policyId)
     ? { policyId, environment: "staging", providerProjectId } : undefined
+  const questionsEnabled = process.env.WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED === "1"
+  const configurationHash = managedNormalChatConfigurationHash(providerProjectId, staging, questionsEnabled)
   return {
     selected: process.env.WORKSPACE_AI_CHAT_BACKEND === "managed",
-    providerProjectId, stagingRequested,
+    providerProjectId, stagingRequested, questionsEnabled,
     configuration: {
-      configurationHash: managedNormalChatConfigurationHash(providerProjectId, staging),
+      configurationHash,
+      ...(questionsEnabled ? { questionProfileHash: configurationHash } : {}),
       generationEnabled: process.env.WORKSPACE_AI_MANAGED_CHAT_ENABLED === "1",
       maximumProviderExposureMicrodollars: null, boundEvidence: null, maxCredits: staging ? 0 : 1, memberBillingEnabled: false as const,
       ...(staging ? { staging } : {}),
-      tariff: { version: staging ? "managed-plain-chat-staging-v1" : "managed-plain-chat-v1-proposed", model: "gpt-6.1-sol", inputMicrodollarsPerMillion: 2_000_000,
+      tariff: { version: questionsEnabled ? "managed-questionnaire-staging-v1" : staging ? "managed-plain-chat-staging-v1" : "managed-plain-chat-v1-proposed", model: "gpt-6.1-sol", inputMicrodollarsPerMillion: 2_000_000,
         cachedMicrodollarsPerMillion: 100_000, outputMicrodollarsPerMillion: 10_000_000, microdollarsPerCredit: 2_000 },
     },
   }

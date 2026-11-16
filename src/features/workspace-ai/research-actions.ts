@@ -1,7 +1,8 @@
 "use server"
 import { readManagedChatStagingPolicy, MANAGED_CHAT_STAGING_LIMITS } from "@/features/ai-credits/accounting"
-import type { ManagedStagingChatQuote } from "./managed-types"
-import { loadManagedConversationStopPort } from "./server/managed-conversation"
+import { managedQuestionReadRequestSchema, managedQuestionDraftRequestSchema, managedQuestionCancelRequestSchema } from "./research-types"
+import type { ManagedQuestionReadRequest, ManagedQuestionDraftRequest, ManagedQuestionCancelRequest, ManagedQuestionRead, ManagedQuestionWrite, ManagedQuestionCancelActionResult, ManagedStagingChatQuote } from "./managed-types"
+import { loadManagedQuestionConversationPort, loadManagedConversationStopPort } from "./server/managed-conversation"
 import { managedNormalChatStopOperationId, managedNormalChatDeployment, loadManagedNormalChatClient, stopManagedNormalChatTurn } from "./server/managed-session"
 import { assertResearchCanvasAccess } from "./server/research-canvas-access"
 import { z } from "zod"
@@ -42,12 +43,14 @@ export async function quoteWorkspaceResearch(target:ResearchTarget, publicBrief?
       const binding = managed.configuration.staging
       if (managed.stagingRequested && !binding) return unavailable("staging_not_authorized")
       if (!binding) return unavailable("provider_exposure_unbounded")
+      if (managed.questionsEnabled && !managed.configuration.questionProfileHash) return unavailable("staging_not_authorized")
       if (target.mode !== "new_objective" || publicBrief !== undefined || context.target.organizationId !== target.organizationId)
         return unavailable("staging_not_authorized")
       const policy = await readManagedChatStagingPolicy({ ...binding, organizationId: context.target.organizationId, actorId: context.user.id })
       if (policy.state === "denied") return unavailable(policy.reason)
       if (policy.state !== "ready" || policy.binding.policyId !== binding.policyId || policy.binding.environment !== binding.environment
         || policy.binding.providerProjectId !== managed.providerProjectId) return unavailable("admission_unavailable")
+      if (managed.questionsEnabled && policy.questionProfileHash !== managed.configuration.configurationHash) return unavailable("staging_not_authorized")
       const quote: ManagedStagingChatQuote = { billingMode: "staging_allowance", maximumCredits: 0,
         tariffVersion: managed.configuration.tariff.version, provider: "OpenAI", model: MANAGED_CHAT_STAGING_LIMITS.model,
         stagingAllowance: { maximumSubmissions: MANAGED_CHAT_STAGING_LIMITS.maximumSubmissions,
@@ -63,6 +66,59 @@ export async function quoteWorkspaceResearch(target:ResearchTarget, publicBrief?
     return {...(processing?.embedding ? {embedding:processing.embedding} : {}),maximumCredits:config.maxCredits,tariffVersion:config.tariff.version,provider:"OpenAI" as const,model:config.tariff.model,availableCredits:aiCreditBalance(account).available,...(config.publicResearchAvailable ? {publicResearchAvailable:true} : {})}
   } catch(error) {return researchRecoveryResponse(error,"admission_unavailable")}
 }
+function questionRunId(input: unknown) {
+  const parsed = z.object({ id: z.uuid() }).safeParse(input)
+  if (!parsed.success) throw new Error("Question is unavailable.")
+  return parsed.data.id
+}
+function questionUnknown(runId: string, questionId: string | null = null, operationId: string | null = null) {
+  return { state: "unknown" as const, runId, questionId, operationId, reason: "question_unavailable" as const, dispatch: false as const }
+}
+async function loadScopedQuestion(request: ManagedQuestionReadRequest) {
+  const context = await loadResearchContext(request.target, false), deployment = managedNormalChatDeployment()
+  return loadManagedQuestionConversationPort({ runId: request.id, organizationId: context.target.organizationId, actorId: context.user.id,
+    configurationHash: deployment.configuration.configurationHash,
+    questionsEnabled: deployment.selected && deployment.configuration.generationEnabled && deployment.questionsEnabled })
+}
+/** Read/draft recovery never reserves quota or submits provider input. */
+export async function readManagedWorkspaceQuestion(input: ManagedQuestionReadRequest): Promise<ManagedQuestionRead> {
+  const runId = questionRunId(input)
+  try {
+    const request = managedQuestionReadRequestSchema.parse(input), loaded = await loadScopedQuestion(request)
+    return loaded.state === "managed" ? await loaded.conversation.questions.read() : loaded
+  } catch { return questionUnknown(runId) }
+}
+export async function saveManagedWorkspaceQuestionDraft(input: ManagedQuestionDraftRequest): Promise<ManagedQuestionWrite> {
+  const runId = questionRunId(input)
+  try {
+    const request = managedQuestionDraftRequestSchema.parse(input), loaded = await loadScopedQuestion(request)
+    if (loaded.state !== "managed") return loaded
+    return await loaded.conversation.questions.saveDraft({ questionId: request.questionId, revision: request.revision,
+      draftRevision: request.draftRevision, operationId: request.operationId, draft: request.draft })
+  } catch { return questionUnknown(runId, z.uuid().safeParse(input.questionId).success ? input.questionId : null,
+    z.uuid().safeParse(input.operationId).success ? input.operationId : null) }
+}
+export async function cancelManagedWorkspaceQuestion(input: ManagedQuestionCancelRequest): Promise<ManagedQuestionCancelActionResult> {
+  const runId = questionRunId(input)
+  const base = z.object({ id: z.uuid(), target: managedQuestionReadRequestSchema.shape.target }).safeParse(input)
+  if (!base.success) return { error: "Question could not be stopped. Check status.", questionCanceled: false }
+  let questionCanceled = false
+  try {
+    const request = managedQuestionCancelRequestSchema.parse(input), actor = await resolveAuthenticatedAppContext(), deployment = managedNormalChatDeployment()
+    const loaded = await loadManagedQuestionConversationPort({ runId, organizationId: request.target.organizationId, actorId: actor.user.id,
+      configurationHash: deployment.configuration.configurationHash,
+      questionsEnabled: deployment.selected && deployment.configuration.generationEnabled && deployment.questionsEnabled })
+    if (loaded.state === "managed") {
+      const result = await loaded.conversation.questions.cancelQuestion({ questionId: request.questionId, revision: request.revision,
+        draftRevision: request.draftRevision, operationId: request.operationId })
+      questionCanceled = result.state === "canceled" && result.runId === runId && result.questionId === request.questionId && result.operationId === request.operationId
+    }
+  } catch { /* Independent owned Stop must survive a stale, revoked or failed question receipt. */ }
+  const stopped = await stopWorkspaceResearch(runId, base.data.target)
+  return "ok" in stopped && stopped.ok ? { ok: true, requested: "requested" in stopped && Boolean(stopped.requested), questionCanceled }
+    : { error: "Question could not be stopped. Check status.", questionCanceled }
+}
+
 export async function getWorkspaceResearch(id:string,target:ResearchTarget) {
   try {return {run:await readResearchRun(id,target)}} catch(error) {return researchRecoveryResponse(error)}
 }
