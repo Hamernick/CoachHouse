@@ -30,3 +30,12 @@ export function reservationError(error: { code?: string; message: string }): Err
   const reason = error.code === "P0001" && Object.hasOwn(denials, error.message) ? denials[error.message] : undefined
   return reason ? new AiAdmissionDenied(reason, error.message) : new Error(error.message)
 }
+
+/** Only explicit rolled-back production admission denials may discard a
+ * reservation attempt. Access, SQL and transport errors retain the run UUID. */
+export function managedChatAdmissionDenial(error: { code?: string; message: string }): import("../types").ManagedChatAdmissionDenial | null {
+  if (error.code !== "P0001") return null
+  if (error.message === "AI provider exposure is unknown") return "provider_exposure_unknown"
+  if (error.message === "Managed chat provider exposure is unbounded") return "provider_exposure_unbounded"
+  return denials[error.message] ?? null
+}

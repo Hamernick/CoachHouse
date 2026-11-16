@@ -1,10 +1,10 @@
 import "server-only"
 import { z } from "zod"
-import { reservationError } from "./admission-error"
+import { reservationError, managedChatAdmissionDenial } from "./admission-error"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import type { Json } from "@/lib/supabase"
 import { priceAiUsage } from "../lib"
-import type { AiCreditAccount, AiRateCard, AiUsage } from "../types"
+import type { ManagedChatAccountingPorts, ManagedChatAccountingUnknown, ManagedChatScope, AiCreditAccount, AiRateCard, AiUsage } from "../types"
 import type { ManagedAccountingCommand } from "../managed-types"
 
 /** Internal server port. The database owns authorization, locking and tickets.
@@ -175,4 +175,98 @@ export async function readAiAccount(organizationId: string, actorId: string): Pr
 export async function correlateAiResearchResponse(id: string, responseId: string) {
   const { error } = await createSupabaseAdminClient({ requestTimeoutMs: 10000 }).rpc("correlate_workspace_ai_research_response", { p_id: id, p_response_id: responseId })
   if (error) throw new Error("Unable to record research response.")
+}
+
+// Production chat uses P01's single authorized conversation transaction. These
+// ports never enter the synthetic evaluation RPC or load provider credentials.
+const chatText = z.string().min(1).max(200)
+const chatHash = z.string().regex(/^[a-f0-9]{64}$/)
+const chatScope = z.object({ runId: z.uuid(), organizationId: z.uuid(), actorId: z.uuid() })
+const chatIdentity = chatScope.extend({ conversationId: z.uuid(), parentRunId: z.uuid().nullable(),
+  draftRevision: z.number().int().nonnegative(), turn: z.number().int().positive(),
+  configurationHash: chatHash, accessRevision: chatText, inputHash: chatHash })
+const chatUnknown = z.object({ state: z.literal("unknown"), runId: z.uuid(), reason: z.literal("accounting_unavailable") }).strict()
+const chatExisting = z.object({ state: z.literal("existing"), runId: z.uuid(), dispatch: z.literal(false) }).strict()
+const chatAdmission = z.union([
+  z.object({ state: z.literal("denied"), runId: z.uuid(), reason: z.enum(["ai_disabled", "provider_exposure_unbounded", "provider_exposure_unknown", "credits_unavailable", "usage_limit", "capacity_busy"]) }).strict(),
+  z.object({ state: z.literal("reserved"), runId: z.uuid(), created: z.literal(true), dispatch: z.literal(false) }).strict(), chatExisting, chatUnknown,
+])
+const chatClaim = z.union([
+  z.object({ state: z.literal("claimed"), runId: z.uuid(), dispatch: z.literal(true) }).strict(),
+  z.object({ state: z.literal("denied"), runId: z.uuid(), reason: z.enum(["admission_closed", "conversation_changed"]) }).strict(), chatExisting, chatUnknown,
+])
+const chatRecorded = z.union([z.object({ state: z.literal("recorded"), runId: z.uuid() }).strict(), chatUnknown])
+const chatMemberBilling = z.enum(["disabled", "pending_usage", "zero", "settled"])
+const chatAmount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
+const chatUsage = z.object({ inputTokens: chatAmount.nullable(), cachedInputTokens: chatAmount.nullable(), outputTokens: chatAmount.nullable() }).strict()
+const chatResult = z.union([
+  z.object({ state: z.literal("recorded"), runId: z.uuid(), memberBilling: chatMemberBilling, providerCostState: z.literal("unconfirmed") }).strict(), chatExisting, chatUnknown,
+])
+const chatFinancial = z.union([
+  z.object({ state: z.literal("known"), runId: z.uuid(), memberBilling: chatMemberBilling, memberChargedCredits: chatAmount.nullable(),
+    providerCostState: z.enum(["unconfirmed", "measured"]), maximumProviderExposureMicrodollars: chatAmount.nullable(),
+    observedHighWaterMicrodollars: chatAmount, estimatedMicrodollars: chatAmount.nullable() }).strict(), chatUnknown,
+])
+const chatCancel = z.union([
+  z.object({ state: z.literal("claimed"), runId: z.uuid(), dispatch: z.literal(true), providerSessionId: chatText }).strict(),
+  z.object({ state: z.literal("unbound"), runId: z.uuid(), dispatch: z.literal(false) }).strict(), chatExisting, chatUnknown,
+])
+function unknownChat(runId: string): ManagedChatAccountingUnknown {
+  return { state: "unknown", runId, reason: "accounting_unavailable" }
+}
+async function chatAccounting<T extends { runId: string }>(action: string, input: ManagedChatScope & Record<string, unknown>, schema: z.ZodType<T>): Promise<T | ManagedChatAccountingUnknown> {
+  const { runId, organizationId, actorId, ...payload } = input
+  try {
+    const { data, error } = await createSupabaseAdminClient({ actorId, requestTimeoutMs: 10000 }).rpc("manage_workspace_ai_conversation", {
+      p_action: action, p_id: runId, p_org_id: organizationId, p_actor_id: actorId, p_payload: z.json().parse(payload),
+    })
+    if (error) {
+      const reason = action === "reserve" ? managedChatAdmissionDenial(error) : null
+      if (reason) return schema.parse({ state: "denied", runId, reason })
+      return unknownChat(runId)
+    }
+    const result = schema.parse(data)
+    return result.runId === runId ? result : unknownChat(runId)
+  } catch { return unknownChat(runId) }
+}
+export const reserveManagedChatTurn: ManagedChatAccountingPorts["reserveManagedChatTurn"] = async input => {
+  if (input.generationEnabled !== true || input.memberBillingEnabled !== false)
+    return { state: "denied", runId: input.runId, reason: "ai_disabled" }
+  if (!Number.isSafeInteger(input.maximumProviderExposureMicrodollars) || (input.maximumProviderExposureMicrodollars ?? 0) <= 0
+    || !input.boundEvidence?.trim()) return { state: "denied", runId: input.runId, reason: "provider_exposure_unbounded" }
+  if (!chatIdentity.extend({ conversation: z.object({ prompt: z.string().min(1).max(2000), canvasId: z.uuid().nullable(), targetRevision: z.number().int().nonnegative() }).strict(), generationEnabled: z.literal(true), maximumProviderExposureMicrodollars: chatAmount.positive(),
+    boundEvidence: chatText, maxCredits: chatAmount, memberBillingEnabled: z.literal(false),
+    tariff: z.object({ version: chatText, model: chatText, inputMicrodollarsPerMillion: chatAmount,
+      cachedMicrodollarsPerMillion: chatAmount, outputMicrodollarsPerMillion: chatAmount, microdollarsPerCredit: chatAmount.positive() }).strict(),
+  }).strict().safeParse(input).success)
+    return unknownChat(input.runId)
+  return chatAccounting("reserve", { ...input }, chatAdmission)
+}
+export const claimManagedChatTurn: ManagedChatAccountingPorts["claimManagedChatTurn"] = async input => {
+  if (!chatIdentity.extend({ kind: z.enum(["start", "continue"]), providerSessionId: chatText.nullable() }).strict().safeParse(input).success
+    || (input.kind === "start" ? input.providerSessionId !== null : input.providerSessionId === null)) return unknownChat(input.runId)
+  return chatAccounting("claim", { ...input }, chatClaim)
+}
+export const correlateManagedChatTurn: ManagedChatAccountingPorts["correlateManagedChatTurn"] = async input => {
+  if (!chatIdentity.extend({ providerSessionId: chatText.nullable(), rootTurnId: chatText.nullable(), providerRequestId: chatText.nullable(),
+    transport: z.enum(["accepted", "unknown"]) }).strict().safeParse(input).success
+    || (input.rootTurnId !== null && input.providerSessionId === null)) return unknownChat(input.runId)
+  return chatAccounting("bind", { ...input }, chatRecorded)
+}
+export const recordManagedChatResult: ManagedChatAccountingPorts["recordManagedChatResult"] = async input => {
+  if (!chatIdentity.extend({ outcome: z.enum(["succeeded", "failed", "canceled"]), replyKind: z.enum(["answer", "clarify"]).nullable(),
+    replyText: z.string().min(1).max(1500).nullable(), usage: chatUsage.nullable(), observationSequence: z.number().int().positive(),
+    providerSessionId: chatText, rootTurnId: chatText }).strict().safeParse(input).success
+    || (input.outcome === "succeeded" ? input.replyKind === null || !input.replyText?.trim() : input.replyKind !== null || input.replyText !== null)
+    || (input.usage?.inputTokens != null && input.usage.cachedInputTokens != null && input.usage.cachedInputTokens > input.usage.inputTokens))
+    return unknownChat(input.runId)
+  return chatAccounting("result", { ...input }, chatResult)
+}
+export const readManagedChatFinancialState: ManagedChatAccountingPorts["readManagedChatFinancialState"] = async input => {
+  if (!chatScope.strict().safeParse(input).success) return unknownChat(input.runId)
+  return chatAccounting("usage", { ...input, readOnly: true }, chatFinancial)
+}
+export const cancelManagedChatTurn: ManagedChatAccountingPorts["cancelManagedChatTurn"] = async input => {
+  if (!chatScope.extend({ operationId: z.uuid() }).strict().safeParse(input).success) return unknownChat(input.runId)
+  return chatAccounting("cancel", { ...input }, chatCancel)
 }

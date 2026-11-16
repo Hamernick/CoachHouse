@@ -17,6 +17,8 @@ export type AiCreditAccount = {
   history: Array<{ id: string; status: string; created_at: string; charged_credits: number | null; max_credits: number; settled_at: string | null }>
 }
 
+export const MANAGED_CHAT_RUNTIME = "managed_chat" as const
+
 /** Production chat identities come from verified server state, never operator fixtures. */
 export type ManagedChatIdentity = {
   runId: string
@@ -37,6 +39,8 @@ export type ManagedChatAdmissionDenial = "ai_disabled" | "provider_exposure_unbo
 export type ManagedChatAccountingUnknown = { state: "unknown"; runId: string; reason: "accounting_unavailable" }
 export type ManagedChatExisting = { state: "existing"; runId: string; dispatch: false }
 export type ManagedChatReserveInput = ManagedChatIdentity & {
+  /** P01 builds the durable target in the same reservation transaction. */
+  conversation: { prompt: string; canvasId: string | null; targetRevision: number }
   /** Trusted deployment policy. Omission keeps generation OFF. */
   generationEnabled?: boolean
   maximumProviderExposureMicrodollars: number | null
@@ -66,6 +70,8 @@ export type ManagedChatMemberBilling = "disabled" | "pending_usage" | "zero" | "
 export type ManagedChatResultInput = ManagedChatIdentity & {
   outcome: "succeeded" | "failed" | "canceled"
   replyKind: "answer" | "clarify" | null
+  /** P01 publishes this with the financial receipt in one authorized transaction. */
+  replyText: string | null
   usage: ManagedChatUsage | null
   /** Durable retrieval order; not a fabricated provider revision. */
   observationSequence: number

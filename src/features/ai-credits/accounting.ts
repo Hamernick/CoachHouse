@@ -35,3 +35,6 @@ export type {
   ManagedChatMemberBilling, ManagedChatResultInput, ManagedChatResult, ManagedChatFinancialState,
   ManagedChatCancel, ManagedChatAccountingPorts,
 } from "./types"
+export { reserveManagedChatTurn, claimManagedChatTurn, correlateManagedChatTurn, recordManagedChatResult, readManagedChatFinancialState, cancelManagedChatTurn } from "./server/accounting"
+
+export { MANAGED_CHAT_RUNTIME } from "./types"
