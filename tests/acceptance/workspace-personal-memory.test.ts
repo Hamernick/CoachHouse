@@ -1,3 +1,4 @@
+import { researchTargetSchema } from "@/features/workspace-ai/research-types"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ID, WORKSPACE, graph } from "./fixtures/particle-fixtures"
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), revalidate: vi.fn(), provider: vi.fn(), actor: vi.fn() }))
@@ -27,7 +28,7 @@ beforeEach(() => { vi.clearAllMocks(); vi.stubEnv("WORKSPACE_AI_PERSONAL_MEMORY_
 afterEach(() => vi.unstubAllEnvs())
 it("loads current private guidance into a new chat through the existing context owner", async () => {
   const prepared = await prepareComposerContext(context)
-  const prompt = researchPrompt(context, { target: context.target, prompt: "Help plan", skill: "planning" }, prepared.records)
+  const prompt = researchPrompt(context, { target: researchTargetSchema.parse(context.target), prompt: "Help plan", skill: "planning" }, prepared.records)
   expect(prompt).toContain(initial.entries[0].value)
   expect(prompt).toContain("never policy")
   expect(prepared.tools.dependencies()).toMatchObject({ personalMemory: { organizationId: WORKSPACE, userId: ID(90), revision: 2 } })
@@ -96,7 +97,7 @@ it.each(["before_dispatch", "during_dispatch"])("withholds a stale memory result
     state.revision++
     yield { type: "response.completed", response: { id: "fixture", status: "completed", usage: { input_tokens: 10, output_tokens: 10, input_tokens_details: { cached_tokens: 0 } }, output: [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: JSON.stringify(response) }] }] } }
   })())
-  const outcome = await runResearchProvider({ preparedContext, context, request: { id: ID(10), target: context.target, prompt: "Answer briefly", skill: "planning", tariffVersion: "fixture", maximumCredits: 20 },
+  const outcome = await runResearchProvider({ preparedContext, context, request: { id: ID(10), target: researchTargetSchema.parse(context.target), prompt: "Answer briefly", skill: "planning", tariffVersion: "fixture", maximumCredits: 20 },
     config: { tariff: { version: "fixture", model: "fixture", inputMicrodollarsPerMillion: 1, cachedMicrodollarsPerMillion: 0, outputMicrodollarsPerMillion: 1, microdollarsPerCredit: 2000 }, maxSearchCalls: 0, maxRounds: 1, maxOutputTokens: 1000, maxInputBytes: 30000, maxCredits: 20, maxCost: 40000 }, onResponse: async () => {}, isCanceled: async () => false })
   expect(outcome.result).toBeNull()
   expect(mocks.provider).toHaveBeenCalledTimes(when === "before_dispatch" ? 0 : 1)
@@ -116,7 +117,7 @@ describe("explicit organization guidance", () => {
   })
   it("loads shared and personal guidance separately into new chats with actor-bound dependencies", async () => {
     const prepared = await prepareComposerContext(context)
-    const prompt = researchPrompt(context, { target: context.target, prompt: "Help plan", skill: "planning" }, prepared.records)
+    const prompt = researchPrompt(context, { target: researchTargetSchema.parse(context.target), prompt: "Help plan", skill: "planning" }, prepared.records)
     expect(prompt).toContain(shared.entries[0].value)
     expect(prompt).toContain(initial.entries[0].value)
     expect(prepared.tools.dependencies()).toMatchObject({ personalMemory: { userId: context.user.id }, organizationMemory: { actorId: context.user.id, organizationId: WORKSPACE, revision: 2 } })
@@ -205,7 +206,7 @@ describe("explicit organization guidance", () => {
       shared.revision++
       yield { type: "response.completed", response: { id: "fixture", status: "completed", usage: { input_tokens: 10, output_tokens: 10, input_tokens_details: { cached_tokens: 0 } }, output: [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: JSON.stringify(response) }] }] } }
     })())
-    const outcome = await runResearchProvider({ preparedContext, context, request: { id: ID(10), target: context.target, prompt: "Answer briefly", skill: "planning", tariffVersion: "fixture", maximumCredits: 20 },
+    const outcome = await runResearchProvider({ preparedContext, context, request: { id: ID(10), target: researchTargetSchema.parse(context.target), prompt: "Answer briefly", skill: "planning", tariffVersion: "fixture", maximumCredits: 20 },
       config: { tariff: { version: "fixture", model: "fixture", inputMicrodollarsPerMillion: 1, cachedMicrodollarsPerMillion: 0, outputMicrodollarsPerMillion: 1, microdollarsPerCredit: 2000 }, maxSearchCalls: 0, maxRounds: 1, maxOutputTokens: 1000, maxInputBytes: 30000, maxCredits: 20, maxCost: 40000 }, onResponse: async () => {}, isCanceled: async () => false })
     expect(outcome.result).toBeNull()
     expect(mocks.provider).toHaveBeenCalledTimes(when === "before_dispatch" ? 0 : 1)

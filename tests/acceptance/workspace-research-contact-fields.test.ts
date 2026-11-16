@@ -1,3 +1,4 @@
+import { researchTargetSchema } from "@/features/workspace-ai/research-types"
 import path from "node:path"
 import type { AddressInfo } from "node:net"
 import { createServer, type ViteDevServer } from "vite"
@@ -27,7 +28,7 @@ function record(): KnowledgeRecord {
       schemaVersion: 1, revision: 1, updatedAt: "2026-11-02T00:00:00.000Z", provenance: { email: { kind: "csv", label: "Email source", recordedAt: "2026-11-02T00:00:00.000Z", recordedBy: "DO_NOT_DISCLOSE", verification: "unverified" }, phone: { kind: "manual", label: "Phone source", recordedAt: "2026-11-02T00:00:00.000Z", recordedBy: "DO_NOT_DISCLOSE", verification: "unverified" } },
     } }), }
 }
-const result = (dependencies: ResearchResult["dependencies"]): ResearchResult => ({ runId: ID(8), target: context.target, title: "Plan", summary: "", questions: [], sources: [], items: [], dependencies })
+const result = (dependencies: ResearchResult["dependencies"]): ResearchResult => ({ runId: ID(8), target: researchTargetSchema.parse(context.target), title: "Plan", summary: "", questions: [], sources: [], items: [], dependencies })
 beforeEach(() => { vi.resetAllMocks(); mocks.context.mockResolvedValue(context); mocks.load.mockImplementation(async kind => kind === "particle" ? context.graph.particles.map(particleKnowledgeRecord) : [record()]); mocks.file.mockImplementation(async (_context, value) => value) })
 
 describe("explicit contact disclosure fields", () => {

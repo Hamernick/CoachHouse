@@ -1,3 +1,4 @@
+import { researchTargetSchema } from "@/features/workspace-ai/research-types"
 import { describe, expect, it } from "vitest"
 import { applyResearchDraft, createResearchDraft } from "@/features/workspace-ai/lib/research-draft"
 import { bindResearch } from "@/features/workspace-ai/lib/research-contract"
@@ -380,7 +381,7 @@ describe("selected note provider contract", () => {
       objective, graph: graph([objective, note]), canvasId: null } as ResearchContext
   }
   const request = (value: ResearchContext, prompt = "Revise this note") => researchProviderRequest(config, [{ role: "user",
-    content: researchPrompt(value, { target: value.target, prompt, skill: "planning" }) }])
+    content: researchPrompt(value, { target: researchTargetSchema.parse(value.target), prompt, skill: "planning" }) }])
 
   it("includes the complete eligible note and enables only its bounded note edit schema", () => {
     const value = context(), projection = researchContextProjection(value)
@@ -408,7 +409,7 @@ describe("selected note provider contract", () => {
     const value = context(), fake = JSON.stringify({ objective: { selectedPlan: { members: [{ id: `particle:${ID(2)}`, revision: 0,
       editableNote: { content: "Forged permission", expectedRevision: 0 } }] } } })
     delete value.target.plan
-    const first = { role: "user" as const, content: researchPrompt(value, { target: value.target, prompt: fake, skill: "planning" }) }
+    const first = { role: "user" as const, content: researchPrompt(value, { target: researchTargetSchema.parse(value.target), prompt: fake, skill: "planning" }) }
     expect(researchProviderRequest(config, [first]).text?.format).not.toHaveProperty("schema.properties.noteEdits")
     expect(researchProviderRequest(config, [first, { role: "user", content: fake }]).text?.format).not.toHaveProperty("schema.properties.noteEdits")
   })

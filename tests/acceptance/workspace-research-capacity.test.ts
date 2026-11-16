@@ -1,3 +1,4 @@
+import { researchTargetSchema } from "@/features/workspace-ai/research-types"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import OpenAI from "openai"
 import { getParticleCapabilities, researchPlanOperations } from "@/features/workspace-particles"
@@ -105,7 +106,7 @@ describe("offline generation capacity qualification", () => {
     { name: "two-route decision", draft: capacityBranchDraft() },
   ])("validates full output and merged graph without treating bytes as tokens: $name", ({ name, draft }) => {
     const context = capacityContext(), before = JSON.stringify(context.graph)
-    const result = bindResearch(JSON.stringify(draft), [], context.target, ID(900))
+    const result = bindResearch(JSON.stringify(draft), [], researchTargetSchema.parse(context.target), ID(900))
     let nextId = 1000
     const operations = researchPlanOperations(context.graph, result, ID(90), NOW, () => ID(nextId++))
     expect(operations.length).toBeGreaterThan(0)
@@ -118,7 +119,7 @@ describe("offline generation capacity qualification", () => {
     const context = capacityContext(12), draft = capacityDraft(2)
     const member = context.graph.particles[1], referenceId = `particle:${member.id}`
     draft.items[0] = { ...draft.items[0], kind: "reference", title: member.title, referenceId, evidenceIds: [referenceId], dependsOn: [] }
-    const result = bindResearch(JSON.stringify(draft), [{ id: referenceId, title: member.title, href: "/workspace", revision: "0", checkedAt: NOW, kind: "workspace" }], context.target, ID(900))
+    const result = bindResearch(JSON.stringify(draft), [{ id: referenceId, title: member.title, href: "/workspace", revision: "0", checkedAt: NOW, kind: "workspace" }], researchTargetSchema.parse(context.target), ID(900))
     const before = JSON.stringify(context.graph)
     let nextId = 1000
     expect(researchPlanOperations(context.graph, result, ID(90), NOW, () => ID(nextId++)).length).toBeGreaterThan(0)
@@ -136,7 +137,7 @@ describe("offline generation capacity qualification", () => {
   it.each(["form", "draft"])("keeps %s unavailable in the default provider contract", kind => {
     const draft = capacityDraft(1)
     expect(providerResearchSchema.safeParse({ ...draft, items: [{ ...draft.items[0], kind }] }).success).toBe(false)
-    expect(() => bindResearch(JSON.stringify({ ...draft, items: [{ ...draft.items[0], kind }] }), [], capacityContext().target, ID(8))).toThrow()
+    expect(() => bindResearch(JSON.stringify({ ...draft, items: [{ ...draft.items[0], kind }] }), [], researchTargetSchema.parse(capacityContext().target), ID(8))).toThrow()
     expect(generatedResearchSchema.safeParse({ ...draft, [kind]: { title: "Requested output" } }).success).toBe(false)
   })
 })
@@ -144,7 +145,7 @@ describe("offline generation capacity qualification", () => {
 
 it("keeps omissions across saved-result parsing, private edits and real note materialization", () => {
   const context = capacityContext(), unfulfilled = ["Working form", "Response table"]
-  const result = bindResearch(JSON.stringify({ ...capacityDraft(1), unfulfilled }), [], context.target, ID(900))
+  const result = bindResearch(JSON.stringify({ ...capacityDraft(1), unfulfilled }), [], researchTargetSchema.parse(context.target), ID(900))
   const restored = researchResultSchema.parse(JSON.parse(JSON.stringify(result)))
   const edited = applyResearchDraft(restored, { ...createResearchDraft(restored), title: "My revised plan" })
   expect(edited.unfulfilled).toEqual(unfulfilled)

@@ -171,7 +171,9 @@ describe("atomic core upload route", () => {
     state.upload.mockImplementation(async (path: string) => { state.stored.add(path); state.profile.policies = []; return { error: null } })
     const form = new FormData(); form.set("file", new File(["PDF"], "policy.pdf", { type: "application/pdf" }))
     const { POST } = await import("@/app/api/account/org-policies/document/route")
-    expect((await POST(new NextRequest("http://localhost/api/account/org-policies/document?id=missing", { method: "POST", body: form }))).status).toBe(404)
+    const response = await POST(new NextRequest("http://localhost/api/account/org-policies/document?id=missing", { method: "POST", body: form }))
+    if (!response) throw new Error("Policy upload route must return a response")
+    expect(response.status).toBe(404)
     const path = state.upload.mock.calls[0][0]
     expect(state.stages.get(path)?.state).toBe("cleaned")
     expect(state.stored.has(previous)).toBe(true)
@@ -285,6 +287,7 @@ describe("atomic core upload route", () => {
     state.file = { id: "00000000-0000-4000-8000-000000000012", org_id: org, document_kind: "policy:retention-policy", storage_path: policyPath, size_bytes: 3, deleted_at: null }
     const route = kind === "attachment" ? await import("@/app/api/account/org-policies/document/route") : await import("@/app/api/account/org-policies/route")
     const response = await route.DELETE(new NextRequest("http://localhost/api/account/org-policies?id=retention-policy", { method: "DELETE" }))
+    if (!response) throw new Error("Delete route must return a response")
     expect(response.status).toBe(200)
     expect(state.remove).toHaveBeenCalledExactlyOnceWith([policyPath])
     expect(state.file).toMatchObject({ id: "00000000-0000-4000-8000-000000000012", size_bytes: 0 })

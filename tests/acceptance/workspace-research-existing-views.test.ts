@@ -1,3 +1,4 @@
+import { researchTargetSchema } from "@/features/workspace-ai/research-types"
 import { beforeEach,describe,expect,it,vi } from "vitest"
 const mocks=vi.hoisted(()=>({metadata:vi.fn(),read:vi.fn(),project:vi.fn(),write:vi.fn()}))
 vi.mock("@/features/workspace-data-views/server",()=>({readComposableDataViewSource:mocks.metadata,readExistingDataViewCreation:mocks.read,readProjectDataViewCreation:mocks.project,runDataViewCommand:mocks.write}))
@@ -22,12 +23,12 @@ function context():ResearchContext {
  })]
  return {user:{id:ID(90)},graph:value,objective:value.particles[0],target:{organizationId:WORKSPACE,objectiveId:ID(1),revision:0},canvasId:null} as ResearchContext
 }
-function result():ResearchResult {const items=[table,responses].map((source,i)=>({key:`view${i}`,title:source.name,kind:"data_view" as const,description:"Existing canonical source",dataView:{kind:source.source.kind,sourceViewId:source.viewId},referenceId:null,evidenceIds:[],dependsOn:[]}));let next=300;return {runId:ID(3000),target:context().target,title:"Source plan",summary:"",questions:[],sources:[],items,outputBindings:createResearchOutputBindings(items,()=>ID(++next),[table,responses])}}
+function result():ResearchResult {const items=[table,responses].map((source,i)=>({key:`view${i}`,title:source.name,kind:"data_view" as const,description:"Existing canonical source",dataView:{kind:source.source.kind,sourceViewId:source.viewId},referenceId:null,evidenceIds:[],dependsOn:[]}));let next=300;return {runId:ID(3000),target:researchTargetSchema.parse(context().target),title:"Source plan",summary:"",questions:[],sources:[],items,outputBindings:createResearchOutputBindings(items,()=>ID(++next),[table,responses])}}
 beforeEach(()=>{vi.resetAllMocks();vi.unstubAllEnvs();vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS","1");vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION","1");mocks.metadata.mockImplementation(async(_org,id)=>({ok:true,data:id===table.viewId?table:responses}));mocks.read.mockResolvedValue({ok:true,data:{receipt:null,view:null}});mocks.write.mockImplementation(async command=>({ok:true,data:{viewId:command.viewId,revision:1}}))})
 describe("existing shared table and native response AI bindings",()=>{
  it("lists only current selected-canvas authorized saved-view metadata, never rows or definitions",async()=>{
   const loaded=await withResearchDataViewSources(context());expect(loaded.dataViewSources).toEqual([table,responses])
-  const prompt=JSON.parse(researchPrompt(loaded,{prompt:"Plan",skill:"planning",target:loaded.target}))
+  const prompt=JSON.parse(researchPrompt(loaded,{prompt:"Plan",skill:"planning",target:researchTargetSchema.parse(loaded.target)}))
   expect(prompt.outputs.availableSavedViews).toEqual([table,responses].map(source=>({sourceViewId:source.viewId,kind:source.source.kind,title:source.sourceTitle,name:source.name})))
   for(const absent of ["tableId","versionId","updatedAt","answers","rows","definition","canCreate"])expect(JSON.stringify(prompt)).not.toContain(`"${absent}"`)
   mocks.metadata.mockResolvedValue({ok:false,code:"denied"});expect((await withResearchDataViewSources(context())).dataViewSources).toEqual([])

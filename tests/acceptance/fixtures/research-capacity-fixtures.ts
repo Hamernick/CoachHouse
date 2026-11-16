@@ -1,3 +1,4 @@
+import { researchTargetSchema } from "@/features/workspace-ai/research-types"
 import type { z } from "zod"
 import type { generatedResearchSchema, ResearchRequest } from "@/features/workspace-ai/research-types"
 import type { ResearchContext } from "@/features/workspace-ai/server/research-context"
@@ -24,7 +25,7 @@ export function capacityContext(members = 0, dense = false) {
 }
 
 export function capacityRequest(context: ResearchContext, prompt = "Propose the next useful steps. Preserve existing work."): ResearchRequest {
-  return { id: ID(900), target: context.target, prompt, skill: "planning", tariffVersion: "fixture", maximumCredits: 125 }
+  return { id: ID(900), target: researchTargetSchema.parse(context.target), prompt, skill: "planning", tariffVersion: "fixture", maximumCredits: 125 }
 }
 
 type Draft = z.infer<typeof generatedResearchSchema>

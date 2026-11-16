@@ -1,3 +1,4 @@
+import { researchTargetSchema } from "@/features/workspace-ai/research-types"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { execFileSync } from "node:child_process"
 import { join } from "node:path"
@@ -138,7 +139,7 @@ describe.skipIf(!port)("real PostgreSQL/pgvector through the current knowledge/a
   const answer={responseKind:"answer",answerEvidenceIds:[pantry.id],title:"Board readiness",summary,questions:[],unfulfilled:["October actuals","Unread curriculum and historical sections"],decisions:[],removeReferences:[],items:[]}
   mocks.provider.mockImplementationOnce(()=>(async function*(){yield {type:"response.completed",response:{id:"board-search",status:"completed",usage:{input_tokens:100,output_tokens:20,input_tokens_details:{cached_tokens:0}},output:[{type:"function_call",id:"tool1",call_id:"call1",name:"search_workspace",arguments:JSON.stringify({query:'mission OR governance OR "November 12"',kinds:["document"],documentMode:"keyword"}),status:"completed"}]}}})())
   mocks.provider.mockImplementationOnce(()=>(async function*(){yield {type:"response.completed",response:{id:"board-answer",status:"completed",usage:{input_tokens:100,output_tokens:20,input_tokens_details:{cached_tokens:0}},output:[{type:"message",role:"assistant",status:"completed",content:[{type:"output_text",text:JSON.stringify(answer)}]}]}}})())
-  const result=await runResearchProvider({preparedContext,context,request:{id:ID(91),parentRunId:ID(92),target:context.target,prompt:"Review board readiness for November 12 against mission and governance.",skill:"planning",tariffVersion:"fixture",maximumCredits:20},
+  const result=await runResearchProvider({preparedContext,context,request:{id:ID(91),parentRunId:ID(92),target:researchTargetSchema.parse(context.target),prompt:"Review board readiness for November 12 against mission and governance.",skill:"planning",tariffVersion:"fixture",maximumCredits:20},
    config:{tariff:{version:"fixture",model:"fixture",inputMicrodollarsPerMillion:1,cachedMicrodollarsPerMillion:0,outputMicrodollarsPerMillion:1,microdollarsPerCredit:2000},maxSearchCalls:0,maxRounds:2,maxOutputTokens:1500,maxInputBytes:20000,maxCredits:20,maxCost:40000},onResponse:async()=>{},isCanceled:async()=>false})
   expect(mocks.provider).toHaveBeenCalledTimes(2)
   const input=JSON.stringify(mocks.provider.mock.calls[1][0].input)
@@ -164,7 +165,7 @@ describe.skipIf(!port)("real PostgreSQL/pgvector through the current knowledge/a
   const summary="Mission and governance require family support and budget approval. The November 12 agenda is proposed; October actuals and review of remaining packet sections are missing."
   const answer={responseKind:"answer",answerEvidenceIds:[pantry.id],title:"Board readiness",summary,questions:[],unfulfilled:["October actuals","Unread packet sections"],decisions:[],removeReferences:[],items:[]}
   mocks.provider.mockImplementationOnce(()=>response("answer",[{type:"message",role:"assistant",status:"completed",content:[{type:"output_text",text:JSON.stringify(answer)}]}]))
-  const result=await runResearchProvider({preparedContext,context,request:{id:ID(91),parentRunId:ID(92),target:context.target,prompt:"Assess board readiness for November 12.",skill:"planning",tariffVersion:"fixture",maximumCredits:20},
+  const result=await runResearchProvider({preparedContext,context,request:{id:ID(91),parentRunId:ID(92),target:researchTargetSchema.parse(context.target),prompt:"Assess board readiness for November 12.",skill:"planning",tariffVersion:"fixture",maximumCredits:20},
    config:{tariff:{version:"fixture",model:"fixture",inputMicrodollarsPerMillion:1,cachedMicrodollarsPerMillion:0,outputMicrodollarsPerMillion:1,microdollarsPerCredit:2000},maxSearchCalls:0,maxRounds:3,maxOutputTokens:1500,maxInputBytes:20000,maxCredits:20,maxCost:40000},onResponse:async()=>{},isCanceled:async()=>false})
   expect(mocks.provider).toHaveBeenCalledTimes(3)
   for(const part of parts)expect(JSON.stringify(mocks.provider.mock.calls[2][0].input)).toContain(part)
@@ -289,7 +290,7 @@ describe.skipIf(!port)("real PostgreSQL/pgvector through the current knowledge/a
   const tools=createKnowledgeTools(context,undefined,retrieval())
   const found=await tools.execute("search_workspace",{query:"food",kinds:["document"]})
   expect(found.results).toMatchObject([{id:budget.id,content:budget.content,evidence:{coverage:"excerpt",location:{kind:"reader_text",start:0,end:budget.content.length}}},{id:pantry.id}])
-  const answer=bindResearch(JSON.stringify({responseKind:"answer",answerEvidenceIds:[budget.id],title:"Food budget",summary:"The annual food budget is 4200 dollars.",questions:[],unfulfilled:[],decisions:[],removeReferences:[],items:[]}),tools.evidence([budget.id]),context.target,ID(80))
+  const answer=bindResearch(JSON.stringify({responseKind:"answer",answerEvidenceIds:[budget.id],title:"Food budget",summary:"The annual food budget is 4200 dollars.",questions:[],unfulfilled:[],decisions:[],removeReferences:[],items:[]}),tools.evidence([budget.id]),researchTargetSchema.parse(context.target),ID(80))
   expect(answer.sources.find(source=>source.id===budget.id)).toMatchObject({revision:"r1",evidence:{coverage:"excerpt",location:{start:0}}})
   expect(tools.dependencies().records).toHaveLength(2)
   expect(await tools.revalidate()).toBe(true)
@@ -306,7 +307,7 @@ describe.skipIf(!port)("real PostgreSQL/pgvector through the current knowledge/a
   const answer={responseKind:"answer",answerEvidenceIds:[budget.id],title:"Food budget",summary:budget.content,questions:[],unfulfilled:[],decisions:[],removeReferences:[],items:[]}
   mocks.provider.mockImplementationOnce(()=>(async function*(){yield {type:"response.completed",response:{id:"controlled-search",status:"completed",usage:{input_tokens:100,output_tokens:20,input_tokens_details:{cached_tokens:0}},output:[{type:"function_call",id:"tool1",call_id:"call1",name:"search_workspace",arguments:JSON.stringify({query:"food",kinds:["document"],documentMode:mode==="admitted-keyword"?"keyword":null}),status:"completed"}]}}})())
   mocks.provider.mockImplementationOnce(()=>(async function*(){yield {type:"response.completed",response:{id:"controlled-answer",status:"completed",usage:{input_tokens:100,output_tokens:20,input_tokens_details:{cached_tokens:0}},output:[{type:"message",role:"assistant",status:"completed",content:[{type:"output_text",text:JSON.stringify(answer)}]}]}}})())
-  const result=await runResearchProvider({preparedContext,context,request:{id:ID(91),parentRunId:ID(92),target:context.target,prompt:"What is the food budget?",skill:"planning",tariffVersion:"fixture",maximumCredits:20},
+  const result=await runResearchProvider({preparedContext,context,request:{id:ID(91),parentRunId:ID(92),target:researchTargetSchema.parse(context.target),prompt:"What is the food budget?",skill:"planning",tariffVersion:"fixture",maximumCredits:20},
    config,...(admitted?{documentEmbedding:{qualifiedSourceIds:new Set([pantry.id,budget.id,concert.id]),transport:embeddingTransport}}:{}),onResponse:async()=>{},isCanceled:async()=>false})
   expect(mocks.provider).toHaveBeenCalledTimes(2)
   if(preparedContext) expect(JSON.stringify(mocks.provider.mock.calls[0][0].input)).toContain("Keep the prior discussion")
@@ -392,7 +393,7 @@ describe.skipIf(!port)("real PostgreSQL/pgvector through the current knowledge/a
   mocks.provider.mockImplementationOnce(()=>(async function*(){yield {type:"response.completed",response:{id:"controlled-search",status:"completed",usage:{input_tokens:100,output_tokens:20,input_tokens_details:{cached_tokens:0}},output:[{type:"function_call",id:"tool1",call_id:"call1",name:"search_workspace",arguments:JSON.stringify({query:"food",kinds:["document"],documentMode:null}),status:"completed"}]}}})())
   const config=withDocumentEmbeddingBudget({tariff:{version:"fixture",model:"fixture",inputMicrodollarsPerMillion:1,cachedMicrodollarsPerMillion:0,outputMicrodollarsPerMillion:1,microdollarsPerCredit:2000},maxSearchCalls:0,maxRounds:2,maxOutputTokens:1500,maxInputBytes:20000,maxCredits:20,maxCost:40000},{model:"controlled-v1",dimensions:3,microdollarsPerMillion:100000,maxInputBytes:1000,maxInputTokens:2000,maxCalls:4})
   const dispatch=vi.fn(async()=>{throw Error("Lost provider reply")})
-  await expect(runResearchProvider({context,request:{id:ID(91),parentRunId:ID(92),target:context.target,prompt:"What is the food budget?",skill:"planning",tariffVersion:config.tariff.version,maximumCredits:config.maxCredits},config,
+  await expect(runResearchProvider({context,request:{id:ID(91),parentRunId:ID(92),target:researchTargetSchema.parse(context.target),prompt:"What is the food budget?",skill:"planning",tariffVersion:config.tariff.version,maximumCredits:config.maxCredits},config,
    documentEmbedding:{qualifiedSourceIds:new Set([pantry.id,budget.id,concert.id]),transport:dispatch},onResponse:async()=>{},isCanceled:async()=>false})).rejects.toThrow("reconciliation")
   expect(dispatch).toHaveBeenCalledOnce();expect(mocks.provider).toHaveBeenCalledOnce()
   expect(sql("select count(*) from public.workspace_document_chunks;")).toBe("0")

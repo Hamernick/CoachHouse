@@ -1,3 +1,4 @@
+import { researchTargetSchema } from "@/features/workspace-ai/research-types"
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { afterAll,beforeEach,describe,expect,it,vi } from "vitest"
@@ -29,7 +30,7 @@ async function sql(query:string){const reply=await db.query(query);expect(reply.
 async function binding(){const reply=await readComposableDataViewSource(id(1),source.viewId);expect(reply).toMatchObject({ok:true});return (reply as {ok:true;data:ComposableDataView}).data}
 const metadataSQL=(expected:unknown=null,create:unknown=null,commit=false)=>`set role service_role;select public.workspace_sheet_view_composition('${mocks.actor}','${id(1)}','${source.viewId}',${quote(expected)},${quote(create)},${commit})`
 function context():ResearchContext {const value=graph();const activity=particle(81,"activity");if(activity.type!=="activity")throw Error("Fixture activity required");value.particles=[particle(1,"objective"),{...activity,data:{...activity.data,widget:{kind:"data_view",viewId:source.viewId}}}];return {user:{id:mocks.actor},graph:value,objective:value.particles[0],target:{organizationId:id(1),objectiveId:id(1),revision:0},canvasId:null} as ResearchContext}
-function research(bound:ComposableDataView):ResearchResult {const items=[{key:"sheet",kind:"data_view" as const,title:"Reviewed linked view",description:"Read-only source",dataView:{kind:"sheets" as const,sourceViewId:bound.viewId},evidenceIds:[],dependsOn:[],referenceId:null}];let next=6200;return {runId:id(7000),target:context().target,title:"Linked plan",summary:"",questions:[],sources:[],items,outputBindings:createResearchOutputBindings(items,()=>id(++next),[bound])}}
+function research(bound:ComposableDataView):ResearchResult {const items=[{key:"sheet",kind:"data_view" as const,title:"Reviewed linked view",description:"Read-only source",dataView:{kind:"sheets" as const,sourceViewId:bound.viewId},evidenceIds:[],dependsOn:[],referenceId:null}];let next=6200;return {runId:id(7000),target:researchTargetSchema.parse(context().target),title:"Linked plan",summary:"",questions:[],sources:[],items,outputBindings:createResearchOutputBindings(items,()=>id(++next),[bound])}}
 describe.skipIf(!databaseUrl)("read-only linked Sheet composition through actual canonical SQL and controlled provider reads",()=>{
  beforeEach(async()=>{
   vi.clearAllMocks();vi.unstubAllEnvs();vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS","1");vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION","1");mocks.actor=id(1)
@@ -53,7 +54,7 @@ describe.skipIf(!databaseUrl)("read-only linked Sheet composition through actual
   expect(bound.source).toEqual(source.source);expect(bound.sheet?.executionIdentity).toBe(identity(mocks.actor))
   await sql(`update public.google_drive_connections set refresh_token_ciphertext='rotated-cipher' where user_id='${mocks.actor}'`)
   expect(await binding()).toEqual(bound)
-  const prompt=JSON.parse(researchPrompt(loaded,{prompt:"Organize this source",skill:"planning",target:loaded.target}))
+  const prompt=JSON.parse(researchPrompt(loaded,{prompt:"Organize this source",skill:"planning",target:researchTargetSchema.parse(loaded.target)}))
   expect(prompt.outputs.availableSavedViews).toEqual([{kind:"sheets",sourceViewId:source.viewId,title:"Linked source",name:"Linked source"}])
   for(const hidden of ["PRIVATE_PROVIDER_CELL","Private file title","spreadsheetId","executionIdentity","headerHash","viewer@example.org"])expect(JSON.stringify(prompt)).not.toContain(hidden)
   expect(researchDataViewSchema.safeParse({kind:"sheets",sourceViewId:source.viewId,range}).success).toBe(false)

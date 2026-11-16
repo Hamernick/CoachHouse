@@ -1,3 +1,4 @@
+import { researchTargetSchema } from "@/features/workspace-ai/research-types"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { execFileSync } from "node:child_process"
 const mocks = vi.hoisted(() => ({ load:vi.fn(), context:vi.fn(), rpc:vi.fn(), user:vi.fn(), provider:vi.fn() }))
@@ -229,7 +230,7 @@ async function boardAnswer() {
  mocks.provider.mockImplementationOnce(params=>response(params,[{type:"function_call",id:"schema",call_id:"schema",name:"read_workspace",arguments:JSON.stringify({ids:[record.id]}),status:"completed"}]))
  mocks.provider.mockImplementationOnce(params=>response(params,[{type:"function_call",id:"tool1",call_id:"call1",name:"read_workspace",arguments:JSON.stringify(args),status:"completed"}]))
  mocks.provider.mockImplementationOnce(params=>response(params,[{type:"message",role:"assistant",status:"completed",content:[{type:"output_text",text:JSON.stringify({responseKind:"answer",answerEvidenceIds:[record.id],title:"Board budget readiness",summary:"October 2026 USD budget 0.30, actual 0.30; actual minus budget 0.00. Complete saved view, 2 matching rows. Governance approval remains unverified.",questions:[],unfulfilled:["Governance approval"],decisions:[],removeReferences:[],items:[]})}]}]))
- return runResearchProvider({preparedContext:{tools,records:[]},context,request:{id:ID(91),parentRunId:ID(92),target:context.target,prompt:"Review October budget versus actual for board readiness.",skill:"planning",tariffVersion:"fixture",maximumCredits:20},config:{tariff:{version:"fixture",model:"fixture",inputMicrodollarsPerMillion:1,cachedMicrodollarsPerMillion:0,outputMicrodollarsPerMillion:1,microdollarsPerCredit:2000},maxSearchCalls:0,maxRounds:3,maxOutputTokens:1500,maxInputBytes:20000,maxCredits:20,maxCost:40000},onResponse:async()=>{},isCanceled:async()=>false})
+ return runResearchProvider({preparedContext:{tools,records:[]},context,request:{id:ID(91),parentRunId:ID(92),target:researchTargetSchema.parse(context.target),prompt:"Review October budget versus actual for board readiness.",skill:"planning",tariffVersion:"fixture",maximumCredits:20},config:{tariff:{version:"fixture",model:"fixture",inputMicrodollarsPerMillion:1,cachedMicrodollarsPerMillion:0,outputMicrodollarsPerMillion:1,microdollarsPerCredit:2000},maxSearchCalls:0,maxRounds:3,maxOutputTokens:1500,maxInputBytes:20000,maxCredits:20,maxCost:40000},onResponse:async()=>{},isCanceled:async()=>false})
 }
 it("carries exact calculations through the controlled model and answer binding within existing accounting",async()=>{
  const answer=await boardAnswer()

@@ -36,7 +36,7 @@ beforeEach(() => {
   vi.clearAllMocks(); seed(); user = orgId
   mocks.readable.mockImplementation(async () => new Map([[kind, { id: fileId, path: doc().path }]]))
   mocks.admin.mockReturnValue({ storage: { from: () => ({ download: async (path: string) => objects.has(path)
-    ? { error: null, data: new Blob([objects.get(path)!]) } : { error: Error("missing"), data: null } }) } })
+    ? { error: null, data: new Blob([new Uint8Array(objects.get(path)!)]) } : { error: Error("missing"), data: null } }) } })
   mocks.upload.mockImplementation(async (stage, body) => { objects.set(stage.path, Buffer.from(body)) })
   mocks.mutation.mockImplementation(async ({ mutate }) => {
     const result = mutate(structuredClone(profile))

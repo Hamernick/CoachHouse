@@ -1,3 +1,4 @@
+import { researchTargetSchema } from "@/features/workspace-ai/research-types"
 import { createHash } from "node:crypto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 const mocks=vi.hoisted(()=>({load:vi.fn(),context:vi.fn(),rpc:vi.fn(),single:vi.fn(),download:vi.fn(),access:vi.fn(),window:vi.fn(),provider:vi.fn(),eq:vi.fn(),admin:vi.fn(),warn:vi.fn()}))
@@ -219,7 +220,7 @@ it.each(["single","comparison","grouped"])("uses source headers and complete CSV
  if(comparison)setText(initial.replace("99,99,EUR","0,-0.20,USD"))
  const declared=comparison?{...request,compareToPeriod:"2026-09"} : grouped ? {...request,groupByColumn:"column_5"} : request
  const tools=createKnowledgeTools(context),selected=await tools.execute("read_workspace",{ids:[request.id]})
- const input={id:ID(91),parentRunId:ID(92),target:context.target,prompt:grouped?"Review October 2026 budget versus actual grouped by Program, preserving exact labels, in major USD units for board readiness.":comparison?"Compare October 2026 against September 2026 budget versus actual in major USD units for board readiness.":"Review October budget versus actual in major USD units for board readiness.",skill:"planning" as const,tariffVersion:"fixture",maximumCredits:20}
+ const input={id:ID(91),parentRunId:ID(92),target:researchTargetSchema.parse(context.target),prompt:grouped?"Review October 2026 budget versus actual grouped by Program, preserving exact labels, in major USD units for board readiness.":comparison?"Compare October 2026 against September 2026 budget versus actual in major USD units for board readiness.":"Review October budget versus actual in major USD units for board readiness.",skill:"planning" as const,tariffVersion:"fixture",maximumCredits:20}
  expect(hasResearchTableSources(context)).toBe(false);expect(hasResearchTableSources(context,selected.results)).toBe(true)
  expect(()=>assertInitialResearchRequestFits(context,input,config,selected.results)).not.toThrow()
  mocks.provider.mockImplementationOnce(params=>response(params,[{type:"function_call",id:"calc",call_id:"calc",name:"read_workspace",arguments:JSON.stringify({...args,tableAnalysis:declared}),status:"completed"}]))

@@ -1,3 +1,4 @@
+import { researchTargetSchema } from "@/features/workspace-ai/research-types"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { PDFDocument, StandardFonts, PDFHexString, PDFName, drawObject } from "pdf-lib"
 import { extractKnowledgePdf, PDF_LIMITS, MAX_KNOWLEDGE_PDF_BYTES } from "@/features/workspace-ai/server/knowledge-pdf"
@@ -322,7 +323,7 @@ describe("uploaded document ranges",()=>{
   const tools=createKnowledgeTools(context)
   if(mode==="read")await tools.execute("read_workspace",rangeRead(24000,24004))
   else await tools.execute("search_workspace",{query:"governance",kinds:["document"]})
-  const saved=bindResearch(JSON.stringify({title:"Readiness",summary:"Partial evidence",questions:[],decisions:[],removeReferences:[],items:[]}),[...tools.sources.values()],context.target,ID(91))
+  const saved=bindResearch(JSON.stringify({title:"Readiness",summary:"Partial evidence",questions:[],decisions:[],removeReferences:[],items:[]}),[...tools.sources.values()],researchTargetSchema.parse(context.target),ID(91))
   saved.dependencies=tools.dependencies()
   const {particleKnowledgeRecord}=await import("@/features/workspace-ai/server/knowledge-records")
   mock.load.mockImplementation(async (kind:string)=>kind==="particle"?context.graph.particles.map(particleKnowledgeRecord):[{...record,file:{size:220001,format:"txt"}}])
@@ -365,7 +366,7 @@ describe("uploaded document ranges",()=>{
   mock.provider.mockImplementationOnce(()=>response("read",[{type:"function_call",id:"t1",call_id:"c1",name:mode==="read"?"read_workspace":"search_workspace",arguments:JSON.stringify(mode==="read"?{...rangeRead(start,start+late.length),personFields:null,tableAnalysis:null}:{query:"agenda quorum",kinds:["document"],documentMode:null})}]))
   const summary="Expansion is proposed, not approved. Quorum is three. Actuals and unread packet sections remain unverified."
   mock.provider.mockImplementationOnce(()=>response("answer",[{type:"message",role:"assistant",status:"completed",content:[{type:"output_text",text:JSON.stringify({responseKind:"answer",answerEvidenceIds:[record.id],title:"Board readiness",summary,questions:[],unfulfilled:["Actuals","Unread packet sections"],decisions:[],removeReferences:[],items:[]})}]}]))
-  const result=await runResearchProvider({context,preparedContext:{tools,records:[]},request:{id:ID(91),parentRunId:ID(92),target:context.target,prompt:"Assess readiness for the November 12 board meeting",skill:"planning",tariffVersion:"fixture",maximumCredits:20},config:{tariff:{version:"fixture",model:"fixture",inputMicrodollarsPerMillion:1,cachedMicrodollarsPerMillion:0,outputMicrodollarsPerMillion:1,microdollarsPerCredit:2000},maxSearchCalls:0,maxRounds:2,maxOutputTokens:1500,maxInputBytes:20000,maxCredits:20,maxCost:40000},onResponse:async()=>{},isCanceled:async()=>false})
+  const result=await runResearchProvider({context,preparedContext:{tools,records:[]},request:{id:ID(91),parentRunId:ID(92),target:researchTargetSchema.parse(context.target),prompt:"Assess readiness for the November 12 board meeting",skill:"planning",tariffVersion:"fixture",maximumCredits:20},config:{tariff:{version:"fixture",model:"fixture",inputMicrodollarsPerMillion:1,cachedMicrodollarsPerMillion:0,outputMicrodollarsPerMillion:1,microdollarsPerCredit:2000},maxSearchCalls:0,maxRounds:2,maxOutputTokens:1500,maxInputBytes:20000,maxCredits:20,maxCost:40000},onResponse:async()=>{},isCanceled:async()=>false})
   expect(mock.provider).toHaveBeenCalledTimes(2)
   expect(result.result).toMatchObject({responseKind:"answer",summary,sources:[{id:record.id,evidence:{coverage:"excerpt",scope:"document_body",textCoverage:{complete:false,ranges:[{start,end:start+late.length}]}}}]})
   expect(JSON.stringify(mock.provider.mock.calls[1][0].input)).toContain(late)
@@ -503,7 +504,7 @@ describe("bounded upload library continuation",()=>{
   })
   const summary="Expansion is proposed, not approved; quorum is three. Fifteen skipped files, actuals and unread packet sections remain unverified."
   mock.provider.mockImplementationOnce(()=>response("answer",[{type:"message",role:"assistant",status:"completed",content:[{type:"output_text",text:JSON.stringify({responseKind:"answer",answerEvidenceIds:[entries[21].source.id],title:"Board readiness",summary,questions:[],unfulfilled:["Actuals","Unread library and packet sections"],decisions:[],removeReferences:[],items:[]})}]}]))
-  const result=await runResearchProvider({context,preparedContext:{tools,records:[]},request:{id:ID(91),parentRunId:ID(92),target:context.target,prompt:"Assess readiness for the November 12 board meeting",skill:"planning",tariffVersion:"fixture",maximumCredits:20},config:{tariff:{version:"fixture",model:"fixture",inputMicrodollarsPerMillion:1,cachedMicrodollarsPerMillion:0,outputMicrodollarsPerMillion:1,microdollarsPerCredit:2000},maxSearchCalls:0,maxRounds:3,maxOutputTokens:3000,maxInputBytes:20000,maxCredits:20,maxCost:60000},onResponse:async()=>{},isCanceled:async()=>false})
+  const result=await runResearchProvider({context,preparedContext:{tools,records:[]},request:{id:ID(91),parentRunId:ID(92),target:researchTargetSchema.parse(context.target),prompt:"Assess readiness for the November 12 board meeting",skill:"planning",tariffVersion:"fixture",maximumCredits:20},config:{tariff:{version:"fixture",model:"fixture",inputMicrodollarsPerMillion:1,cachedMicrodollarsPerMillion:0,outputMicrodollarsPerMillion:1,microdollarsPerCredit:2000},maxSearchCalls:0,maxRounds:3,maxOutputTokens:3000,maxInputBytes:20000,maxCredits:20,maxCost:60000},onResponse:async()=>{},isCanceled:async()=>false})
   expect(mock.provider).toHaveBeenCalledTimes(3)
   expect(result.result).toMatchObject({responseKind:"answer",summary,sources:[{id:entries[21].source.id,evidence:{coverage:"excerpt",textCoverage:{complete:false}}}]})
   expect(JSON.stringify(mock.provider.mock.calls[2][0].input)).toContain("no vote recorded")
@@ -684,7 +685,7 @@ describe("bounded PDF research",()=>{
   const {bytes,source}=await uploadedPdf([...Array(40).fill("Opening text."),"Governance proposed."]),tools=createKnowledgeTools(context)
   await tools.execute("read_workspace",{ids:[record.id],documentRanges:[{id:record.id,start:0,end:6000,pdfStartPage:41}]})
   expect(tools.dependencies().records[0].pdfStartPage).toBe(41)
-  const saved=bindResearch(JSON.stringify({title:"Readiness",summary:"Partial evidence",questions:[],decisions:[],removeReferences:[],items:[]}),[...tools.sources.values()],context.target,ID(91))
+  const saved=bindResearch(JSON.stringify({title:"Readiness",summary:"Partial evidence",questions:[],decisions:[],removeReferences:[],items:[]}),[...tools.sources.values()],researchTargetSchema.parse(context.target),ID(91))
   saved.dependencies=tools.dependencies()
   mock.load.mockImplementation(async(kind:string)=>kind==="particle"?context.graph.particles.map(particleKnowledgeRecord):[source])
   await expect(assertResearchSourcesAccessible(context,saved,"history")).resolves.toBeUndefined()
@@ -709,7 +710,7 @@ describe("bounded PDF research",()=>{
   mock.provider.mockImplementationOnce(()=>response("read",[{type:"function_call",id:"t2",call_id:"c2",name:"read_workspace",arguments:JSON.stringify({ids:[record.id],personFields:null,tableAnalysis:null,documentRanges:[{id:record.id,start:0,end:late.length,pdfStartPage:41}]})}]))
   const summary="Expansion is proposed, not approved. Quorum is three. Actuals and unread packet sections remain unverified."
   mock.provider.mockImplementationOnce(()=>response("answer",[{type:"message",role:"assistant",status:"completed",content:[{type:"output_text",text:JSON.stringify({responseKind:"answer",answerEvidenceIds:[record.id],title:"Board readiness",summary,questions:[],unfulfilled:["Actuals","Unread packet sections"],decisions:[],removeReferences:[],items:[]})}]}]))
-  const result=await runResearchProvider({context,preparedContext:{tools,records:[]},request:{id:ID(91),parentRunId:ID(92),target:context.target,prompt:"Assess readiness for the November 12 board meeting",skill:"planning",tariffVersion:"fixture",maximumCredits:20},config:{tariff:{version:"fixture",model:"fixture",inputMicrodollarsPerMillion:1,cachedMicrodollarsPerMillion:0,outputMicrodollarsPerMillion:1,microdollarsPerCredit:2000},maxSearchCalls:0,maxRounds:3,maxOutputTokens:1500,maxInputBytes:20000,maxCredits:20,maxCost:40000},onResponse:async()=>{},isCanceled:async()=>false})
+  const result=await runResearchProvider({context,preparedContext:{tools,records:[]},request:{id:ID(91),parentRunId:ID(92),target:researchTargetSchema.parse(context.target),prompt:"Assess readiness for the November 12 board meeting",skill:"planning",tariffVersion:"fixture",maximumCredits:20},config:{tariff:{version:"fixture",model:"fixture",inputMicrodollarsPerMillion:1,cachedMicrodollarsPerMillion:0,outputMicrodollarsPerMillion:1,microdollarsPerCredit:2000},maxSearchCalls:0,maxRounds:3,maxOutputTokens:1500,maxInputBytes:20000,maxCredits:20,maxCost:40000},onResponse:async()=>{},isCanceled:async()=>false})
   expect(result.result).toMatchObject({responseKind:"answer",summary,sources:[{id:record.id,evidence:{coverage:"excerpt",pdf:{startPage:41,pages:[41],unreadPages:[42]},textCoverage:{complete:false}}}]})
   expect(JSON.stringify(mock.provider.mock.calls[2][0].input)).toContain(late)
   expect(mock.provider).toHaveBeenCalledTimes(3)
@@ -771,7 +772,7 @@ describe("selected PDF window passage discovery",()=>{
   const {particleKnowledgeRecord}=await import("@/features/workspace-ai/server/knowledge-records")
   const {bytes,source}=await uploadedPdf([...Array(40).fill("Opening."),"Context. ".repeat(900),"Governance quorum three."],3*1024*1024),tools=createKnowledgeTools(context)
   await tools.execute("search_workspace",pdfWindowSearch)
-  const saved=bindResearch(JSON.stringify({responseKind:"answer",answerEvidenceIds:[record.id],title:"Readiness",summary:"Partial evidence",questions:[],decisions:[],removeReferences:[],items:[]}),[...tools.sources.values()],context.target,ID(91))
+  const saved=bindResearch(JSON.stringify({responseKind:"answer",answerEvidenceIds:[record.id],title:"Readiness",summary:"Partial evidence",questions:[],decisions:[],removeReferences:[],items:[]}),[...tools.sources.values()],researchTargetSchema.parse(context.target),ID(91))
   saved.dependencies=tools.dependencies();expect(saved.sources[0].evidence?.location?.start).toBeGreaterThan(6000)
   mock.load.mockImplementation(async(kind:string)=>kind==="particle"?context.graph.particles.map(particleKnowledgeRecord):[source])
   await expect(assertResearchSourcesAccessible(context,saved,"history")).resolves.toBeUndefined()
@@ -798,7 +799,7 @@ describe("selected PDF window passage discovery",()=>{
   })
   const summary="Expansion is proposed, not approved. Quorum is three. Actuals and unread packet sections remain unverified."
   mock.provider.mockImplementationOnce(()=>response("answer",[{type:"message",role:"assistant",status:"completed",content:[{type:"output_text",text:JSON.stringify({responseKind:"answer",answerEvidenceIds:[record.id],title:"Board readiness",summary,questions:[],unfulfilled:["Actuals","Unread packet sections"],decisions:[],removeReferences:[],items:[]})}]}]))
-  const result=await runResearchProvider({context,preparedContext:{tools,records:[]},request:{id:ID(91),parentRunId:ID(92),target:context.target,prompt:"Assess readiness for the November 12 board meeting",skill:"planning",tariffVersion:"fixture",maximumCredits:20},config:{tariff:{version:"fixture",model:"fixture",inputMicrodollarsPerMillion:1,cachedMicrodollarsPerMillion:0,outputMicrodollarsPerMillion:1,microdollarsPerCredit:2000},maxSearchCalls:0,maxRounds:3,maxOutputTokens:1500,maxInputBytes:20000,maxCredits:20,maxCost:40000},onResponse:async()=>{},isCanceled:async()=>false})
+  const result=await runResearchProvider({context,preparedContext:{tools,records:[]},request:{id:ID(91),parentRunId:ID(92),target:researchTargetSchema.parse(context.target),prompt:"Assess readiness for the November 12 board meeting",skill:"planning",tariffVersion:"fixture",maximumCredits:20},config:{tariff:{version:"fixture",model:"fixture",inputMicrodollarsPerMillion:1,cachedMicrodollarsPerMillion:0,outputMicrodollarsPerMillion:1,microdollarsPerCredit:2000},maxSearchCalls:0,maxRounds:3,maxOutputTokens:1500,maxInputBytes:20000,maxCredits:20,maxCost:40000},onResponse:async()=>{},isCanceled:async()=>false})
   expect(result.result).toMatchObject({responseKind:"answer",summary,sources:[{id:record.id,evidence:{coverage:"excerpt",pdf:{startPage:41,pages:[42],unreadPages:[43]},textCoverage:{complete:false}}}]})
   expect(JSON.stringify(mock.provider.mock.calls[2][0].input)).toContain(late);expect(mock.provider).toHaveBeenCalledTimes(3)
   for(const [params] of mock.provider.mock.calls)expect(Buffer.byteLength(JSON.stringify(params))).toBeLessThanOrEqual(20000)
