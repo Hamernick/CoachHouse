@@ -90,3 +90,42 @@ export function isManagedTurnEvent(event: AgentSessionEvent, sessionId: string, 
   if ("turn" in event) return event.turn.id === turnId && event.turn.subagent_id === null
   return "turn_id" in event && event.turn_id === turnId && !("subagent_id" in event && event.subagent_id !== null)
 }
+
+// Production chat uses the existing application conversation/run protocol. These
+// ports are distinct from the synthetic evaluation boundary above.
+export type { ManagedChatPort, ManagedChatAuthority, ManagedChatCompleteInput, ManagedChatCompletion,
+  ManagedChatUsageObservation, ManagedConversationConfiguration } from "./managed-conversation-types"
+
+export type ManagedNormalChatInput = {
+  port: import("./managed-conversation-types").ManagedChatPort
+  configuration: import("./managed-conversation-types").ManagedConversationConfiguration
+  /** Trusted server project; it is included in the pure configuration hash. */
+  providerProjectId: string
+  /** Called only after authoritative admission AND the sole durable claim. */
+  loadClient: () => Promise<import("openai").default>
+  signal?: AbortSignal
+}
+
+/** One user message, one managed turn, one durable application result. There is
+ * no provider-selected next task, application write or automatic inference retry.
+ * Existing/unknown outcomes keep the same application UUID for read/stop. */
+export type ManagedNormalChatResult = {
+  state: "recorded"
+  runId: string
+  snapshot: Extract<import("./managed-conversation-types").ManagedChatCompletion, { state: "recorded" }>["snapshot"]
+} | {
+  state: "existing"
+  runId: string
+  reserved: true
+} | {
+  state: "denied"
+  runId: string
+  reason: import("@/features/ai-credits/types").ManagedChatAdmissionDenial
+    | "admission_closed" | "conversation_changed" | "access_denied" | "sources_changed" | "invalid_request" | "output_too_large"
+  reserved: boolean
+} | {
+  state: "unknown"
+  runId: string
+  failure: "reservation_uncertain" | "run_interrupted"
+  reserved: true
+}
