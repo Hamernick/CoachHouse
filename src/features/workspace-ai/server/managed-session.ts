@@ -412,7 +412,7 @@ export async function runManagedNormalChatTurn(input: ManagedNormalChatInput): P
   const cancel = async () => {
     if (!client || client.project !== input.providerProjectId || client.baseURL !== "https://api.openai.com/v1") return
     await stopManagedNormalChatTurn({ port: { state: "managed", runId, cancel: value => port.cancel(value),
-      bindStopReceipt: value => port.bindStopReceipt(value) }, operationId: `${runId}-stop`, providerProjectId: input.providerProjectId,
+      bindStopReceipt: value => port.bindStopReceipt(value) }, operationId: managedNormalChatStopOperationId(runId), providerProjectId: input.providerProjectId,
       loadClient: async () => client! })
   }
 
@@ -513,6 +513,16 @@ export async function runManagedNormalChatTurn(input: ManagedNormalChatInput): P
     }
     return unknown(reserved)
   } finally { clearTimeout(timer); controller?.abort() }
+}
+
+/** UUIDv5 identity shared by automatic and reload stops; distinct from create. */
+export function managedNormalChatStopOperationId(runId: string) {
+  const bytes = createHash("sha1").update(Buffer.from("6ba7b8109dad11d180b400c04fd430c8", "hex"))
+    .update(`coach-house:managed-chat:${runId}:stop:v1`).digest()
+  bytes[6] = (bytes[6] & 0x0f) | 0x50
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = bytes.toString("hex").slice(0, 32)
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
 /** Ownership-only cancellation after reload/disconnect; no prompt or source read.

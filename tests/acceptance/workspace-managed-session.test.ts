@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import OpenAI from "openai"
 import { createHash } from "node:crypto"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
-import { stopManagedNormalChatTurn, managedNormalChatConfigurationHash, runManagedNormalChatTurn, createManagedEventDiagnostics, createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
+import { managedNormalChatStopOperationId, stopManagedNormalChatTurn, managedNormalChatConfigurationHash, runManagedNormalChatTurn, createManagedEventDiagnostics, createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
 import { createManagedEvaluationHarness } from "../../src/features/workspace-ai/server/managed-boundary"
 import { observeManagedQualificationTurn } from "../../src/features/workspace-ai/server/managed-qualification"
 import { managedCancellationRequalification, managedDocumentedQualification, managedDocumentedCreate, managedEvaluation, managedEvaluationInput, managedEvaluationPolicy, managedEvaluationRequest, managedEvaluationSequence } from "../../src/features/workspace-ai/server/managed-evaluation"
@@ -10,6 +10,9 @@ import { executeManagedSyntheticProbe, type ManagedDataBinding } from "../../src
 import { isManagedTurnEvent, type ManagedNormalChatInput, type ManagedChatAuthority, type ManagedEventDiagnosticPort, type ManagedApplicationBoundary, type ManagedFunctionResult, type ManagedSessionBinding, type ManagedSessionScope } from "../../src/features/workspace-ai/managed-types"
 
 vi.mock("server-only", () => ({}))
+const chatRpc = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: chatRpc }) }))
+import { cancelManagedChatTurn } from "@/features/ai-credits/accounting"
 const scope: ManagedSessionScope = {
   organizationId: "11111111-1111-4111-8111-111111111111", actorId: "22222222-2222-4222-8222-222222222222",
   conversationId: "33333333-3333-4333-8333-333333333333", runId: "44444444-4444-4444-8444-444444444444",
@@ -600,7 +603,7 @@ function normalChatFixture(continuation = false) {
     configurationHash, accessRevision: "access-1", inputHash: "server-input-hash" }
   let sessionId: string | null = continuation ? "sess_normal" : null, rootTurnId: string | null = null, revoked = false, loseCreate = false
   let reply = "A normal reply", foreign = false
-  const http: Array<{ url: string; method: string; body: unknown }> = []
+  const http: Array<{ url: string; method: string; body: unknown; idempotencyKey: string | null }> = []
   const authority = (): ManagedChatAuthority & { previousRootTurnId: string | null; knownRootTurnIds: string[] } => ({ state: "authorized",
     identity, canvasId: null, providerSessionId: sessionId, rootTurnId,
     previousRootTurnId: continuation ? "turn_prior" : null, knownRootTurnIds: continuation ? ["turn_prior", "turn_older"] : [] })
@@ -622,7 +625,7 @@ function normalChatFixture(continuation = false) {
   }
   const client = new OpenAI({ apiKey: "offline", project, maxRetries: 0, fetch: async (url, options) => {
     const method = options?.method ?? "GET", body = options?.body ? JSON.parse(String(options.body)) : null
-    http.push({ url: String(url), method, body })
+    http.push({ url: String(url), method, body, idempotencyKey: new Headers(options?.headers).get("Idempotency-Key") })
     if (loseCreate) throw new Error("Private transport secret")
     if (method === "POST" && String(url).endsWith("/events")) return new Response(null, { status: 202, headers: { "x-request-id": "req_normal" } })
     const root = (id: string) => ({ ...turn(null), id, session_id: "sess_normal", subagent_id: null })
@@ -681,13 +684,34 @@ describe("production normal-message adapter with controlled ports", () => {
   it("stops after reload without reading content, and never repeats a claimed stop", async () => {
     const f = normalChatFixture(true), port = { state: "managed" as const, runId: scope.runId,
       cancel: f.port.cancel, bindStopReceipt: f.port.bindStopReceipt }
-    const input = { port, operationId: `${scope.runId}-stop`, providerProjectId: f.input.providerProjectId, loadClient: f.input.loadClient }
+    const input = { port, operationId: managedNormalChatStopOperationId(scope.runId), providerProjectId: f.input.providerProjectId, loadClient: f.input.loadClient }
     expect(await stopManagedNormalChatTurn(input)).toMatchObject({ state: "requested", runId: scope.runId })
     expect(f.port.bindStopReceipt).toHaveBeenCalledWith(expect.objectContaining({ transport: "accepted", providerSessionId: "sess_normal" }))
     vi.mocked(f.port.cancel).mockResolvedValue({ state: "existing", runId: scope.runId, dispatch: false })
     expect(await stopManagedNormalChatTurn(input)).toMatchObject({ state: "existing" })
     expect(f.http).toHaveLength(1); expect(f.input.loadClient).toHaveBeenCalledTimes(1)
     expect(f.port.readAuthority).not.toHaveBeenCalled(); expect(f.port.reserve).not.toHaveBeenCalled()
+  })
+  it("passes the durable stop UUID through real P09 validation before one SDK cancel", async () => {
+    chatRpc.mockReset()
+    const f = normalChatFixture(true)
+    const cancel = ({ operationId }: { operationId: string }) => cancelManagedChatTurn({ runId: scope.runId,
+      organizationId: scope.organizationId, actorId: scope.actorId, operationId })
+    const input = { port: { state: "managed" as const, runId: scope.runId, cancel, bindStopReceipt: f.port.bindStopReceipt },
+      operationId: managedNormalChatStopOperationId(scope.runId), providerProjectId: f.input.providerProjectId, loadClient: f.input.loadClient }
+    expect(await stopManagedNormalChatTurn({ ...input, operationId: `${scope.runId}-stop` })).toMatchObject({ state: "unknown" })
+    expect(chatRpc).not.toHaveBeenCalled(); expect(f.input.loadClient).not.toHaveBeenCalled()
+    chatRpc.mockResolvedValueOnce({ data: { state: "claimed", runId: scope.runId, dispatch: true, providerSessionId: "sess_normal" }, error: null })
+    expect(await stopManagedNormalChatTurn(input)).toMatchObject({ state: "requested" })
+    expect(chatRpc).toHaveBeenCalledExactlyOnceWith("manage_workspace_ai_conversation", { p_action: "cancel", p_id: scope.runId,
+      p_org_id: scope.organizationId, p_actor_id: scope.actorId, p_payload: { operationId: managedNormalChatStopOperationId(scope.runId) } })
+    expect(f.http).toHaveLength(1)
+    expect(f.http[0].idempotencyKey).toBe(managedNormalChatStopOperationId(scope.runId))
+    expect(f.http[0].idempotencyKey).not.toBe(scope.runId)
+    expect(f.port.bindStopReceipt).toHaveBeenCalledWith(expect.objectContaining({ operationId: managedNormalChatStopOperationId(scope.runId), transport: "accepted" }))
+    chatRpc.mockResolvedValueOnce({ data: { state: "existing", runId: scope.runId, dispatch: false }, error: null })
+    expect(await stopManagedNormalChatTurn(input)).toMatchObject({ state: "existing" })
+    expect(f.http).toHaveLength(1)
   })
   it("never dispatches an existing claim or retries a lost create", async () => {
     const duplicate = normalChatFixture()
@@ -707,6 +731,6 @@ describe("production normal-message adapter with controlled ports", () => {
     if (failure === "foreign") f.foreign()
     if (failure === "overflow") f.reply("x".repeat(1501))
     expect((await runManagedNormalChatTurn(f.input)).state).toBe(failure === "overflow" ? "denied" : "unknown")
-    expect(f.port.complete).not.toHaveBeenCalled(); expect(f.port.cancel).toHaveBeenCalledTimes(1)
+    expect(f.port.complete).not.toHaveBeenCalled(); expect(f.port.cancel).toHaveBeenCalledExactlyOnceWith({ operationId: managedNormalChatStopOperationId(scope.runId) })
   })
 })

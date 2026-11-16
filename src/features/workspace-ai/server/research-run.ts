@@ -144,10 +144,25 @@ async function handleManagedWorkspaceChat(request: Request, input: import("../re
   try {
     const context = await loadResearchContext(input.target, false)
     port = await createManagedConversationPort({ context, request: input, configurationHash: deployment.configuration.configurationHash })
+    if (request.signal.aborted) return Response.json({ error: "Chat is unavailable.", failure: { code: "admission_closed" }, reserved: false }, { status: 409, headers })
+    // Reserve before opening the stream so admission denials retain their JSON
+    // contract. Only this internal, one-use receipt crosses into the SDK driver.
+    let admission: Awaited<ReturnType<typeof port.reserve>>
+    try { admission = await port.reserve(deployment.configuration) }
+    catch { return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("reservation_uncertain")), reserved: true }, { status: 409, headers }) }
+    if (admission.runId !== input.id || admission.state === "unknown")
+      return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("reservation_uncertain")), reserved: true }, { status: 409, headers })
+    if (admission.state === "denied") return Response.json({ error: "Chat is unavailable.", failure: { code: admission.reason }, reserved: false }, { status: 409, headers })
+    let consumed = false
+    const admittedPort: typeof port = { ...port, reserve: async configuration => {
+      if (consumed || configuration !== deployment.configuration) return { state: "unknown", runId: input.id, reason: "accounting_unavailable" }
+      consumed = true
+      return admission
+    } }
     const execute = async () => {
       try {
-      const result = await runManagedNormalChatTurn({ port, configuration: deployment.configuration, providerProjectId: deployment.providerProjectId,
-        loadClient: () => loadManagedNormalChatClient(deployment.providerProjectId), signal: request.signal })
+      const result = await runManagedNormalChatTurn({ port: admittedPort, configuration: deployment.configuration, providerProjectId: deployment.providerProjectId,
+        loadClient: () => loadManagedNormalChatClient(deployment.providerProjectId) })
       if (result.state === "recorded") {
         const snapshot = researchSnapshotSchema.parse(result.snapshot)
         if (snapshot.id !== input.id || (snapshot.result && JSON.stringify(snapshot.result.target) !== JSON.stringify(input.target)))
@@ -164,14 +179,15 @@ async function handleManagedWorkspaceChat(request: Request, input: import("../re
         return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("run_interrupted")), reserved: true }, { status: 409, headers })
       }
     }
-    // Failed admission stays JSON so the current transport receives its typed
-    // denial. Successful final replies reuse the existing app-identity envelope.
-    const response = await execute()
-    if (!response.ok) return response
-    if (process.env.WORKSPACE_AI_PROGRESS_STREAM === "1" && request.headers.get("x-coach-house-chat") === "1")
+    if (admission.state === "reserved" && process.env.WORKSPACE_AI_PROGRESS_STREAM === "1" && request.headers.get("x-coach-house-chat") === "1")
       return researchChatStream({ runId: input.id, requestId: input.id, target: input.target,
-        scope: { organizationId: input.target.organizationId, canvasId: context.canvasId, userId: context.user.id } }, async () => response)
-    return response
+        scope: { organizationId: input.target.organizationId, canvasId: context.canvasId, userId: context.user.id } }, async phase => {
+          // Keep the existing transport below its idle timeout during a bounded
+          // managed turn. Browser disconnects do not replay or cancel admission.
+          const heartbeat = setInterval(() => phase("planning"), 10_000)
+          try { return await execute() } finally { clearInterval(heartbeat) }
+        })
+    return execute()
   } catch {
     return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("verification_unavailable")), reserved: false }, { status: 409, headers })
   }

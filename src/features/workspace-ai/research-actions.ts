@@ -1,6 +1,6 @@
 "use server"
 import { loadManagedConversationStopPort } from "./server/managed-conversation"
-import { managedNormalChatDeployment, loadManagedNormalChatClient, stopManagedNormalChatTurn } from "./server/managed-session"
+import { managedNormalChatStopOperationId, managedNormalChatDeployment, loadManagedNormalChatClient, stopManagedNormalChatTurn } from "./server/managed-session"
 import { assertResearchCanvasAccess } from "./server/research-canvas-access"
 import { z } from "zod"
 import { researchPublicBriefSchema, type ResearchPublicBrief } from "./lib/research-public-brief"
@@ -69,7 +69,7 @@ export async function stopWorkspaceResearch(id:string,target:ResearchTarget) {
     if (stop.state === "unknown") return { error: "Research could not be stopped. Check status." }
     if (stop.state === "managed") {
       const managed = managedNormalChatDeployment()
-      const result = await stopManagedNormalChatTurn({ port: stop, operationId: `${id}-stop`, providerProjectId: managed.providerProjectId,
+      const result = await stopManagedNormalChatTurn({ port: stop, operationId: managedNormalChatStopOperationId(id), providerProjectId: managed.providerProjectId,
         loadClient: () => loadManagedNormalChatClient(managed.providerProjectId) })
       return result.state === "unknown" ? { error: "Research could not be stopped. Check status." } : { ok: true, requested: result.state === "requested" }
     }

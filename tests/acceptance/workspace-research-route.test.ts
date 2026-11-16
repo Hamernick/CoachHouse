@@ -19,6 +19,7 @@ import { embeddingDisclosureFixture } from "./fixtures/document-embedding-fixtur
 import { AiAdmissionDenied } from "@/features/ai-credits/server/admission-error"
 import { knowledgeFingerprint, researchContextFingerprint } from "@/features/workspace-ai/server/research-dependencies"
 import type { ResearchContext } from "@/features/workspace-ai/server/research-context"
+import type { ManagedNormalChatInput } from "@/features/workspace-ai/managed-types"
 import type { ResearchResult } from "@/features/workspace-ai/research-types"
 import { getWorkspaceResearch, quoteWorkspaceResearch, listWorkspaceResearch, stopWorkspaceResearch } from "@/features/workspace-ai/research-actions"
 import { researchProviderRequest } from "@/features/workspace-ai/server/research-provider-request"
@@ -27,6 +28,7 @@ import { researchInstructions } from "@/features/workspace-ai/lib/research-skill
 import { researchRecovery } from "@/features/workspace-ai/lib/research-recovery"
 import { assertResearchSourcesAccessible } from "@/features/workspace-ai/server/research-result-access"
 import { researchSnapshotSchema } from "@/features/workspace-ai/lib/research-snapshot"
+import { managedNormalChatStopOperationId } from "@/features/workspace-ai/server/managed-session"
 import { handleWorkspaceResearch, readResearchRun } from "@/features/workspace-ai/server/research-run"
 import { ID, WORKSPACE, graph, particle } from "./fixtures/particle-fixtures"
 const target={organizationId:WORKSPACE,objectiveId:ID(1),revision:0}
@@ -54,6 +56,11 @@ describe("default-off managed message route and existing stop action", () => {
  const snapshot = () => ({ version: 1, id: chatInput.id, status: "succeeded", credits: null,
   result: { responseKind: "answer", runId: chatInput.id, target: chatTarget, title: "Answer", summary: "Hello back",
    items: [], questions: [], sources: [] }, resultRevision: 1, applicability: "read_only" })
+ const admitted = () => {
+  const port = { reserve: vi.fn(async () => ({ state: "reserved" as const, runId: chatInput.id, created: true as const, dispatch: false as const })) }
+  mocks.managedPort.mockResolvedValue(port)
+  return port
+ }
  const selectManaged = () => {
   vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", "managed"); vi.stubEnv("OPENAI_PROJECT_ID", "proj_fixture")
   mocks.context.mockResolvedValue({ user: { id: ID(90) }, canvasId: null, graph: graph(), target: chatTarget })
@@ -69,18 +76,19 @@ describe("default-off managed message route and existing stop action", () => {
  })
  it("keeps an unbounded managed denial JSON and never falls back to legacy inference", async () => {
   selectManaged(); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENABLED", "1"); vi.stubEnv("WORKSPACE_AI_PROGRESS_STREAM", "1")
-  mocks.managedPort.mockResolvedValue({}); mocks.managedRun.mockResolvedValue({ state: "denied", runId: chatInput.id, reason: "provider_exposure_unbounded", reserved: false })
+  const reserve = vi.fn(async () => ({ state: "denied", runId: chatInput.id, reason: "provider_exposure_unbounded" }))
+  mocks.managedPort.mockResolvedValue({ reserve })
   const value = request(chatInput); value.headers.set("x-coach-house-chat", "1")
   const response = await handleWorkspaceResearch(value)
   expect(response.headers.get("content-type")).toContain("application/json")
   expect(await response.json()).toMatchObject({ failure: { code: "provider_exposure_unbounded" }, reserved: false })
   expect(mocks.provider).not.toHaveBeenCalled(); expect(mocks.reserve).not.toHaveBeenCalled(); expect(mocks.settle).not.toHaveBeenCalled()
-  expect(mocks.managedClient).not.toHaveBeenCalled()
+  expect(mocks.managedClient).not.toHaveBeenCalled(); expect(mocks.managedRun).not.toHaveBeenCalled(); expect(reserve).toHaveBeenCalledTimes(1)
  })
  it.each([false, true])("preserves the durable plain-answer envelope; chat stream=%s", async stream => {
   selectManaged(); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENABLED", "1")
   if (stream) vi.stubEnv("WORKSPACE_AI_PROGRESS_STREAM", "1")
-  mocks.managedPort.mockResolvedValue({}); mocks.managedRun.mockResolvedValue({ state: "recorded", runId: chatInput.id, snapshot: snapshot() })
+  admitted(); mocks.managedRun.mockResolvedValue({ state: "recorded", runId: chatInput.id, snapshot: snapshot() })
   const value = request(chatInput); value.headers.set("x-coach-house-chat", "1")
   const response = await handleWorkspaceResearch(value)
   if (stream) {
@@ -90,10 +98,41 @@ describe("default-off managed message route and existing stop action", () => {
  })
  it.each(["reservation_uncertain", "run_interrupted"])("preserves unknown app identity without another inference: %s", async failure => {
   selectManaged(); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENABLED", "1")
-  mocks.managedPort.mockResolvedValue({}); mocks.managedRun.mockResolvedValue({ state: "unknown", runId: chatInput.id, failure, reserved: true })
+  admitted(); mocks.managedRun.mockResolvedValue({ state: "unknown", runId: chatInput.id, failure, reserved: true })
   const response = await handleWorkspaceResearch(request(chatInput))
   expect(await response.json()).toMatchObject({ failure: { code: failure }, reserved: true })
   expect(mocks.managedRun).toHaveBeenCalledTimes(1); expect(mocks.provider).not.toHaveBeenCalled()
+ })
+ it("opens the existing stream and heartbeats before deferred completion with exactly one reservation", async () => {
+  selectManaged(); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENABLED", "1"); vi.stubEnv("WORKSPACE_AI_PROGRESS_STREAM", "1")
+  vi.useFakeTimers()
+  const port = admitted()
+  let finish!: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  mocks.managedRun.mockImplementation(async (value: ManagedNormalChatInput) => {
+   expect(await value.port.reserve(value.configuration)).toMatchObject({ state: "reserved" })
+   expect(await value.port.reserve(value.configuration)).toMatchObject({ state: "unknown" })
+   await pending
+   return { state: "recorded", runId: chatInput.id, snapshot: snapshot() }
+  })
+  const value = request(chatInput); value.headers.set("x-coach-house-chat", "1")
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+  try {
+   const response = await handleWorkspaceResearch(value)
+   reader = response.body!.getReader()
+   const decoder = new TextDecoder()
+   let text = decoder.decode((await reader.read()).value)
+   expect(text).toContain('"start"')
+   while (!text.includes('"run.started"')) text += decoder.decode((await reader.read()).value)
+   await vi.advanceTimersByTimeAsync(10_000)
+   while (!text.includes('"phase.changed"')) text += decoder.decode((await reader.read()).value)
+   expect(text).not.toContain('"run.terminal"')
+   expect(port.reserve).toHaveBeenCalledTimes(1)
+   finish()
+   for (;;) { const part = await reader.read(); if (part.done) break; text += decoder.decode(part.value) }
+   expect(text).toContain('"run.snapshot"'); expect(text).toContain('"run.terminal"')
+   expect(vi.getTimerCount()).toBe(0)
+  } finally { finish(); await reader?.cancel(); vi.useRealTimers() }
  })
  it("stops a managed run after reload while disclosure is denied and policy is off", async () => {
   mocks.managedStopPort.mockResolvedValue({ state: "managed", runId: input.id })
@@ -101,6 +140,7 @@ describe("default-off managed message route and existing stop action", () => {
   mocks.context.mockRejectedValue(new Error("Source access revoked"))
   expect(await stopWorkspaceResearch(input.id, target)).toMatchObject({ ok: true, requested: true })
   expect(mocks.managedStopPort).toHaveBeenCalledWith({ runId: input.id, organizationId: target.organizationId, actorId: ID(90) })
+  expect(mocks.managedStop).toHaveBeenCalledWith(expect.objectContaining({ operationId: managedNormalChatStopOperationId(input.id) }))
   expect(mocks.read).not.toHaveBeenCalled(); expect(mocks.context).not.toHaveBeenCalled()
  })
  it("does not fall back to legacy stop after a denied actor or unknown managed lookup", async () => {
