@@ -69,17 +69,21 @@ type ManagedLocalRequest = { origin: string | null; host: string | null; urlOrig
 const localChatPin: ManagedLocalSurface = Object.freeze({ kind: "localhost", origin: "http://localhost:3190",
   stagingSupabaseUrl: "https://zsgpmivauqfsnrqbrgqb.supabase.co", providerProjectId: "proj_9fuec1Uk2s9xPos2mrUzloNn",
   policyId: "e9c195b3-cc4e-53f1-90e3-92e413111c28" })
+const localQuestionChatPin: ManagedLocalSurface = Object.freeze({ ...localChatPin, policyId: "e1d9accb-cbed-5d75-8ad7-6f2799f21188" })
+const localProfilePin = (questionsEnabled: boolean) => questionsEnabled ? localQuestionChatPin : localChatPin
 const localChatRequested = () => process.env.WORKSPACE_AI_MANAGED_CHAT_LOCAL_ENABLED !== undefined
   || process.env.WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH !== undefined
-const localTargetMatches = (surface: ManagedLocalSurface) => Object.entries(localChatPin).every(([key, value]) => surface[key as keyof ManagedLocalSurface] === value)
-function localProfileApproved(configurationHash: string, surface: ManagedLocalSurface) {
-  return process.env.NODE_ENV === "development" && process.env.VERCEL !== "1" && localTargetMatches(surface)
+const localTargetMatches = (surface: ManagedLocalSurface, questionsEnabled: boolean) => Object.entries(localProfilePin(questionsEnabled)).every(([key, value]) => surface[key as keyof ManagedLocalSurface] === value)
+function localProfileApproved(configurationHash: string, surface: ManagedLocalSurface, questionsEnabled: boolean) {
+  const pin = localProfilePin(questionsEnabled)
+  return process.env.NODE_ENV === "development" && process.env.VERCEL !== "1" && localTargetMatches(surface, questionsEnabled)
     && process.env.WORKSPACE_AI_CHAT_BACKEND === "managed" && process.env.WORKSPACE_AI_MANAGED_CHAT_ENABLED === "1"
-    && process.env.WORKSPACE_AI_MANAGED_CHAT_LOCAL_ENABLED === "1" && process.env.WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED !== "1"
+    && process.env.WORKSPACE_AI_MANAGED_CHAT_LOCAL_ENABLED === "1" && (process.env.WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED === "1") === questionsEnabled
+    && (!questionsEnabled || process.env.WORKSPACE_AI_MANAGED_NATIVE_CONTEXT_ENABLED !== "1")
     && process.env.WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH === configurationHash
     && process.env.WORKSPACE_AI_MANAGED_CHAT_ENVIRONMENT === "staging"
-    && process.env.OPENAI_PROJECT_ID === localChatPin.providerProjectId
-    && process.env.WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID === localChatPin.policyId
+    && process.env.OPENAI_PROJECT_ID === pin.providerProjectId
+    && process.env.WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID === pin.policyId
 }
 
 /** Pure deployment configuration, computed before admission or credential access. */
@@ -100,16 +104,17 @@ export function managedNormalChatDeployment(request?: ManagedLocalRequest) {
   const stagingRequested = process.env.WORKSPACE_AI_MANAGED_CHAT_ENVIRONMENT === "staging"
   const policyId = process.env.WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID ?? ""
   const localRequested = localChatRequested()
+  const questionsEnabled = process.env.WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED === "1"
+  const pin = localProfilePin(questionsEnabled)
   const localSurface = localRequested && request && process.env.NODE_ENV === "development" && process.env.VERCEL !== "1"
-    && request.urlOrigin === localChatPin.origin && request.origin === localChatPin.origin && request.host === "localhost:3190"
-    && request.resolvedSupabaseUrl === localChatPin.stagingSupabaseUrl && providerProjectId === localChatPin.providerProjectId
-    && policyId === localChatPin.policyId && stagingRequested ? localChatPin : undefined
+    && request.urlOrigin === pin.origin && request.origin === pin.origin && request.host === "localhost:3190"
+    && request.resolvedSupabaseUrl === pin.stagingSupabaseUrl && providerProjectId === pin.providerProjectId
+    && policyId === pin.policyId && stagingRequested ? pin : undefined
   const staging: ManagedChatStagingBinding | undefined = localRequested ? localSurface
     ? { policyId, environment: "staging", providerProjectId } : undefined : stagingRequested && process.env.VERCEL === "1"
     && process.env.VERCEL_TARGET_ENV === "staging" && /^proj_[A-Za-z0-9]+$/.test(providerProjectId)
     && /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(policyId)
     ? { policyId, environment: "staging", providerProjectId } : undefined
-  const questionsEnabled = process.env.WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED === "1"
   const nativeContextEnabled = process.env.WORKSPACE_AI_MANAGED_NATIVE_CONTEXT_ENABLED === "1"
   const configurationHash = managedNormalChatConfigurationHash(providerProjectId, staging, questionsEnabled, localSurface, nativeContextEnabled)
   return {
@@ -117,13 +122,13 @@ export function managedNormalChatDeployment(request?: ManagedLocalRequest) {
     providerProjectId, stagingRequested, questionsEnabled, nativeContextEnabled, localRequested, localSurface,
     localRequestAllowed: !localRequested || Boolean(localSurface),
     // The database still enforces its existing financial policy, not this local hash.
-    localApproved: Boolean(localSurface && localProfileApproved(configurationHash, localSurface)),
+    localApproved: Boolean(localSurface && localProfileApproved(configurationHash, localSurface, questionsEnabled)),
     configuration: {
       configurationHash,
       ...(questionsEnabled ? { questionProfileHash: configurationHash } : {}),
       ...(nativeContextEnabled ? { nativeContextProfileHash: configurationHash } : {}),
       generationEnabled: process.env.WORKSPACE_AI_MANAGED_CHAT_ENABLED === "1"
-        && (!localRequested || Boolean(localSurface && localProfileApproved(configurationHash, localSurface))),
+        && (!localRequested || Boolean(localSurface && localProfileApproved(configurationHash, localSurface, questionsEnabled))),
       maximumProviderExposureMicrodollars: null, boundEvidence: null, maxCredits: staging ? 0 : 1, memberBillingEnabled: false as const,
       ...(staging ? { staging } : {}),
       tariff: { version: nativeContextEnabled ? questionsEnabled ? "managed-native-questionnaire-staging-v1" : "managed-native-chat-staging-v1" : questionsEnabled ? "managed-questionnaire-staging-v1" : staging ? "managed-plain-chat-staging-v1" : "managed-plain-chat-v1-proposed", model: "gpt-6.1-sol", inputMicrodollarsPerMillion: 2_000_000,
@@ -269,7 +274,7 @@ async function consumeManagedChatTurn(input: ManagedNormalChatInput, client: Ope
 export async function runManagedNormalChatTurn(input: ManagedNormalChatInput & { localSurface?: ManagedLocalSurface }): Promise<ManagedNormalChatResult> {
   const { port } = input, runId = port.identity.runId, prompt = port.prompt, questionsEnabled = input.questionsEnabled === true
   const nativeContextEnabled = input.configuration.nativeContextProfileHash !== undefined
-  if ((localChatRequested() || input.localSurface) && (!input.localSurface || questionsEnabled || !localProfileApproved(input.configuration.configurationHash, input.localSurface)))
+  if ((localChatRequested() || input.localSurface) && (!input.localSurface || !localProfileApproved(input.configuration.configurationHash, input.localSurface, questionsEnabled)))
     return deniedChat(runId, "ai_disabled", false)
   if (nativeContextEnabled && (process.env.WORKSPACE_AI_MANAGED_NATIVE_CONTEXT_ENABLED !== "1" || !input.configuration.staging
     || input.configuration.nativeContextProfileHash !== input.configuration.configurationHash)) return deniedChat(runId, "ai_disabled", false)
@@ -347,13 +352,15 @@ export async function runManagedNormalChatTurn(input: ManagedNormalChatInput & {
   } finally { clearTimeout(timer); controller?.abort() }
 }
 
-export async function runManagedQuestionResponse(input: import("../managed-types").ManagedQuestionResponseInput): Promise<ManagedNormalChatResult> {
+export async function runManagedQuestionResponse(input: import("../managed-types").ManagedQuestionResponseInput & { localSurface?: ManagedLocalSurface }): Promise<ManagedNormalChatResult> {
   const { port, request } = input, runId = port.identity.runId, questions = port.questions
   const nativeContextEnabled = input.configuration.nativeContextProfileHash !== undefined
+  if ((localChatRequested() || input.localSurface) && (!input.localSurface || !input.configuration.generationEnabled
+    || !localProfileApproved(input.configuration.configurationHash, input.localSurface, true))) return deniedChat(runId, "admission_closed", true)
   if (!input.questionsEnabled || !questions || request.id !== runId || input.configuration.questionProfileHash !== input.configuration.configurationHash
     || input.nativeDisclosure !== undefined || (!nativeContextEnabled && port.nativeContext)
     || (nativeContextEnabled && (process.env.WORKSPACE_AI_MANAGED_NATIVE_CONTEXT_ENABLED !== "1" || input.configuration.nativeContextProfileHash !== input.configuration.configurationHash))
-    || input.configuration.configurationHash !== managedNormalChatConfigurationHash(input.providerProjectId, input.configuration.staging, true, undefined, nativeContextEnabled)
+    || input.configuration.configurationHash !== managedNormalChatConfigurationHash(input.providerProjectId, input.configuration.staging, true, input.localSurface, nativeContextEnabled)
     || input.configuration.staging?.providerProjectId !== input.providerProjectId) return deniedChat(runId, "admission_closed", true)
   let claim: Extract<ManagedQuestionClaim, { state: "claimed" }> | undefined, client: OpenAI | undefined, controller: AbortController | undefined
   let timer: ReturnType<typeof setTimeout> | undefined

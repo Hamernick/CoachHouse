@@ -269,7 +269,7 @@ async function handleManagedQuestionResponse(request: Request, input: ManagedQue
     const execute = async () => {
       try {
         const result = await runManagedQuestionResponse({ port: admitted, request: input, configuration: deployment.configuration,
-          providerProjectId: deployment.providerProjectId, questionsEnabled: true, loadClient: () => loadManagedNormalChatClient(deployment.providerProjectId) })
+          providerProjectId: deployment.providerProjectId, questionsEnabled: true, localSurface: deployment.localSurface, loadClient: () => loadManagedNormalChatClient(deployment.providerProjectId) })
         return await managedChatResponse(result, input.id, input.target)
       } catch { return unavailable("run_interrupted") }
     }

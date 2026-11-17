@@ -813,8 +813,8 @@ describe("managed questionnaire public contract", () => {
 })
 
 
-function questionChatFixture() {
-  const f = normalChatFixture(), requests: RecordedRequest[] = []
+function questionChatFixture(project?: string) {
+  const f = normalChatFixture(false, project), requests: RecordedRequest[] = []
   const questionnaire = { title: "Choose a direction", items: [{ name: "direction", prompt: "Which direction?", description: null,
     required: true, multiple: false, choices: [{ value: "small", label: "Small", description: null }], input: null }] }
   let phase: "active" | "waiting" = "active", replyPrefix = "", binding: ManagedQuestionCallBinding | null = null, claimed = false
@@ -954,7 +954,7 @@ describe("explicit localhost managed gate", () => {
   it("binds the actual localhost surface while retaining the same plain provider request and staging ledger", async () => {
     const deployment = configure(), f = normalChatFixture(false, project)
     expect(deployment.localApproved).toBe(true)
-    expect(deployment.configuration.configurationHash).not.toBe("129f4cfa0b4dcfd1855420d6b2aac5fb42c89802193ac8049c10cdcceb5cfa83")
+    expect(deployment.configuration.configurationHash).toBe("d4cd403c777447d7a61bde0a926bdcec753b19ce5fd177e61738785c5fe5ca10")
     expect(managedNormalChatConfigurationHash(project, deployment.configuration.staging)).toBe("129f4cfa0b4dcfd1855420d6b2aac5fb42c89802193ac8049c10cdcceb5cfa83")
     f.input.configuration = deployment.configuration; Object.assign(f.port.identity, { configurationHash: deployment.configuration.configurationHash })
     expect(await runManagedNormalChatTurn({ ...f.input, localSurface: deployment.localSurface })).toMatchObject({ state: "recorded" })
@@ -982,6 +982,95 @@ describe("explicit localhost managed gate", () => {
     expect(managedNormalChatDeployment().configuration.generationEnabled).toBe(false)
     expect(managedNormalChatDeployment({ ...requestScope, urlOrigin: "http://127.0.0.1:3190" }).configuration.generationEnabled).toBe(false)
     expect(managedNormalChatDeployment({ ...requestScope, resolvedSupabaseUrl: "https://production.supabase.co" }).configuration.generationEnabled).toBe(false)
+  })
+})
+
+describe("explicit localhost managed question gate", () => {
+  const project = "proj_9fuec1Uk2s9xPos2mrUzloNn", policyId = "e1d9accb-cbed-5d75-8ad7-6f2799f21188"
+  const approvedHash = "44e10482e4c7cc0a68901c2cd51f2edb34d5d84c1e876db18f9b541172960676"
+  const requestScope = { origin: "http://localhost:3190", host: "localhost:3190", urlOrigin: "http://localhost:3190",
+    resolvedSupabaseUrl: "https://zsgpmivauqfsnrqbrgqb.supabase.co" }
+  function configure() {
+    vi.stubEnv("NODE_ENV", "development"); vi.stubEnv("VERCEL", "")
+    vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", "managed"); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENABLED", "1")
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENVIRONMENT", "staging"); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID", policyId)
+    vi.stubEnv("OPENAI_PROJECT_ID", project); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_ENABLED", "1")
+    vi.stubEnv("WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED", "1"); vi.stubEnv("WORKSPACE_AI_MANAGED_NATIVE_CONTEXT_ENABLED", "0")
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", approvedHash)
+    return managedNormalChatDeployment(requestScope)
+  }
+  function fixture() {
+    const deployment = configure(), f = questionChatFixture(project)
+    f.input.configuration = deployment.configuration
+    Object.assign(f.port.identity, { configurationHash: approvedHash })
+    return { ...f, deployment }
+  }
+  afterEach(() => vi.unstubAllEnvs())
+  it("binds the separate policy and resumes one saved ask_user call on the same local profile", async () => {
+    const f = fixture(), localSurface = f.deployment.localSurface
+    expect(f.deployment).toMatchObject({ localRequestAllowed: true, localApproved: true, questionsEnabled: true, nativeContextEnabled: false,
+      configuration: { generationEnabled: true, configurationHash: approvedHash, questionProfileHash: approvedHash, staging: { policyId } } })
+    expect(await runManagedNormalChatTurn({ ...f.input, localSurface })).toMatchObject({ state: "waiting" })
+    expect(f.requests[0].body).toMatchObject({ agent: { model: "gpt-6.1-sol", multi_agent: { enabled: false }, compaction: { async: false }, tools: [{ type: "function", name: "ask_user" }] },
+      environment: { type: "none" }, input: "Hello", review: "none", vault_ids: [], stream: true })
+    expect((f.requests[0].body?.agent as { tools: unknown[] }).tools).toHaveLength(1)
+    expect(JSON.stringify(f.requests[0].body)).not.toContain("localhost")
+    expect(f.port.reserve).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ questionProfileHash: approvedHash,
+      staging: { policyId, environment: "staging", providerProjectId: project }, maxCredits: 0, memberBillingEnabled: false,
+      maximumProviderExposureMicrodollars: null, boundEvidence: null }))
+    expect(await runManagedQuestionResponse({ ...f.response(), localSurface })).toMatchObject({ state: "recorded", snapshot: { result: { summary: "Before. After." } } })
+    const toolResults = f.requests.filter(request => request.method === "POST" && request.url.endsWith("/events"))
+    expect(toolResults).toHaveLength(1)
+    expect(toolResults[0].url).toContain("/sessions/sess_normal/events")
+    expect(toolResults[0].body).toMatchObject({ events: [{ type: "agent.session.input.tool_result", call_id: "question_call", output: f.output }] })
+    expect(f.port.reserve).toHaveBeenCalledTimes(1)
+    expect(f.questions.claimResponse).toHaveBeenCalledTimes(1)
+    expect(await runManagedQuestionResponse({ ...f.response(), localSurface })).toMatchObject({ state: "existing" })
+    expect(f.requests).toHaveLength(5)
+  })
+  it.each(["origin", "host", "URL", "alias", "staging URL", "project", "plain policy", "unknown policy", "plain hash", "hosted question hash", "missing hash",
+    "local off", "generation off", "questions off", "native on", "production", "Vercel", "environment", "backend"])("denies %s before initial reservation or credentials", async failure => {
+    const f = fixture(), scope = { ...requestScope }
+    if (failure === "origin") scope.origin = "http://localhost:3191"
+    if (failure === "host") scope.host = "localhost:3191"
+    if (failure === "URL") scope.urlOrigin = "http://localhost:3191"
+    if (failure === "alias") scope.urlOrigin = scope.origin = "http://127.0.0.1:3190"
+    if (failure === "staging URL") scope.resolvedSupabaseUrl = "https://other.supabase.co"
+    if (failure === "project") vi.stubEnv("OPENAI_PROJECT_ID", "proj_other")
+    if (failure === "plain policy") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID", "e9c195b3-cc4e-53f1-90e3-92e413111c28")
+    if (failure === "unknown policy") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID", "66666666-6666-4666-8666-666666666666")
+    if (failure === "plain hash") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", "d4cd403c777447d7a61bde0a926bdcec753b19ce5fd177e61738785c5fe5ca10")
+    if (failure === "hosted question hash") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", "d5ccb16761f18ce1e07c7001864eeae0612f2af36652600feb6648d85816b54c")
+    if (failure === "missing hash") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", "")
+    if (failure === "local off") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_ENABLED", "0")
+    if (failure === "generation off") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENABLED", "0")
+    if (failure === "questions off") vi.stubEnv("WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED", "0")
+    if (failure === "native on") vi.stubEnv("WORKSPACE_AI_MANAGED_NATIVE_CONTEXT_ENABLED", "1")
+    if (failure === "production") vi.stubEnv("NODE_ENV", "production")
+    if (failure === "Vercel") vi.stubEnv("VERCEL", "1")
+    if (failure === "environment") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENVIRONMENT", "production")
+    if (failure === "backend") vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", "legacy")
+    const deployment = managedNormalChatDeployment(scope)
+    expect(deployment.configuration.generationEnabled).toBe(false)
+    f.input.configuration = deployment.configuration
+    expect(await runManagedNormalChatTurn({ ...f.input, localSurface: deployment.localSurface })).toMatchObject({ state: "denied", reason: "ai_disabled", reserved: false })
+    expect(f.port.reserve).not.toHaveBeenCalled(); expect(f.input.loadClient).not.toHaveBeenCalled()
+  })
+  it.each(["missing provenance", "wrong policy", "wrong origin", "wrong hash", "questions off", "generation off", "native on"])("denies %s before claiming a saved answer", async failure => {
+    const f = fixture()
+    expect(await runManagedNormalChatTurn({ ...f.input, localSurface: f.deployment.localSurface })).toMatchObject({ state: "waiting" })
+    let localSurface = f.deployment.localSurface
+    if (failure === "missing provenance") localSurface = undefined
+    if (failure === "wrong policy") localSurface = { ...localSurface!, policyId: "e9c195b3-cc4e-53f1-90e3-92e413111c28" }
+    if (failure === "wrong origin") localSurface = { ...localSurface!, origin: "http://localhost:3191" }
+    if (failure === "wrong hash") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", "d4cd403c777447d7a61bde0a926bdcec753b19ce5fd177e61738785c5fe5ca10")
+    if (failure === "questions off") vi.stubEnv("WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED", "0")
+    if (failure === "generation off") vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENABLED", "0")
+    if (failure === "native on") vi.stubEnv("WORKSPACE_AI_MANAGED_NATIVE_CONTEXT_ENABLED", "1")
+    expect(await runManagedQuestionResponse({ ...f.response(), localSurface })).toMatchObject({ state: "denied", reason: "admission_closed", reserved: true })
+    expect(f.questions.claimResponse).not.toHaveBeenCalled()
+    expect(f.input.loadClient).toHaveBeenCalledTimes(1); expect(f.requests).toHaveLength(2)
+    expect(f.port.reserve).toHaveBeenCalledTimes(1)
   })
 })
 
