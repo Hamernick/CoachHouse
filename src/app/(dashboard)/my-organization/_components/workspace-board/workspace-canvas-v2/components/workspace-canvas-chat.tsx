@@ -19,7 +19,8 @@ export function WorkspaceCanvasChat({ children }: { children: ReactNode }) {
 
 const obstacleSelector = '[data-planning-sidebar], [data-workspace-top-navigation], [data-workspace-canvas-viewport-controls], [data-workspace-content-window][aria-hidden="false"]'
 const CANVAS_CHAT_SCALE = 1.5
-const CHAT_RETURN_ZOOM = 1
+const DESKTOP_RETURN_ZOOM = 1 / CANVAS_CHAT_SCALE
+const DESKTOP_CHAT_WIDTH = 768
 
 function AnchoredChat({ children }: { children: ReactNode }) {
   const chat = useRef<HTMLDivElement>(null)
@@ -28,6 +29,7 @@ function AnchoredChat({ children }: { children: ReactNode }) {
   const reduced = useReducedMotion()
   const [surface, setSurface] = useState<HTMLElement | null>(null)
   const [size, setSize] = useState<Point>({ x: 0, y: 0 })
+  const [touch, setTouch] = useState(false)
   const [anchor, setAnchor] = useState<Point | null>(null)
   const [height, setHeight] = useState(72)
   const [planningHeight, setPlanningHeight] = useState(0)
@@ -42,7 +44,9 @@ function AnchoredChat({ children }: { children: ReactNode }) {
   const [returnHovered, setReturnHovered] = useState(false)
   const [returnFocused, setReturnFocused] = useState(false)
   const returnVersion = useRef(0)
-  const width = Math.min(700, Math.max(240, size.x - 100) / CANVAS_CHAT_SCALE)
+  const returnZoom = touch ? 1 : DESKTOP_RETURN_ZOOM
+  const returnScale = returnZoom * CANVAS_CHAT_SCALE
+  const width = Math.min(touch ? 700 : DESKTOP_CHAT_WIDTH, Math.max(240, size.x - 100) / returnScale)
   const renderedZoom = viewport.zoom * CANVAS_CHAT_SCALE
   const projected = anchor ? { x: anchor.x * viewport.zoom + viewport.x, y: anchor.y * viewport.zoom + viewport.y } : { x: size.x / 2, y: size.y * .45 }
   const planningReserve = planningHeight > 0 ? planningHeight + 12 : 0
@@ -61,6 +65,10 @@ function AnchoredChat({ children }: { children: ReactNode }) {
 
   useLayoutEffect(() => {
     if (!surface) return
+    const pointer = window.matchMedia("(pointer: coarse)")
+    const measurePointer = () => setTouch(pointer.matches)
+    pointer.addEventListener("change", measurePointer)
+    measurePointer()
     let frame = 0
     let observedPlanning: HTMLElement | null = null
     const measure = () => {
@@ -92,7 +100,10 @@ function AnchoredChat({ children }: { children: ReactNode }) {
     })
     mutation.observe(surface, { subtree: true, childList: true, attributes: true, attributeFilter: ["style", "class", "aria-hidden", "data-state"] })
     measure()
-    return () => { resize.disconnect(); mutation.disconnect(); cancelAnimationFrame(frame) }
+    return () => {
+      pointer.removeEventListener("change", measurePointer)
+      resize.disconnect(); mutation.disconnect(); cancelAnimationFrame(frame)
+    }
   }, [surface])
 
   useEffect(() => {
@@ -139,19 +150,19 @@ function AnchoredChat({ children }: { children: ReactNode }) {
     return () => { surface.removeEventListener("pointerdown", cancel, true); surface.removeEventListener("wheel", cancel, true) }
   }, [surface, flow, returning])
 
-  const recenter = async (focus: boolean) => {
+  const recenter = async (returnToChat: boolean) => {
     if (!anchor) return
     setIntro(false)
     setReturning(true)
     const version = ++returnVersion.current
     const current = beginWorkspaceCameraIntent(flow)
-    const zoom = focus ? CHAT_RETURN_ZOOM : flow.getViewport().zoom
+    const zoom = returnToChat ? returnZoom : flow.getViewport().zoom
     const home = homeAtZoom(zoom)
     try {
       await flow.setViewport({ x: home.x - anchor.x * zoom, y: home.y - anchor.y * zoom, zoom }, { duration: reduced ? 0 : 360 })
       if (version !== returnVersion.current || !current()) return
       setNotice("Returned to chat")
-      if (focus) chat.current?.querySelector<HTMLElement>('[contenteditable="true"], textarea')?.focus({ preventScroll: true })
+      if (returnToChat) chat.current?.querySelector<HTMLElement>('[contenteditable="true"], textarea')?.focus({ preventScroll: true })
     } finally { if (version === returnVersion.current) setReturning(false) }
   }
 
@@ -177,9 +188,12 @@ function AnchoredChat({ children }: { children: ReactNode }) {
       </div>
     </motion.div>, surface) : null
 
-  // Layout dimensions are canvas units; the whole composer scales with the viewport.
-  const panelPlanningReserve = planningHeight > 0 ? Math.min(240, size.y * .3 / CANVAS_CHAT_SCALE) + 12 : 0
-  const panelHeight = Math.max(0, Math.min(560, (size.y - 64 - 56) / CANVAS_CHAT_SCALE - composerHeight - 18 - panelPlanningReserve))
+  // Give the transcript the available height at the readable scale. At closer
+  // desktop zooms, cap its scroll area so the panel still fits at home.
+  const panelScale = touch ? returnScale : Math.max(returnScale, renderedZoom)
+  const panelPlanningReserve = touch && planningHeight > 0 ? Math.min(240, size.y * .3 / returnScale) + 12 : planningReserve
+  const availablePanelHeight = (size.y - 64 - 56) / panelScale - composerHeight - 18 - panelPlanningReserve
+  const panelHeight = Math.max(0, Math.min(touch ? 560 : 800, availablePanelHeight))
 
   return <>
     <div ref={chat} draggable={false} data-workspace-canvas-chat="true" data-workspace-canvas-occluder data-chat-state={offscreen ? "offscreen" : away ? "away" : "home"}

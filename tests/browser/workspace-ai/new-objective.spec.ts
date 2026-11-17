@@ -528,10 +528,9 @@ test("anchored chat pans and scales with the canvas, stays non-draggable, and re
     const frame = document.querySelector(".react-flow")!.getBoundingClientRect()
     const transform = new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".react-flow__viewport")!).transform)
     return {
-      x: (box.x - frame.x - transform.e) / transform.a,
-      y: (box.y - frame.y - transform.f) / transform.a,
+      x: (parseFloat(chat.style.left) - frame.x - transform.e) / transform.a,
+      y: (parseFloat(chat.style.top) - frame.y - transform.f) / transform.a,
       width: box.width / transform.a,
-      height: box.height / transform.a,
       zoom: transform.a,
     }
   })
@@ -539,7 +538,7 @@ test("anchored chat pans and scales with the canvas, stays non-draggable, and re
   const expectAnchored = async (expected = initial) => {
     await expect.poll(async () => {
       const current = await geometry()
-      return Math.max(...(["x", "y", "width", "height"] as const).map(key => Math.abs(current[key] - expected[key])))
+      return Math.max(...(["x", "y", "width"] as const).map(key => Math.abs(current[key] - expected[key])))
     }).toBeLessThan(1)
   }
   const readZoom = async () => (await geometry()).zoom
@@ -588,9 +587,14 @@ test("anchored chat pans and scales with the canvas, stays non-draggable, and re
   await expect(input).toBeFocused()
   await expect(input).toBeInViewport()
   await expect(input).toHaveText("Keep this follow-up editable")
-  await expect.poll(readZoom).toBe(1)
+  await expect.poll(readZoom).toBeCloseTo(2 / 3, 5)
   await expect(returnToChat).toHaveCount(0)
   await expectAnchored()
+  const reopened = (await chat.boundingBox())!
+  expect(reopened.width).toBeCloseTo(768, 0)
+  expect(reopened.height).toBeGreaterThan(700)
+  expect(reopened.y).toBeGreaterThan(48)
+  expect(reopened.y + reopened.height).toBeLessThan(950)
 
   const painted = (await page.locator('[data-workspace-canvas-chat][data-workspace-canvas-occluder]').boundingBox())!
   expect(painted).toEqual(await chat.boundingBox())
@@ -686,7 +690,7 @@ for (const touch of [false, true]) {
       await expect(input).toBeFocused()
       await expect(input).toBeInViewport()
       await expect(input).toHaveText("Keep this draft when returning")
-      await expect.poll(zoom).toBe(1)
+      await expect.poll(zoom).toBeCloseTo(touch ? 1 : 2 / 3, 5)
       await expect(button).toHaveCount(0)
     })
   })
