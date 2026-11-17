@@ -113,7 +113,7 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
       setPendingQuestion(null); fail({ failure: { code: "invalid_result" } }); return
     }
     const run = snapshot.data
-    setPendingQuestion(run.pendingQuestion ?? null)
+    setPendingQuestion(run.status === "running" || run.status === "reconciling" ? run.pendingQuestion ?? null : null)
     onRunChange?.(run.id, run.status)
     setReceipt({ id: run.id, status: run.status, credits: run.credits, processing: run.processing })
     setFailure(null)
@@ -447,7 +447,7 @@ function researchSubmitDisabled(state: ComposerState) {
 function renderResearchSession({ children, navigationBlocked, followup, panel, setPrompt, onPromptChange, start, ...state }: ComposerState & {
   children: Props["children"]; navigationBlocked?: boolean; followup?: ResearchComposer["followup"]; panel: ReactNode; setPrompt: (value: string) => void; onPromptChange: Props["onPromptChange"]; start: () => Promise<void>
 }) {
-  return children ? children({ panel, navigationBlocked, followup, hasRun: Boolean(state.runId || state.result), prompt: state.prompt, onChange: value => { setPrompt(value); onPromptChange?.(value) },
+  return children ? children({ panel, navigationBlocked, followup, hasRun: Boolean(state.runId || state.result || followup), prompt: state.prompt, onChange: value => { setPrompt(value); onPromptChange?.(value) },
     pending: state.busy || state.checking,
     inputDisabled: state.busy,
     submitDisabled: researchSubmitDisabled(state), submit: start,

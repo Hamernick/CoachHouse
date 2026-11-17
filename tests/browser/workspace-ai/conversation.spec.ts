@@ -500,7 +500,7 @@ test("structured questions preserve drafts and scope, reconcile one answer and r
     resultRevision: turn.complete ? 1 : null, applicability: turn.complete ? "read_only" : "unavailable",
     result: turn.complete ? { runId: turn.request.id, target: turn.request.target, responseKind: "answer", title: "Planning questions",
       summary: "Start with the small pilot.", questions: [], decisions: [], removeReferences: [], sources: [], items: [] } : null,
-    ...(!turn.complete && !turn.canceled ? { pendingQuestion: copy(turn.question) } : {}),
+    ...(!turn.complete ? { pendingQuestion: { ...copy(turn.question), canSubmit: !turn.canceled && turn.question.canSubmit } } : {}),
   })
   await page.route("**/__fixture/conversation", route => {
     const { rootId } = route.request().postDataJSON()
@@ -639,6 +639,15 @@ test("structured questions preserve drafts and scope, reconcile one answer and r
   await widget.getByRole("button", { name: "Cancel question and stop", exact: true }).focus()
   await page.keyboard.press("Enter")
   await expect(page.getByText("Research stopped.", { exact: true })).toBeVisible()
+  await expect(widget).toHaveCount(0)
+  await expect(input).toBeEditable()
+  await input.fill("Continue after Stop")
+  await input.press("Enter")
+  await expect(widget.getByText("Anything else?", { exact: true })).toBeVisible()
+  expect(turns).toHaveLength(3)
+  expect(turns[2].request).toMatchObject({
+    prompt: "Continue after Stop", parentRunId: turns[1].request.id, target: turns[1].request.target,
+  })
   expect(stops).toBe(1); expect(responses).toHaveLength(1)
 })
 
