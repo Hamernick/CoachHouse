@@ -417,6 +417,21 @@ async function recoveredQuestions(questionsEnabled = true) {
 }
 
 describe("managed question server producer", () => {
+  it("keeps recovered owner scope outside the strict question command payload", async () => {
+    const port = await recoveredQuestions()
+    expect(await port.questions.read()).toEqual({ state: "ready", runId, question })
+    expect(f.rpc.mock.calls.at(-1)).toEqual(["manage_workspace_ai_managed_question", {
+      p_action: "read", p_id: runId, p_org_id: organizationId, p_actor_id: actorId,
+      p_payload: { configurationHash: configuration.configurationHash, questionsEnabled: true },
+    }])
+    f.rpc.mockResolvedValueOnce(response({ state: "canceled", runId, questionId: parentId, operationId, dispatch: false }))
+    expect((await port.questions.cancelQuestion(revision)).state).toBe("canceled")
+    expect(f.rpc.mock.calls.at(-1)).toEqual(["manage_workspace_ai_managed_question", {
+      p_action: "cancel", p_id: runId, p_org_id: organizationId, p_actor_id: actorId,
+      p_payload: { configurationHash: configuration.configurationHash, questionsEnabled: true, ...revision },
+    }])
+    expect(f.reserve).not.toHaveBeenCalled(); expect(f.claim).not.toHaveBeenCalled()
+  })
   it.skipIf(!process.env.P01_QUESTION_NATIVE_FIXTURE)("accepts saved real-role database responses through the actual port parsers", async () => {
     const wire = JSON.parse(readFileSync(process.env.P01_QUESTION_NATIVE_FIXTURE!, "utf8")) as {
       scope: Parameters<typeof loadManagedQuestionConversationPort>[0]

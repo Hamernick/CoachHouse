@@ -481,7 +481,7 @@ export async function loadManagedQuestionConversationPort(input: QuestionScope &
     const saved = schema.parse(await questionCommand("load", scope, { configurationHash: input.configurationHash, questionsEnabled: input.questionsEnabled }))
     if (saved.state !== "loaded") return saved
     if (saved.runId !== runId || saved.identity.runId !== runId || saved.identity.organizationId !== organizationId || saved.identity.actorId !== actorId) return questionUnknown(runId)
-    const questions = questionPort(scope, input)
+    const questions = questionPort(scope, { configurationHash: input.configurationHash, questionsEnabled: input.questionsEnabled })
     const conversation = conversationPort({ identity: Object.freeze(saved.identity), prompt: saved.prompt, canvasId: saved.canvasId,
       claimInput: false, questions,
       ...(saved.nativeContext ? { nativeContext: () => saved.nativeContext! } : {}),

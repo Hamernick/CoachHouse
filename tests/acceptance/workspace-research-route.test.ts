@@ -247,6 +247,45 @@ describe("default-off managed message route and existing stop action", () => {
   vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", candidate.configuration.configurationHash)
   return managedNormalChatDeployment(localScope)
  }
+ it("recovers the saved local question through the real question loader and public status action", async () => {
+  selectLocal()
+  vi.stubEnv("WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED", "1")
+  vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID", "e1d9accb-cbed-5d75-8ad7-6f2799f21188")
+  const deployment = managedNormalChatDeployment(localScope)
+  vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", deployment.configuration.configurationHash)
+  expect(deployment.configuration.configurationHash).toBe("44e10482e4c7cc0a68901c2cd51f2edb34d5d84c1e876db18f9b541172960676")
+  const runId = "acce01d3-ff9a-49ae-8893-fd979f04ce23", actorId = "159ca5a7-024d-4dc1-abf0-5a53400ee683"
+  const target = { mode: "new_objective" as const, organizationId: actorId, canvasId: null, revision: 0 }
+  const pendingQuestion = { id: "a24ff712-ce9f-4aad-b2b0-7a98b3e9793f", revision: 1, draftRevision: 0, state: "pending", canSubmit: true,
+   questionnaire: { title: "Choose a format", items: [{ name: "format", prompt: "Which format should I use?", description: null,
+    required: true, multiple: false, choices: [{ value: "brief", label: "Brief", description: null }, { value: "detailed", label: "Detailed", description: null }], input: null }] },
+   draft: [], lastDraftOperationId: null, receipt: null, cancellation: null }
+  const identity = { runId, organizationId: actorId, actorId, conversationId: runId, parentRunId: null, turn: 1, draftRevision: 0,
+   configurationHash: deployment.configuration.configurationHash, accessRevision: "a".repeat(64), inputHash: "b".repeat(64) }
+  mocks.context.mockResolvedValue({ user: { id: actorId }, canvasId: null, graph: graph([]), target })
+  mocks.read.mockResolvedValue({ id: runId, status: "running", target: { ...target, kind: "particle_research", runtime: "managed_chat", userId: actorId,
+   conversation: { id: runId, parentId: null, turn: 1, draftRevision: 0 } }, prompt: "Choose a format", proposal: null, charged_credits: null, cancel_requested_at: null })
+  const actual = await vi.importActual<typeof import("@/features/workspace-ai/server/managed-conversation")>("@/features/workspace-ai/server/managed-conversation")
+  mocks.questionPort.mockImplementation(actual.loadManagedQuestionConversationPort)
+  mocks.chat.mockImplementation(async (name: string, args: { p_action?: string; p_payload?: unknown }) => {
+   if (name === "manage_workspace_research_conversation") return { data: { deleted: false }, error: null }
+   expect(name).toBe("manage_workspace_ai_managed_question")
+   expect(args.p_payload).toEqual({ configurationHash: identity.configurationHash, questionsEnabled: true })
+   return { data: args.p_action === "load" ? { state: "loaded", runId, identity, canvasId: null, prompt: "Choose a format" }
+    : { state: "ready", runId, question: pendingQuestion }, error: null }
+  })
+  const recovered = await readResearchRun(runId, target)
+  expect(mocks.questionPort.mock.calls).toEqual([[{ runId, organizationId: actorId, actorId,
+   configurationHash: identity.configurationHash, questionsEnabled: true }]])
+  expect(await mocks.questionPort.mock.results[0].value).toMatchObject({ state: "managed" })
+  expect(mocks.chat.mock.calls.filter(([name]) => name === "manage_workspace_ai_managed_question").map(([, args]) => args)).toEqual([
+   { p_action: "load", p_id: runId, p_org_id: actorId, p_actor_id: actorId, p_payload: { configurationHash: identity.configurationHash, questionsEnabled: true } },
+   { p_action: "read", p_id: runId, p_org_id: actorId, p_actor_id: actorId, p_payload: { configurationHash: identity.configurationHash, questionsEnabled: true } },
+  ])
+  expect(recovered).toMatchObject({ id: runId, status: "running", pendingQuestion })
+  expect(await getWorkspaceResearch(runId, target)).toMatchObject({ run: { id: runId, status: "running", pendingQuestion } })
+  expect(mocks.managedClient).not.toHaveBeenCalled(); expect(mocks.reserve).not.toHaveBeenCalled()
+ })
  it("explicit localhost gate quotes and reserves once without widening the accounting payload", async () => {
   const deployment = selectLocal(), port = admitted()
   mocks.stagingPolicy.mockResolvedValue({ ...ready(), binding: { policyId: localPolicy, environment: "staging", providerProjectId: localProject } })
