@@ -1,9 +1,9 @@
-import { FileText, Layers, Flag, ListTree, Image, ListChecks, CalendarDays, Users, GitBranch, ChartNoAxesCombined, Wallet, Plus } from "lucide-react"
+import { FileText, Layers, SquareDot, ListTree, Image, ListChecks, CalendarDays, Users, GitBranch, ChartNoAxesCombined, Wallet, Plus } from "lucide-react"
 import { PARTICLE_PRESET_ICONS } from "./particle-preset-icons"
 
-const icons = { ...PARTICLE_PRESET_ICONS, objective: Flag, activity: ListChecks, calendar: CalendarDays,
+const icons = { ...PARTICLE_PRESET_ICONS, objective: SquareDot, activity: ListChecks, calendar: CalendarDays,
   people: Users, decision: GitBranch, metric: ChartNoAxesCombined, finance: Wallet, image: Image,
-  Particles: Layers, Documents: FileText, Objectives: Flag, Plans: ListTree }
+  Particles: Layers, Documents: FileText, Objectives: SquareDot, Plans: ListTree }
 const blue = "text-blue-600 dark:text-blue-400"
 const violet = "text-violet-600 dark:text-violet-400"
 const teal = "text-teal-700 dark:text-teal-400"
