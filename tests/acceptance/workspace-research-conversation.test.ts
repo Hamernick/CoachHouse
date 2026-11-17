@@ -91,6 +91,42 @@ it("returns authorized saved references and withholds revoked derived history", 
   expect(revoked.turns?.[0].messages).toBeUndefined()
 })
 
+it("restores managed answers through the real stored-run parser without relaxing scope or source checks", async () => {
+  const actual = await vi.importActual<typeof import("@/features/workspace-ai/server/research-run")>("@/features/workspace-ai/server/research-run")
+  const mocked = await import("@/features/workspace-ai/server/research-run")
+  const parser = vi.spyOn(mocked.researchRunSchema, "parse").mockImplementation(actual.researchRunSchema.parse)
+  try {
+    const raw = await mocks.read()
+    const answer = { ...result, responseKind: "answer", title: "Answer", items: [] }
+    const managed = { ...raw, charged_credits: 0, cancel_requested_at: null,
+      target: { ...raw.target, kind: "particle_research", runtime: "managed_chat" }, proposal: JSON.stringify(answer),
+      conversation_messages: [raw.conversation_messages[0], { id: `${ID(1)}:assistant`, role: "assistant", parts: [
+        { type: "text", text: answer.summary }, { type: "data-reply", data: { runId: ID(1), title: answer.title, kind: "answer" } },
+      ] }],
+    }
+    mocks.read.mockResolvedValue(managed)
+    expect((await getWorkspaceConversation(target, ID(1))).turns?.[0]).toMatchObject({
+      prompt: "Plan a garden", summary: answer.summary, unavailable: false,
+    })
+    expect(mocks.access).toHaveBeenCalledWith(context, answer, "history")
+    expect(actual.researchRunSchema.safeParse({ ...managed, target: { ...managed.target, runtime: "unknown" } }).success).toBe(false)
+    expect(actual.researchRunSchema.safeParse({ ...managed, target: { ...managed.target, mode: undefined, objectiveId: ID(8) } }).success).toBe(false)
+    const { runtime: _runtime, ...legacyTarget } = managed.target
+    expect(actual.researchRunSchema.safeParse({ ...managed, target: legacyTarget }).success).toBe(true)
+    const { newObjectiveTargetSchema } = await import("@/features/workspace-ai/research-types")
+    expect(newObjectiveTargetSchema.safeParse({ ...target, runtime: "managed_chat" }).success).toBe(false)
+    for (const changed of [{ userId: ID(91) }, { canvasId: ID(7) }, { organizationId: ID(99) }]) {
+      mocks.read.mockResolvedValue({ ...managed, target: { ...managed.target, ...changed } })
+      expect((await getWorkspaceConversation(target, ID(1))).turns?.[0]).toMatchObject({ unavailable: true, prompt: "", summary: null })
+    }
+    mocks.read.mockResolvedValue(managed)
+    mocks.access.mockRejectedValue(new Error("Revoked source"))
+    const denied = (await getWorkspaceConversation(target, ID(1))).turns?.[0]
+    expect(denied).toMatchObject({ unavailable: true, prompt: "", summary: null })
+    expect(denied?.messages).toBeUndefined()
+  } finally { parser.mockRestore() }
+})
+
 it("derives mutation identity from authenticated context and validates the title", async () => {
   mocks.rpc.mockResolvedValue({ data: {title:"Garden chat",revision:1,pinned:false,deleted:false}, error:null })
   expect(await updateWorkspaceConversation(target,{action:"rename",rootId:ID(1),revision:0,title:" Garden chat "})).toEqual({ok:true})

@@ -44,7 +44,7 @@ import type { ResearchContext } from "./research-context"
 const runIdentity = { kind:z.literal("particle_research"), userId:z.uuid().optional(), conversation:researchConversationLinkSchema.optional() }
 export const researchRunSchema=z.object({id:z.uuid(),status:researchSnapshotSchema.shape.status,target:z.union([
   existingResearchTargetSchema.extend({...runIdentity,canvasId:z.string().nullable().optional()}),
-  newObjectiveTargetSchema.extend({...runIdentity,userId:z.uuid()}),
+  newObjectiveTargetSchema.extend({...runIdentity,userId:z.uuid(),runtime:z.literal("managed_chat").optional()}),
 ]),prompt:z.string().optional(),proposal:z.string().nullable(),conversation_messages:z.unknown().optional(),charged_credits:z.number().nullable(),cancel_requested_at:z.string().nullable(),tariff:z.unknown().optional(),max_credits:z.unknown().optional()})
 export const researchFormRunSchema = researchRunSchema.extend({ target: researchFormRunTargetSchema })
 
