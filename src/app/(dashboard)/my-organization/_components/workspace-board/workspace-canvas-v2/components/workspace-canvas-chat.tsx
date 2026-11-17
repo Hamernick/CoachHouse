@@ -7,17 +7,18 @@ import { motion, useReducedMotion } from "motion/react"
 import ArrowUpIcon from "lucide-react/dist/esm/icons/arrow-up"
 import { Button } from "@/components/ui/button"
 import { beginWorkspaceCameraIntent } from "@/lib/workspace-canvas/camera-intent"
-import { edgeTarget, free, safeTransition, visibleFraction, type Point, type Rect } from "@/lib/workspace-canvas/canvas-chat-geometry"
+import { CHAT_RETURN_CONTROL, CHAT_RETURN_FOOTPRINT, GAP, free, isChatAway, resolveChatReturnDock, safeTransition, visibleFraction, type Point, type Rect } from "@/lib/workspace-canvas/canvas-chat-geometry"
 
 export const WorkspaceCanvasChatContext = createContext(false)
 
-/** Positions the existing composer; owns no prompts, AI results or persistence. */
+/** Anchors the non-draggable composer in canvas space; owns no prompts or persistence. */
 export function WorkspaceCanvasChat({ children }: { children: ReactNode }) {
   const enabled = useContext(WorkspaceCanvasChatContext)
   return enabled ? <AnchoredChat>{children}</AnchoredChat> : children
 }
 
 const obstacleSelector = '[data-planning-sidebar], [data-workspace-top-navigation], [data-workspace-canvas-viewport-controls], [data-workspace-content-window][aria-hidden="false"]'
+const CANVAS_CHAT_SCALE = 1.5
 
 function AnchoredChat({ children }: { children: ReactNode }) {
   const chat = useRef<HTMLDivElement>(null)
@@ -32,20 +33,26 @@ function AnchoredChat({ children }: { children: ReactNode }) {
   const [composerHeight, setComposerHeight] = useState(44)
   const [obstacles, setObstacles] = useState<Rect[]>([])
   const [intro, setIntro] = useState(true)
+  const [away, setAway] = useState(false)
   const [offscreen, setOffscreen] = useState(false)
   const [returning, setReturning] = useState(false)
   const [notice, setNotice] = useState("")
-  const previous = useRef<Point | null>(null)
+  const [returnDock, setReturnDock] = useState<{ point: Point; previous: Point | null; perimeter: boolean } | null>(null)
+  const [returnHovered, setReturnHovered] = useState(false)
+  const [returnFocused, setReturnFocused] = useState(false)
   const returnVersion = useRef(0)
-  const width = Math.min(700, Math.max(240, size.x - 100))
+  const width = Math.min(700, Math.max(240, size.x - 100) / CANVAS_CHAT_SCALE)
+  const renderedZoom = viewport.zoom * CANVAS_CHAT_SCALE
   const projected = anchor ? { x: anchor.x * viewport.zoom + viewport.x, y: anchor.y * viewport.zoom + viewport.y } : { x: size.x / 2, y: size.y * .45 }
-  const planningReserve = planningHeight > 0 ? planningHeight + 12 : 0
-  const home = { x: size.x / 2, y: size.y - 36 - 64 - planningReserve }
+  const planningReserve = planningHeight > 0 ? (planningHeight + 12) * renderedZoom : 0
+  const home = { x: size.x / 2, y: size.y - 36 * renderedZoom - 64 - planningReserve }
   const target = intro ? { x: size.x / 2, y: size.y * .45 } : home
-  const away = Math.hypot(projected.x - target.x, projected.y - target.y) > 16
-  const inline = { x: projected.x + width / 2 + 24, y: projected.y }
-  const fraction = visibleFraction({ x: projected.x - width / 2, y: projected.y + 36 - height, width, height }, size)
-  const destination = offscreen ? edgeTarget(projected, size, obstacles, previous.current) : inline
+  const awayDistance = Math.hypot(projected.x - target.x, projected.y - target.y)
+  const paintedWidth = width * renderedZoom
+  const paintedHeight = height * renderedZoom
+  const inline = { x: projected.x + paintedWidth / 2 + CHAT_RETURN_FOOTPRINT.width / 2 + GAP, y: projected.y }
+  const fraction = visibleFraction({ x: projected.x - paintedWidth / 2, y: projected.y + 36 * renderedZoom - paintedHeight, width: paintedWidth, height: paintedHeight }, size)
+  const expandedReturn = returnHovered || returnFocused
 
   useLayoutEffect(() => {
     setSurface(chat.current?.closest<HTMLElement>(".workspace-layout-surface") ?? null)
@@ -79,12 +86,17 @@ function AnchoredChat({ children }: { children: ReactNode }) {
     resize.observe(surface)
     if (chat.current) resize.observe(chat.current)
     const mutation = new MutationObserver(records => {
-      if (records.some(record => !(record.target instanceof Element) || (!record.target.closest('[data-workspace-canvas-chat], [data-canvas-chat-return], .react-flow__viewport')))) queue()
+      // Absolute planning feeds can mount without resizing the composer.
+      if (records.some(record => (record.type === "childList" && chat.current?.contains(record.target)) || !(record.target instanceof Element) || (!record.target.closest('[data-workspace-canvas-chat], [data-canvas-chat-return], .react-flow__viewport')))) queue()
     })
     mutation.observe(surface, { subtree: true, childList: true, attributes: true, attributeFilter: ["style", "class", "aria-hidden", "data-state"] })
     measure()
     return () => { resize.disconnect(); mutation.disconnect(); cancelAnimationFrame(frame) }
   }, [surface])
+
+  useEffect(() => {
+    setAway(old => isChatAway(old, awayDistance))
+  }, [awayDistance])
 
   useEffect(() => {
     if (anchor || !surface || !flow.viewportInitialized || !size.x) return
@@ -93,8 +105,24 @@ function AnchoredChat({ children }: { children: ReactNode }) {
   }, [anchor, surface, flow, size])
 
   useEffect(() => {
-    setOffscreen(old => fraction < (old ? .4 : .2) || !free({ x: inline.x, y: inline.y }, size, obstacles, old ? 18 : 10))
+    setOffscreen(old => fraction < (old ? .4 : .2) || !free({ x: inline.x, y: inline.y }, size, obstacles, old ? 18 : GAP, CHAT_RETURN_FOOTPRINT))
   }, [fraction, inline.x, inline.y, size, obstacles])
+
+  useLayoutEffect(() => {
+    if (!away || !anchor || !surface) {
+      setReturnDock(null)
+      setReturnHovered(false)
+      setReturnFocused(false)
+      return
+    }
+    setReturnDock(current => {
+      const perimeter = Boolean(current?.perimeter || offscreen || !free({ x: inline.x, y: inline.y }, size, obstacles, GAP, CHAT_RETURN_FOOTPRINT))
+      const held = current && (current.perimeter || returnHovered || returnFocused) ? current.point : null
+      const point = resolveChatReturnDock(held, { x: inline.x, y: inline.y }, { x: projected.x, y: projected.y }, size, obstacles, perimeter)
+      if ((!point && !current) || (point && current && point.x === current.point.x && point.y === current.point.y && perimeter === current.perimeter)) return current
+      return point ? { point, previous: current?.point ?? null, perimeter } : null
+    })
+  }, [away, anchor, surface, inline.x, inline.y, projected.x, projected.y, size, obstacles, offscreen, returnHovered, returnFocused])
 
   useEffect(() => {
     if (!surface || !returning) return
@@ -124,25 +152,36 @@ function AnchoredChat({ children }: { children: ReactNode }) {
     } finally { if (version === returnVersion.current) setReturning(false) }
   }
 
-  const returnButton = away && anchor && destination && surface ? createPortal(
-    <motion.div data-canvas-chat-return="true" className="absolute z-30 pointer-events-auto"
-      initial={false} animate={{ x: destination.x - 22, y: destination.y - 22 }}
-      transition={{ duration: !reduced && safeTransition(previous.current, destination, obstacles) ? .12 : 0 }}
-      onUpdate={latest => { previous.current = { x: Number(latest.x) + 22, y: Number(latest.y) + 22 } }}>
-      <Button type="button" variant="outline" size="icon" className="canvas-planning-material size-11 rounded-full shadow-none"
-        aria-label="Return to chat" title="Return to chat" onClick={() => void recenter(true)}>
-        <ArrowUpIcon aria-hidden className="size-4" style={{ transform: `rotate(${Math.atan2(projected.y - destination.y, projected.x - destination.x) * 180 / Math.PI + 90}deg)` }} />
-      </Button>
+  const returnButton = away && anchor && returnDock && surface ? createPortal(
+    <motion.div data-canvas-chat-return="true" className="pointer-events-none absolute top-0 left-0 z-30"
+      style={{ width: CHAT_RETURN_FOOTPRINT.width, height: CHAT_RETURN_FOOTPRINT.height, "--return-compact": `${CHAT_RETURN_CONTROL.compact}px`, "--return-touch": `${CHAT_RETURN_CONTROL.touch}px` } as CSSProperties}
+      initial={false} animate={{ x: returnDock.point.x - CHAT_RETURN_FOOTPRINT.width / 2, y: returnDock.point.y - CHAT_RETURN_FOOTPRINT.height / 2 }}
+      transition={{ duration: returnDock.perimeter && !reduced && safeTransition(returnDock.previous, returnDock.point, obstacles, CHAT_RETURN_FOOTPRINT) ? .12 : 0 }}>
+      <div data-canvas-chat-return-control data-expanded={expandedReturn}
+        className="pointer-events-auto absolute top-1/2 h-[var(--return-size)] w-full -translate-y-1/2 [--return-size:var(--return-compact)] transition-[clip-path] duration-150 ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none motion-reduce:duration-0 [@media(any-pointer:coarse)]:[--return-size:var(--return-touch)]"
+        style={{ clipPath: expandedReturn ? "inset(0px 0px 0px 0px round 999px)" : "inset(0px calc((100% - var(--return-size)) / 2) 0px calc((100% - var(--return-size)) / 2) round 999px)" }}
+        onPointerEnter={event => { if (event.pointerType === "mouse" && window.matchMedia("(hover: hover)").matches) setReturnHovered(true) }}
+        onPointerLeave={() => setReturnHovered(false)}
+        onFocusCapture={() => setReturnFocused(true)}
+        onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setReturnFocused(false) }}>
+        <Button type="button" variant="outline" size="icon" className="canvas-planning-material relative size-full overflow-hidden rounded-full p-0 shadow-none transition-none focus-visible:ring-inset"
+          style={{ outlineOffset: -2 }} aria-label="Return to chat" onClick={() => void recenter(true)}>
+          <span aria-hidden className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-150 motion-reduce:transition-none motion-reduce:duration-0 ${expandedReturn ? "opacity-0" : "opacity-100"}`}>
+            <ArrowUpIcon className="size-4" style={{ transform: `rotate(${Math.atan2(projected.y - returnDock.point.y, projected.x - returnDock.point.x) * 180 / Math.PI + 90}deg)` }} />
+          </span>
+          <span aria-hidden data-canvas-chat-return-label className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-150 motion-reduce:transition-none motion-reduce:duration-0 ${expandedReturn ? "opacity-100" : "opacity-0"}`}>return</span>
+        </Button>
+      </div>
     </motion.div>, surface) : null
 
-  // Keep the conversation size independent of canvas pan/zoom; fit smaller screens at home.
-  const panelPlanningReserve = planningHeight > 0 ? Math.min(240, size.y * .3) + 12 : 0
-  const panelHeight = Math.max(0, Math.min(560, size.y - 64 - composerHeight - 18 - 56 - panelPlanningReserve))
+  // Layout dimensions are canvas units; the whole composer scales with the viewport.
+  const panelPlanningReserve = planningHeight > 0 ? Math.min(240, size.y * .3 / CANVAS_CHAT_SCALE) + 12 : 0
+  const panelHeight = Math.max(0, Math.min(560, (size.y - 64 - 56) / CANVAS_CHAT_SCALE - composerHeight - 18 - panelPlanningReserve))
 
   return <>
-    <div ref={chat} data-workspace-canvas-chat="true" data-chat-state={offscreen ? "offscreen" : away ? "away" : "home"}
+    <div ref={chat} draggable={false} data-workspace-canvas-chat="true" data-workspace-canvas-occluder data-chat-state={offscreen ? "offscreen" : away ? "away" : "home"}
       className="group/canvas-chat nodrag nopan nowheel absolute z-[2] pointer-events-auto"
-      style={{ "--workspace-chat-panel-height": `${panelHeight}px`, width, maxWidth: "calc(100% - 32px)", left: projected.x, top: projected.y, transform: "translate(-50%, calc(-100% + 36px))", visibility: anchor ? "visible" : "hidden" } as CSSProperties}
+      style={{ "--workspace-chat-panel-height": `${panelHeight}px`, width, maxWidth: "calc(100% - 32px)", left: projected.x, top: projected.y, transform: `translate(-50%, calc(-100% + 36px)) scale(${renderedZoom})`, transformOrigin: "50% calc(100% - 36px)", visibility: anchor ? "visible" : "hidden" } as CSSProperties}
       onSubmitCapture={() => { if (intro) void recenter(false) }}
       onKeyDownCapture={event => {
         if (intro && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && (event.target as HTMLElement).closest('[contenteditable="true"], textarea')) void recenter(false)

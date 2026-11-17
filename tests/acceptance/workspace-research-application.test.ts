@@ -1,7 +1,7 @@
 import { researchVisiblePlacement } from "@/features/workspace-particles/lib/research-visible-placement"
 import { researchPlanOperations } from "@/features/workspace-particles/lib/research-plan"
 import { particlePlacementBounds } from "@/features/workspace-particles/lib/particle-creation-placement"
-import { overlaps } from "@/lib/workspace-canvas/canvas-chat-geometry"
+import { CHAT_RETURN_FOOTPRINT, buttonRect, free, isChatAway, overlaps, resolveChatReturnDock, safeTransition } from "@/lib/workspace-canvas/canvas-chat-geometry"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -573,4 +573,50 @@ it.each(["answer", "clarify"] as const)("refuses to materialize a %s as a board 
   expect(() => researchPlanOperations(before, reply, ID(90), NOW, uuid)).toThrow("Chat replies cannot")
   expect(uuid).not.toHaveBeenCalled()
   expect(mocks.write).not.toHaveBeenCalled()
+})
+
+describe("chat Return docking", () => {
+  const surface = { x: 800, y: 600 }
+  it("keeps a safe dock stationary as the offscreen chat moves", () => {
+    const dock = resolveChatReturnDock(null, { x: -80, y: 200 }, { x: -1000, y: 200 }, surface, [], true)!
+    for (const target of [{ x: 2000, y: -1000 }, { x: 2000, y: 2000 }, { x: -2000, y: 2000 }]) {
+      expect(resolveChatReturnDock(dock, target, target, surface, [], true)).toBe(dock)
+    }
+  })
+  it("reserves the expanded label when an arrow alone would fit", () => {
+    const previous = { x: 200, y: 100 }
+    const obstacles = [{ x: 238, y: 80, width: 20, height: 40 }]
+    expect(free(previous, surface, obstacles)).toBe(true)
+    const dock = resolveChatReturnDock(previous, previous, { x: -1000, y: 100 }, surface, obstacles, true)!
+    expect(dock).not.toEqual(previous)
+    expect(free(dock, surface, obstacles, 10, CHAT_RETURN_FOOTPRINT)).toBe(true)
+    expect(safeTransition({ x: 100, y: 100 }, { x: 400, y: 100 }, obstacles, CHAT_RETURN_FOOTPRINT)).toBe(false)
+  })
+  it("finds a new safe dock when resizing removes the current one", () => {
+    const small = { x: 320, y: 240 }, previous = { x: 700, y: 550 }
+    const dock = resolveChatReturnDock(previous, previous, { x: -1000, y: 300 }, small, [], true)!
+    expect(dock).not.toEqual(previous)
+    expect(free(dock, small, [], 10, CHAT_RETURN_FOOTPRINT)).toBe(true)
+  })
+  it("keeps expanded controls inside the frame around corners and obstacles", () => {
+    const small = { x: 320, y: 240 }, obstacles = [{ x: 90, y: 0, width: 140, height: 60 }]
+    for (const target of [{ x: -1000, y: -1000 }, { x: 2000, y: -1000 }, { x: 2000, y: 2000 }, { x: -1000, y: 2000 }]) {
+      const dock = resolveChatReturnDock(null, target, target, small, obstacles, true)!
+      expect(dock).not.toBeNull()
+      expect(free(dock, small, obstacles, 10, CHAT_RETURN_FOOTPRINT)).toBe(true)
+    }
+  })
+  it("does not place a control over a fully occupied surface", () => {
+    expect(resolveChatReturnDock(null, { x: 400, y: 300 }, { x: -1000, y: 300 }, surface, [{ x: 0, y: 0, width: 800, height: 600 }], true)).toBeNull()
+  })
+  it("does not flicker when camera distance oscillates near the old threshold", () => {
+    let away = false
+    for (const distance of [15, 18, 14, 22]) expect(away = isChatAway(away, distance)).toBe(false)
+    expect(away = isChatAway(away, 25)).toBe(true)
+    for (const distance of [22, 15, 18, 13]) expect(away = isChatAway(away, distance)).toBe(true)
+    expect(isChatAway(away, 12)).toBe(false)
+  })
+  it("preserves the original square geometry for unchanged callers", () => {
+    expect(buttonRect({ x: 100, y: 100 })).toEqual({ x: 78, y: 78, width: 44, height: 44 })
+  })
 })

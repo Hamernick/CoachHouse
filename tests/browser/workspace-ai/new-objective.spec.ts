@@ -475,7 +475,7 @@ test("Add places a plan beside the anchored chat and reveals its root without ch
   expect(runs.size).toBe(1)
 })
 
-test("anchored chat keeps its height while panning and fits a smaller screen", async ({ page }) => {
+test("anchored chat pans and scales with the canvas, stays non-draggable, and remains reachable", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" })
   await setup(page, false)
   await page.goto("/?revisions&new-objective&visible-placement")
@@ -484,32 +484,179 @@ test("anchored chat keeps its height while panning and fits a smaller screen", a
   await input.press("Enter")
   await generate(page)
   const chat = page.locator('[data-workspace-canvas-chat="true"]')
+  const viewport = page.locator(".react-flow__viewport")
   await expect(page.getByRole("button", { name: "Minimize chat", exact: true })).toBeVisible()
-  await expect.poll(() => chat.evaluate(el => el.style.getPropertyValue("--workspace-chat-panel-height")) ).toBe("560px")
-  const initial = (await chat.boundingBox())!
+  await expect.poll(() => chat.evaluate(el => parseFloat(el.style.getPropertyValue("--workspace-chat-panel-height")))).toBeGreaterThan(0)
+  const initialPanelHeight = await chat.evaluate(el => parseFloat(el.style.getPropertyValue("--workspace-chat-panel-height")))
+  await page.screenshot({ path: ".tmp/chatbar-size-visible.png" })
+  const geometry = () => page.evaluate(() => {
+    const chat = document.querySelector<HTMLElement>('[data-workspace-canvas-chat="true"]')!
+    const box = chat.getBoundingClientRect()
+    const frame = document.querySelector(".react-flow")!.getBoundingClientRect()
+    const transform = new DOMMatrixReadOnly(getComputedStyle(document.querySelector(".react-flow__viewport")!).transform)
+    return {
+      x: (box.x - frame.x - transform.e) / transform.a,
+      y: (box.y - frame.y - transform.f) / transform.a,
+      width: box.width / transform.a,
+      height: box.height / transform.a,
+      zoom: transform.a,
+    }
+  })
+  const initial = await geometry()
+  const expectAnchored = async (expected = initial) => {
+    await expect.poll(async () => {
+      const current = await geometry()
+      return Math.max(...(["x", "y", "width", "height"] as const).map(key => Math.abs(current[key] - expected[key])))
+    }).toBeLessThan(1)
+  }
+  const readZoom = async () => (await geometry()).zoom
+  await input.fill("Keep this follow-up editable")
+  const beforeDrag = await viewport.getAttribute("style")
+  const box = (await chat.boundingBox())!
+  await expect(chat).toHaveAttribute("draggable", "false")
+  await page.mouse.move(box.x + 8, box.y + box.height - 8)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 48, box.y + box.height - 48, { steps: 8 })
+  await page.mouse.up()
+  await expect(viewport).toHaveAttribute("style", beforeDrag!)
+  await expectAnchored()
+
+  const beforePan = await viewport.getAttribute("style")
   await page.mouse.move(1040, 780)
   await page.mouse.down()
   await page.mouse.move(1040, 430, { steps: 12 })
   await page.mouse.up()
-  await expect.poll(async () => (await chat.boundingBox())!.y).toBeLessThan(initial.y - 300)
-  expect((await chat.boundingBox())!.height).toBeCloseTo(initial.height, 0)
+  await expect(viewport).not.toHaveAttribute("style", beforePan!)
+  await expectAnchored()
   await page.mouse.move(1040, 430)
   await page.mouse.down()
   await page.mouse.move(1040, 780, { steps: 12 })
   await page.mouse.up()
-  await expect.poll(async () => (await chat.boundingBox())!.y).toBeCloseTo(initial.y, 0)
-  expect((await chat.boundingBox())!.height).toBeCloseTo(initial.height, 0)
+  await expectAnchored()
+
+  const beforeZoom = await readZoom()
+  await page.mouse.move(1040, 430)
+  await page.mouse.wheel(0, -250)
+  await expect.poll(readZoom).toBeGreaterThan(beforeZoom)
+  await expectAnchored()
+  const zoomedIn = await readZoom()
+  await page.mouse.wheel(0, 400)
+  await expect.poll(readZoom).toBeLessThan(zoomedIn)
+  await expectAnchored()
+  await page.mouse.move(1040, 780)
+  await page.mouse.down()
+  await page.mouse.move(1040, 300, { steps: 12 })
+  await page.mouse.up()
+  await expectAnchored()
+  const zoomBeforeReturn = await readZoom()
+  const returnToChat = page.getByRole("button", { name: "Return to chat", exact: true })
+  await expect(returnToChat).toBeVisible()
+  await returnToChat.click()
+  await expect(input).toBeFocused()
+  await expect(input).toBeInViewport()
+  await expect(input).toHaveText("Keep this follow-up editable")
+  await expect.poll(readZoom).toBe(zoomBeforeReturn)
+  await expectAnchored()
+
+  const painted = (await page.locator('[data-workspace-canvas-chat][data-workspace-canvas-occluder]').boundingBox())!
+  expect(painted).toEqual(await chat.boundingBox())
   await page.setViewportSize({ width: 1100, height: 600 })
-  await expect.poll(() => chat.evaluate(el => parseFloat(el.style.getPropertyValue("--workspace-chat-panel-height")))).toBeLessThan(500)
-  const smaller = (await chat.boundingBox())!
-  expect(smaller.height).toBeLessThan(600)
+  await expect.poll(() => chat.evaluate(el => parseFloat(el.style.getPropertyValue("--workspace-chat-panel-height")))).toBeLessThan(initialPanelHeight)
+  const resized = await geometry()
   await page.mouse.move(1040, 500)
   await page.mouse.down()
   await page.mouse.move(1040, 300, { steps: 8 })
   await page.mouse.up()
-  await expect.poll(async () => (await chat.boundingBox())!.y).toBeLessThan(smaller.y - 150)
-  expect((await chat.boundingBox())!.height).toBeCloseTo(smaller.height, 0)
+  await expectAnchored(resized)
 })
+
+for (const touch of [false, true]) {
+  test.describe(`Return control with ${touch ? "touch and reduced motion" : "desktop motion"}`, () => {
+    test.use({ hasTouch: touch })
+    test("docks without chasing the canvas and morphs without moving its hit region", async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: touch ? "reduce" : "no-preference" })
+      expect(await page.evaluate(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches)).toBe(touch)
+      await setup(page, false)
+      await page.goto("/?revisions&new-objective&visible-placement")
+      const input = page.getByRole("textbox", { name: "Plan an objective or search Particles" })
+      await input.fill("Keep this draft when returning")
+      await page.locator("main").evaluate(el => {
+        el.setAttribute("data-workspace-top-navigation", "true")
+        el.style.position = "relative"
+        el.style.zIndex = "10"
+      })
+      const pan = async (x: number, y: number) => {
+        await page.mouse.move(1040, 780)
+        await page.mouse.down()
+        await page.mouse.move(x, y, { steps: 20 })
+        await page.mouse.up()
+      }
+      await pan(1040, 100)
+      const dock = page.locator('[data-canvas-chat-return="true"]')
+      const control = page.locator("[data-canvas-chat-return-control]")
+      const button = page.getByRole("button", { name: "Return to chat", exact: true })
+      const label = page.locator("[data-canvas-chat-return-label]")
+      await expect(button).toBeVisible()
+      await expect(control).toHaveAttribute("data-expanded", "false")
+      await expect(button).toHaveCSS("height", touch ? "44px" : "28px")
+      const position = (await dock.boundingBox())!
+      const origin = await dock.evaluate(el => {
+        const box = el.getBoundingClientRect(), surface = el.closest(".workspace-layout-surface")!.getBoundingClientRect()
+        const transform = new DOMMatrixReadOnly(getComputedStyle(el).transform)
+        return { x: box.x - surface.x - transform.e, y: box.y - surface.y - transform.f }
+      })
+      expect(origin.x).toBeCloseTo(0, 0)
+      expect(origin.y).toBeCloseTo(0, 0)
+      const header = (await page.locator("main").boundingBox())!
+      expect(position.x + position.width <= header.x || position.x >= header.x + header.width || position.y + position.height <= header.y || position.y >= header.y + header.height).toBe(true)
+      const expectStationary = async () => {
+        await expect.poll(async () => {
+          const current = (await dock.boundingBox())!
+          return Math.max(Math.abs(current.x - position.x), Math.abs(current.y - position.y))
+        }).toBeLessThan(1)
+      }
+      await pan(780, 480)
+      await expectStationary()
+      await pan(850, 300)
+      await expectStationary()
+      const hit = async (offset: number) => {
+        const box = (await button.boundingBox())!
+        return page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest('[aria-label="Return to chat"]')), { x: box.x + box.width / 2 + offset, y: box.y + box.height / 2 })
+      }
+      expect(await hit(0)).toBe(true)
+      expect(await hit((touch ? 44 : 28) / 2 + 4)).toBe(false)
+      if (!touch) {
+        await button.hover()
+        await expect(label).toHaveCSS("opacity", "1")
+        await expectStationary()
+        expect(await hit(32)).toBe(true)
+        await page.mouse.move(1000, 900)
+        await expect(label).toHaveCSS("opacity", "0")
+      }
+      await button.focus()
+      await expect(label).toHaveCSS("opacity", "1")
+      await expectStationary()
+      if (touch) {
+        await expect(control).toHaveCSS("transition-duration", "0s")
+        await page.setViewportSize({ width: 390, height: 700 })
+        await expect.poll(async () => {
+          const box = (await dock.boundingBox())!
+          return box.x >= 0 && box.y >= 0 && box.x + box.width <= 390 && box.y + box.height <= 700
+        }).toBe(true)
+      }
+      await page.screenshot({ path: `.tmp/return-control-${touch ? "touch" : "desktop"}.png` })
+      const viewport = page.locator(".react-flow__viewport")
+      const zoom = () => viewport.evaluate(el => new DOMMatrixReadOnly(getComputedStyle(el).transform).a)
+      const before = await zoom()
+      if (touch) await button.tap()
+      else await button.press("Enter")
+      await expect(input).toBeFocused()
+      await expect(input).toBeInViewport()
+      await expect(input).toHaveText("Keep this draft when returning")
+      expect(await zoom()).toBe(before)
+    })
+  })
+}
 
 test("input keeps an editable follow-up draft when the board changes", async ({ page }) => {
   const runs = await setup(page)
