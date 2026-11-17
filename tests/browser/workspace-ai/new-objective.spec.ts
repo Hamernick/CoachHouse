@@ -511,8 +511,7 @@ test("chat adds a card clear of the composer and animates its entrance", async (
 
 test("anchored chat pans and scales with the canvas, stays non-draggable, and remains reachable", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" })
-  await setup(page, false)
-  await page.goto("/?revisions&new-objective&visible-placement")
+  await setup(page, false, false, undefined, true)
   const input = page.getByRole("textbox", { name: "Plan an objective or search Particles" })
   await input.fill("Open a community garden")
   await input.press("Enter")
@@ -582,14 +581,15 @@ test("anchored chat pans and scales with the canvas, stays non-draggable, and re
   await page.mouse.move(1040, 300, { steps: 12 })
   await page.mouse.up()
   await expectAnchored()
-  const zoomBeforeReturn = await readZoom()
+  expect(await readZoom()).toBeLessThan(1)
   const returnToChat = page.getByRole("button", { name: "Return to chat", exact: true })
   await expect(returnToChat).toBeVisible()
   await returnToChat.click()
   await expect(input).toBeFocused()
   await expect(input).toBeInViewport()
   await expect(input).toHaveText("Keep this follow-up editable")
-  await expect.poll(readZoom).toBe(zoomBeforeReturn)
+  await expect.poll(readZoom).toBe(1)
+  await expect(returnToChat).toHaveCount(0)
   await expectAnchored()
 
   const painted = (await page.locator('[data-workspace-canvas-chat][data-workspace-canvas-occluder]').boundingBox())!
@@ -610,8 +610,7 @@ for (const touch of [false, true]) {
     test("docks without chasing the canvas and morphs without moving its hit region", async ({ page }) => {
       await page.emulateMedia({ reducedMotion: touch ? "reduce" : "no-preference" })
       expect(await page.evaluate(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches)).toBe(touch)
-      await setup(page, false)
-      await page.goto("/?revisions&new-objective&visible-placement")
+      await setup(page, false, false, undefined, true)
       const input = page.getByRole("textbox", { name: "Plan an objective or search Particles" })
       await input.fill("Keep this draft when returning")
       await page.locator("main").evaluate(el => {
@@ -681,13 +680,14 @@ for (const touch of [false, true]) {
       await page.screenshot({ path: `.tmp/return-control-${touch ? "touch" : "desktop"}.png` })
       const viewport = page.locator(".react-flow__viewport")
       const zoom = () => viewport.evaluate(el => new DOMMatrixReadOnly(getComputedStyle(el).transform).a)
-      const before = await zoom()
+      expect(await zoom()).toBeLessThan(1)
       if (touch) await button.tap()
       else await button.press("Enter")
       await expect(input).toBeFocused()
       await expect(input).toBeInViewport()
       await expect(input).toHaveText("Keep this draft when returning")
-      expect(await zoom()).toBe(before)
+      await expect.poll(zoom).toBe(1)
+      await expect(button).toHaveCount(0)
     })
   })
 }

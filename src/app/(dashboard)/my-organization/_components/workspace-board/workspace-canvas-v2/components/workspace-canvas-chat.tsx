@@ -19,6 +19,7 @@ export function WorkspaceCanvasChat({ children }: { children: ReactNode }) {
 
 const obstacleSelector = '[data-planning-sidebar], [data-workspace-top-navigation], [data-workspace-canvas-viewport-controls], [data-workspace-content-window][aria-hidden="false"]'
 const CANVAS_CHAT_SCALE = 1.5
+const CHAT_RETURN_ZOOM = 1
 
 function AnchoredChat({ children }: { children: ReactNode }) {
   const chat = useRef<HTMLDivElement>(null)
@@ -44,9 +45,9 @@ function AnchoredChat({ children }: { children: ReactNode }) {
   const width = Math.min(700, Math.max(240, size.x - 100) / CANVAS_CHAT_SCALE)
   const renderedZoom = viewport.zoom * CANVAS_CHAT_SCALE
   const projected = anchor ? { x: anchor.x * viewport.zoom + viewport.x, y: anchor.y * viewport.zoom + viewport.y } : { x: size.x / 2, y: size.y * .45 }
-  const planningReserve = planningHeight > 0 ? (planningHeight + 12) * renderedZoom : 0
-  const home = { x: size.x / 2, y: size.y - 36 * renderedZoom - 64 - planningReserve }
-  const target = intro ? { x: size.x / 2, y: size.y * .45 } : home
+  const planningReserve = planningHeight > 0 ? planningHeight + 12 : 0
+  const homeAtZoom = (zoom: number) => ({ x: size.x / 2, y: size.y - 64 - (36 + planningReserve) * zoom * CANVAS_CHAT_SCALE })
+  const target = intro ? { x: size.x / 2, y: size.y * .45 } : homeAtZoom(viewport.zoom)
   const awayDistance = Math.hypot(projected.x - target.x, projected.y - target.y)
   const paintedWidth = width * renderedZoom
   const paintedHeight = height * renderedZoom
@@ -144,8 +145,10 @@ function AnchoredChat({ children }: { children: ReactNode }) {
     setReturning(true)
     const version = ++returnVersion.current
     const current = beginWorkspaceCameraIntent(flow)
+    const zoom = focus ? CHAT_RETURN_ZOOM : flow.getViewport().zoom
+    const home = homeAtZoom(zoom)
     try {
-      await flow.setViewport({ x: home.x - anchor.x * viewport.zoom, y: home.y - anchor.y * viewport.zoom, zoom: viewport.zoom }, { duration: reduced ? 0 : 360 })
+      await flow.setViewport({ x: home.x - anchor.x * zoom, y: home.y - anchor.y * zoom, zoom }, { duration: reduced ? 0 : 360 })
       if (version !== returnVersion.current || !current()) return
       setNotice("Returned to chat")
       if (focus) chat.current?.querySelector<HTMLElement>('[contenteditable="true"], textarea')?.focus({ preventScroll: true })
