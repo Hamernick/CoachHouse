@@ -2,8 +2,10 @@
 begin;
 set local timezone='UTC';
 do $$begin
- if current_database()<>'workspace_sharing_fixture_board_projection_20261116'
- or current_setting('coach_house.fixture',true) is distinct from 'board-projection-20261116'
+ if (current_database(),current_setting('coach_house.fixture',true)) is distinct from
+    ('workspace_sharing_fixture_board_projection_20261116'::name,'board-projection-20261116'::text)
+ and (current_database(),current_setting('coach_house.fixture',true)) is distinct from
+    ('workspace_fixture_compiled_particle_20261117'::name,'compiled-particle-20261117'::text)
  then raise exception 'Wrong board projection fixture';end if;
 end $$;
 create temporary table bp_assertions(label text);
@@ -171,5 +173,35 @@ end $$;$canonical$;
 end $appearance$;
 
 select pg_temp.bp_check(to_regclass('public.organization_notes') is null and to_regprocedure('public.merge_independent_form_canvas(uuid,text,jsonb,jsonb,jsonb,boolean)') is null,'canonical appearance probes leave no source objects behind');
+
+\if :{?compiled_particle_writer}
+-- Prove the new intent on a first canvas save, then test unchanged restrictions.
+reset role;
+set local request.jwt.claim.role='';
+insert into public.organizations(user_id,profile)
+ values('e6400000-0000-4000-8000-000000000004','{"name":"Compiled objective fixture"}');
+select pg_temp.bp_keep('compiledFirst',pg_temp.bp_get('uiFirst') || jsonb_build_object('particleGraph',
+ $graph${"schemaVersion":1,"workspaceId":"e6400000-0000-4000-8000-000000000004","revision":1,"minimumBaseRevision":0,"rootId":null,
+ "particles":[{"id":"e6400000-0000-4000-8000-000000000010","workspaceId":"e6400000-0000-4000-8000-000000000004","type":"objective","title":"Community objective","revision":1}],
+ "connections":[],"receipts":[{"id":"e6400000-0000-4000-8000-000000000011","fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","revision":1}]}$graph$::jsonb));
+set local request.jwt.claim.role='service_role';
+set local request.headers='{"x-coach-house-actor-id":"e6400000-0000-4000-8000-000000000004"}';
+set local role service_role;
+select pg_temp.bp_check(pg_temp.bp_denied($cmd$select pg_temp.bp_call(pg_temp.bp_get('compiledFirst'),null,null,null,'e6400000-0000-4000-8000-000000000004','e6400000-0000-4000-8000-000000000004')$cmd$),'untagged first graph write remains denied');
+set local request.headers='{"x-coach-house-actor-id":"e6400000-0000-4000-8000-000000000004","x-coach-house-board-write":"particle-compiler-v1"}';
+reset role;
+set local role authenticated;
+select pg_temp.bp_check(pg_temp.bp_denied($cmd$select pg_temp.bp_call(pg_temp.bp_get('compiledFirst'),null,null,null,'e6400000-0000-4000-8000-000000000004','e6400000-0000-4000-8000-000000000004')$cmd$),'authenticated spoofed compiler intent remains denied');
+reset role;
+set local role service_role;
+select pg_temp.bp_check(pg_temp.bp_call(pg_temp.bp_get('compiledFirst'),null,null,null,'e6400000-0000-4000-8000-000000000004','e6400000-0000-4000-8000-000000000004'),'authorized compiled objective saves on a first board');
+select pg_temp.bp_check(public.read_workspace_canvas_projection('e6400000-0000-4000-8000-000000000004','e6400000-0000-4000-8000-000000000004')->'state'=pg_temp.bp_get('compiledFirst'),'compiled graph and receipt returned on reload');
+select pg_temp.bp_check(not pg_temp.bp_call(pg_temp.bp_get('compiledFirst'),null,null,null,'e6400000-0000-4000-8000-000000000004','e6400000-0000-4000-8000-000000000004'),'compiled graph still requires projection and raw CAS');
+select pg_temp.bp_keep('compiledRevision',to_jsonb((select updated_at from public.organization_workspace_boards where org_id='e6400000-0000-4000-8000-000000000004')));
+select pg_temp.bp_check(pg_temp.bp_denied($cmd$select pg_temp.bp_call(pg_temp.bp_get('compiledFirst')||'{"particles":{"legacy":true}}',pg_temp.bp_get('compiledFirst'),pg_temp.bp_get('compiledFirst'),(pg_temp.bp_get('compiledRevision')#>>'{}')::timestamptz,'e6400000-0000-4000-8000-000000000004','e6400000-0000-4000-8000-000000000004')$cmd$),'compiler intent does not permit a legacy particles replacement');
+select pg_temp.bp_check(pg_temp.bp_denied($cmd$select pg_temp.bp_call(pg_temp.bp_get('compiledFirst')||'{"widget":{"source":{"kind":"workspace_form","id":"independent-source"}}}',pg_temp.bp_get('compiledFirst'),pg_temp.bp_get('compiledFirst'),(pg_temp.bp_get('compiledRevision')#>>'{}')::timestamptz,'e6400000-0000-4000-8000-000000000004','e6400000-0000-4000-8000-000000000004')$cmd$),'compiler intent does not permit independent sources');
+select pg_temp.bp_check(public.read_workspace_canvas_projection('e6400000-0000-4000-8000-000000000004','e6400000-0000-4000-8000-000000000004')->'state'=pg_temp.bp_get('compiledFirst'),'denials preserve the saved objective and receipt');
+reset role;
+\endif
 select jsonb_build_object('assertions',(select count(*) from bp_assertions),'actualRoleProof','service_role nonsuper; authenticated spoof denied','providerCalls',0,'hostedWrites',0,'rollback',true) board_projection_proof;
 rollback;

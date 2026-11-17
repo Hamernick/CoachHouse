@@ -148,7 +148,7 @@ export async function persistWorkspaceBoardState({
       // The database rechecks editor/closure authority under locks, then compares
       // both raw storage and the authorized projection. SQL removes canonical
       // form bodies and preserves hidden edges before delegating raw persistence.
-      const { data, error } = await supabase.rpc("commit_workspace_board", {
+      const request = supabase.rpc("commit_workspace_board", {
         p_org_id: orgId,
         p_actor_id: userId,
         p_expected_revision: snapshot.revision,
@@ -156,6 +156,11 @@ export async function persistWorkspaceBoardState({
         p_state: state,
         p_expected_projection: snapshot.projection ?? null,
       })
+      // Only this server compiler path may update the native graph. The
+      // layout action never accepts a graph or forwards a request header.
+      const { data, error } = await (updateParticleGraph
+        ? request.setHeader("x-coach-house-board-write", "particle-compiler-v1")
+        : request)
       if (error) return { status: "error", error: workspaceBoardWriteError(error) }
       if (data === true) return { status: "written" }
       if (data === false) return { status: "conflict" }
