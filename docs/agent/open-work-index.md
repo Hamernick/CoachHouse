@@ -348,3 +348,11 @@ October31 S05 request-admission continuation: quotes, initial admission and disp
 **October31 S05 stalled-stream continuation:** Bounded subscriptions clear transient previews before one saved-run read; stalled/restarted streams never regenerate or apply work.63 contracts,18 browser cases, types and lint pass. [Canonical S05 checkpoint](../plans/2026-10-27-particle-system-execution-spec.md#s05-objective-entry-to-editable-ai-plan-and-focused-revision); monthly log owns receipts. Incremental previews, durable resume and release gates remain open.
 
 November4 composer context: [grouped @/+ picker and slash dismissal](../plans/2026-10-27-particle-system-execution-spec.md#composer--context-and-slash-menu--november4) implemented on3153 with authorized planning evidence. Document-edit references, uploads/Drive and remaining slash command mode are pending; staging unchanged.
+
+- P10 November17: UI reports separately approved160400 staging apply; pending Stop700481→482 package held as stale. P01 assigned read-only baseline verification/package refresh; no Stop approval, hosted write, provider call or3190 change. See canonical managed-agent checkpoint.
+
+- P10 November17: reviewed UI security upgrade2a55289f; exact package/lock source integrated as1d708435 in unserved Stop candidate. Five evidence hashes matched; reuse owner checks. Live3190/3191 dependencies unchanged; combined new-Next runtime pending.
+
+- P10 November17: refreshed Stop700 package c46746cb/SQL13d7f6d2/HTTPbb85037c now482→483; root independently verified baseline-only delta and saved evidence. Still unapproved/unapplied; old package preserved stale. Canonical checkpoint has exact recovery pointers.
+
+- P10 November17: approved Stop700 applied once482→483; independent commit/preservation + final post-app readbacks all pass,0active, layout/history/e9window preserved. Localhost3190 source38927ea4 actual authenticated settled Stop200/requestedfalse;0newgeneration, ownsessionclosed,15.735s. Prior focused/native/race/types proof reused; one AST update all10hashescurrent. P01 continues exact600+test question prep only; activation remains gated. Canonical B0/private verification receipt holds hashes and recovery.
