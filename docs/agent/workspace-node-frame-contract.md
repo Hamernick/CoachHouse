@@ -164,3 +164,228 @@ Tests should enforce:
 - React Flow handles stay outside visual card content
 - visual shells do not import React Flow state APIs
 - feature body components do not own workspace shell chrome
+
+## Proposed Canvas Sizing Foundation — November 17, 2026
+
+**Status: detailed proposal, planning only.** The user requested a shared foundation for sizing, proportions, and usability. P10 allocated this existing document to the UI owner for that plan. The preceding contract and the active managed-agent PRD Appendix A7 remain authoritative; this proposal does not silently amend their requirements. Implementation allocations, visual decisions, and integration remain separate. No application, dependency, database, or provider changes accompany this documentation slice.
+
+### Outcome and scope
+
+Make chat, particles, workspace cards, and their controls feel related because they use shared rules for geometry, type, spacing, interaction, and adaptation. A contributor should be able to choose a supported role or variant without inventing another multiplier, padding scale, or zoom exception.
+
+Start in the workspace canvas and its existing editor surfaces. Preserve the current theme, brand fonts, shadcn primitives, and scoped `.particle-ui` SDK adapters. This is not a global design-system replacement or a request to copy Apple's native point sizes into CSS. Apple is a reference for coordinated hierarchy, adaptation, and usability; the application still needs web-specific rules. See [Apple layout guidance](https://developer.apple.com/design/human-interface-guidelines/layout) and [typography guidance](https://developer.apple.com/design/human-interface-guidelines/typography).
+
+Retain these product decisions:
+
+- Chat occupies canvas space, pans and scales with the scene, and is not draggable for now.
+- Chat remains a conversation surface; it does not require a plan, generated artifact, or new canvas particle to be useful.
+- Screen navigation and editor windows have their own readable layout. They do not inherit canvas magnification.
+- Existing manual/locked positions, saved size choices, drafts, chat history, access boundaries, and selection survive presentation work.
+- Shared rules allow content-specific variants. A conversation feed, image, form preview, and collection do not need identical shapes or scrolling behavior.
+
+### 1. Verified starting point and authority
+
+The active PRD already specifies much of the intended system. The principal work is reconciling its implementations and resolving zoom/readability behavior, not choosing a new visual language.
+
+| Area | Existing evidence | Planning consequence |
+| --- | --- | --- |
+| Primitive spacing and type | [design.md](../design.md) defines a 4px spacing base and complete type recipes; it is labeled alpha. [globals.css](../../src/app/globals.css) supplies runtime theme aliases and scoped Particle adaptations. | Audit actual computed values against Appendix A7. The alpha reference is not evidence that every consumer implements those values. |
+| Native particle footprints | [particle-size.ts](../../src/features/workspace-particles/lib/particle-size.ts): 192-unit cell, 16-unit gutter; Small 192×192, Medium 400×192, Large 400×400, Extra-large 816×400. | Retain serialized presets, supported families, content limits, and image-specific widths/aspect ratios. |
+| Legacy workspace footprints | [workspace-board-layout-config.ts](../../src/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-layout-config.ts): 320/440/560-wide base families, content-specific overrides, 32-unit layout gaps. | Treat these as compatibility recipes, not aliases that can silently become native Particle dimensions. |
+| Shell and controls | [workspace-node-frame.tsx](../../src/components/workspace/workspace-node-frame.tsx), existing `WorkspaceBoardCardFrame`, [button.tsx](../../src/components/ui/button.tsx), and [particle-ui adapters](../../src/components/ui/particle-ui). | Reuse the correct shared owner. A source default such as a shadow class is an audit lead; inspect caller overrides before declaring a rendered violation. |
+| Chat | [workspace-canvas-chat.tsx](../../src/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-canvas-chat.tsx) currently uses a 1.5× local base scale, responsive bounds, and a canvas anchor. | Preserve this as a comparison baseline, not a permanent independent sizing standard. Capture text, controls, transcript, and bounds together before replacing it. |
+| Camera and placement | [focus-viewport.ts](../../src/lib/workspace-canvas/focus-viewport.ts), [use-research-placement.ts](../../src/features/workspace-particles/hooks/use-research-placement.ts), and [particle-creation-placement.ts](../../src/features/workspace-particles/lib/particle-creation-placement.ts). | Classify rectangles by coordinate space. Placement and camera visibility need related measurements, but different obstacle rules. |
+| Zoom limits | Current surface uses normal minimum 0.2, guide-stack minimum 0.05, maximum 1.25. The controlled chat fixture uses 0.5; a user's persisted camera can differ. | Test actual supported boundaries. Do not assume the fixture's zoom is the universal application default. |
+| Current interaction report | User reports the Return control is erratic, feels oversized, and should morph to visible `return` text on hover. Current code has a 44px button and a moving destination; geometry helpers assume a 44px footprint. | Record the report without claiming a diagnosed cause. Use it as the first bounded motion/interaction pilot after planning; changing its width also affects edge placement. |
+
+When sources disagree, retain the current managed PRD's scoped requirements, document the discrepancy here, and resolve it before a consumer migration. P10 owns the canonical PRD, mirrors, shared logs, and index. Do not introduce another competing plan or a runtime implementation queue.
+
+### 2. Recommended approach and alternatives
+
+**Recommended: consolidate the existing foundation and migrate representative consumers incrementally.** Keep existing component libraries and geometry contracts, add missing semantic relationships, and validate one real interaction before extending it across families.
+
+| Approach | Benefit | Cost or risk | Disposition |
+| --- | --- | --- | --- |
+| Existing tokens + scoped canvas recipes + compatibility adapters | Uses current components and preserves saved boards; fixes the immediate inconsistency at its owner. | Requires careful mapping between screen and canvas dimensions. | Recommended. |
+| Replace the global theme/component system | Could remove historical variation eventually. | Broad regression surface across auth, dashboards, editors, and native/SDK controls; unnecessary for this outcome. | Outside this plan. |
+| Continue tuning each component with independent scale factors | Fast individual adjustments. | Repeats geometry, readability, and hit-target failures; makes future changes unpredictable. | Keep only as explicitly temporary compatibility behavior. |
+
+There is no proposed universal aspect ratio or mandatory geometric progression. Ratios follow content and interaction roles. Optical corrections and content exceptions are allowed when named and justified.
+
+### 3. Foundation architecture
+
+Use three small layers, with explicit units and scope:
+
+1. **Primitive values:** existing color roles, spacing steps, font families, type metrics, radii, and motion values.
+2. **Semantic roles:** canvas header/body/metadata, editor input, compact action, touch action, section gap, placement gap, shell radius, selection/focus, and camera clearance.
+3. **Component recipes:** native particle footprints, preserved legacy card recipes, chat footprint and transcript limits, and editor layouts.
+
+Each recipe states its coordinate space (`canvas` or `screen`), content-growth policy, interaction target, and supported density. A component variant chooses a recipe; it does not override unrelated dimensions with anonymous constants.
+
+Keep one authoritative value for each role. CSS consumers use custom properties in the existing scope; React Flow geometry consumes the corresponding typed numbers from the same owner. Reuse [particle-size.ts](../../src/features/workspace-particles/lib/particle-size.ts) for existing footprint arithmetic. If a small shared presentation module is needed, allocate it under the existing workspace-canvas area; do not create a new feature, package, or parallel token registry merely to hold constants.
+
+Do not independently maintain equivalent values in JSON, CSS, and TypeScript. The [published Design Tokens Community Group format](https://www.designtokens.org/TR/2025.10/format/) provides a useful model for typed values and references if design-tool interchange becomes necessary. It is a Community Group specification, not a W3C Recommendation. A generator, token service, Storybook installation, or new build pipeline is not a prerequisite for this foundation.
+
+Use the existing runtime font families and brand distinctions. A type recipe includes font size, line height, weight, and tracking together; names communicate roles rather than a size alone. This also follows [Geist's typography recipes](https://vercel.com/geist/typography).
+
+Use relative text units and coherent line-height recipes where appropriate; do not change the document root font size to compensate for canvas scale. Keep explicit canvas geometry units separate from screen layout and text preferences.
+
+Define density by role and input needs: existing standard controls for screen interfaces, compact controls for precise-pointer canvas chrome, and touch-safe targets when coarse input is available. Viewport width chooses layout, not whether someone can use touch. Start with automatic existing adaptations; this plan does not require a new user-facing density setting.
+
+### 4. Baseline values to retain and decisions to calibrate
+
+These values come from the current project contract. They are not a newly proposed redesign:
+
+| Role | Retained baseline | Important qualification |
+| --- | --- | --- |
+| Spacing | 4, 8, 12, 16, 24, 32, 40, 64, 96 | Retain explicit 2px shell insets, 10px header padding, and other existing optical exceptions; do not round everything to a grid. |
+| Particle footprint | 192×192 / 400×192 / 400×400 / 816×400 | Span arithmetic uses the existing 192 cell + 16 gutter. Image widths remain 192/280/400/816 with natural aspect ratio. |
+| Preview density | 0 / 2 / 6 / 12 detail rows by supported size | A preview limit does not delete data or hide the only way to read content. Preserve Open/Show more. |
+| Shell | 28px outer / 25px inset radius, current 2px horizontal/bottom inset | Preserve the optical pairing; do not substitute a generic radius formula. No resting shadow under Appendix A7. |
+| Header/body | Header 32 desktop, at least 44 touch; header inset 10 and gap 8; body inset 12, or 8 at narrow widths; section gaps 16 | These are local layout dimensions. Rendered target size is checked separately after transforms. |
+| Type | Title semibold 14/20; body 14/20; metadata 12/16; editor/public input 16 | These are current authored metrics, not proof of legibility at every canvas zoom. Preserve font preference, enlarged text, and wrapping. |
+| Actions | Compact desktop visual 28; touch target at least 44; menu rows at least 36 desktop/44 touch | Distinguish visible glyph, visual control, and actual hit rectangle. |
+| Icons | 16px glyph in 20px header container | An icon's optical size does not define the interaction target. |
+| Footer | 12px horizontal / 8px vertical padding, gap 8 | No-footer nodes retain balanced bottom space. |
+| Layout gaps | Existing particle placement 80; dependency column separation 144; legacy dashboard gaps 32 | These have different purposes from internal component spacing. Preserve behavior until a measured placement change is approved. |
+
+**Chat calibration proposal:** derive a chat footprint from the same canvas grid, while keeping a separate conversation recipe. A five-cell width is `5 × 192 + 4 × 16 = 1024` canvas units, close to the current maximum painted width of 1050 before viewport zoom. Four cells give 816. Compare these two candidates with the current chat and representative particles before selecting the default and responsive treatment. These are candidates, not approved new particle presets.
+
+Do not simply rename `1.5` as a token and consider the system finished. Resolve chat's typography, action size, transcript limits, and footprint as one recipe. A conversation may legitimately be wider than a task card. Keep its transcript scrolling exception explicit; ordinary board previews retain their no-internal-vertical-scroll rule, and substantial editing retains the existing focused editor with one main scroll owner.
+
+### 5. Coordinate spaces, zoom, and readable interaction
+
+At browser zoom 100%, an authored canvas length is approximately:
+
+```text
+rendered CSS length = canvas length × component base scale × canvas zoom
+screen position = canvas-frame origin + viewport translation + canvas position × canvas zoom
+```
+
+Browser page zoom and device-pixel ratio are separate inputs. Measure transformed rectangles in CSS pixels; do not multiply hit-target requirements by device-pixel ratio. Browser zoom can also change the available CSS viewport and trigger responsive layout.
+
+For a component with base scale 1:
+
+| Authored length | Canvas zoom 0.2 | Canvas zoom 0.5 | Canvas zoom 1 |
+| --- | --- | --- | --- |
+| 14-unit body text | 2.8px | 7px | 14px |
+| 28-unit compact control | 5.6px | 14px | 28px |
+| 44-unit target | 8.8px | 22px | 44px |
+
+This is why a CSS `min-height: 44px` inside a transformed node is insufficient evidence of a 44px on-screen target. It also shows why globally scaling every node up is not a complete accessibility policy.
+
+Separate three presentation contexts:
+
+- **Canvas scene:** particles, chat, and semantic connectors scale and pan together. Chat remains world-anchored and non-draggable. Prefer the native viewport transform where it fits the existing composition; [React Flow's ViewportPortal](https://reactflow.dev/api-reference/components/viewport-portal) can render anchored content in the same coordinate system without making it a persisted particle.
+- **Screen interface:** sidebar, viewport controls, Return control, menus, and existing editor windows use normal screen-space sizing and browser text/zoom behavior. A popup anchored to a node still needs viewport-safe placement.
+- **Readable editing:** preserve access to full content and usable controls when a scene is zoomed out. Use existing explicit Open/Enter/inspect paths and evaluate an explicit readable-chat action if needed. Do not silently turn the canvas chat into a fixed screen bar, automatically change zoom on input focus, disable editing at an arbitrary threshold, or reset the user's saved camera.
+
+Phase 2 must decide the readable-chat path with a working comparison: explicit zoom-to-chat versus an existing focused editing surface that shares the same conversation/draft state. The recommendation is explicit user control and reuse of existing editing patterns. No additional modal or duplicate composer is assumed. Return-to-chat continues preserving zoom unless the user separately approves a change.
+
+The final threshold is based on measured text, target sizes, and content fit, not only a global zoom number. Overview mode can show a compact preview, but it must not make essential functionality or full content unreachable. The 0.05 guide-stack view is an overview boundary to audit, not a proposed authoring mode.
+
+Container queries are useful for actual component layout width. They do not by themselves implement semantic zoom: transforms happen after layout sizing. Use explicit rendered-size/zoom information for that policy, and avoid adding one viewport subscription to every card. The [CSS transform model](https://www.w3.org/TR/css-transforms-1/#transform-rendering) also explains why transformed client rectangles differ from untransformed layout measurements.
+
+### 6. Usability and accessibility acceptance rules
+
+Apply these to measured, rendered behavior; token names and source CSS are not sufficient proof:
+
+- **Pointer targets:** meet the repository's at least 24×24 CSS-pixel desktop target and at least 44×44 touch target. WCAG 2.5.8 defines the 24px minimum with specific exceptions; do not treat an entire canvas as exempt. If a tiny in-scene action cannot meet the target without collision, provide the same action through a discoverable compliant control. See [Target Size (Minimum)](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html).
+- **No overlapping invisible hit regions:** enlarging targets must not intercept another node's controls, block canvas panning unexpectedly, or cover text selection. Distinguish hit bounds from painted bounds. Test hybrid/coarse-pointer devices rather than inferring touch from viewport width alone.
+- **Text enlargement:** retain 200% text resizing without losing content or functionality. This is separate from canvas zoom. [Resize Text](https://www.w3.org/WAI/WCAG22/Understanding/resize-text.html) sets the requirement; native Apple point sizes are not a conversion table for web text.
+- **Reflow:** navigation, menus, forms, and readable editors work at 320 CSS-pixel width, including the 1280-wide/400%-browser-zoom scenario. The spatial canvas can require two-dimensional navigation; that exception does not automatically cover its surrounding interface or all content in cards. See [Reflow](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html).
+- **Text-spacing overrides:** preserve content/function when line height is 1.5×, paragraph spacing 2×, tracking 0.12em, and word spacing 0.16em. These are override tests, not required default styling. See [Text Spacing](https://www.w3.org/WAI/WCAG22/Understanding/text-spacing.html).
+- **Contrast:** normal text at least 4.5:1; qualifying large text at least 3:1; essential control/graphic cues at least 3:1 against adjacent colors. Check actual light/dark rendering, translucent surfaces, focus states, and image backgrounds. See [text contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) and [non-text contrast](https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html).
+- **Focus and keyboard:** keep focused controls visible, preserve meaningful focus order and restoration, and provide keyboard operation. Use the stronger product goal of fully visible active fields/actions where practical, while distinguishing it from WCAG's minimum partially visible focus requirement. See [Focus Not Obscured](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html) and [Keyboard](https://www.w3.org/WAI/WCAG22/Understanding/keyboard.html).
+- **Dragging alternatives:** retain keyboard alternatives and a non-dragging single-pointer route where required. Keyboard support alone does not establish the pointer alternative. Chat remains non-draggable. See [Dragging Movements](https://www.w3.org/WAI/WCAG22/Understanding/dragging-movements.html).
+- **Motion and content:** respect reduced motion; preserve text selection, IME, Enter/Shift+Enter behavior, scroll ownership, live saved/failed state, and draft recovery. No animation may gate the ability to act.
+
+Meeting this proposed checklist in fixtures is not a blanket WCAG conformance claim for the application.
+
+### 7. Custom engineering that the foundation needs
+
+**A. One geometry vocabulary.** Give measurements an explicit space and purpose: canvas footprint, transformed painted rectangle, screen overlay obstacle, or interaction target. Prefer typed helpers/adapters at the existing geometry owners over component-local conversion formulas.
+
+**B. Different obstacle rules for placement and camera focus.** New-content placement avoids the chat and other nodes in canvas coordinates. Camera focus avoids fixed screen chrome in screen coordinates. A world-anchored chat moves with the camera; treating its old screen rectangle as a permanently fixed obstacle can produce incorrect focus decisions. Reconcile [focus-viewport.ts](../../src/lib/workspace-canvas/focus-viewport.ts), [use-research-placement.ts](../../src/features/workspace-particles/hooks/use-research-placement.ts), and [research-visible-placement.ts](../../src/features/workspace-particles/lib/research-visible-placement.ts) at their actual owners. Do not introduce automatic repulsion or move existing manually placed nodes to resolve an overlap.
+
+**C. Consistent measurement.** Use real painted bounds for visibility; layout dimensions for content fit; full connector/assignment bounds where layout requires them. Coalesce ResizeObserver/MutationObserver work, invalidate on relevant content or surface changes, and avoid measure → setState → measure loops. Preserve React Flow handle updates and the existing camera-intent cancellation fence.
+
+**D. Stable motion and anchoring.** Position the Return control using deliberate docking rules and hysteresis, not repeated hover-driven destination changes. Separate camera-following placement from hover/focus label animation. Audit stale obstacle snapshots, inline/perimeter switching, animation interruption, and fixed-size assumptions before attributing the reported jitter to one cause.
+
+**E. Performance boundaries.** Let the scene transform handle panning/zooming where possible. Keep node types/callbacks stable and avoid subscriptions to whole node/edge collections for presentation-only decisions. Use [React Flow's performance guidance](https://reactflow.dev/learn/advanced-use/performance). Compare against an existing representative large-board fixture before setting or changing any performance budget; the small three-node browser case is not performance qualification.
+
+### 8. First interaction pilot: Return control
+
+The user's latest report is retained as a concrete follow-up while this planning work finishes:
+
+- Compact arrow at rest; on hover, morph to visible lowercase `return`. Provide an equivalent label treatment on keyboard focus and preserve the accessible name `Return to chat`.
+- Use the existing compact desktop visual role as the starting candidate, instead of an always-large circular desktop control. Preserve a usable touch target without depending on hover.
+- Keep its anchor stable while the label changes. Expand toward available interior space, account for the maximum expanded footprint in docking checks, and avoid invisible pointer-blocking regions over nearby nodes.
+- Use one restrained width/label transition; exact duration is calibrated against the existing motion system. Reduced motion uses an immediate state change. Avoid blanket `transition-all`, continuous spring chasing, or competing hover and viewport position animations.
+- Return keeps the current canvas zoom, focuses the same input, and preserves the draft. User pan/wheel input can interrupt a camera transition without snapping back later.
+
+Acceptance: stable at edges/corners and around open panels; no oscillation while hovering, focusing, or continuously panning; visible `return` label without clipping; no accidental node movement; no lost focus/draft. Capture a short interaction trace only to resolve the reported motion question. This proposal records the desired behavior; it does not claim that the jitter is diagnosed or fixed.
+
+With a stationary viewport and unchanged obstacles, the docking anchor must stay stationary after settling. Hover/focus may change the label's presentation, but must not initiate a new camera movement or cause repeated inline/perimeter switching. These are behavioral assertions for the pilot, not screenshot-only checks.
+
+### 9. Build order and review gates
+
+These are proposed implementation stages, not an autonomous assignment queue. P10 allocates additional whole files before code work. The existing UI owner can prepare reviewable changes within its actual reservations; source owners retain their feature/state contracts.
+
+| Stage | Observable deliverable | Likely existing owners/files | Exit evidence |
+| --- | --- | --- | --- |
+| 0. Establish the comparison baseline | One compact inventory of six representative surfaces: chat, a native note/objective, form/collection, legacy organization card, focused editor, and screen controls. Record authored size, rendered size, typography, target bounds, content growth, and coordinate space. | This contract; current fixtures and affected source owners. | Named source-to-PRD discrepancies; screenshots/measurements only for unresolved visual questions. No full app audit or new documentation hierarchy. |
+| 1. Consolidate semantic roles | Existing values gain one authoritative mapping and scoped CSS/typed geometry access. Legacy recipes retain their current dimensions. | `particle-size.ts`, current `.particle-ui` adapter/foundation, existing theme and frame owners; exact files allocated first. | No unexplained visual drift; aliases agree with typed geometry; no board revision/state write on render, pan, resize, or theme change. |
+| 2. Prove a real interaction | Stabilize and size the Return control using those roles, with its requested hover/focus morph. Use the same comparison to decide readable-chat behavior and a chat footprint candidate. | Allocated `workspace-canvas-chat.tsx`, existing chat geometry helper and focused browser spec; additional files require allocation. | User review of motion/proportions; target/focus/reduced-motion/pan interruption evidence. An urgent bounded Return fix may precede token extraction using the retained A7 roles; it does not need to wait for a global migration. |
+| 3. Integrate the chat recipe | Chat uses the shared footprint/type/control/bounds rules; remove the independent multiplier only when the recipe reproduces the intended prominence and behavior. | Chat/composer presentation owners and placement/focus owners. | Existing pan/zoom/non-drag/Return/draft/placement cases pass; measured readable editing path; no screen-fixed regression or state duplication. |
+| 4. Prove cross-family reuse | One native particle and one legacy organization card share shell/type/spacing roles through compatibility adapters. | Node-frame, native Particle, and organization card owners. | Existing saved dimensions/positions and preview/editor behavior preserved; one bounded visual comparison per family. |
+| 5. Migrate remaining families | Adopt the proven recipes in content-aware order: forms/collections/calendar/images, then remaining legacy cards. | Each current family owner. | Per-family content/resize/handle/scroll checks; no blanket conversion of saved size enums or historical widths. |
+| 6. Make the foundation durable | Document which roles each consumer uses, retire superseded aliases after final consumer migration, and extend existing guards only for demonstrated recurring drift. | Existing UI contracts and existing quality-check owners. | New components can follow one contract; final combined checks and affected visual references; canonical checkpoint linked by P10. No new scheduler, token service, or parallel gate. |
+
+Do not promise a broad migration schedule from this document. Use elapsed work and concrete dependency findings from stages 0–2 to estimate the remaining families. A different commit hash alone does not require repeating unchanged evidence.
+
+### 10. Decisions before behavior changes
+
+| Decision | Recommendation | What must be demonstrated |
+| --- | --- | --- |
+| Which source defines the visual language? | Current PRD Appendix A7, existing theme and scoped adapters. | Explicit mapping of alpha reference/runtime differences; no global font/theme replacement. |
+| What is chat's normal footprint? | Compare the current larger chat against 1024- and 816-unit grid-derived widths; select by task and screen fit. | Input, transcript, controls, and neighboring particles reviewed together, not width alone. |
+| How is tiny canvas content edited? | Existing explicit readable editor/inspection behavior; prototype the chat equivalent before deciding. | Keyboard/touch access, one draft/conversation state owner, camera preserved, no surprise zoom or new compulsory modal. |
+| What does Return look and feel like? | Compact desktop arrow, hover/focus `return`, touch-safe interaction, stable docking. | The specific jitter/oversize report is reproduced or bounded; transition and hit regions remain stable. |
+| How do legacy boards adopt the system? | Compatibility recipes first; explicit per-family visual changes later. | Stored size names, widths, locked/manual coordinates, source IDs, and edges are not silently rewritten. |
+
+### 11. Validation strategy
+
+Use the existing fixture/test infrastructure. Define the affected interaction before running checks; do not add a Cartesian browser matrix or tests that merely mirror token literals.
+
+| Dimension | Representative evidence |
+| --- | --- |
+| Screen/layout | 320px narrow, 390px touch, 1440px desktop, and one 2560px wide comparison. Choose only relevant combinations for each changed surface. |
+| Canvas zoom | Normal lower boundary 0.2, working fixture 0.5, reference 1, upper boundary 1.25; guide-stack 0.05 is a separate overview smoke if affected. Include continuous trackpad/wheel movement, not only final screenshots. |
+| Browser/text zoom | 200% text resize; 400% browser zoom/320 CSS-pixel reflow for non-spatial UI; user text-spacing overrides. Device emulation does not substitute for browser zoom or native touch/keyboard acceptance. |
+| Content | Empty, short, long/wrapped text, unbroken IDs/URLs, long translated labels, mixed-direction content where supported, populated transcript, form/table, and natural-ratio image. Test relevant content, not every preset in every mode. |
+| Interaction | Keyboard and pointer, coarse/hybrid input, hover/focus/touch, IME, reduced motion, input scrolling, node drag versus text selection, offscreen Return, and interrupted camera movement. |
+| Geometry | Actual transformed chat/particle/overlay bounds, clear new-content placement, visible focused fields/actions, safe menus/handles, nonoverlapping interaction regions. |
+| Persistence/collaboration | Presentation-only changes leave canonical state unchanged; explicit resize/save follows the existing writer; reload retains positions, sizes, drafts, and history. If provider/context parenting changes, rerun the affected workspace/account switch and late-response isolation cases. |
+| Appearance | Light/dark, effective contrast over images/translucency, one small and one larger density, no clipped focus rings or enlarged text. |
+| Performance | Compare the same representative large-board scene before/after; no new pan-driven persistence, whole-tree subscriptions, or measurement feedback loops. Record any new regression before changing a budget. |
+
+Reuse these actual checks where affected: `tests/acceptance/workspace-node-frame-contract.test.ts`, `workspace-particle-creation-placement.test.ts`, relevant resize/geometry cases, and `tests/browser/workspace-ai/new-objective.spec.ts`. The latest chat sizing slice passed two focused browser cases in 36.7s, plus scoped lint; that narrow proof does not establish the full matrix or accessibility compliance.
+
+Finish each cohesive edit before its final relevant regression group. Run live browser checks before heavy maintenance; use affected lint/behavior checks during development. P10 batches final combined TypeScript, relevant guards, and the canonical graph update after integration. Update only affected intentional visual baselines after review; preserve thresholds and existing required hosted CI/review/release gates. Documentation-only planning needs diff/link review, not application suites or provider calls.
+
+### 12. Preservation, adoption, and completion
+
+No new database schema, geometry migration, user preference, paid call, or AI activation is needed to establish the foundation. No token changes may reinterpret existing size enums, round user coordinates to the new grid, repack a board, reseed a workspace, or change source authority. DOM measurement updates React Flow's view internals; canonical persistence remains behind the existing explicit authorized mutation paths.
+
+Use small local commits per usable interaction or migrated family. Keep visual-policy changes separable from source/persistence changes. A rollback restores the previous presentation recipe without deleting sources, losing drafts, or rewriting a saved layout.
+
+The foundation is ready for broader adoption when:
+
+- The shared roles, units, coordinate spaces, and content-growth rules are documented and consumed by the chat plus representative native and legacy nodes.
+- Typography, proportions, target sizes, focus, and zoom behavior are demonstrated together, including an explicit readable-editing path.
+- The Return pilot satisfies the user's motion/size/hover request without introducing camera or interaction regressions.
+- Existing boards and draft/history/access boundaries remain intact; affected checks and user visual review pass.
+- Remaining legacy exceptions have named owners and reasons; new consumers do not create another private sizing scheme.
+
+**Next proposed usable slice:** baseline the Return control in the existing fixture, confirm compact/expanded target bounds and docking behavior, and prepare that one interaction for review. The remainder of this foundation stays staged behind its dependencies and ownership decisions. P10 records this plan and later implementation evidence in the existing canonical checkpoint.
