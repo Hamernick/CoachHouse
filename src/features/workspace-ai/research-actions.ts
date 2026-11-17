@@ -1,5 +1,5 @@
 "use server"
-import { managedChatRequestDeployment } from "./server/managed-chat-session"
+import { managedChatRequestDeployment, managedChatStopRequestAllowed } from "./server/managed-chat-session"
 import { readManagedChatStagingPolicy, MANAGED_CHAT_STAGING_LIMITS } from "@/features/ai-credits/accounting"
 import { managedQuestionReadRequestSchema, managedQuestionDraftRequestSchema, managedQuestionCancelRequestSchema } from "./research-types"
 import type { ManagedQuestionReadRequest, ManagedQuestionDraftRequest, ManagedQuestionCancelRequest, ManagedQuestionRead, ManagedQuestionWrite, ManagedQuestionCancelActionResult, ManagedStagingChatQuote } from "./managed-types"
@@ -155,14 +155,14 @@ export async function stopWorkspaceResearch(id:string,target:ResearchTarget) {
   try {
     z.uuid().parse(id)
     z.uuid().parse(target.organizationId)
-    const managed = await managedChatRequestDeployment()
-    if (managed.localRequested && !managed.localRequestAllowed) return { error: "Research could not be stopped. Check status." }
+    if (!await managedChatStopRequestAllowed()) return { error: "Research could not be stopped. Check status." }
     const actor = await resolveAuthenticatedAppContext()
     const stop = await loadManagedConversationStopPort({ runId: id, organizationId: target.organizationId, actorId: actor.user.id })
     if (stop.state === "unknown") return { error: "Research could not be stopped. Check status." }
     if (stop.state === "managed") {
-      const result = await stopManagedNormalChatTurn({ port: stop, operationId: managedNormalChatStopOperationId(id), providerProjectId: managed.providerProjectId,
-        loadClient: () => loadManagedNormalChatClient(managed.providerProjectId) })
+      const providerProjectId = process.env.OPENAI_PROJECT_ID ?? ""
+      const result = await stopManagedNormalChatTurn({ port: stop, operationId: managedNormalChatStopOperationId(id), providerProjectId,
+        loadClient: () => loadManagedNormalChatClient(providerProjectId), loadRecoveryClient: loadManagedNormalChatClient })
       return result.state === "unknown" ? { error: "Research could not be stopped. Check status." } : { ok: true, requested: result.state === "requested" }
     }
     await readResearchRun(id,target)

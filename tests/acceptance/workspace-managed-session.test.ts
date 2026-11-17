@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import OpenAI from "openai"
 import { createHash } from "node:crypto"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
-import { managedNormalChatDeployment } from "@/features/workspace-ai/server/managed-chat-session"
+import { managedLocalStopRequestAllowed, managedNormalChatDeployment } from "@/features/workspace-ai/server/managed-chat-session"
 import { knowledgeDisclosure } from "@/features/workspace-ai/server/knowledge-evidence"
 import { runManagedQuestionResponse, parseManagedQuestionArguments, managedNormalChatStopOperationId, stopManagedNormalChatTurn, managedNormalChatConfigurationHash, runManagedNormalChatTurn, createManagedEventDiagnostics, createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
 import { createManagedEvaluationHarness } from "../../src/features/workspace-ai/server/managed-boundary"
@@ -15,7 +15,7 @@ vi.mock("server-only", () => ({}))
 const chatRpc = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: chatRpc }) }))
 import { cancelManagedChatTurn } from "@/features/ai-credits/accounting"
-import type { ManagedQuestionPort, ManagedQuestionProjection, ManagedQuestionCallBinding, ManagedQuestionWorkLease } from "@/features/workspace-ai/managed-conversation-types"
+import type { ManagedChatStopRecoveryRead, ManagedChatStopRecoveryPort, ManagedChatStopTerminalObservation, ManagedQuestionPort, ManagedQuestionProjection, ManagedQuestionCallBinding, ManagedQuestionWorkLease } from "@/features/workspace-ai/managed-conversation-types"
 import { managedQuestionnaireSchema, validateManagedQuestionDraft } from "@/features/workspace-ai/research-types"
 const scope: ManagedSessionScope = {
   organizationId: "11111111-1111-4111-8111-111111111111", actorId: "22222222-2222-4222-8222-222222222222",
@@ -757,6 +757,172 @@ describe("production normal-message adapter with controlled ports", () => {
   })
 })
 
+
+function explicitStopFixture() {
+  const project = "proj_9fuec1Uk2s9xPos2mrUzloNn", f = normalChatFixture(false, project), calls: RecordedRequest[] = []
+  let claimed = false, failCancel = false, failRead = false
+  let saved: ManagedChatStopRecoveryRead = { state: "pending", runId: scope.runId, providerProjectId: project,
+    providerSessionId: "sess_normal", rootTurnId: "turn_normal", stopRequestedAt: new Date().toISOString() }
+  let metadata: Record<string, unknown> = { ...turn({ input_tokens: 8064, input_tokens_details: { cached_tokens: 7929 }, output_tokens: 41 }),
+    id: "turn_normal", session_id: "sess_normal", subagent_id: null, privateOutput: "Do not publish this late answer" }
+  const recovery: ManagedChatStopRecoveryPort = {
+    read: vi.fn(async () => saved),
+    finalize: vi.fn(async (_observation: ManagedChatStopTerminalObservation) => {
+      saved = { state: "settled", runId: scope.runId, status: "canceled", memberChargedCredits: 0 }
+      return saved
+    }),
+  }
+  vi.mocked(f.port.cancel).mockImplementation(async () => {
+    if (claimed) return { state: "existing", runId: scope.runId, dispatch: false }
+    claimed = true
+    return { state: "claimed", runId: scope.runId, dispatch: true, providerSessionId: "sess_normal" }
+  })
+  const client = new OpenAI({ apiKey: "offline", project, maxRetries: 0, fetch: async (url, options) => {
+    const request = { url: String(url), method: options?.method ?? "GET", body: options?.body ? JSON.parse(String(options.body)) : null, headers: new Headers(options?.headers) }
+    calls.push(request)
+    if (request.method === "GET" && request.url.endsWith("/sessions/sess_normal/turns/turn_normal")) {
+      if (failRead) return json({ error: { message: "Private provider error" } }, 404)
+      return json(metadata)
+    }
+    if (request.method === "POST" && request.url.endsWith("/sessions/sess_normal/events")) {
+      if (failCancel) throw new Error("Private lost cancel response")
+      return new Response(null, { status: 202 })
+    }
+    if (request.method === "POST" && request.url.endsWith("/sessions")) {
+      const events = [
+        { type: "agent.session.created", event_id: "session", session: { id: "sess_normal" } },
+        { type: "agent.session.turn.created", event_id: "turn", session_id: "sess_normal", turn_id: "turn_normal",
+          turn: { ...turn(null, "in_progress"), id: "turn_normal", session_id: "sess_normal", subagent_id: null } },
+      ]
+      // Deliberate terminal-event loss reproduces the durable application gap.
+      return new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } })
+    }
+    throw new Error("Unexpected provider resource")
+  } })
+  f.input.loadClient = vi.fn(async () => client)
+  const loadRecoveryClient = vi.fn(async (_project: string) => client)
+  const input = { port: { state: "managed" as const, runId: scope.runId, cancel: f.port.cancel, bindStopReceipt: f.port.bindStopReceipt, recovery },
+    operationId: managedNormalChatStopOperationId(scope.runId), providerProjectId: "obsolete_active_profile", loadClient: vi.fn(async () => client), loadRecoveryClient }
+  return { ...f, input, generationInput: f.input, calls, recovery, loadRecoveryClient, project,
+    metadata: (value: Record<string, unknown>) => { metadata = { ...metadata, ...value } },
+    saved: (value: ManagedChatStopRecoveryRead) => { saved = value }, lostCancel: () => { failCancel = true }, missingTurn: () => { failRead = true } }
+}
+
+describe("explicit managed Stop terminal recovery", () => {
+  afterEach(() => vi.unstubAllEnvs())
+  it("reconciles a lost terminal event without late output or another cancel, then takes the settled fast path", async () => {
+    const f = explicitStopFixture()
+    expect(await runManagedNormalChatTurn(f.generationInput)).toMatchObject({ state: "unknown", failure: "run_interrupted" })
+    expect(f.port.complete).not.toHaveBeenCalled()
+    expect(f.calls.map(call => call.method)).toEqual(["POST", "POST"])
+    vi.mocked(f.port.readAuthority).mockClear()
+    expect(await stopManagedNormalChatTurn(f.input)).toMatchObject({ state: "existing", runId: scope.runId })
+    expect(f.calls.map(call => call.method)).toEqual(["POST", "POST", "GET"])
+    expect(f.recovery.finalize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ providerProjectId: f.project,
+      providerSessionId: "sess_normal", rootTurnId: "turn_normal", providerStatus: "completed", providerCompletedAt: 1,
+      usage: { inputTokens: 8064, cachedInputTokens: 7929, outputTokens: 41 } }))
+    expect(Object.keys(vi.mocked(f.recovery.finalize).mock.calls[0][0]).sort()).toEqual([
+      "observedAt", "providerCompletedAt", "providerProjectId", "providerRequestId", "providerSessionId", "providerStatus", "rootTurnId", "usage",
+    ])
+    expect(f.input.loadClient).not.toHaveBeenCalled()
+    expect(f.loadRecoveryClient).toHaveBeenCalledExactlyOnceWith(f.project)
+    expect(await stopManagedNormalChatTurn(f.input)).toMatchObject({ state: "existing" })
+    expect(f.calls).toHaveLength(3); expect(f.loadRecoveryClient).toHaveBeenCalledTimes(1)
+    expect(f.port.readAuthority).not.toHaveBeenCalled()
+  })
+  it.each(["completed", "failed", "cancelled"])("retains actual provider %s while finalizing application Stop", async providerStatus => {
+    const f = explicitStopFixture(); f.metadata({ status: providerStatus })
+    expect(await stopManagedNormalChatTurn(f.input)).toMatchObject({ state: "existing" })
+    expect(f.calls.map(call => call.method)).toEqual(["POST", "GET"])
+    expect(f.recovery.finalize).toHaveBeenCalledWith(expect.objectContaining({ providerStatus }))
+    expect(f.port.reserve).not.toHaveBeenCalled(); expect(f.port.claim).not.toHaveBeenCalled()
+  })
+  it.each(["queued", "in_progress", "waiting", "wrong turn", "wrong session", "subagent", "wrong object", "invalid timestamp", "404"])("retains unknown after %s metadata without finalizing or replay", async failure => {
+    const f = explicitStopFixture()
+    if (["queued", "in_progress", "waiting"].includes(failure)) f.metadata({ status: failure })
+    if (failure === "wrong turn") f.metadata({ id: "turn_foreign" })
+    if (failure === "wrong session") f.metadata({ session_id: "sess_foreign" })
+    if (failure === "subagent") f.metadata({ subagent_id: "subagent_1" })
+    if (failure === "wrong object") f.metadata({ object: "unexpected" })
+    if (failure === "invalid timestamp") f.metadata({ completed_at: -1 })
+    if (failure === "404") f.missingTurn()
+    expect(await stopManagedNormalChatTurn(f.input)).toMatchObject({ state: "unknown" })
+    expect(f.recovery.finalize).not.toHaveBeenCalled()
+    expect(await stopManagedNormalChatTurn(f.input)).toMatchObject({ state: "unknown" })
+    expect(f.calls.map(call => call.method)).toEqual(["POST", "GET", "GET"])
+    expect(f.port.bindStopReceipt).toHaveBeenCalledTimes(1)
+  })
+  it.each(["unknown ownership", "no intent", "wrong run", "wrong project", "invalid intent", "claim binding"])("denies %s before loading credentials", async failure => {
+    const f = explicitStopFixture()
+    const pending = await f.recovery.read()
+    if (pending.state !== "pending") throw new Error("Fixture unavailable")
+    vi.mocked(f.recovery.read).mockClear()
+    if (failure === "unknown ownership") f.saved({ state: "unknown", runId: scope.runId, reason: "accounting_unavailable" })
+    if (failure === "no intent") f.saved({ state: "not_requested", runId: scope.runId })
+    if (failure === "wrong run") f.saved({ ...pending, runId: scope.conversationId })
+    if (failure === "wrong project") f.saved({ ...pending, providerProjectId: "proj_foreign" })
+    if (failure === "invalid intent") f.saved({ ...pending, stopRequestedAt: "invalid" })
+    if (failure === "claim binding") f.saved({ ...pending, providerSessionId: "sess_foreign" })
+    expect(await stopManagedNormalChatTurn(f.input)).toMatchObject({ state: "unknown" })
+    expect(f.loadRecoveryClient).not.toHaveBeenCalled(); expect(f.input.loadClient).not.toHaveBeenCalled()
+    expect(f.recovery.finalize).not.toHaveBeenCalled(); expect(f.calls).toHaveLength(0)
+  })
+  it("preserves a settled successful result without credentials, metadata reads or a new terminal receipt", async () => {
+    const f = explicitStopFixture()
+    f.saved({ state: "settled", runId: scope.runId, status: "succeeded", memberChargedCredits: 0 })
+    expect(await stopManagedNormalChatTurn(f.input)).toMatchObject({ state: "existing" })
+    expect(f.loadRecoveryClient).not.toHaveBeenCalled(); expect(f.calls).toHaveLength(0); expect(f.recovery.finalize).not.toHaveBeenCalled()
+  })
+  it("does not read recovery metadata or credentials after a foreign-owner cancellation denial", async () => {
+    const f = explicitStopFixture()
+    vi.mocked(f.port.cancel).mockResolvedValue({ state: "unknown", runId: scope.runId, reason: "accounting_unavailable" })
+    expect(await stopManagedNormalChatTurn(f.input)).toMatchObject({ state: "unknown" })
+    expect(f.recovery.read).not.toHaveBeenCalled(); expect(f.loadRecoveryClient).not.toHaveBeenCalled(); expect(f.calls).toHaveLength(0)
+  })
+  it("uses only fresh root usage and preserves missing cached tokens as unknown", async () => {
+    const f = explicitStopFixture(); f.metadata({ usage: { input_tokens: 9, output_tokens: 2 } })
+    expect(await stopManagedNormalChatTurn(f.input)).toMatchObject({ state: "existing" })
+    expect(f.recovery.finalize).toHaveBeenCalledWith(expect.objectContaining({ usage: { inputTokens: 9, cachedInputTokens: null, outputTokens: 2 } }))
+    expect(f.calls.filter(call => call.method === "GET").map(call => call.url)).toEqual(["https://api.openai.com/v1/agents/sessions/sess_normal/turns/turn_normal"])
+  })
+  it("can resolve terminal metadata after a lost cancel response without retrying that cancellation", async () => {
+    const f = explicitStopFixture(); f.lostCancel()
+    expect(await stopManagedNormalChatTurn(f.input)).toMatchObject({ state: "existing" })
+    expect(f.calls.map(call => call.method)).toEqual(["POST", "GET"])
+    expect(f.port.bindStopReceipt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ transport: "unknown" }))
+    expect(await stopManagedNormalChatTurn(f.input)).toMatchObject({ state: "existing" }); expect(f.calls).toHaveLength(2)
+  })
+  it("rejects a mismatched SDK project before any provider request", async () => {
+    const f = explicitStopFixture()
+    f.input.loadRecoveryClient = vi.fn(async () => new OpenAI({ apiKey: "offline", project: "proj_foreign", maxRetries: 0 }))
+    expect(await stopManagedNormalChatTurn(f.input)).toMatchObject({ state: "unknown" })
+    expect(f.calls).toHaveLength(0); expect(f.recovery.finalize).not.toHaveBeenCalled()
+  })
+  it("retains unknown finalization without changing the accepted Stop receipt and rechecks saved settlement on retry", async () => {
+    const f = explicitStopFixture()
+    vi.mocked(f.recovery.finalize).mockResolvedValue({ state: "unknown", runId: scope.runId, reason: "accounting_unavailable" })
+    expect(await stopManagedNormalChatTurn(f.input)).toMatchObject({ state: "unknown" })
+    expect(f.port.bindStopReceipt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ transport: "accepted" }))
+    f.saved({ state: "settled", runId: scope.runId, status: "canceled", memberChargedCredits: 0 })
+    expect(await stopManagedNormalChatTurn(f.input)).toMatchObject({ state: "existing" }); expect(f.calls).toHaveLength(2)
+  })
+  it("keeps the pinned Stop transport valid after generation and profile settings change", async () => {
+    vi.stubEnv("NODE_ENV", "development"); vi.stubEnv("VERCEL", "")
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENABLED", "0"); vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", "legacy")
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID", "expired_previous_policy")
+    vi.stubEnv("WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED", "1"); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", "changed_profile")
+    const actual = { origin: "http://localhost:3190", urlOrigin: "http://localhost:3190", host: "localhost:3190",
+      resolvedSupabaseUrl: "https://zsgpmivauqfsnrqbrgqb.supabase.co" }
+    expect(managedLocalStopRequestAllowed(actual)).toBe(true)
+    for (const changed of [{ origin: "http://foreign.example" }, { urlOrigin: "http://localhost:3191" }, { host: "localhost:3191" },
+      { origin: "http://127.0.0.1:3190" }, { resolvedSupabaseUrl: "https://other.supabase.co" }])
+      expect(managedLocalStopRequestAllowed({ ...actual, ...changed })).toBe(false)
+    const f = explicitStopFixture()
+    expect(await stopManagedNormalChatTurn(f.input)).toMatchObject({ state: "existing" })
+    expect(f.port.readAuthority).not.toHaveBeenCalled(); expect(f.input.loadClient).not.toHaveBeenCalled()
+    expect(f.loadRecoveryClient).toHaveBeenCalledExactlyOnceWith(f.project)
+  })
+})
 
 describe("managed questionnaire public contract", () => {
   const questionnaire = { title: "A few questions", items: [

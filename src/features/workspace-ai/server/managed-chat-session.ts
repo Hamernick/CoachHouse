@@ -9,7 +9,7 @@ import { managedQuestionnaireSchema } from "../research-types"
 import { knowledgeDisclosedRecordSchema } from "../lib/knowledge-tool-contract"
 import { isManagedTurnEvent } from "../managed-types"
 import type { ManagedNormalChatInput, ManagedNormalChatResult, ManagedNormalChatStopInput, ManagedNormalChatStopResult } from "../managed-types"
-import type { ManagedNativeContextPrepared, ManagedQuestionClaim, ManagedQuestionWorkLease } from "../managed-conversation-types"
+import type { ManagedChatStopRecoveryPort, ManagedNativeContextPrepared, ManagedQuestionClaim, ManagedQuestionWorkLease } from "../managed-conversation-types"
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
 const id = (value: string) => {
@@ -137,15 +137,30 @@ export function managedNormalChatDeployment(request?: ManagedLocalRequest) {
   }
 }
 
-/** Resolve the real HTTP/action scope before any authenticated data access. */
-export async function managedChatRequestDeployment(request?: Request) {
-  if (!localChatRequested()) return managedNormalChatDeployment()
+async function managedLocalRequest(request?: Request): Promise<ManagedLocalRequest> {
   const requestHeaders = request?.headers ?? await (await import("next/headers")).headers()
   const { env } = await import("@/lib/env")
   const origin = requestHeaders.get("origin")
   let urlOrigin: string | null = null
   try { urlOrigin = new URL(request?.url ?? origin ?? "").origin } catch { /* Invalid origin stays denied. */ }
-  return managedNormalChatDeployment({ origin, host: requestHeaders.get("host"), urlOrigin, resolvedSupabaseUrl: env.NEXT_PUBLIC_SUPABASE_URL })
+  return { origin, host: requestHeaders.get("host"), urlOrigin, resolvedSupabaseUrl: env.NEXT_PUBLIC_SUPABASE_URL }
+}
+
+/** Resolve the real HTTP/action scope before any authenticated data access. */
+export async function managedChatRequestDeployment(request?: Request) {
+  if (!localChatRequested()) return managedNormalChatDeployment()
+  return managedNormalChatDeployment(await managedLocalRequest(request))
+}
+
+/** Expense Stop keeps its transport pins when the generation profile changes. */
+export function managedLocalStopRequestAllowed(request: ManagedLocalRequest) {
+  return process.env.NODE_ENV === "development" && process.env.VERCEL !== "1"
+    && request.origin === localChatPin.origin && request.urlOrigin === localChatPin.origin && request.host === "localhost:3190"
+    && request.resolvedSupabaseUrl === localChatPin.stagingSupabaseUrl
+}
+
+export async function managedChatStopRequestAllowed(request?: Request) {
+  return !localChatRequested() || managedLocalStopRequestAllowed(await managedLocalRequest(request))
 }
 
 /** Credential loading is deliberately separate from pure policy/configuration. */
@@ -425,12 +440,56 @@ export function managedNormalChatStopOperationId(runId: string) {
 
 /** Ownership-only cancellation after reload/disconnect; no prompt or source read.
  * An existing/unknown claim never permits a second provider stop submission. */
-export async function stopManagedNormalChatTurn(input: ManagedNormalChatStopInput): Promise<ManagedNormalChatStopResult> {
+type ManagedExplicitStopInput = ManagedNormalChatStopInput & { loadRecoveryClient?: (providerProjectId: string) => Promise<OpenAI> }
+
+async function reconcileExplicitStop(input: ManagedExplicitStopInput, recovery: ManagedChatStopRecoveryPort,
+  claim: Awaited<ReturnType<ManagedNormalChatStopInput["port"]["cancel"]>>): Promise<ManagedNormalChatStopResult> {
+  const { port } = input, runId = port.runId, unknown = { state: "unknown" as const, runId }
+  const saved = await recovery.read()
+  if (saved.runId !== runId || saved.state === "unknown" || saved.state === "not_requested") return unknown
+  if (saved.state === "settled") return { state: "existing", runId }
+  if (saved.providerProjectId !== localChatPin.providerProjectId || !Number.isFinite(Date.parse(saved.stopRequestedAt))
+    || !saved.providerSessionId.trim() || !saved.rootTurnId.trim()
+    || (claim.state === "claimed" && (!claim.dispatch || claim.providerSessionId !== saved.providerSessionId))) return unknown
+  const client = await (input.loadRecoveryClient ? input.loadRecoveryClient(saved.providerProjectId) : input.loadClient())
+  if (client.project !== saved.providerProjectId || client.baseURL !== "https://api.openai.com/v1") return unknown
+  // An existing/unbound stop claim authorizes no repeat cancellation or input.
+  if (claim.state === "claimed") {
+    let requestId: string | null = null
+    try {
+      const sent = await client.beta.agents.sessions.events.create(saved.providerSessionId, { "Idempotency-Key": input.operationId,
+        events: [{ type: "agent.session.input.cancel" }] }, { maxRetries: 0, timeout: 15000 }).withResponse()
+      requestId = safeRequestId(sent.request_id)
+      if (sent.response.status !== 202) throw new Error("Managed stop acceptance unconfirmed")
+      const receipt = await port.bindStopReceipt({ operationId: input.operationId, providerSessionId: saved.providerSessionId,
+        providerRequestId: requestId, transport: "accepted" })
+      if (receipt.runId !== runId || receipt.state !== "recorded") throw new Error("Managed stop receipt unknown")
+    } catch (error) {
+      requestId ??= safeRequestId(error instanceof OpenAI.APIError ? error.requestID : null)
+      try { await port.bindStopReceipt({ operationId: input.operationId, providerSessionId: saved.providerSessionId,
+        providerRequestId: requestId, transport: "unknown" }) } catch { /* Terminal metadata may still resolve this Stop. */ }
+    }
+  }
+  // One metadata GET per explicit Stop. No session history, output items or replay.
+  const observed = await client.beta.agents.sessions.turns.retrieve(saved.rootTurnId, { session_id: saved.providerSessionId },
+    { maxRetries: 0, timeout: 15000 }).withResponse()
+  const turn = observed.data
+  if (turn.id !== saved.rootTurnId || turn.session_id !== saved.providerSessionId || turn.subagent_id !== null || turn.object !== "agent.session.turn"
+    || !["completed", "failed", "cancelled"].includes(turn.status)
+    || (turn.completed_at !== null && (!Number.isSafeInteger(turn.completed_at) || turn.completed_at < 0))) return unknown
+  const settled = await recovery.finalize({ providerProjectId: saved.providerProjectId, providerSessionId: saved.providerSessionId, rootTurnId: saved.rootTurnId,
+    providerStatus: turn.status as "completed" | "failed" | "cancelled", providerRequestId: safeRequestId(observed.request_id), observedAt: new Date().toISOString(),
+    providerCompletedAt: turn.completed_at, usage: normalChatUsage(turn.usage) })
+  return settled.runId === runId && settled.state === "settled" ? { state: "existing", runId } : unknown
+}
+
+export async function stopManagedNormalChatTurn(input: ManagedExplicitStopInput): Promise<ManagedNormalChatStopResult> {
   const { port } = input, runId = port.runId
   let sessionId: string | null = null, requestId: string | null = null
   try {
     const claim = await port.cancel({ operationId: input.operationId })
     if (claim.runId !== runId || claim.state === "unknown") return { state: "unknown", runId }
+    if (port.recovery) return await reconcileExplicitStop(input, port.recovery, claim)
     if (claim.state === "existing" || claim.state === "unbound") return { state: claim.state, runId }
     if (!claim.dispatch) return { state: "unknown", runId }
     sessionId = claim.providerSessionId
