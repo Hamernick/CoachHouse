@@ -21,7 +21,12 @@ export function researchVisiblePlacement(graph: ParticleGraph, result: ResearchR
   const middle = chat.y + (chat.height - height) / 2
   const xs = [chat.x + chat.width + gap, chat.x - width - gap, far.x]
   const ys = [middle, ...obstacles.flatMap(box => [box.y - height - gap, box.y + box.height + gap])]
-  const candidates = xs.flatMap(x => ys.map(y => ({ x, y }))).sort((a, b) =>
+  const center = chat.x + (chat.width - width) / 2
+  const candidates = [
+    { x: center, y: chat.y - height - gap },
+    { x: center, y: chat.y + chat.height + gap },
+    ...xs.flatMap(x => ys.map(y => ({ x, y }))),
+  ].sort((a, b) =>
     Math.hypot(a.x + width / 2 - chat.x - chat.width / 2, a.y - middle) - Math.hypot(b.x + width / 2 - chat.x - chat.width / 2, b.y - middle))
   for (const position of candidates) {
     if (Math.abs(position.x) > 900_000 || Math.abs(position.y) > 900_000) continue

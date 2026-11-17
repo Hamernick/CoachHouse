@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import type { ResearchRequest, ResearchResult } from "../../../src/features/workspace-ai/research-types"
 
-async function setup(page: Page, open = true, branches = false, planTitle = "Open community garden") {
+async function setup(page: Page, open = true, branches = false, planTitle = "Open community garden", visiblePlacement = false) {
   const runs = new Map<string, ResearchResult>()
   await page.route("**/api/workspace-ai/research", async route => {
     const request = route.request().postDataJSON() as ResearchRequest
@@ -25,7 +25,7 @@ async function setup(page: Page, open = true, branches = false, planTitle = "Ope
   })
   await page.route("**/__fixture/revision-read", route => route.fulfill({ json: { run: { version: 1, resultRevision: 1, applicability: "review_required", id: route.request().postDataJSON().id, credits: null, status: "succeeded", result: runs.get(route.request().postDataJSON().id) } } }))
   await page.route("**/__fixture/revision-history", route => route.fulfill({ json: { runs: [...runs.values()].map(result => ({ id: result.runId, status: "succeeded", created_at: "2026-10-30T10:00:00Z" })) } }))
-  await page.goto("/?revisions&new-objective")
+  await page.goto(visiblePlacement ? "/?revisions&new-objective&visible-placement" : "/?revisions&new-objective")
   if (open) {
     await page.getByRole("textbox", { name: "Plan an objective or search Particles" }).fill("Open a community garden")
     await page.getByRole("textbox", { name: "Plan an objective or search Particles" }).press("Enter")
@@ -449,20 +449,17 @@ test("natural create requests enter planning without creating a manual card", as
 })
 
 
-test("Add places a plan beside the anchored chat and reveals its root without changing zoom", async ({ page }) => {
-  const runs = await setup(page)
-  await page.goto("/?revisions&new-objective&visible-placement")
+test("Add places a plan clear of the anchored chat and reveals its root without changing zoom", async ({ page }) => {
+  const runs = await setup(page, false, false, undefined, true)
   await page.getByRole("textbox", { name: "Plan an objective or search Particles" }).fill("Open a community garden")
   await page.getByRole("textbox", { name: "Plan an objective or search Particles" }).press("Enter")
   await generate(page)
   const viewport = page.locator(".react-flow__viewport")
-  const before = await viewport.getAttribute("style")
   await page.getByRole("button", { name: "Add to board", exact: true }).click()
   await expect.poll(async () => (await state(page)).particles.length).toBe(3)
   const saved = await state(page), objective = saved.particles.find((p: { type: string }) => p.type === "objective")
   const root = page.locator(`[data-id="${objective.id}"]`)
-  await expect(root).toBeInViewport()
-  await expect(viewport).not.toHaveAttribute("style", before!)
+  await expect(root).toBeInViewport({ ratio: 0.9 })
   await expect(viewport).toHaveAttribute("style", /scale\(0.5\)/)
   const chat = await page.locator('[data-workspace-canvas-chat="true"]').boundingBox()
   for (const item of saved.particles) {
@@ -473,6 +470,43 @@ test("Add places a plan beside the anchored chat and reveals its root without ch
   await page.reload()
   expect((await state(page)).particles).toEqual(saved.particles)
   expect(runs.size).toBe(1)
+})
+
+test("chat adds a card clear of the composer and animates its entrance", async ({ page }) => {
+  await setup(page, false, false, undefined, true)
+  const input = page.getByRole("textbox", { name: "Plan an objective or search Particles" })
+  await expect(input).toBeInViewport()
+  await page.evaluate(() => {
+    document.addEventListener("animationstart", event => {
+      const target = event.target
+      if (target instanceof HTMLElement && target.matches("[data-particle-id].workspace-card-drag-handle")) {
+        target.dataset.testEntrance = event.animationName
+      }
+    })
+  })
+  const chat = page.locator("[data-workspace-canvas-chat]")
+  const add = async (command: string, title: string) => {
+    await input.fill(command)
+    await input.press("Enter")
+    const card = page.locator(`[data-particle-size][data-particle-title="${title}"]`)
+    await expect(card).toBeInViewport({ ratio: 0.9 })
+    await expect.poll(async () => {
+      const compose = (await chat.boundingBox())!, node = (await card.boundingBox())!
+      return Math.max(compose.x - node.x - node.width, node.x - compose.x - compose.width, compose.y - node.y - node.height, node.y - compose.y - compose.height)
+    }).toBeGreaterThan(10)
+    return card
+  }
+  const objective = await add("create objective Open the garden", "Open the garden")
+  await expect(objective).toHaveAttribute("data-test-entrance", "enter")
+  const original = (await state(page)).particles[0].position
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  const resource = await add("create resource Volunteer roster", "Volunteer roster")
+  await expect(resource).toHaveCSS("animation-name", "none")
+  const saved = (await state(page)).particles
+  expect(saved).toHaveLength(2)
+  expect(saved[0].position).toEqual(original)
+  await page.reload()
+  expect((await state(page)).particles).toEqual(saved)
 })
 
 test("anchored chat pans and scales with the canvas, stays non-draggable, and remains reachable", async ({ page }) => {

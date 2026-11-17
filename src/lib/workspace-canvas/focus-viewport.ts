@@ -3,7 +3,7 @@ import type { Rect, Viewport } from "@xyflow/react"
 const valid = (rect: Rect) => [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) && rect.width > 0 && rect.height > 0
 
 /** Largest useful empty rectangle, in canvas-local screen pixels. No graph writes. */
-export function workspaceFocusViewport(frame: Rect, target: Rect, obstacles: readonly Rect[]): Viewport | null {
+export function workspaceFocusViewport(frame: Rect, target: Rect, obstacles: readonly Rect[], maxZoom = 1): Viewport | null {
   if (!valid(frame) || !valid(target)) return null
   const boxes = obstacles.filter(valid).map(box => ({
     x: Math.max(0, box.x), y: Math.max(0, box.y),
@@ -14,7 +14,7 @@ export function workspaceFocusViewport(frame: Rect, target: Rect, obstacles: rea
   const consider = (x: number, right: number, y: number, bottom: number) => {
     const width = right - x - 48, height = bottom - y - 48
     if (width <= 0 || height <= 0) return
-    const zoom = Math.min(1, width / target.width, height / target.height)
+    const zoom = Math.min(maxZoom, width / target.width, height / target.height)
     const area = width * height
     if (zoom > best.zoom || (zoom === best.zoom && area > best.area))
       best = { rect: { x: x + 24, y: y + 24, width, height }, zoom, area }
@@ -41,14 +41,16 @@ export function workspaceFocusViewport(frame: Rect, target: Rect, obstacles: rea
 }
 
 /** Undefined means unmeasured. Only painted surfaces count. */
-export function readWorkspaceCanvasSpace(): { frame: Rect; obstacles: Rect[] } | undefined {
+export function readWorkspaceCanvasSpace(excludeAnchoredChat = false): { frame: Rect; obstacles: Rect[] } | undefined {
   if (typeof document === "undefined") return undefined
   const frame = document.querySelector<HTMLElement>("[data-workspace-canvas-flow-frame]")
   if (!frame) return undefined
   const bounds = frame.getBoundingClientRect()
   if (bounds.width <= 0 || bounds.height <= 0) return undefined
   const surface = frame.closest(".workspace-layout-surface") ?? frame
-  const obstacles = [...surface.querySelectorAll<HTMLElement>("[data-workspace-canvas-occluder], [data-workspace-top-navigation], [data-workspace-content-window]")]
+  const selector = "[data-workspace-canvas-occluder], [data-workspace-top-navigation], [data-workspace-content-window]"
+  const obstacles = [...surface.querySelectorAll<HTMLElement>(excludeAnchoredChat ? `${selector}, [data-planning-sidebar]` : selector)]
+    .filter(element => !excludeAnchoredChat || !element.closest("[data-workspace-canvas-chat]"))
     .filter(element => !element.closest('[hidden], [inert], [aria-hidden="true"]') && getComputedStyle(element).visibility !== "hidden" && getComputedStyle(element).display !== "none")
     .map(element => {
       const box = element.getBoundingClientRect()

@@ -4,7 +4,7 @@ import { useCallback, useRef, type RefObject } from "react"
 import type { Particle, ParticleGraph, ParticlePosition, ParticleType } from "../types"
 import { isImagePlaceholder } from "../lib/particle-image"
 import { createParticle } from "../lib/particle-registry"
-import { prepareParticlePlacementReveal, particlePlacementMeasurements, type ParticlePlacementViewport } from "../lib/particle-placement-viewport"
+import { placeParticleBesideChat, prepareParticlePlacementReveal, particlePlacementMeasurements, type ParticlePlacementViewport } from "../lib/particle-placement-viewport"
 import { particleCreationPosition } from "../lib/particle-creation-placement"
 import type { useParticleSession } from "./use-particle-session"
 
@@ -17,19 +17,24 @@ export function useParticleCreate({ add, dirty, getCurrentGraph, flow }: {
   const latest = useRef({ add, dirty, getCurrentGraph, flow })
   latest.current = { add, dirty, getCurrentGraph, flow }
   return useCallback(async (type: ParticleType, title: string, prepared?: Particle,
-    placement?: { position?: ParticlePosition; inspect?: boolean }) => {
+    placement?: { position?: ParticlePosition; inspect?: boolean; fromChat?: boolean }) => {
     const { add, dirty, getCurrentGraph, flow } = latest.current
     if (dirty.current && !window.confirm("Discard unsaved Particle changes?")) return Promise.resolve(false)
     const graph = getCurrentGraph()
     if (!graph) return Promise.resolve(false)
     const particle = prepared ?? createParticle(type, { id: crypto.randomUUID(), workspaceId: graph.workspaceId, title, now: new Date().toISOString() })
-    const position = placement?.position ?? particleCreationPosition(graph, particle, undefined, particlePlacementMeasurements(flow.current))
-    const reveal = prepareParticlePlacementReveal(flow)
+    const position = placement?.position ?? (placement?.fromChat
+      ? placeParticleBesideChat(flow.current, graph, particle)
+      : particleCreationPosition(graph, particle, undefined, particlePlacementMeasurements(flow.current)))
+    const reveal = prepareParticlePlacementReveal(flow, placement?.fromChat)
     const saved = await add(type, title, position, particle, {
       positionMode: placement?.position ? "manual" : "managed",
       inspect: placement?.inspect ?? (!prepared || !isImagePlaceholder(prepared)),
     })
-    if (saved && !placement?.position) reveal({ ...particle, position })
+    if (saved && !placement?.position) {
+      const persisted = getCurrentGraph()?.particles.find(item => item.id === particle.id)
+      if (persisted) reveal(persisted)
+    }
     return saved
   }, [])
 }

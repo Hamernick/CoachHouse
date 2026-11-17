@@ -91,7 +91,7 @@ const ParticleNodeContent = memo(function ParticleNodeContent({
     <ParticleMenuProvider value={menuState}><div className="h-full" inert={data.exiting} aria-hidden={data.exiting || undefined}><div
       style={railHeight ? { height: `calc(100% - ${railHeight}px)` } : undefined}
 
-      className="group/particle-node workspace-card-drag-handle relative h-full cursor-grab active:cursor-grabbing motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200"
+      className="group/particle-node workspace-card-drag-handle relative h-full cursor-grab active:cursor-grabbing motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:zoom-in-95 motion-safe:duration-300 motion-safe:ease-out"
       inert={data.exiting}
       aria-hidden={data.exiting || undefined}
       onMouseDownCapture={protectWorkspaceControlDrag}

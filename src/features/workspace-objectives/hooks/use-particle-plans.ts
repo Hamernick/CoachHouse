@@ -59,7 +59,7 @@ export function useParticlePlans(scope: ObjectiveScope, controls: PlanningContro
   })
   const createObjective = async (title: string) => {
     const particle = createParticle("objective", { id: crypto.randomUUID(), workspaceId: scope.organizationId, now: new Date().toISOString(), title })
-    return controls.create("objective", title, particle, { inspect: false })
+    return controls.create("objective", title, particle, { fromChat: true, inspect: false })
   }
   return { owner, accessError, update, savePlan, propose, create, createObjective }
 }

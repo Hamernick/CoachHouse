@@ -87,7 +87,7 @@ export function WorkspaceParticleComposerSlot({ session,sourceScope,organization
       pending={session.pending}
       error={session.error}
       saved={session.saved}
-      onCreate={session.create}
+      onCreate={(type, title) => session.create(type, title, undefined, { fromChat: true, inspect: false })}
       onBrowse={(query, open = true) => {
         session.setLibraryQuery(query)
         if (open) request?.({ tab: "tools", focusKey: "particles" })

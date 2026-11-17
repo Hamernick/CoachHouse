@@ -3,11 +3,13 @@ import { WorkspaceChatNavigationProvider, WorkspaceChatSidebarSlot } from "../..
 import { useResearchPlacement } from "../../../src/features/workspace-particles/hooks/use-research-placement"
 import { particlePlacementBounds } from "../../../src/features/workspace-particles/lib/particle-creation-placement"
 import { WorkspaceCanvasChat, WorkspaceCanvasChatContext } from "../../../src/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-canvas-chat"
-import { ReactFlow, ReactFlowProvider } from "@xyflow/react"
+import { ReactFlow, ReactFlowProvider, useReactFlow } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
 import { ResearchBoardDropProvider } from "../../../src/features/workspace-ai/components/research-board-drop"
 import type { ResearchPlacement } from "../../../src/features/workspace-ai/lib/research-placement"
 import { ParticleComposer } from "../../../src/features/workspace-particles/components/particle-composer"
+import { ParticleNode } from "../../../src/features/workspace-particles/components/particle-node"
+import { useParticleCreate } from "../../../src/features/workspace-particles/hooks/use-particle-create"
 import { AiUsageProvider } from "../../../src/features/ai-credits/client"
 import { WorkspaceNewPlan } from "../../../src/features/workspace-ai/components/workspace-new-plan"
 import { useRef, useState } from "react"
@@ -27,6 +29,7 @@ import type { ResearchResult } from "../../../src/features/workspace-ai/research
 import { scope } from "./fixture-data"
 
 const date = "2026-10-24T12:00:00.000Z"
+const placementNodeTypes = { particle: ParticleNode }
 export const revisionIds = { objective:"00000000-0000-4000-8000-000000000101", first:"00000000-0000-4000-8000-000000000102", second:"00000000-0000-4000-8000-000000000103", kept:"00000000-0000-4000-8000-000000000104", removed:"00000000-0000-4000-8000-000000000105" }
 function initialGraph(): ParticleGraph {
   if (new URLSearchParams(window.location.search).has("new-objective")) return emptyParticleGraph(scope.organizationId)
@@ -48,6 +51,10 @@ export function RevisionFixture() {
 function RevisionSession() {
   const visiblePlacement = new URLSearchParams(window.location.search).has("visible-placement")
   const placementControl = useResearchPlacement()
+  const flow = useReactFlow()
+  const flowRef = useRef(flow)
+  flowRef.current = flow
+  const dirty = useRef(false)
   const [dropCanvas, setDropCanvas] = useState<HTMLDivElement | null>(null)
   const [graph,setGraph]=useState<ParticleGraph>(()=>JSON.parse(localStorage.getItem("revision-graph") ?? JSON.stringify(initialGraph())))
   const [browse,setBrowse]=useState("")
@@ -65,6 +72,10 @@ function RevisionSession() {
     if(denied){setError(denied);return false}
     save(applied.value.graph);setError(null);return true
   }
+  const create = useParticleCreate({
+    add: async (_type, _title, position, prepared) => Boolean(prepared && await commit([{ kind: "put_particle", expectedRevision: null, particle: { ...prepared, position } }])),
+    dirty, getCurrentGraph: () => current.current, flow: flowRef,
+  })
   const controls={graph,canEdit:true,pending:false,error,selectedId:revisionIds.objective,getCurrentGraph:()=>current.current,commit,
     edit:async(particle:ParticleGraph["particles"][number])=>commit([{kind:"put_particle",particle,expectedRevision:particle.revision}]),select:()=>true,focusCanvas:()=>true,flow:{current:null},layout:{run:async()=>true},
     applyResearch:async(runId:string, _target: unknown, draft?: ResearchDraft, placement?: ResearchPlacement)=>{
@@ -78,7 +89,7 @@ function RevisionSession() {
   const actions=useParticlePlans(scope,controls)
   const objective=graph.particles.find(particle=>particle.type==="objective")
   const newEntry=new URLSearchParams(window.location.search).has("new-objective")
-  return <div className={visiblePlacement ? "workspace-layout-surface relative h-screen w-screen" : "w-full"}><ResearchBoardDropProvider canvas={dropCanvas} enabled><div ref={setDropCanvas} className={visiblePlacement ? "absolute inset-0" : "fixed left-0 top-0 h-[400px] w-[240px]"} data-testid="research-drop-canvas"><ReactFlow nodes={visiblePlacement ? graph.particles.map(item => ({ id: item.id, position: item.position, data: { label: item.title }, style: { width: particlePlacementBounds(item, true).width, height: particlePlacementBounds(item, true).height } })) : []} defaultViewport={{x:40,y:30,zoom:0.5}} /></div><main className={`mx-auto max-w-xl space-y-3 bg-background p-4 text-foreground ${new URLSearchParams(window.location.search).has("stacked-menu") ? "relative z-10" : ""}`}>
+  return <div className={visiblePlacement ? "workspace-layout-surface relative h-screen w-screen" : "w-full"}><ResearchBoardDropProvider canvas={dropCanvas} enabled><div ref={setDropCanvas} className={visiblePlacement ? "absolute inset-0" : "fixed left-0 top-0 h-[400px] w-[240px]"} data-testid="research-drop-canvas" data-workspace-canvas-flow-frame={visiblePlacement ? "true" : undefined}><ReactFlow nodeTypes={placementNodeTypes} nodes={visiblePlacement ? graph.particles.map(item => ({ id: item.id, type: "particle", position: item.position, data: { particle: item, editable: false, onOpen: () => {}, onEdit: () => {} }, style: { width: particlePlacementBounds(item, true).width, height: particlePlacementBounds(item, true).height } })) : []} defaultViewport={{x:40,y:30,zoom:0.5}} /></div><main className={`mx-auto max-w-xl space-y-3 bg-background p-4 text-foreground ${new URLSearchParams(window.location.search).has("stacked-menu") ? "relative z-10" : ""}`}>
     <p>Fictional revision fixture. Simulated research and browser persistence; no live AI or production connection.</p>
     <div className="flex flex-wrap gap-2"><Button onClick={()=>setOwner(!owner)}>{owner?"Use member role":"Use owner role"}</Button><Button onClick={()=>{
       const latest=current.current.particles.find(particle=>particle.id===objective?.id)
@@ -93,7 +104,9 @@ function RevisionSession() {
         if (saved && visiblePlacement && !placement) await placementControl.reveal(saved.graph, saved.graph.particles.filter(item => !before.particles.some(old => old.id === item.id)).map(item => item.id))
         return Boolean(saved)
       }}>{planner => <ParticleComposer planner={planner} disabled={false} pending={false} error={error} saved={false}
-      onCreate={async(type,title)=>commit([{kind:"put_particle",expectedRevision:null,particle:createParticle(type,{id:crypto.randomUUID(),workspaceId:scope.organizationId,title,now:date})}])}
+      onCreate={async (type, title) => visiblePlacement
+        ? create(type, title, undefined, { fromChat: true, inspect: false })
+        : commit([{ kind: "put_particle", expectedRevision: null, particle: createParticle(type, { id: crypto.randomUUID(), workspaceId: scope.organizationId, title, now: date }) }])}
       onBrowse={(query,open)=>setBrowse(open === false ? "" : query || "All Particles")}
       onRetry={()=>undefined} />}</WorkspaceNewPlan></div></WorkspaceCanvasChat></WorkspaceCanvasChatContext.Provider>}
     {newEntry && <><Button onClick={()=>setPlannerEnabled(value=>!value)}>Toggle planning availability</Button><output data-testid="composer-search">{browse}</output></>}
