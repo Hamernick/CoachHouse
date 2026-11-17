@@ -253,12 +253,51 @@ export type ManagedChatStopReceiptInput = {
   transport: "accepted" | "unknown"
 }
 
+/** Private ownership-only metadata. Never return provider identifiers to a browser. */
+export type ManagedChatStopRecoveryPending = {
+  state: "pending"
+  runId: string
+  providerProjectId: string
+  providerSessionId: string
+  rootTurnId: string
+  stopRequestedAt: string
+}
+
+export type ManagedChatStopRecoverySettled = {
+  state: "settled"
+  runId: string
+  status: "succeeded" | "failed" | "canceled"
+  memberChargedCredits: number | null
+}
+
+/** An exact bound root observation from the trusted server SDK, never browser input. */
+export type ManagedChatStopTerminalObservation = {
+  providerProjectId: string
+  providerSessionId: string
+  rootTurnId: string
+  providerStatus: "completed" | "failed" | "cancelled"
+  providerRequestId: string | null
+  observedAt: string
+  providerCompletedAt: number | null
+  usage: ManagedChatUsage | null
+}
+
+export type ManagedChatStopRecoveryRead = ManagedChatStopRecoveryPending | ManagedChatStopRecoverySettled
+  | { state: "not_requested"; runId: string } | ManagedChatAccountingUnknown
+
+export type ManagedChatStopRecoveryPort = {
+  read(): Promise<ManagedChatStopRecoveryRead>
+  finalize(observation: ManagedChatStopTerminalObservation): Promise<ManagedChatStopRecoverySettled | ManagedChatAccountingUnknown>
+}
+
 /** Ownership-only expense stop; this capability never returns conversation text. */
 export type ManagedChatStopPort = {
   state: "managed"
   runId: string
   cancel(input: { operationId: string }): Promise<ManagedChatCancel>
   bindStopReceipt(input: ManagedChatStopReceiptInput): Promise<ManagedChatRecorded>
+  /** Explicit Stop only. Automatic generation-error cancellation keeps its minimal port. */
+  recovery?: ManagedChatStopRecoveryPort
 } | { state: "not_managed" } | ManagedChatAccountingUnknown
 
 /** One server-owned conversation boundary. Every authority read is fresh;

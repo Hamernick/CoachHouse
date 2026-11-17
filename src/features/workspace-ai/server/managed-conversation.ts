@@ -12,6 +12,7 @@ import { researchRequestSchema, managedQuestionnaireSchema, managedQuestionDraft
 import { researchSnapshotSchema } from "../lib/research-snapshot"
 import type {
   ManagedChatAuthority, ManagedChatPort, ManagedChatStopPort, ManagedChatCompletion, ManagedChatStopReceiptInput,
+  ManagedChatStopRecoveryPort, ManagedChatStopRecoveryRead, ManagedChatStopRecoverySettled,
   ManagedQuestionPort, ManagedQuestionUnknown, ManagedQuestionDenied,
 } from "../managed-conversation-types"
 import type { ResearchContext } from "./research-context"
@@ -289,6 +290,45 @@ export async function createManagedConversationPort(input: {
   })
 }
 
+const stopSettledSchema = z.strictObject({ state: z.literal("settled"), runId: z.uuid(),
+  status: z.enum(["succeeded", "failed", "canceled"]), memberChargedCredits: z.number().int().nonnegative().nullable() })
+const stopUnknownSchema = z.strictObject({ state: z.literal("unknown"), runId: z.uuid(), reason: z.literal("accounting_unavailable") })
+const stopReadSchema = z.union([stopSettledSchema, stopUnknownSchema,
+  z.strictObject({ state: z.literal("not_requested"), runId: z.uuid() }),
+  z.strictObject({ state: z.literal("pending"), runId: z.uuid(), providerProjectId: z.string().regex(/^proj_[A-Za-z0-9_-]{1,190}$/),
+    providerSessionId: providerId, rootTurnId: providerId, stopRequestedAt: z.string().datetime({ offset: true }) }),
+])
+const stopUsageSchema = z.strictObject({ inputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable(),
+  cachedInputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable(),
+  outputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable(),
+}).refine(usage => usage.inputTokens === null || usage.cachedInputTokens === null || usage.cachedInputTokens <= usage.inputTokens)
+const stopObservationSchema = z.strictObject({ providerProjectId: z.string().regex(/^proj_[A-Za-z0-9_-]{1,190}$/),
+  providerSessionId: providerId, rootTurnId: providerId, providerStatus: z.enum(["completed", "failed", "cancelled"]),
+  providerRequestId: z.string().min(1).max(200).regex(/^[A-Za-z0-9_-]+$/).nullable(), observedAt: z.string().datetime({ offset: true }),
+  providerCompletedAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable(), usage: stopUsageSchema.nullable(),
+})
+
+function ownedStopRecovery(scope: { runId: string; organizationId: string; actorId: string }): ManagedChatStopRecoveryPort {
+  async function call<T extends { runId: string }>(action: "read" | "finalize", payload: unknown, schema: z.ZodType<T>) {
+    try {
+      const { data, error } = await createSupabaseAdminClient({ actorId: scope.actorId, requestTimeoutMs: 10000 }).rpc("manage_workspace_ai_managed_stop", {
+        p_action: action, p_id: scope.runId, p_org_id: scope.organizationId, p_actor_id: scope.actorId, p_payload: z.json().parse(payload),
+      })
+      if (error) return unknown(scope.runId)
+      const parsed = schema.parse(data)
+      return parsed.runId === scope.runId ? parsed : unknown(scope.runId)
+    } catch { return unknown(scope.runId) }
+  }
+  return {
+    read: (): Promise<ManagedChatStopRecoveryRead> => call("read", {}, stopReadSchema),
+    async finalize(observation): Promise<ManagedChatStopRecoverySettled | ReturnType<typeof unknown>> {
+      const parsed = stopObservationSchema.safeParse(observation)
+      if (!parsed.success) return unknown(scope.runId)
+      return call("finalize", parsed.data, z.union([stopSettledSchema, stopUnknownSchema]))
+    },
+  }
+}
+
 /** Reconstruct a stop capability after reload without loading private prose. */
 export async function loadManagedConversationStopPort(scope: {
   runId: string; organizationId: string; actorId: string
@@ -303,6 +343,7 @@ export async function loadManagedConversationStopPort(scope: {
     return { state: "managed", runId: scope.runId,
       cancel: ({ operationId }) => cancelManagedChatTurn({ ...scope, operationId }),
       bindStopReceipt: receipt => bindStopReceipt(scope, receipt),
+      recovery: ownedStopRecovery(scope),
     }
   } catch { return unknown(scope.runId) }
 }

@@ -313,6 +313,15 @@ describe("atomic managed reply publication", () => {
 
 describe("ownership-only managed stop after reload", () => {
   const scope = { runId, organizationId, actorId }
+  const observation = { providerProjectId: "proj_saved", providerSessionId: "session", rootTurnId: "root",
+    providerStatus: "completed" as const, providerRequestId: "req_stop", observedAt: "2026-11-17T07:30:00.000Z",
+    providerCompletedAt: 1794898923, usage: { inputTokens: 8064, cachedInputTokens: 7929, outputTokens: 41 } }
+  const recovery = async () => {
+    f.rpc.mockResolvedValueOnce(response({ state: "managed", runId }))
+    const stop = await loadManagedConversationStopPort(scope)
+    if (stop.state !== "managed" || !stop.recovery) throw new Error("Missing owned recovery fixture")
+    return stop.recovery
+  }
   it("uses no prompt/history/canvas authorization for a managed expense stop", async () => {
     f.rpc.mockResolvedValueOnce(response({ state: "managed", runId }))
     const stop = await loadManagedConversationStopPort(scope)
@@ -324,6 +333,52 @@ describe("ownership-only managed stop after reload", () => {
     f.rpc.mockResolvedValueOnce(response({ state: "recorded", runId }))
     expect(await stop.bindStopReceipt({ operationId: parentId, providerSessionId: "session", providerRequestId: "req_stop", transport: "accepted" })).toEqual({ state: "recorded", runId })
     expect(f.rpc.mock.calls[1][1].p_action).toBe("bind_stop")
+  })
+  it("reads only persisted private Stop bindings without source or deployment configuration", async () => {
+    const port = await recovery()
+    expect(f.rpc).toHaveBeenCalledTimes(1)
+    const pending = { state: "pending", runId, providerProjectId: "proj_saved", providerSessionId: "session", rootTurnId: "root",
+      stopRequestedAt: "2026-11-17T07:02:07.115374+00:00" }
+    f.rpc.mockResolvedValueOnce(response(pending))
+    expect(await port.read()).toEqual(pending)
+    expect(f.rpc.mock.calls[1]).toEqual(["manage_workspace_ai_managed_stop", {
+      p_action: "read", p_id: runId, p_org_id: organizationId, p_actor_id: actorId, p_payload: {},
+    }])
+    expect(f.canvas).not.toHaveBeenCalled()
+    expect(f.reserve).not.toHaveBeenCalled()
+  })
+  it("accepts redacted settled and no-Stop snapshots without introducing recovery into automatic cancellation", async () => {
+    const port = await recovery()
+    f.rpc.mockResolvedValueOnce(response({ state: "not_requested", runId }))
+    expect(await port.read()).toEqual({ state: "not_requested", runId })
+    const settled = { state: "settled", runId, status: "canceled", memberChargedCredits: 0 }
+    f.rpc.mockResolvedValueOnce(response(settled))
+    expect(await port.read()).toEqual(settled)
+    const normal = await make()
+    expect(normal).not.toHaveProperty("recovery")
+    expect(f.cancel).not.toHaveBeenCalled()
+  })
+  it("finalizes the actual provider terminal fact separately from application cancellation", async () => {
+    const port = await recovery()
+    const settled = { state: "settled", runId, status: "canceled", memberChargedCredits: 0 }
+    f.rpc.mockResolvedValueOnce(response(settled))
+    expect(await port.finalize(observation)).toEqual(settled)
+    expect(f.rpc.mock.calls[1]).toEqual(["manage_workspace_ai_managed_stop", {
+      p_action: "finalize", p_id: runId, p_org_id: organizationId, p_actor_id: actorId, p_payload: observation,
+    }])
+    expect(f.result).not.toHaveBeenCalled()
+  })
+  it("fails closed on malformed terminal evidence, cross-run receipts and uncertain transport", async () => {
+    const port = await recovery()
+    expect(await port.finalize({ ...observation, usage: { inputTokens: 1, cachedInputTokens: 2, outputTokens: 0 } })).toEqual(unknown)
+    expect(f.rpc).toHaveBeenCalledTimes(1)
+    f.rpc.mockResolvedValueOnce(response({ state: "settled", runId: parentId, status: "canceled", memberChargedCredits: 0 }))
+    expect(await port.finalize(observation)).toEqual(unknown)
+    f.rpc.mockResolvedValueOnce({ data: null, error: new Error("Uncertain read") })
+    expect(await port.read()).toEqual(unknown)
+    f.rpc.mockResolvedValueOnce(response({ state: "pending", runId, providerProjectId: "proj_saved", providerSessionId: "session",
+      rootTurnId: null, stopRequestedAt: observation.observedAt }))
+    expect(await port.read()).toEqual(unknown)
   })
   it("allows legacy fallback only for an explicit not_managed receipt", async () => {
     f.rpc.mockResolvedValueOnce(response({ state: "not_managed" }))
