@@ -132,6 +132,11 @@ export function ParticleObjectivesIsland({
                   />
                 ))}
               </PlanParticleList>
+              {!objectives.length && !controls.pending && !controls.error && !actions.accessError && (
+                <p className="text-muted-foreground px-2 pt-1 pb-2 text-xs leading-5 text-pretty">
+                  Add an objective to start your plan.
+                </p>
+              )}
             </div>
           </ScrollFadeEffect>
           {!composer && controls.canEdit && !controls.error && (
