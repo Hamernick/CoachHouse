@@ -1,6 +1,5 @@
 "use client"
 
-import LocateFixedIcon from "lucide-react/dist/esm/icons/locate-fixed"
 import MinusIcon from "lucide-react/dist/esm/icons/minus"
 import PlusIcon from "lucide-react/dist/esm/icons/plus"
 
@@ -11,13 +10,11 @@ import { Button } from "@/components/ui/button"
 export function WorkspaceCanvasSurfaceV2ViewportControls({
   tutorialCalendarButtonCallout,
   onTutorialCalendarButtonComplete,
-  onRecenterView,
   onZoomIn,
   onZoomOut,
 }: {
   tutorialCalendarButtonCallout?: { title: string; instruction: string } | null
   onTutorialCalendarButtonComplete?: (() => void) | undefined
-  onRecenterView: () => void
   onZoomIn: () => void
   onZoomOut: () => void
 }) {
@@ -55,18 +52,6 @@ export function WorkspaceCanvasSurfaceV2ViewportControls({
           title="Zoom in"
         >
           <PlusIcon className="h-4 w-4" aria-hidden />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-
-          className="relative h-8 w-11 touch-manipulation rounded-full after:absolute after:inset-x-0 after:-inset-y-1.5 md:w-8 md:after:hidden"
-          onClick={onRecenterView}
-          aria-label="Recenter view"
-          title="Recenter view"
-        >
-          <LocateFixedIcon className="h-4 w-4" aria-hidden />
         </Button>
       </div>
     </div>

@@ -28,7 +28,7 @@ describe("workspace canvas v2 viewport controls", () => {
     expect(flowSurfaceSource).not.toContain("onResetToBaseLayout")
   })
 
-  it("keeps zoom and recenter controls without reset or layout buttons", () => {
+  it("keeps only zoom controls in the viewport toolbar", () => {
     const panelSource = readSource(
       "src/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-canvas-surface-v2-viewport-controls-panel.tsx"
     )
@@ -44,7 +44,7 @@ describe("workspace canvas v2 viewport controls", () => {
 
     expect(panelSource).toContain('aria-label="Zoom out"')
     expect(panelSource).toContain('aria-label="Zoom in"')
-    expect(panelSource).toContain('aria-label="Recenter view"')
+    expect(panelSource).not.toContain('aria-label="Recenter view"')
     expect(viewSource).toContain("group/workspace-canvas-surface")
     expect(viewSource).toContain("panOnScroll")
     expect(viewSource).toContain("panOnScrollSpeed={0.8}")
@@ -66,7 +66,7 @@ describe("workspace canvas v2 viewport controls", () => {
     )
     expect(
       panelSource.match(/h-8 w-11 touch-manipulation rounded-full after:absolute after:inset-x-0 after:-inset-y-1\.5 md:w-8 md:after:hidden/g)
-    ).toHaveLength(3)
+    ).toHaveLength(2)
     expect(panelSource).not.toContain('aria-label="Canvas layout"')
     expect(viewSource).not.toContain("layoutActions=")
     expect(panelSource).not.toContain("WorkspaceCanvasSurfaceV2HelpOverlay")

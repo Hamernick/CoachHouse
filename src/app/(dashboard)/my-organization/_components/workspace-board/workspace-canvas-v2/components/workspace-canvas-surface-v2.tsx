@@ -432,7 +432,6 @@ function WorkspaceCanvasSurfaceV2Session({
     onInit: flowState.handleFlowInit,
     onTutorialRestart,
     onTutorialCalendarButtonComplete,
-    onRecenterView: flowState.handleRecenterView,
     onZoomIn: flowState.handleZoomIn,
     onZoomOut: flowState.handleZoomOut,
     onWorkspacePersonDropToCanvas: handleWorkspacePersonDropToCanvas,

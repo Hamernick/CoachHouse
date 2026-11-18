@@ -86,7 +86,6 @@ export type WorkspaceCanvasSurfaceV2ViewProps = {
   onInit: (instance: ReactFlowInstance) => void
   onTutorialRestart: () => void
   onTutorialCalendarButtonComplete?: (() => void) | undefined
-  onRecenterView: () => void
   onZoomIn: () => void
   onZoomOut: () => void
   onWorkspacePersonDropToCanvas: (

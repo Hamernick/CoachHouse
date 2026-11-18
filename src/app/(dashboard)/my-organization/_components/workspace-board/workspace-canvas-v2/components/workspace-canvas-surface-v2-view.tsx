@@ -128,7 +128,6 @@ export function WorkspaceCanvasSurfaceV2View({
   onInit,
   onTutorialRestart,
   onTutorialCalendarButtonComplete,
-  onRecenterView,
   onZoomIn,
   onZoomOut,
   onWorkspacePersonDropToCanvas,
@@ -338,7 +337,6 @@ export function WorkspaceCanvasSurfaceV2View({
             onTutorialCalendarButtonComplete={onTutorialCalendarButtonComplete}
             onZoomOut={onZoomOut}
             onZoomIn={onZoomIn}
-            onRecenterView={onRecenterView}
           />
           <div
             ref={setFlowFrameContainer}

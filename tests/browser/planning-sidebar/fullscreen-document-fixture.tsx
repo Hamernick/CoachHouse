@@ -21,7 +21,7 @@ function FullscreenFileFixture() {
         </ParticleFileViewer>
       </article>
     </div>
-    <WorkspaceCanvasSurfaceV2ViewportControls onZoomIn={() => {}} onZoomOut={() => {}} onRecenterView={() => {}} />
+    <WorkspaceCanvasSurfaceV2ViewportControls onZoomIn={() => {}} onZoomOut={() => {}} />
     <WorkspaceDockHost floating container={canvas} onMinimize={() => {}} request={null}
       legacyRootProps={{}} legacyContentProps={{}} legacyTrigger={null}>
       <WorkspacePlanningSidebar hidden={false} header={<span>Organization</span>}>

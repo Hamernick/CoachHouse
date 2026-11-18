@@ -107,15 +107,8 @@ export function useWorkspaceCanvasSurfaceFlowState({
     },
     [flowInstanceRef, setIsFlowReady]
   )
-  const { handleZoomIn, handleZoomOut, handleRecenterView } =
-    useWorkspaceCanvasViewportControls({
-      flowInstanceRef,
-      tutorialActive,
-      tutorialSceneFitRequest,
-      tutorialCompletionExitRequest,
-      focusCardRequest,
-      visibleNodeIds,
-    })
+  const { handleZoomIn, handleZoomOut } =
+    useWorkspaceCanvasViewportControls(flowInstanceRef)
 
   useWorkspaceCanvasCameraController({
     flowInstanceRef,
@@ -212,7 +205,6 @@ export function useWorkspaceCanvasSurfaceFlowState({
     handleFlowInit,
     handleIsValidConnection,
     handleNodeDoubleClick,
-    handleRecenterView,
     handleZoomIn,
     handleZoomOut,
     renderEdges,

@@ -24,7 +24,7 @@ export function OverlayFixture() {
     <button onClick={() => setMorph(true)}>Show organization morph</button>
     <div style={{ position: "relative", height: 70, marginTop: 12 }}>
       <WorkspaceCanvasOrganizationButton organizationEditorData={organizationEditorData} tab={tab} drawerCollapsed bodyOverride={null} handleTabChange={changeTab} />
-      <WorkspaceCanvasSurfaceV2ViewportControls onZoomIn={() => {}} onZoomOut={() => {}} onRecenterView={() => {}} />
+      <WorkspaceCanvasSurfaceV2ViewportControls onZoomIn={() => {}} onZoomOut={() => {}} />
     </div>
     <Tabs value="objectives" style={{ width: 380, height: 420 }}>
       <PlanningSidebarSurface><PlanningFeedSection label="Objectives" count={3} open onOpenChange={() => {}}>
