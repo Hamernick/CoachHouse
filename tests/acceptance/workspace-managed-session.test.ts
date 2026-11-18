@@ -1154,26 +1154,28 @@ describe("explicit localhost managed gate", () => {
 describe("explicit localhost managed question gate", () => {
   const project = "proj_9fuec1Uk2s9xPos2mrUzloNn", policyId = "e1d9accb-cbed-5d75-8ad7-6f2799f21188"
   const approvedHash = "44e10482e4c7cc0a68901c2cd51f2edb34d5d84c1e876db18f9b541172960676"
+  const singleRunPolicyId = "08b9ed12-8418-4214-a5d5-acb9036e4438"
+  const singleRunHash = "288e516f6f85da6eb4305ab075ecb6dec7d44e7d6eb1427d9e4fbcc7f1d60b59"
   const requestScope = { origin: "http://localhost:3190", host: "localhost:3190", urlOrigin: "http://localhost:3190",
     resolvedSupabaseUrl: "https://zsgpmivauqfsnrqbrgqb.supabase.co" }
-  function configure() {
+  function configure(selectedPolicy = policyId, selectedHash = approvedHash) {
     vi.stubEnv("NODE_ENV", "development"); vi.stubEnv("VERCEL", "")
     vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", "managed"); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENABLED", "1")
-    vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENVIRONMENT", "staging"); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID", policyId)
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENVIRONMENT", "staging"); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID", selectedPolicy)
     vi.stubEnv("OPENAI_PROJECT_ID", project); vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_ENABLED", "1")
     vi.stubEnv("WORKSPACE_AI_MANAGED_QUESTIONS_ENABLED", "1"); vi.stubEnv("WORKSPACE_AI_MANAGED_NATIVE_CONTEXT_ENABLED", "0")
-    vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", approvedHash)
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", selectedHash)
     return managedNormalChatDeployment(requestScope)
   }
-  function fixture() {
-    const deployment = configure(), f = questionChatFixture(project)
+  function fixture(selectedPolicy = policyId, selectedHash = approvedHash) {
+    const deployment = configure(selectedPolicy, selectedHash), f = questionChatFixture(project)
     f.input.configuration = deployment.configuration
-    Object.assign(f.port.identity, { configurationHash: approvedHash })
+    Object.assign(f.port.identity, { configurationHash: selectedHash })
     return { ...f, deployment }
   }
   afterEach(() => vi.unstubAllEnvs())
-  it("binds the separate policy and resumes one saved ask_user call on the same local profile", async () => {
-    const f = fixture(), localSurface = f.deployment.localSurface
+  it.each([[policyId, approvedHash], [singleRunPolicyId, singleRunHash]])("binds %s and resumes one saved ask_user call", async (policyId, approvedHash) => {
+    const f = fixture(policyId, approvedHash), localSurface = f.deployment.localSurface
     expect(f.deployment).toMatchObject({ localRequestAllowed: true, localApproved: true, questionsEnabled: true, nativeContextEnabled: false,
       configuration: { generationEnabled: true, configurationHash: approvedHash, questionProfileHash: approvedHash, staging: { policyId } } })
     expect(await runManagedNormalChatTurn({ ...f.input, localSurface })).toMatchObject({ state: "waiting" })
@@ -1193,6 +1195,14 @@ describe("explicit localhost managed question gate", () => {
     expect(f.questions.claimResponse).toHaveBeenCalledTimes(1)
     expect(await runManagedQuestionResponse({ ...f.response(), localSurface })).toMatchObject({ state: "existing" })
     expect(f.requests).toHaveLength(5)
+  })
+  it.each([[singleRunPolicyId, approvedHash], [policyId, singleRunHash]])("rejects a hash from the other questionnaire policy for %s", async (policyId, hash) => {
+    const f = fixture(policyId, hash)
+    expect(f.deployment.localRequestAllowed).toBe(true)
+    expect(f.deployment.configuration.generationEnabled).toBe(false)
+    expect(await runManagedNormalChatTurn({ ...f.input, localSurface: f.deployment.localSurface })).toMatchObject({ state: "denied", reason: "ai_disabled", reserved: false })
+    expect(f.port.reserve).not.toHaveBeenCalled()
+    expect(f.input.loadClient).not.toHaveBeenCalled()
   })
   it.each(["origin", "host", "URL", "alias", "staging URL", "project", "plain policy", "unknown policy", "plain hash", "hosted question hash", "missing hash",
     "local off", "generation off", "questions off", "native on", "production", "Vercel", "environment", "backend"])("denies %s before initial reservation or credentials", async failure => {

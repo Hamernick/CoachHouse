@@ -70,7 +70,12 @@ const localChatPin: ManagedLocalSurface = Object.freeze({ kind: "localhost", ori
   stagingSupabaseUrl: "https://zsgpmivauqfsnrqbrgqb.supabase.co", providerProjectId: "proj_9fuec1Uk2s9xPos2mrUzloNn",
   policyId: "e9c195b3-cc4e-53f1-90e3-92e413111c28" })
 const localQuestionChatPin: ManagedLocalSurface = Object.freeze({ ...localChatPin, policyId: "e1d9accb-cbed-5d75-8ad7-6f2799f21188" })
-const localProfilePin = (questionsEnabled: boolean) => questionsEnabled ? localQuestionChatPin : localChatPin
+const localSingleRunQuestionChatPin: ManagedLocalSurface = Object.freeze({ ...localChatPin, policyId: "08b9ed12-8418-4214-a5d5-acb9036e4438" })
+function localProfilePin(questionsEnabled: boolean) {
+  if (!questionsEnabled) return localChatPin
+  return process.env.WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID === localSingleRunQuestionChatPin.policyId
+    ? localSingleRunQuestionChatPin : localQuestionChatPin
+}
 const localChatRequested = () => process.env.WORKSPACE_AI_MANAGED_CHAT_LOCAL_ENABLED !== undefined
   || process.env.WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH !== undefined
 const localTargetMatches = (surface: ManagedLocalSurface, questionsEnabled: boolean) => Object.entries(localProfilePin(questionsEnabled)).every(([key, value]) => surface[key as keyof ManagedLocalSurface] === value)
