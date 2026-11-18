@@ -187,7 +187,7 @@ export function WorkspaceBoardTeamAccessHeaderActionContent({
         </span>
       </span>
 
-      <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 pr-1 text-[11px]">
+      <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[11px]">
         <span
           aria-hidden
           className={cn(
@@ -198,10 +198,7 @@ export function WorkspaceBoardTeamAccessHeaderActionContent({
             realtimeState === "degraded" && "bg-amber-500"
           )}
         />
-        <span className="hidden min-w-0 sm:inline-grid">
-          <span aria-hidden className="invisible col-start-1 row-start-1">Realtime degraded</span>
-          <span className="col-start-1 row-start-1 truncate">{realtimeLabel}</span>
-        </span>
+        <span className="hidden min-w-0 truncate sm:block">{realtimeLabel}</span>
       </span>
     </Button>
   )

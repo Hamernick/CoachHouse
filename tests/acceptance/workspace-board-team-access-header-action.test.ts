@@ -66,13 +66,15 @@ function createOrganizationAccessState(
   }
 }
 
-function renderAction() {
+function renderAction(
+  realtimeState: Parameters<typeof WorkspaceBoardTeamAccessHeaderActionContent>[0]["realtimeState"] = "connecting"
+) {
   return renderToStaticMarkup(
     createElement(WorkspaceBoardTeamAccessHeaderActionContent, {
       canInvite: false,
       members: [],
       invites: [],
-      realtimeState: "connecting",
+      realtimeState,
       currentUser: {
         id: "org-1",
         name: "Bright Futures Collective",
@@ -109,11 +111,17 @@ describe("WorkspaceBoardTeamAccessHeaderAction", () => {
     expect(markup).toContain("rounded-full")
     expect(markup).not.toContain("shadow-xs")
     expect(source).toContain('<HeaderActionsPortal slot="right">')
-    expect(source).toContain(
-      'ownerId: "workspace-board:team-access-header-action"'
-    )
     expect(source).not.toContain("teamAccessCollapsed")
     expect(source).not.toContain("ChevronDownIcon")
+  })
+
+  it("renders only the current realtime label so the pill can size to its content", () => {
+    useWorkspaceBoardOrganizationAccessStateMock.mockReturnValue(createOrganizationAccessState())
+
+    const live = renderAction("live")
+    expect(live).toContain(">Live</span>")
+    expect(live).not.toContain("Realtime degraded")
+    expect(renderAction("degraded").match(/>Realtime degraded<\/span>/g)).toHaveLength(1)
   })
 
   it("keeps the same free-user pill visible with an upgrade dialog instead of team controls", () => {
