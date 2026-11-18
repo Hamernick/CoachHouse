@@ -24,7 +24,6 @@ import {
   useParticleCalendarTarget,
   ParticleGeometryObserver,
   ParticlePlanningGuides,
-  ParticleLayoutActions,
 } from "@/features/workspace-particles/client"
 import { WorkspaceCardShortcutRail } from "../shortcuts/workspace-card-shortcut-rail"
 import { WorkspaceCanvasErrorBoundary } from "../runtime/workspace-canvas-error-boundary"
@@ -340,9 +339,6 @@ export function WorkspaceCanvasSurfaceV2View({
             onZoomOut={onZoomOut}
             onZoomIn={onZoomIn}
             onRecenterView={onRecenterView}
-            layoutActions={allowEditing && !tutorialActive && !presentationMode ? (
-              <ParticleLayoutActions layout={particles.layout} disabled={!particles.controls.editable} />
-            ) : undefined}
           />
           <div
             ref={setFlowFrameContainer}

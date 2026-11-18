@@ -28,7 +28,7 @@ describe("workspace canvas v2 viewport controls", () => {
     expect(flowSurfaceSource).not.toContain("onResetToBaseLayout")
   })
 
-  it("keeps zoom and recenter controls while omitting reset view", () => {
+  it("keeps zoom and recenter controls without reset or layout buttons", () => {
     const panelSource = readSource(
       "src/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-canvas-surface-v2-viewport-controls-panel.tsx"
     )
@@ -48,7 +48,7 @@ describe("workspace canvas v2 viewport controls", () => {
     expect(viewSource).toContain("group/workspace-canvas-surface")
     expect(viewSource).toContain("panOnScroll")
     expect(viewSource).toContain("panOnScrollSpeed={0.8}")
-    expect(viewSource).toContain("onNodeDoubleClick={onNodeDoubleClick}")
+    expect(viewSource).toMatch(/guardObjectivePlanInteractions\(\{[^}]*\bonNodeDoubleClick,/)
     expect(surfaceSource).toContain(
       "onNodeDoubleClick: flowState.handleNodeDoubleClick"
     )
@@ -65,11 +65,10 @@ describe("workspace canvas v2 viewport controls", () => {
       "group-has-[[data-workspace-canvas-drawer-fullscreen=true]]/workspace-canvas-surface:hidden"
     )
     expect(
-      panelSource.match(/h-8 w-11 touch-manipulation rounded-lg after:absolute after:inset-x-0 after:-inset-y-1\.5 md:w-8 md:after:hidden/g)
+      panelSource.match(/h-8 w-11 touch-manipulation rounded-full after:absolute after:inset-x-0 after:-inset-y-1\.5 md:w-8 md:after:hidden/g)
     ).toHaveLength(3)
-    expect(panelSource).toContain(
-      "ownerId: `workspace-canvas:viewport-${control}`"
-    )
+    expect(panelSource).not.toContain('aria-label="Canvas layout"')
+    expect(viewSource).not.toContain("layoutActions=")
     expect(panelSource).not.toContain("WorkspaceCanvasSurfaceV2HelpOverlay")
     expect(panelSource).not.toContain("particleActions")
     expect(panelSource).not.toContain("RotateCcwIcon")
