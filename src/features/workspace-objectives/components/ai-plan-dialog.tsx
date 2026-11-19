@@ -36,7 +36,7 @@ export function AiPlanDialog({ scope, objective, plan, transport, onClose, onCha
       {proposal?.content && <AiPlanReview baseline={proposal.baseline} content={proposal.content} objective={objective} />}
       {state.pending && <p role="status" className="text-sm text-muted-foreground">Working…</p>}
       {state.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
-      {application && <p role="status" className="text-sm">{application.undone_at ? plan ? "Previous plan restored. Your AI usage is unchanged." : "Plan removed. Your AI usage is unchanged." : "Plan saved. You can edit its steps in the checklist or tree."}</p>}
+      {application && <p role="status" className="text-sm">{application.undone_at ? plan ? "Previous plan restored. Your AI usage is unchanged." : "Plan removed. Your AI usage is unchanged." : "Plan saved. Open it under Objectives to see its steps."}</p>}
       {proposal?.credits != null && <p className="text-xs text-muted-foreground">{proposal.credits} credits charged</p>}
       <div className="flex flex-wrap gap-2">
         {revise && Boolean(proposal?.content?.draft.steps.length) && <Button color="primary" size="lg" className="rounded-full" disabled={state.pending || state.recoverable} onClick={() => void state.apply()}>{plan ? "Apply changes" : "Add plan"}</Button>}
