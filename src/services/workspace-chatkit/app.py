@@ -2,7 +2,9 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
@@ -25,9 +27,34 @@ def encode(value):
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
+def bridge_key():
+    key = os.environ.get("WORKSPACE_CHATKIT_BRIDGE_KEY", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", key):
+        raise RuntimeError("WORKSPACE_CHATKIT_BRIDGE_KEY must be a 64-character lowercase hex key")
+    return key.encode()
+
+
+def workspace_origin():
+    origin = os.environ.get("WORKSPACE_APP_ORIGIN", "").removesuffix("/")
+    if origin != "http://localhost:3190":
+        parts = urlsplit(origin)
+        if (parts.scheme != "https" or not parts.hostname or parts.username is not None
+                or parts.password is not None or origin != f"https://{parts.netloc}"
+                or parts.port == 0):
+            raise RuntimeError("WORKSPACE_APP_ORIGIN must be the HTTPS application origin")
+    return origin
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    bridge_key()
+    workspace_origin()
+    yield
+
+
 def signature(timestamp, purpose, cookie, body):
     raw = encode([timestamp, purpose, cookie, body]).encode()
-    return hmac.new(os.environ["WORKSPACE_CHATKIT_BRIDGE_KEY"].encode(), raw, hashlib.sha256).hexdigest()
+    return hmac.new(bridge_key(), raw, hashlib.sha256).hexdigest()
 
 
 class WorkspaceChat(ChatKitServer[dict]):
@@ -46,9 +73,7 @@ class WorkspaceChat(ChatKitServer[dict]):
         cookie = context["cookie"]
         headers = {"Content-Type": "application/json", "cookie": cookie, "x-chatkit-time": stamp,
                    "x-chatkit-signature": signature(stamp, "execute", cookie, body)}
-        origin = os.environ["WORKSPACE_APP_ORIGIN"]
-        if urlsplit(origin).scheme != "https" and origin != "http://localhost:3190":
-            raise RuntimeError("Invalid workspace callback origin")
+        origin = workspace_origin()
         headers["Origin"] = origin
         text = ""
         async with httpx.AsyncClient(timeout=125, trust_env=False) as client:
@@ -117,4 +142,4 @@ async def process(request: Request):
     return Response(content=result.json, media_type="application/json", headers={"Cache-Control": "no-store"})
 
 
-app = Starlette(routes=[Route("/chatkit", process, methods=["POST"])])
+app = Starlette(lifespan=lifespan, routes=[Route("/chatkit", process, methods=["POST"])])
