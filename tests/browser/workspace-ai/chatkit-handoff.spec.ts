@@ -39,6 +39,17 @@ test("canvas Return restores keyboard focus to the visible ChatKit control", asy
   await expect(minimize).toBeInViewport({ ratio: 1 })
   await expect(editor).toBeVisible()
   const view = page.viewportSize()!
+  const host = page.locator("openai-chatkit")
+  await expect(editor).toHaveAccessibleName("Plan anything…")
+  await expect(host).toHaveCSS("overflow", "hidden")
+  expect(await host.evaluate(el => parseFloat(getComputedStyle(el).borderTopLeftRadius))).toBeGreaterThan(0)
+  const height = await host.evaluate(el => el.clientHeight)
+  const initialWidth = (await host.boundingBox())!.width
+  expect(initialWidth).toBeLessThanOrEqual(768)
+  await page.mouse.move(view.width * .75, view.height - 22)
+  await page.mouse.wheel(0, -200)
+  await expect.poll(async () => (await host.boundingBox())!.width).toBeGreaterThan(initialWidth)
+  expect(await host.evaluate(el => el.clientHeight)).toBe(height)
   async function returnWithKeyboard() {
     await page.mouse.move(view.width * .75, view.height - 22)
     await page.mouse.down()

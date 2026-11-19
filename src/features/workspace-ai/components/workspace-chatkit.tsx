@@ -168,7 +168,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
         return commands?.onSelect?.(command)
       },
     } : commands,
-    composer: { attachments: { enabled: false } },
+    composer: { placeholder: "Plan anything…", attachments: { enabled: false } },
     threadItemActions: { feedback: false, retry: false },
     disclaimer: quote && !quote.billingMode && quote.maximumCredits > 0 ? { text: `Up to ${quote.maximumCredits} credits per message` } : undefined,
     onEffect: ({ name, data }) => {
@@ -214,7 +214,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
       {failure && <p role="alert" className="p-3 text-sm">{failure}</p>}
       {conversation.error && <p role="alert" className="p-3 text-sm">{conversation.error}</p>}
       <div className="flex h-[var(--workspace-chat-panel-height,min(34rem,70dvh))] flex-col">
-        {domainKey && !conversation.error ? <ChatKit key={selected ?? "new"} control={kit.control} className="block min-h-0 w-full flex-1" />
+        {domainKey && !conversation.error ? <ChatKit key={selected ?? "new"} control={kit.control} className="block min-h-0 w-full flex-1 overflow-hidden rounded-2xl" />
           : !failure && !conversation.error && <p role="status" className="p-3 text-sm">{domainKey ? "Loading chat…" : "Chat domain is unavailable."}</p>}
 
         {!active && reviewing && !conversation.error && <WorkspaceChatKitReview key={current.id}

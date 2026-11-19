@@ -96,6 +96,7 @@ export function useWorkspaceCanvasFitEffects({
         },
         layoutFitOptions: {
           ...layoutFitOptions,
+          maxZoom: Math.min(1, layoutFitOptions.maxZoom),
           duration: 0,
         },
         sceneFitOptions,
@@ -143,6 +144,7 @@ export function useWorkspaceCanvasFitEffects({
         },
         layoutFitOptions: {
           ...layoutFitOptions,
+          maxZoom: Math.min(1, layoutFitOptions.maxZoom),
           duration: Math.max(160, layoutFitOptions.duration),
         },
         sceneFitOptions,

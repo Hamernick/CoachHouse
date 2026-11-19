@@ -48,9 +48,9 @@ function AnchoredChat({ children }: { children: ReactNode }) {
   const returnVersion = useRef(0)
   const returnZoom = touch ? 1 : DESKTOP_RETURN_ZOOM
   const compactChatKit = touch && chatKit
-  const chatScale = compactChatKit ? 1 : CANVAS_CHAT_SCALE
+  const chatScale = chatKit ? 1 : CANVAS_CHAT_SCALE
   const returnScale = returnZoom * chatScale
-  const widthScale = chatKit && !touch ? CANVAS_CHAT_SCALE : returnScale
+  const widthScale = chatKit ? 1 : returnScale
   const width = Math.min(touch ? 700 : DESKTOP_CHAT_WIDTH, Math.max(240, size.x - (compactChatKit ? 32 : 100)) / widthScale)
   const renderedZoom = viewport.zoom * chatScale
   const projected = anchor ? { x: anchor.x * viewport.zoom + viewport.x, y: anchor.y * viewport.zoom + viewport.y } : { x: size.x / 2, y: size.y * .45 }
@@ -212,9 +212,8 @@ function AnchoredChat({ children }: { children: ReactNode }) {
       </div>
     </motion.div>, surface) : null
 
-  // Give the transcript the available height at the readable scale. At closer
-  // desktop zooms, cap its scroll area so the panel still fits at home.
-  const panelScale = touch ? returnScale : Math.max(returnScale, renderedZoom)
+  // ChatKit lays out once in canvas coordinates. The canvas transform handles zoom.
+  const panelScale = chatKit ? 1 : touch ? returnScale : Math.max(returnScale, renderedZoom)
   const panelPlanningReserve = touch && !compactChatKit && planningHeight > 0 ? Math.min(240, size.y * .3 / returnScale) + 12 : planningReserve
   const availablePanelHeight = (size.y - 64 - (compactChatKit ? Math.max(56, navigationBottom) : 56)) / panelScale - composerHeight - 18 - panelPlanningReserve
   const panelHeight = Math.max(0, Math.min(touch ? 560 : 800, availablePanelHeight))
