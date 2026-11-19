@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation"
 import { useTheme } from "next-themes"
 import { ChatKit, useChatKit } from "@openai/chatkit-react"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { COMPOSER_SIGNED_OUT_EVENT } from "../lib/conversation-composer-draft"
+import { COMPOSER_SIGNED_OUT_EVENT, readConversationSelection, writeConversationSelection } from "../lib/conversation-composer-draft"
 import { Button } from "@/components/ui/button"
 import { quoteWorkspaceResearch, stopWorkspaceResearch } from "../research-actions"
 import type { NewObjectiveTarget } from "../research-types"
@@ -16,8 +16,9 @@ import { useResearchConversation } from "./use-research-conversation"
 type Quote = { maximumCredits: number; tariffVersion: string; billingMode?: "staging_allowance" }
 const endpoint = "/api/workspace-ai/chatkit"
 
-export function WorkspaceChatKit({ organizationId, canvasId, revision, disabled }: Omit<NewObjectiveTarget, "mode"> & { disabled: boolean }) {
+export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, disabled }: Omit<NewObjectiveTarget, "mode"> & { disabled: boolean; userId: string }) {
   const target = useMemo(() => ({ mode: "new_objective" as const, organizationId, canvasId, revision }), [organizationId, canvasId, revision])
+  const scope = useMemo(() => ({ userId, organizationId, canvasId }), [userId, organizationId, canvasId])
   const [quote, setQuote] = useState<Quote | null>(null)
   const [failure, setFailure] = useState("")
   const [active, setActive] = useState<string | null>(null)
@@ -89,15 +90,20 @@ export function WorkspaceChatKit({ organizationId, canvasId, revision, disabled 
       headers.set("x-chat-run", id)
       headers.set("x-chat-quote", JSON.stringify(quote))
       const response = await fetch(request, { headers, credentials: "same-origin" })
+      if (response.ok && alive.current) writeConversationSelection(scope, message.params?.thread_id ?? id)
       return observeChatKitStream(response, request.signal, turn)
     }
     return fetch(request, { headers, credentials: "same-origin" })
-  }, [target, quote, disabled, signedOut])
+  }, [target, scope, quote, disabled, signedOut])
 
   const [selected, setSelected] = useState<string | null>(null)
   const conversation = useResearchConversation(target, !signedOut, (_id, _automatic, _target, threadId) => {
-    if (threadId && !lastRun.current) { setHandoffThread(threadId); setSelected(threadId) }
-  })
+    if (threadId && !lastRun.current) {
+      writeConversationSelection(scope, threadId)
+      setHandoffThread(threadId)
+      setSelected(threadId)
+    }
+  }, undefined, () => readConversationSelection(scope))
   const finish = async (allowStop: boolean) => {
     if (!alive.current) return
     setActive(null)
@@ -132,6 +138,7 @@ export function WorkspaceChatKit({ organizationId, canvasId, revision, disabled 
     onError: ({ error }) => { void finish(false); setFailure(error.message || "Chat could not be loaded.") },
   })
   const fresh = () => {
+    writeConversationSelection(scope, null)
     setHandoffThread(null)
     conversation.clear()
     setSelected(null)

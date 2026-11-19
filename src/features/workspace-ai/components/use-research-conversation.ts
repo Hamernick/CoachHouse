@@ -4,7 +4,7 @@ import { getWorkspaceConversation, updateWorkspaceConversation } from "../conver
 import type { NewObjectiveTarget, ResearchTarget } from "../research-types"
 import type { ChatMutation, ResearchConversationEntry, ResearchConversationTurn } from "../lib/research-conversation"
 
-export function useResearchConversation(target: NewObjectiveTarget, enabled: boolean, onRestore: (id: string, automatic: boolean, target?: ResearchTarget, threadId?: string) => void, initialThread?: string | null) {
+export function useResearchConversation(target: NewObjectiveTarget, enabled: boolean, onRestore: (id: string, automatic: boolean, target?: ResearchTarget, threadId?: string) => void, initialThread?: string | null, rememberedThread?: () => string | undefined) {
   const [entries, setEntries] = useState<ResearchConversationEntry[]>([])
   const [turns, setTurns] = useState<ResearchConversationTurn[]>([])
   const [rootId, setRootId] = useState<string | null>(null)
@@ -29,8 +29,11 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
       if (!alive.current || version !== epoch.current) return
       if ("error" in list) throw new Error(list.error)
       setEntries(list.entries)
+      const remembered = options.automatic ? rememberedThread?.() : undefined
+      if (remembered === "" && !options.preferredRoot) return
+      const accessibleThread = remembered && list.entries.find(entry => entry.rootId === remembered)?.rootId
       const selected = options.rootId ?? options.preferredRoot ?? (options.id ? list.entries.find(entry => entry.id === options.id)?.rootId : root.current)
-        ?? (options.restore ? list.entries.at(-1)?.rootId : undefined)
+        ?? accessibleThread ?? (options.restore ? list.entries.at(-1)?.rootId : undefined)
       if (!selected) return
       const reply = await getWorkspaceConversation(latestTarget.current, selected)
       if (!alive.current || version !== epoch.current) return

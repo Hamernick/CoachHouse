@@ -15,6 +15,18 @@ export function composerDraftStorage(): Storage | null {
   try { return typeof sessionStorage === "undefined" ? null : sessionStorage } catch { return null }
 }
 
+// The sidebar remembers only a navigation preference. Reopen it only if the
+// current workspace history still includes the thread.
+export function readConversationSelection(scope: ConversationComposerScope): string | undefined {
+  try { return composerDraftStorage()?.getItem(scopeKey(scope) + "selected") ?? undefined }
+  catch { return undefined }
+}
+
+export function writeConversationSelection(scope: ConversationComposerScope, thread: string | null) {
+  try { composerDraftStorage()?.setItem(scopeKey(scope) + "selected", thread ?? "") }
+  catch { /* The active selection still works when storage is unavailable. */ }
+}
+
 /** Recovery contains user-authored prose only. Source labels and references must
  * be selected again after reload; browser storage never establishes access. */
 export function writeConversationComposerDraft(storage: Storage | null, scope: ConversationComposerScope, rootId: string, turnId: string, text: string): ConversationComposerDraft | null {

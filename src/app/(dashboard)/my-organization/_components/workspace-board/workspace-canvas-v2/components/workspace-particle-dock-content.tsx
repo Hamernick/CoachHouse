@@ -68,7 +68,7 @@ export function WorkspaceParticleComposerSlot({ session,sourceScope,organization
   const params = useSearchParams()
   const chatKit = params.get("chat") !== "workspace" && process.env.NEXT_PUBLIC_WORKSPACE_CHATKIT_PREVIEW === "true"
   if (chatKit && process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true" && session.graph && session.canEdit) {
-    return <WorkspaceChatKit key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])}
+    return <WorkspaceChatKit userId={sourceScope.userId} key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])}
       disabled={!session.editable || session.pending || Boolean(session.error)}
       organizationId={sourceScope.organizationId} canvasId={workspaceCanvasId ?? null} revision={session.graph.revision} />
   }
