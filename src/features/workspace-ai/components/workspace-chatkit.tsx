@@ -6,7 +6,6 @@ import { useTheme } from "next-themes"
 import { ChatKit, useChatKit } from "@openai/chatkit-react"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { COMPOSER_SIGNED_OUT_EVENT, readConversationSelection, writeConversationSelection } from "../lib/conversation-composer-draft"
-import { Button } from "@/components/ui/button"
 import { quoteWorkspaceResearch, stopWorkspaceResearch } from "../research-actions"
 import type { NewObjectiveTarget } from "../research-types"
 import { observeChatKitStream, type ChatKitTurnTransport } from "../lib/chatkit-turn-transport"
@@ -23,7 +22,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
   const [failure, setFailure] = useState("")
   const [active, setActive] = useState<string | null>(null)
   const [signedOut, setSignedOut] = useState(false)
-  const [version, setVersion] = useState(0)
+  const [requiresAgreement, setRequiresAgreement] = useState(false)
   const alive = useRef(false)
   const [handoffThread, setHandoffThread] = useState<string | null>(null)
   const params = useSearchParams()
@@ -57,6 +56,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
   useEffect(() => {
     let current = true
     setQuote(null)
+    setRequiresAgreement(false)
     setFailure("")
     quoteWorkspaceResearch(target).then(result => {
       if (!current) return
@@ -66,12 +66,12 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
           : code === "ai_disabled" ? "AI generation is disabled for this preview."
           : code ? `New messages are unavailable (${code.replaceAll("_", " ")}).` : "Pricing is unavailable for new messages.")
       }
-      else if ("embedding" in result && result.embedding) setFailure("Use the workspace composer to review the document processing agreement.")
+      else if ("embedding" in result && result.embedding) setRequiresAgreement(true)
       else setQuote({ maximumCredits: result.maximumCredits, tariffVersion: result.tariffVersion,
         ...("billingMode" in result ? { billingMode: result.billingMode } : {}) })
     }).catch(() => { if (current) setFailure("Chat could not be loaded.") })
     return () => { current = false }
-  }, [target, version])
+  }, [target])
 
   const transport = useCallback<typeof fetch>(async (url, init) => {
     const request = new Request(url instanceof Request ? url : new URL(String(url), location.href), init)
@@ -121,11 +121,11 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
   const kit = useChatKit({
     initialThread: selected,
     api: { url: endpoint, domainKey, fetch: transport },
-    theme: { colorScheme: resolvedTheme === "dark" ? "dark" : "light", radius: "round" },
+    theme: { colorScheme: resolvedTheme === "dark" ? "dark" : "light" },
     header: { enabled: false }, history: { enabled: false }, thread: { autoScroll: true },
-    composer: { placeholder: "Message Coach House", attachments: { enabled: false } },
+    composer: { attachments: { enabled: false } },
     threadItemActions: { feedback: false, retry: false },
-    disclaimer: quote ? { text: quote.billingMode === "staging_allowance" ? "Staging allowance · No member credits" : `Up to ${quote.maximumCredits} credits per message` } : undefined,
+    disclaimer: quote && !quote.billingMode && quote.maximumCredits > 0 ? { text: `Up to ${quote.maximumCredits} credits per message` } : undefined,
     onEffect: ({ name, data }) => {
       const run = lastRun.current
       if (name === "interrupted_reply" && run && data?.run === run.id && typeof data.delta === "string"
@@ -144,17 +144,21 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     setSelected(null)
     if (kit.ref.current?.setThreadId) void kit.setThreadId(null)
   }
+  const needsWorkspaceComposer = conversation.turns.some(turn => turn.rootId === handoffThread && !turn.unavailable && (
+    turn.savedPlan || turn.responseKind === "proposal" || turn.responseKind === "clarify" ||
+    (turn.target && turn.target.mode !== "new_objective") || ["running", "reconciling"].includes(turn.status)
+  ))
   if (signedOut) return null
   return <div data-workspace-chatkit className="nodrag nopan nowheel w-full">
     <WorkspaceChatSidebar conversation={conversation} disabled={disabled || Boolean(active)} onNew={fresh} onDeleted={fresh} />
     <Script src="https://cdn.platform.openai.com/deployments/chatkit/chatkit.js" onError={() => setFailure("ChatKit could not load.")} />
-    {failure && <div role="alert" className="flex items-center gap-2 p-3 text-sm">{failure}
-      <Button variant="ghost" size="sm" onClick={() => setVersion(value => value + 1)}>Reload chat</Button>
-      </div>}
+    {failure && <p role="alert" className="p-3 text-sm">{failure}</p>}
     {conversation.error && <p role="alert" className="p-3 text-sm">{conversation.error}</p>}
     {domainKey && !conversation.error ? <ChatKit key={selected ?? "new"} control={kit.control} className="block h-[var(--workspace-chat-panel-height,min(34rem,70dvh))] w-full" />
       : !failure && !conversation.error && <p role="status" className="p-3 text-sm">{domainKey ? "Loading chat…" : "Chat domain is unavailable."}</p>}
 
-    <a href={handoffHref} className="inline-block px-3 py-1 text-sm text-muted-foreground underline">Open workspace composer</a>
+    {!active && (requiresAgreement || needsWorkspaceComposer) && <a href={handoffHref} className="inline-block px-3 py-1 text-sm text-muted-foreground underline">
+      {requiresAgreement ? "Review document processing agreement" : "Open workspace composer"}
+    </a>}
   </div>
 }
