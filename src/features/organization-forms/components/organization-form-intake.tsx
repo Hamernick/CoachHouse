@@ -9,8 +9,8 @@ import type { FormDefinition } from "../types"
 import { IntakeRequestError, sendFormCommand } from "../hooks/intake-client"
 import { OrganizationFormAnswerField } from "./organization-form-answer-field"
 
-export function OrganizationFormIntake({ formId, versionId, definition, organization, audience = "public" }: {
-  formId: string; versionId: string; definition: FormDefinition; organization: string; audience?: "public" | "guest"
+export function OrganizationFormIntake({ versionId, definition, organization, audience = "public" }: {
+  versionId: string; definition: FormDefinition; organization: string; audience?: "public" | "guest"
 }) {
   const id = useId(); const root = useRef<HTMLFormElement>(null); const busy = useRef(false)
   const [ready, setReady] = useState(false)
@@ -38,7 +38,7 @@ export function OrganizationFormIntake({ formId, versionId, definition, organiza
       return
     }
     const command: FormIntakeCommand = retry ?? { action: "submit", audience,
-      submission: { id: crypto.randomUUID(), formId, versionId, answers: checked.ok ? checked.answers : [] } }
+      submission: { id: crypto.randomUUID(), versionId, answers: checked.ok ? checked.answers : [] } }
     busy.current = true; setPending(true); setError("")
     try {
       const receipt = formReceiptSchema.parse(await sendFormCommand(command))

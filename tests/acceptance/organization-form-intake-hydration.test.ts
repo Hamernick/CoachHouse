@@ -6,7 +6,6 @@ import { OrganizationFormIntake } from "@/features/organization-forms/components
 describe("public intake before JavaScript is ready", () => {
   it("disables answers and submission in SSR so visible input cannot diverge from controlled answers", () => {
     const html = renderToStaticMarkup(createElement(OrganizationFormIntake, {
-      formId: "10000000-0000-4000-8000-000000000001",
       versionId: "10000000-0000-4000-8000-000000000002", organization: "Synthetic organization",
       definition: { questions: [{ id: "10000000-0000-4000-8000-000000000003", type: "text", label: "Name", required: false }] },
     }))

@@ -20,6 +20,21 @@ beforeEach(() => {
   mocks.auth.mockResolvedValue({ data: { user: { id: id(1) } }, error: null })
 })
 describe("direct intake service boundary", () => {
+  it.each(["public", "guest"] as const)("binds a %s submission to the authorized immutable source without a placement ID", async audience => {
+    const { formId: _sourceId, ...versionSubmission } = submission
+    mocks.rpc.mockResolvedValueOnce({ data: version }).mockResolvedValueOnce({ data: receipt })
+    expect(await runFormIntake(audience === "public" ? null : id(4), { action: "submit", audience, submission: versionSubmission })).toEqual(receipt)
+    expect(mocks.rpc.mock.calls[0][1].p_command).toEqual({ action: "version", versionId: version.id, audience })
+    const write = mocks.rpc.mock.calls[1][1].p_command
+    expect(write).toMatchObject({ action: "submit", version, answers: submission.answers, versionId: version.id })
+    expect(write.hash).toBe(createHash("sha256").update(JSON.stringify(submission)).digest("hex"))
+  })
+  it.each(["public", "guest"] as const)("denies unavailable %s versions before writing a submission without source ID", async audience => {
+    const { formId: _sourceId, ...versionSubmission } = submission
+    mocks.rpc.mockResolvedValueOnce({ error: { code: "42501", message: "private detail" } })
+    await expect(runFormIntake(audience === "public" ? null : id(4), { action: "submit", audience, submission: versionSubmission })).rejects.toMatchObject({ status: 403, uncertain: false })
+    expect(mocks.rpc).toHaveBeenCalledTimes(1)
+  })
   it.each([null, { ...command, actorId: id(2) }, { ...correction, expectedRevision: 0 }, { action: "unknown" }])("rejects invalid input before dispatch", async input => {
     await expect(runFormIntake(id(1), input as Parameters<typeof runFormIntake>[1])).rejects.toMatchObject({ status: 400, uncertain: false })
     expect(mocks.rpc).not.toHaveBeenCalled()

@@ -44,7 +44,7 @@ export const formIntakeCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("recover_form"), ...recoveryTarget, formId: z.uuid(), operationId: z.uuid(), expectedRevision: z.int().positive() }).refine(validRecoveryTarget, "Choose one recovery target"),
   z.strictObject({ action: z.literal("response_versions"), versionId: z.uuid(), before: z.uuid().optional() }),
   z.strictObject({ action: z.literal("versions"), pageId: z.uuid(), before: z.uuid().optional() }),
-  z.strictObject({ action: z.literal("submit"), audience: formIntakeAudienceSchema, submission: formSubmissionSchema }),
+  z.strictObject({ action: z.literal("submit"), audience: formIntakeAudienceSchema, submission: formSubmissionSchema.extend({ formId: z.uuid().optional() }) }),
   z.strictObject({ action: z.literal("responses"), versionId: z.uuid(), before: z.uuid().optional() }),
   z.strictObject({ action: z.literal("response"), versionId: z.uuid(), id: z.uuid() }),
   z.strictObject({ action: z.literal("correct"), versionId: z.uuid(), id: z.uuid(), operationId: z.uuid(),
