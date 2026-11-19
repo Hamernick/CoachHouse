@@ -59,14 +59,8 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     setRequiresAgreement(false)
     setFailure("")
     quoteWorkspaceResearch(target).then(result => {
-      if (!current) return
-      if ("error" in result || !("maximumCredits" in result)) {
-        const code = "failure" in result ? result.failure?.code : undefined
-        setFailure(code === "staging_expired" ? "The staging AI allowance has expired."
-          : code === "ai_disabled" ? "AI generation is disabled for this preview."
-          : code ? `New messages are unavailable (${code.replaceAll("_", " ")}).` : "Pricing is unavailable for new messages.")
-      }
-      else if ("embedding" in result && result.embedding) setRequiresAgreement(true)
+      if (!current || "error" in result || !("maximumCredits" in result)) return
+      if ("embedding" in result && result.embedding) setRequiresAgreement(true)
       else setQuote({ maximumCredits: result.maximumCredits, tariffVersion: result.tariffVersion,
         ...("billingMode" in result ? { billingMode: result.billingMode } : {}) })
     }).catch(() => { if (current) setFailure("Chat could not be loaded.") })
@@ -81,7 +75,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     const message = await request.clone().json()
     if (["threads.create", "threads.add_user_message"].includes(message.type)) {
       if (disabled || signedOut) throw new Error("This workspace is unavailable for editing.")
-      if (!quote) throw new Error("Chat pricing is unavailable.")
+      if (!quote) throw new Error("New messages are unavailable.")
       const id = crypto.randomUUID()
       const turn = { id, text: "", interrupted: false, ended: false }
       setHandoffThread(message.params?.thread_id ?? id)
