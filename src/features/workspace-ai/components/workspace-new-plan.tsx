@@ -25,6 +25,7 @@ type Planner = {
 }
 type Props = {
   organizationId: string; userId: string; canvasId: string | null; revision: number
+  reviewDocumentProcessing?: boolean
   initialThread?: string | null
   enabled?: boolean; children: (planner: Planner | undefined) => ReactNode
   onOpenPlan?: (id: string) => void
@@ -35,8 +36,8 @@ type Props = {
 export function WorkspaceNewPlan(props: Props) {
   return <NewPlanSession key={`${props.userId}:${props.organizationId}:${props.canvasId ?? "default"}`} {...props} />
 }
-function NewPlanSession({ organizationId, userId, canvasId, revision, disabled, onProposal, onOpenPlan, children, initialThread, enabled = true }: Props) {
-  const [target, setTarget] = useState<ResearchTarget | null>(null)
+function NewPlanSession({ organizationId, userId, canvasId, revision, disabled, onProposal, onOpenPlan, children, initialThread, reviewDocumentProcessing, enabled = true }: Props) {
+  const [target, setTarget] = useState<ResearchTarget | null>(() => reviewDocumentProcessing && !initialThread ? { mode: "new_objective", organizationId, canvasId, revision } : null)
   const [boardRevision, setBoardRevision] = useState(revision)
   const [input, updateInput] = useState("")
   const [followup, setFollowup] = useState("")
@@ -58,7 +59,7 @@ function NewPlanSession({ organizationId, userId, canvasId, revision, disabled, 
     }
   })
   const setInput = (prompt: string) => { updateInput(prompt); context.retain(prompt) }
-  const [focusVersion, setFocusVersion] = useState(0)
+  const [focusVersion, setFocusVersion] = useState(reviewDocumentProcessing && !initialThread ? 1 : 0)
   const saved = useRef(false), opened = useRef(false), sessionVersion = useRef(0)
   const [turn, setTurn] = useState<{ key: number; parentRunId?: string; restoreRunId?: string; autoStart?: boolean }>({ key: 0 })
   const [preparing, setPreparing] = useState(false)
@@ -82,8 +83,21 @@ function NewPlanSession({ organizationId, userId, canvasId, revision, disabled, 
     context.control.reconcile(draft?.context ?? [])
     if (!automatic || initialThread) setFocusVersion(version => version + 1)
     setBoardRevision(revision)
-    setTarget(restoredTarget ?? { mode: "new_objective", organizationId, canvasId, revision })
-    setTurn(previous => ({ key: previous.key + 1, restoreRunId: id }))
+    const restoreTurn = () => {
+      setTarget(restoredTarget ?? { mode: "new_objective", organizationId, canvasId, revision })
+      setTurn(previous => ({ key: previous.key + 1, restoreRunId: id }))
+    }
+    if (automatic && reviewDocumentProcessing && initialThread) {
+      const version = sessionVersion.current
+      void prepareWorkspaceConversationTurn({ mode: "new_objective", organizationId, canvasId, revision }, id).then(next => {
+        if (signedOut.current || version !== sessionVersion.current || activeTurn.current !== id) return
+        if ("error" in next) { restoreTurn(); toast.error(next.error); return }
+        setTarget(next.target)
+        setTurn(previous => ({ key: previous.key + 1, parentRunId: id }))
+      }).catch(() => {
+        if (!signedOut.current && version === sessionVersion.current) restoreTurn()
+      })
+    } else restoreTurn()
   }, initialThread, () => initialThread === null ? "" : undefined)
   const clearSignedOutDrafts = useEffectEvent(() => {
     signedOut.current = true; pendingRestore.current = null; submittedDraft.current = null

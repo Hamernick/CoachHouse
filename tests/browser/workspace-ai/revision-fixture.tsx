@@ -11,6 +11,7 @@ import { ParticleComposer } from "../../../src/features/workspace-particles/comp
 import { ParticleNode } from "../../../src/features/workspace-particles/components/particle-node"
 import { useParticleCreate } from "../../../src/features/workspace-particles/hooks/use-particle-create"
 import { AiUsageProvider } from "../../../src/features/ai-credits/client"
+import { WorkspaceChatKit } from "../../../src/features/workspace-ai/components/workspace-chatkit"
 import { WorkspaceNewPlan } from "../../../src/features/workspace-ai/components/workspace-new-plan"
 import { useRef, useState } from "react"
 import { PlanParticleList } from "../../../src/features/workspace-objectives/components/plan-particle-list"
@@ -88,7 +89,9 @@ function RevisionSession() {
   } as unknown as PlanningControls
   const actions=useParticlePlans(scope,controls)
   const objective=graph.particles.find(particle=>particle.type==="objective")
-  const newEntry=new URLSearchParams(window.location.search).has("new-objective")
+  const params = new URLSearchParams(window.location.search)
+  const newEntry = params.has("new-objective")
+  if (params.get("chat") === "chatkit") return <WorkspaceChatKit {...scope} canvasId={null} revision={graph.revision} disabled={false} />
   return <div className={visiblePlacement ? "workspace-layout-surface relative h-screen w-screen" : "w-full"}><ResearchBoardDropProvider canvas={dropCanvas} enabled><div ref={setDropCanvas} className={visiblePlacement ? "absolute inset-0" : "fixed left-0 top-0 h-[400px] w-[240px]"} data-testid="research-drop-canvas" data-workspace-canvas-flow-frame={visiblePlacement ? "true" : undefined}><ReactFlow nodeTypes={placementNodeTypes} nodes={visiblePlacement ? graph.particles.map(item => ({ id: item.id, type: "particle", position: item.position, data: { particle: item, editable: false, onOpen: () => {}, onEdit: () => {} }, style: { width: particlePlacementBounds(item, true).width, height: particlePlacementBounds(item, true).height } })) : []} defaultViewport={{x:40,y:30,zoom:0.5}} /></div><main className={`mx-auto max-w-xl space-y-3 bg-background p-4 text-foreground ${new URLSearchParams(window.location.search).has("stacked-menu") ? "relative z-10" : ""}`}>
     <p>Fictional revision fixture. Simulated research and browser persistence; no live AI or production connection.</p>
     <div className="flex flex-wrap gap-2"><Button onClick={()=>setOwner(!owner)}>{owner?"Use member role":"Use owner role"}</Button><Button onClick={()=>{
@@ -97,7 +100,7 @@ function RevisionSession() {
       void commit([{kind:"put_particle",expectedRevision:latest.revision,particle:{...latest,data:{...latest.data,planning:{...latest.data.planning,plans:latest.data.planning.plans.map(plan=>plan.id===revisionIds.first?{...plan,summary:"Changed in the fixture"}:plan)}}}}])
     }}>Advance fixture plan revision</Button></div>
     {error&&<p role="alert">{error}</p>}
-    {newEntry && <WorkspaceCanvasChatContext.Provider value={visiblePlacement}><WorkspaceCanvasChat><div className={visiblePlacement ? "relative z-20" : "fixed inset-x-0 bottom-4 z-20 mx-auto max-w-xl"}><WorkspaceNewPlan {...scope} canvasId={null} revision={graph.revision} disabled={false} enabled={plannerEnabled} onProposal={async (result, draft, placement)=>{
+    {newEntry && <WorkspaceCanvasChatContext.Provider value={visiblePlacement}><WorkspaceCanvasChat><div className={visiblePlacement ? "relative z-20" : "fixed inset-x-0 bottom-4 z-20 mx-auto max-w-xl"}><WorkspaceNewPlan initialThread={params.get("thread") ?? (params.get("chat") === "workspace" ? null : undefined)} reviewDocumentProcessing={params.get("review") === "document-processing"} {...scope} canvasId={null} revision={graph.revision} disabled={false} enabled={plannerEnabled} onProposal={async (result, draft, placement)=>{
         const before = current.current
         const position = placement ?? (visiblePlacement ? placementControl.prepare(before, result, scope.userId, draft) : undefined)
         const saved = await controls.applyResearch(result.runId,result.target.mode === "new_objective" ? result.target : result.target.objectiveId,draft,position)

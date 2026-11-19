@@ -26,13 +26,6 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
   const alive = useRef(false)
   const [handoffThread, setHandoffThread] = useState<string | null>(null)
   const params = useSearchParams()
-  const handoffHref = useMemo(() => {
-    const handoff = new URLSearchParams(params.toString())
-    handoff.set("chat", "workspace")
-    if (handoffThread) handoff.set("thread", handoffThread)
-    else handoff.delete("thread")
-    return `?${handoff}`
-  }, [params, handoffThread])
   const lastRun = useRef<({ id: string; text: string; proof?: string } & ChatKitTurnTransport) | null>(null)
   useLayoutEffect(() => {
     const leaving = () => { lastRun.current = null; alive.current = false }
@@ -138,10 +131,22 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     setSelected(null)
     if (kit.ref.current?.setThreadId) void kit.setThreadId(null)
   }
-  const needsWorkspaceComposer = conversation.turns.some(turn => turn.rootId === handoffThread && !turn.unavailable && (
-    turn.savedPlan || turn.responseKind === "proposal" || turn.responseKind === "clarify" ||
-    (turn.target && turn.target.mode !== "new_objective") || ["running", "reconciling"].includes(turn.status)
-  ))
+  const latest = conversation.turns.at(-1)
+  const needsWorkspaceComposer = latest?.rootId === handoffThread && !latest.unavailable && (
+    latest.savedPlan || (latest.target && latest.target.mode !== "new_objective") ||
+    ["running", "reconciling"].includes(latest.status) ||
+    (latest.status === "succeeded" && (latest.responseKind === "proposal" || latest.responseKind === "clarify"))
+  )
+  const reviewAgreement = requiresAgreement && !needsWorkspaceComposer
+  const handoffHref = useMemo(() => {
+    const handoff = new URLSearchParams(params.toString())
+    handoff.set("chat", "workspace")
+    if (reviewAgreement) handoff.set("review", "document-processing")
+    else handoff.delete("review")
+    if (handoffThread) handoff.set("thread", handoffThread)
+    else handoff.delete("thread")
+    return `?${handoff}`
+  }, [params, handoffThread, reviewAgreement])
   if (signedOut) return null
   return <div data-workspace-chatkit className="nodrag nopan nowheel w-full">
     <WorkspaceChatSidebar conversation={conversation} disabled={disabled || Boolean(active)} onNew={fresh} onDeleted={fresh} />
@@ -151,8 +156,8 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     {domainKey && !conversation.error ? <ChatKit key={selected ?? "new"} control={kit.control} className="block h-[var(--workspace-chat-panel-height,min(34rem,70dvh))] w-full" />
       : !failure && !conversation.error && <p role="status" className="p-3 text-sm">{domainKey ? "Loading chat…" : "Chat domain is unavailable."}</p>}
 
-    {!active && (requiresAgreement || needsWorkspaceComposer) && <a href={handoffHref} className="inline-block px-3 py-1 text-sm text-muted-foreground underline">
-      {requiresAgreement ? "Review document processing agreement" : "Open workspace composer"}
+    {!active && !conversation.loading && !conversation.error && (reviewAgreement || needsWorkspaceComposer) && <a href={handoffHref} className="inline-block px-3 py-1 text-sm text-muted-foreground underline">
+      {reviewAgreement ? "Review document processing agreement" : "Open workspace composer"}
     </a>}
   </div>
 }

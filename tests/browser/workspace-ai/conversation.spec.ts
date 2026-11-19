@@ -303,7 +303,7 @@ for (const protocol of ["json", "stream"] as const) test(`reopened chat revises 
     const { rootId } = route.request().postDataJSON()
     const selected = rootId ? turns : turns.slice(-1)
     const entries = selected.map(turn => ({ id: turn.request.id, rootId: turns[0].request.id, target: turn.request.target,
-      turn: turns.indexOf(turn) + 1, createdAt: `2026-11-05T12:00:0${turns.indexOf(turn)}Z`, status: "succeeded", title: turn.result.title }))
+      turn: turns.indexOf(turn) + 1, createdAt: `2026-11-05T12:00:0${turns.indexOf(turn)}Z`, status: "succeeded", responseKind: "proposal", title: turn.result.title }))
     await route.fulfill({ json: { entries, ...(rootId ? { turns: await Promise.all(selected.map(async (turn, index) => {
       const applied = await saved(turn.request.id)
       return { ...entries[index], prompt: turn.request.prompt, summary: applied ? null : turn.result.summary, title: turn.result.title,
@@ -347,10 +347,19 @@ for (const protocol of ["json", "stream"] as const) test(`reopened chat revises 
       await route.fulfill({ status: 200, headers: Object.fromEntries(response.headers), body: await response.text() })
     }
   })
+  const openHandoff = async () => {
+    await page.goto("/?revisions&new-objective&chat=chatkit")
+    await page.getByRole("link", { name: "Open workspace composer" }).click()
+    expect(new URL(page.url()).searchParams.get("thread")).toBe(turns[0].request.id)
+  }
   await page.goto("/?revisions&new-objective")
   const input = page.getByRole("textbox", { name: "Plan an objective or search Particles" })
   await input.fill("Plan a garden"); await input.press("Enter")
   await page.getByRole("button", { name: "Generate plan", exact: true }).click()
+  if (protocol === "json") {
+    await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeEnabled()
+    await openHandoff()
+  }
   await page.getByRole("button", { name: "Add to board", exact: true }).click()
   await page.getByRole("list", { name: "Objectives list" }).getByRole("button", { name: "Garden pilot Not started", exact: true }).click()
   await page.getByRole("button", { name: "Accept Garden pilot", exact: true }).click()
@@ -360,8 +369,8 @@ for (const protocol of ["json", "stream"] as const) test(`reopened chat revises 
   expect(notes.map((p: {title: string}) => p.title).sort()).toEqual(["Prepare check-in", "Welcome volunteers"])
   expect(originalPlan.links).toEqual([{ source: notes.find((p: {title: string}) => p.title === "Welcome volunteers").id,
     target: notes.find((p: {title: string}) => p.title === "Prepare check-in").id }])
-  await page.reload()
-  await input.hover(); await page.getByRole("button", { name: "Open", exact: true }).click()
+  if (protocol === "json") await openHandoff()
+  else { await page.reload(); await input.hover(); await page.getByRole("button", { name: "Open", exact: true }).click() }
   await expect(input).toHaveAttribute("contenteditable", "true")
   await input.fill("Rename this plan Revised garden pilot. Keep the same work."); await input.press("Enter")
   await expect.poll(() => turns.length).toBe(2)
@@ -380,7 +389,7 @@ for (const protocol of ["json", "stream"] as const) test(`reopened chat revises 
   expect(next.data.planning.plans).toHaveLength(1)
   expect(next.data.planning.plans[0]).toMatchObject({ id: originalPlan.id, title: "Revised garden pilot", particleIds: originalPlan.particleIds, links: originalPlan.links })
   expect(revised.particles.filter((p: {id: string}) => originalPlan.particleIds.includes(p.id))).toEqual(notes)
-  await page.reload(); await input.hover(); await page.getByRole("button", { name: "Open", exact: true }).click()
+  await page.goto("/?revisions&new-objective"); await input.hover(); await page.getByRole("button", { name: "Open", exact: true }).click()
   await expect(input).toHaveAttribute("contenteditable", "true")
   await expect(page.getByRole("list", { name: "Conversation", exact: true }).getByRole("listitem")).toHaveCount(2)
   expect(await graph()).toEqual(revised)
@@ -605,8 +614,10 @@ test("structured questions preserve drafts and scope, reconcile one answer and r
   await expect(widget).toHaveCount(0)
   await sidebar.getByRole("button", { name: "Planning questions", exact: true }).click()
   await expect(widget.getByRole("radio", { name: "Small pilot", exact: true })).toBeChecked()
-  await page.reload()
+  await page.goto("/?revisions&new-objective&chat=chatkit")
   await sidebar.getByRole("button", { name: "Planning questions", exact: true }).click()
+  await page.getByRole("link", { name: "Open workspace composer" }).click()
+  expect(new URL(page.url()).searchParams.get("thread")).toBe(turns[0].request.id)
   await expect(widget.getByRole("radio", { name: "Small pilot", exact: true })).toBeChecked()
   expect(turns).toHaveLength(1)
   await page.setViewportSize({ width: 390, height: 844 })
