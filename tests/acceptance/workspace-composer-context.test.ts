@@ -30,6 +30,30 @@ const document: KnowledgeRecord={id:"document:mission",kind:"document",title:"Mi
 beforeEach(()=>{vi.clearAllMocks();vi.stubEnv("WORKSPACE_AI_PERSONAL_MEMORY_ENABLED","0");vi.stubEnv("WORKSPACE_AI_ORGANIZATION_MEMORY_ENABLED","0");mocks.context.mockResolvedValue(context);mocks.load.mockImplementation(async kind=>kind==="document"?[document]:[]);mocks.team.mockResolvedValue([])})
 afterEach(()=>vi.unstubAllEnvs())
 describe("composer context evidence",()=>{
+ it("reopens the same saved thread after the ChatKit service recovers", async () => {
+  const { handleWorkspaceChatKit } = await import("@/features/workspace-ai/server/chatkit")
+  const history = await import("@/features/workspace-ai/server/chatkit-history")
+  vi.stubEnv("WORKSPACE_CHATKIT_SERVICE_URL", "https://service.test")
+  vi.stubEnv("WORKSPACE_CHATKIT_BRIDGE_KEY", "0".repeat(64))
+  const thread = history.chatThread(ID(42), "2026-11-19T12:00:00Z", "Saved plan")
+  const read = vi.spyOn(history, "readChatThread").mockResolvedValue(thread)
+  const forward = vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new TypeError("Service offline"))
+    .mockResolvedValueOnce(new Response(null, { status: 502 })).mockResolvedValueOnce(Response.json(thread))
+  const open = () => handleWorkspaceChatKit(new Request("https://workspace.test/api/workspace-ai/chatkit", {
+   method: "POST", headers: { origin: "https://workspace.test", "x-chat-scope": JSON.stringify(target) },
+   body: JSON.stringify({ type: "threads.get_by_id", params: { thread_id: thread.id } }),
+  }))
+  try {
+   for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await open()
+    expect(response.status).toBe(503)
+    expect(response.headers.get("cache-control")).toBe("no-store")
+   }
+   expect(await (await open()).json()).toEqual(thread)
+   expect(read).toHaveBeenCalledTimes(3)
+   expect(forward).toHaveBeenCalledTimes(3)
+  } finally { read.mockRestore(); forward.mockRestore() }
+ })
  it("binds ChatKit tags to authorized source titles and revisions before forwarding a turn", async () => {
   const { handleWorkspaceChatKit } = await import("@/features/workspace-ai/server/chatkit")
   vi.stubEnv("WORKSPACE_CHATKIT_SERVICE_URL", "https://service.test")

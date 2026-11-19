@@ -68,8 +68,13 @@ export async function handleWorkspaceChatKit(request: Request) {
     }
     const body = JSON.stringify({ message: { ...message, metadata: {} }, thread, threads, turn })
     const headers = await bridgeHeaders("process", body, turn ? workspaceSessionCookie(request) : "")
-    const response = await fetch(chatKitEndpoint(), { method: "POST", headers, body, redirect: "error", cache: "no-store", signal: request.signal })
-    if (!response.ok) throw new Error("Chat service unavailable")
+    const endpoint = chatKitEndpoint()
+    const response = await fetch(endpoint, { method: "POST", headers, body, redirect: "error", cache: "no-store", signal: request.signal })
+      .catch(() => null)
+    if (!turn && (!response || response.status >= 500)) {
+      return Response.json({ error: "Chat request is unavailable. Reopen the conversation." }, { status: 503, headers: noStore })
+    }
+    if (!response?.ok) throw new Error("Chat service unavailable")
     return new Response(response.body, { headers: { ...noStore, "Content-Type": response.headers.get("Content-Type") ?? "application/json" } })
   } catch {
     return Response.json({ error: "Chat request is unavailable. Reopen the conversation." }, { status: 400, headers: noStore })
