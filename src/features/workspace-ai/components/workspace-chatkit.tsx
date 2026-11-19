@@ -205,7 +205,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     <Script src="https://cdn.platform.openai.com/deployments/chatkit/chatkit.js" onError={() => setFailure("ChatKit could not load.")} />
     <div className="flex justify-end">
       <Button type="button" variant="ghost" size="icon" className="size-7 rounded-full [@media(pointer:coarse)]:size-11"
-        aria-label={minimized ? "Open chat" : "Minimize chat"} aria-expanded={!minimized} aria-controls={panelId}
+        data-chatkit-disclosure aria-label={minimized ? "Open chat" : "Minimize chat"} aria-expanded={!minimized} aria-controls={panelId}
         onClick={() => setMinimized(value => !value)}>
         {minimized ? <Maximize2Icon aria-hidden /> : <MinusIcon aria-hidden />}
       </Button>

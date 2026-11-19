@@ -50,12 +50,14 @@ function AnchoredChat({ children }: { children: ReactNode }) {
   const compactChatKit = touch && chatKit
   const chatScale = compactChatKit ? 1 : CANVAS_CHAT_SCALE
   const returnScale = returnZoom * chatScale
-  const width = Math.min(touch ? 700 : DESKTOP_CHAT_WIDTH, Math.max(240, size.x - (compactChatKit ? 32 : 100)) / returnScale)
+  const widthScale = chatKit && !touch ? CANVAS_CHAT_SCALE : returnScale
+  const width = Math.min(touch ? 700 : DESKTOP_CHAT_WIDTH, Math.max(240, size.x - (compactChatKit ? 32 : 100)) / widthScale)
   const renderedZoom = viewport.zoom * chatScale
   const projected = anchor ? { x: anchor.x * viewport.zoom + viewport.x, y: anchor.y * viewport.zoom + viewport.y } : { x: size.x / 2, y: size.y * .45 }
   const planningReserve = planningHeight > 0 ? planningHeight + 12 : 0
   const homeAtZoom = (zoom: number) => ({ x: size.x / 2, y: size.y - 64 - (36 + planningReserve) * zoom * chatScale })
-  const target = intro ? { x: size.x / 2, y: size.y * .45 } : homeAtZoom(viewport.zoom)
+  const home = homeAtZoom(viewport.zoom)
+  const target = intro ? { x: size.x / 2, y: size.y * .45 } : home
   const awayDistance = Math.hypot(projected.x - target.x, projected.y - target.y)
   const paintedWidth = width * renderedZoom
   const paintedHeight = height * renderedZoom
@@ -118,10 +120,15 @@ function AnchoredChat({ children }: { children: ReactNode }) {
   }, [awayDistance])
 
   useEffect(() => {
-    if (anchor || !surface || !flow.viewportInitialized || !size.x) return
+    if (!surface || !flow.viewportInitialized || !size.x) return
+    // The native transcript may load after the canvas anchor. Keep a panned canvas in place.
+    if (anchor && !(chatKit && intro && !isChatAway(false, awayDistance))) return
     const bounds = surface.getBoundingClientRect()
-    setAnchor(flow.screenToFlowPosition({ x: bounds.x + size.x / 2, y: bounds.y + size.y * .45 }))
-  }, [anchor, surface, flow, size])
+    const nativeChat = chat.current?.querySelector("[data-workspace-chatkit]")
+    const initialY = nativeChat ? home.y : size.y * .45
+    if (nativeChat) setIntro(false)
+    setAnchor(flow.screenToFlowPosition({ x: bounds.x + size.x / 2, y: bounds.y + initialY }))
+  }, [anchor, surface, flow, size, chatKit, intro, awayDistance, home.y])
 
   useEffect(() => {
     setOffscreen(old => fraction < (old ? .4 : .2) || !free({ x: inline.x, y: inline.y }, size, obstacles, old ? 18 : GAP, CHAT_RETURN_FOOTPRINT))
@@ -169,7 +176,17 @@ function AnchoredChat({ children }: { children: ReactNode }) {
       await flow.setViewport({ x: home.x - anchor.x * zoom, y: home.y - anchor.y * zoom, zoom }, { duration: reduced ? 0 : 360 })
       if (version !== returnVersion.current || !current()) return
       setNotice("Returned to chat")
-      if (returnToChat) chat.current?.querySelector<HTMLElement>('[contenteditable="true"], textarea')?.focus({ preventScroll: true })
+      if (returnToChat && chat.current) {
+        const native = chat.current.querySelector<HTMLElement & { focusComposer?: () => Promise<void> }>("openai-chatkit")
+        const toggle = chat.current.querySelector<HTMLButtonElement>("[data-chatkit-disclosure]")
+        if (native?.getClientRects().length && native.focusComposer) {
+          await native.focusComposer().catch(() => toggle?.focus({ preventScroll: true }))
+        } else {
+          const editor = Array.from(chat.current.querySelectorAll<HTMLElement>('[contenteditable="true"], textarea')).find(el => el.getClientRects().length)
+          const control = editor ?? toggle
+          control?.focus({ preventScroll: true })
+        }
+      }
     } finally { if (version === returnVersion.current) setReturning(false) }
   }
 

@@ -29,3 +29,26 @@ for (const existing of [false, true]) test(`ChatKit opens document consent in th
   expect(parents).toEqual(existing ? [id] : [])
   expect(sends).toEqual([])
 })
+
+test("canvas Return restores keyboard focus to the visible ChatKit control", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
+  await page.goto("/?revisions&chat=chatkit&visible-placement")
+  const minimize = page.getByRole("button", { name: "Minimize chat" })
+  const editor = page.frameLocator("openai-chatkit iframe").getByRole("textbox")
+  await expect(minimize).toBeInViewport({ ratio: 1 })
+  await expect(editor).toBeVisible()
+  const view = page.viewportSize()!
+  async function returnWithKeyboard() {
+    await page.mouse.move(view.width * .75, view.height - 22)
+    await page.mouse.down()
+    await page.mouse.move(view.width * .35, view.height - 22, { steps: 10 })
+    await page.mouse.up()
+    await page.getByRole("button", { name: "Return to chat" }).press("Enter")
+  }
+  await returnWithKeyboard()
+  await expect(editor).toBeFocused()
+  await minimize.press("Enter")
+  await returnWithKeyboard()
+  await expect(page.getByRole("button", { name: "Open chat" })).toBeFocused()
+})
