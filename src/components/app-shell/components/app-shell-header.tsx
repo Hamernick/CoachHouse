@@ -54,9 +54,26 @@ export function AppShellHeader({
   }, [isMobile, openMobile])
   const hasBreadcrumbs = Boolean(breadcrumbs)
   const isCompactMobileHeader = isMobile && onboardingLocked
-  const showHeaderToggles = !isMobile
   const toggleButtonClass =
-    "size-8 rounded-md border border-[color:var(--shell-border)] bg-transparent text-muted-foreground shadow-none transition-colors hover:bg-foreground/5 hover:text-foreground"
+    "hidden size-8 rounded-md md:inline-flex border border-[color:var(--shell-border)] bg-transparent text-muted-foreground shadow-none transition-colors hover:bg-foreground/5 hover:text-foreground"
+
+  const detailsToggle = hasRightRail ? (
+    <Button
+      variant="ghost"
+      size="icon"
+      className={toggleButtonClass}
+      aria-controls={RIGHT_RAIL_ID}
+      aria-expanded={rightOpen}
+      onClick={() => onRightOpenChange(!rightOpen)}
+    >
+      {rightOpen ? (
+        <PanelRightCloseIcon className="h-4 w-4" />
+      ) : (
+        <PanelRightOpenIcon className="h-4 w-4" />
+      )}
+      <span className="sr-only">Toggle details panel</span>
+    </Button>
+  ) : null
 
   return (
     <header className="text-muted-foreground flex shrink-0 flex-col bg-[var(--shell-bg)] text-sm">
@@ -88,8 +105,8 @@ export function AppShellHeader({
               className="hidden size-8 rounded-md border-0 bg-transparent text-sidebar-foreground/80 shadow-none ring-sidebar-ring transition-colors duration-200 ease-out hover:bg-sidebar-accent hover:text-sidebar-foreground/70 focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-accent active:text-sidebar-accent-foreground motion-reduce:transition-none md:inline-flex dark:hover:bg-sidebar-accent"
               aria-label="Toggle sidebar"
             />
-            {showHeaderToggles && hasBreadcrumbs ? (
-              <Separator orientation="vertical" className="bg-border h-4" />
+            {hasBreadcrumbs ? (
+              <Separator orientation="vertical" className="bg-border hidden h-4 md:block" />
             ) : null}
             {hasBreadcrumbs ? (
               <div
@@ -109,6 +126,7 @@ export function AppShellHeader({
               "flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-1 md:flex-nowrap [&_button]:max-md:min-h-11 [&_button]:max-md:min-w-11"
             )}
           >
+            {workspace && detailsToggle}
             <div
               id="site-header-actions-right"
               className={workspace ? "contents" : "flex flex-wrap items-center gap-1 empty:hidden md:flex-nowrap"}
@@ -135,23 +153,7 @@ export function AppShellHeader({
                 <Link href="/login">Sign in</Link>
               </Button>
             ) : null}
-            {hasRightRail && showHeaderToggles ? (
-              <Button
-                variant="ghost"
-                size="icon"
-                className={toggleButtonClass}
-                aria-controls={RIGHT_RAIL_ID}
-                aria-expanded={rightOpen}
-                onClick={() => onRightOpenChange(!rightOpen)}
-              >
-                {rightOpen ? (
-                  <PanelRightCloseIcon className="h-4 w-4" />
-                ) : (
-                  <PanelRightOpenIcon className="h-4 w-4" />
-                )}
-                <span className="sr-only">Toggle details panel</span>
-              </Button>
-            ) : null}
+            {!workspace && detailsToggle}
           </div>
         </div>
       </div>
