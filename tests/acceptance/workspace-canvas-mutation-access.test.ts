@@ -14,19 +14,33 @@ const hidden = { workspaceCatalog: { version: 1, defaultName: "Workspace", defau
 
 it.each([null, [], {}, true, { state: null }, { state: [] }, hidden, { state: hidden }, { state: { workspaceCatalog: { version: 9 } } }])("fails closed on missing, hidden or malformed canvas responses: %j", async data => {
   const rpc = vi.fn(async () => ({ data, error: null }))
+  createAdmin.mockReturnValue({ rpc })
   await expect(assertWorkspaceCanvasAccess({ supabase: { rpc } as unknown as SupabaseClient<Database>, orgId: ORG, userId: ACTOR })).rejects.toThrow(WORKSPACE_CANVAS_ACCESS_ERROR)
   expect(rpc).toHaveBeenCalledExactlyOnceWith("read_workspace_canvas_projection", { p_org_id: ORG, p_actor_id: ACTOR })
 })
 it("rejects error-bearing data and transport failures without exposing provider details", async () => {
   for (const rpc of [vi.fn(async () => ({ data: { state: {} }, error: { message: "private detail" } })), vi.fn(async () => { throw new Error("private detail") })]) {
+    createAdmin.mockReturnValue({ rpc })
     await expect(assertWorkspaceCanvasAccess({ supabase: { rpc } as unknown as SupabaseClient<Database>, orgId: ORG, userId: ACTOR })).rejects.toThrow(WORKSPACE_CANVAS_ACCESS_ERROR)
   }
 })
 it("allows existing starter selection only when the initial board is genuinely absent", async () => {
   const supabase = { rpc: vi.fn(async () => ({ data: null, error: null })) } as unknown as SupabaseClient<Database>
+  createAdmin.mockReturnValue(supabase)
   for (const workspaceCanvasId of [undefined, summarizeWorkspaces(undefined)[1].id!])
     await expect(assertWorkspaceCanvasAccess({ supabase, orgId: ORG, userId: ACTOR, workspaceCanvasId, allowAbsent: true })).resolves.toBeUndefined()
   await expect(assertWorkspaceCanvasAccess({ supabase, orgId: ORG, userId: ACTOR, workspaceCanvasId: CANVAS, allowAbsent: true })).rejects.toThrow(WORKSPACE_CANVAS_ACCESS_ERROR)
+})
+
+it("checks canvas access through the actor-bound service reader, never the session-only RPC", async () => {
+  const state = changeWorkspaceCatalog(buildDefaultBoardState(), { kind: "create", orgId: ORG, id: CANVAS, name: "Private finance" }, NOW)
+  const serviceRpc = vi.fn(async () => ({ data: { state }, error: null }))
+  const sessionRpc = vi.fn(async () => ({ data: null, error: { code: "42501", message: "permission denied" } }))
+  createAdmin.mockReturnValue({ rpc: serviceRpc })
+  await expect(assertWorkspaceCanvasAccess({ supabase: { rpc: sessionRpc } as unknown as SupabaseClient<Database>, orgId: ORG, userId: ACTOR, workspaceCanvasId: CANVAS })).resolves.toBeUndefined()
+  expect(createAdmin).toHaveBeenLastCalledWith({ actorId: ACTOR, requestTimeoutMs: 10000 })
+  expect(serviceRpc).toHaveBeenCalledExactlyOnceWith("read_workspace_canvas_projection", { p_org_id: ORG, p_actor_id: ACTOR })
+  expect(sessionRpc).not.toHaveBeenCalled()
 })
 
 it.each([undefined, CANVAS])("withholds layout-only responses after revocation on canvas %s, preserving the committed save", async workspaceCanvasId => {

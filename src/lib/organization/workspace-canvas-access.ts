@@ -2,6 +2,7 @@ import "server-only"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type { Database } from "@/lib/supabase"
 import { selectWorkspaceState } from "@/features/workspace-management"
+import { readWorkspaceBoardForProjection } from "./particle-board-read"
 
 export const WORKSPACE_CANVAS_ACCESS_ERROR = "Workspace access could not be verified. Refresh and try again."
 
@@ -18,9 +19,7 @@ export async function assertWorkspaceCanvasAccess({
   allowAbsent?: boolean
 }) {
   try {
-    const { data, error } = await supabase.rpc("read_workspace_canvas_projection", {
-      p_org_id: orgId, p_actor_id: userId,
-    })
+    const { data, error } = await readWorkspaceBoardForProjection(supabase, orgId, userId)
     if (error) throw error
     if (data === null && allowAbsent) {
       selectWorkspaceState(undefined, workspaceCanvasId)
