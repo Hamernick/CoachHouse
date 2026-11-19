@@ -127,7 +127,7 @@ describe("native saved views controlled browser", () => {
     const page = await open()
     await page.getByRole("button", { name: "New table", exact: true }).click()
     await page.getByRole("textbox", { name: "View name", exact: true }).fill("Donations")
-    expect(await page.getByRole("combobox", { name: "Source", exact: true }).count()).toBe(0)
+    expect(await page.getByRole("combobox", { name: "Source", exact: true }).locator("option").allTextContents()).toEqual(["New workspace table", "Import a CSV copy…"])
     await page.getByRole("button", { name: "Create saved view", exact: true }).click()
     await page.getByRole("alert").filter({ hasText: "confirm the audience" }).waitFor()
     expect(created.size).toBe(0)
@@ -153,6 +153,29 @@ describe("native saved views controlled browser", () => {
     expect(commands.filter(command => command.action === "read").every(command => command.viewId === creation.viewId)).toBe(true)
     expect(commands.filter(command => command.action === "create_view")).toHaveLength(1)
     expect(commands.some(command => command.action === "sources")).toBe(false); await page.close()
+  })
+  it("imports a CSV copy from standalone tables and ignores a late file after switching to a blank table", async () => {
+    const page = await open()
+    await page.getByRole("button", { name: "New table", exact: true }).click()
+    await page.getByLabel("Source", { exact: true }).selectOption("import")
+    await page.getByLabel("CSV file").setInputFiles({ name: "people.csv", mimeType: "text/csv", buffer: Buffer.from("Name,City\nAda,Boston\nGrace,Chicago") })
+    await page.getByText("2 rows · Name, City.", { exact: false }).waitFor()
+    await page.getByRole("checkbox").check()
+    await page.getByRole("button", { name: "Create saved view", exact: true }).click()
+    await page.getByRole("button", { name: "Add empty row", exact: true }).waitFor()
+    expect([...created.values()][0].source).toMatchObject({ kind: "new_table", rows: [{ column_1: "Ada", column_2: "Boston" }, { column_1: "Grace", column_2: "Chicago" }], provenance: { kind: "csv_copy", filename: "people.csv", rowCount: 2 } })
+    await page.getByRole("button", { name: "All saved tables", exact: true }).click()
+    await page.getByRole("button", { name: "New table", exact: true }).click()
+    await page.getByLabel("Source", { exact: true }).selectOption("import")
+    await page.evaluate(() => { File.prototype.text = () => new Promise<string>(resolve => { (window as unknown as { finishFile: () => void }).finishFile = () => resolve("Name\nUnexpected") }) })
+    await page.getByLabel("CSV file").setInputFiles({ name: "late.csv", mimeType: "text/csv", buffer: Buffer.from("Name\nUnexpected") })
+    await page.getByLabel("Source", { exact: true }).selectOption("new")
+    await page.evaluate(() => (window as unknown as { finishFile: () => void }).finishFile())
+    await page.getByRole("checkbox").check()
+    await page.getByRole("button", { name: "Create saved view", exact: true }).click()
+    await page.getByRole("button", { name: "Add empty row", exact: true }).waitFor()
+    expect([...created.values()][1].source).toMatchObject({ rows: [], provenance: { kind: "new", filename: null, rowCount: 0 } })
+    await page.close()
   })
   it("standalone native creation retains drafts while hidden and cancels explicitly", async () => {
     const page = await open(); await page.getByRole("button", { name: "New table", exact: true }).click()
@@ -326,14 +349,26 @@ describe.skipIf(!databaseUrl)("saved views real browser and disposable SQL", () 
   beforeAll(async () => {
     const reset = await db.query("select public.fixture_data_views();")
     expect(reset.code, reset.stderr).toBe(0)
-    server = await createServer({ configFile: false, root: process.cwd(), cacheDir: "/tmp/ch-b1-data-view-vite-cache", optimizeDeps: { entries: ["tests/acceptance/fixtures/workspace-data-views-browser.tsx"] }, resolve: { alias: { "@": path.resolve("src") } }, esbuild: { jsx: "automatic" },
+    server = await createServer({ configFile: false, root: process.cwd(), cacheDir: path.resolve(".tmp/m2-tables/sql-browser-vite-cache"), define: { "process.env": "{}" }, optimizeDeps: { entries: ["tests/acceptance/fixtures/workspace-data-views-browser.tsx"] }, resolve: { alias: { "@": path.resolve("src") } }, esbuild: { jsx: "automatic" },
       server: { host: "127.0.0.1", port: 0, watch: null }, plugins: [{ name: "isolated-data-view-action", enforce: "pre", transform(_code, module) {
         if (module.endsWith("/workspace-data-views/server/actions.ts")) return `export async function runDataViewCommand(command) { const response = await fetch('/fixture-command', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(command) }); return response.json(); }`
-        // This legacy fixture qualifies editing, not the separately gated export.
-        if (module.endsWith("/workspace-data-views/server/table-export.ts")) return `export async function exportNativeTableCsv() { return {ok:false,code:'unavailable',error:'Export is not part of this editing fixture.'}; }`
+        // Fixed synthetic auth bridge; actual named export service and SQL gate execute below.
+        if (module.endsWith("/workspace-data-views/server/table-export.ts")) return `export async function exportNativeTableCsv(input) { return (await fetch('/fixture-export', {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(input)})).json(); }`
       }, configureServer(instance) {
         instance.middlewares.use(async (request, response, next) => {
           if (request.url === "/") { response.setHeader("Content-Type", "text/html"); response.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/tests/acceptance/fixtures/workspace-data-views-browser.tsx"></script></body></html>'); return }
+          if (request.url === "/fixture-export" && request.method === "POST") {
+            let body = ""; for await (const chunk of request) body += chunk
+            exportSession.user.mockResolvedValue({ data: { user: { id: id(1) } }, error: null })
+            exportSession.rpc.mockImplementation((name: string, args: Record<string, unknown>) => ({ abortSignal: async () => {
+              expect(name).toBe("export_workspace_table_snapshot")
+              const quote = (value: unknown) => `'${String(value).replaceAll("'", "''")}'`
+              const result = await db.query(`set role authenticated; set request.jwt.claim.sub='${id(1)}'; select public.export_workspace_table_snapshot(${quote(args.p_org)}::uuid,${quote(args.p_view)}::uuid,${quote(args.p_table)}::uuid,${Number(args.p_view_revision)});`)
+              expect(result.code, result.stderr).toBe(0)
+              return { data: JSON.parse(result.stdout.trim()), error: null }
+            } }))
+            response.setHeader("Content-Type", "application/json"); response.end(JSON.stringify(await exportNativeTableCsv(JSON.parse(body)))); return
+          }
           if (request.url !== "/fixture-command" || request.method !== "POST") return next()
           let body = ""; for await (const chunk of request) body += chunk
           const parsed = dataViewCommandSchema.safeParse(JSON.parse(body))
@@ -355,6 +390,8 @@ describe.skipIf(!databaseUrl)("saved views real browser and disposable SQL", () 
     const errors: string[] = []; page.on("pageerror", error => errors.push(error.message))
     await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
     await page.goto(origin)
+    try { await page.getByLabel("Source", { exact: true }).waitFor({ timeout: 5000 }) }
+    catch { throw new Error(JSON.stringify({ errors, body: await page.locator("body").innerText() })) }
     await page.getByLabel("Source", { exact: true }).selectOption({ label: "Import a CSV copy…" })
     await page.getByLabel("View name").fill("Imported people")
     await page.getByLabel("CSV file").setInputFiles({ name: "people.csv", mimeType: "text/csv", buffer: Buffer.from("Name,City\nAda,Boston\nGrace,Chicago") })
@@ -409,6 +446,21 @@ describe.skipIf(!databaseUrl)("saved views real browser and disposable SQL", () 
     await page.getByRole("button", { name: "Edit Name: My unsaved draft", exact: true }).waitFor()
     const persisted = await db.query("select values->>'column_1' from public.organization_data_rows where values->>'column_1'='My unsaved draft'")
     expect(persisted.stdout.trim()).toBe("My unsaved draft")
+    await page.getByRole("button", { name: "View settings" }).click()
+    await page.getByLabel("Filter column", { exact: true }).selectOption("column_2")
+    await page.getByLabel("Filter contains", { exact: true }).fill("Chicago")
+    await page.getByLabel("Sort direction", { exact: true }).selectOption("desc")
+    await page.getByRole("button", { name: "Save view settings" }).click()
+    await page.getByRole("button", { name: "View settings" }).waitFor()
+    await page.reload()
+    await page.getByRole("button", { name: "Edit Name: Grace", exact: true }).waitFor()
+    expect(await page.getByRole("button", { name: "Edit Name: My unsaved draft", exact: true }).count()).toBe(0)
+    const download = page.waitForEvent("download")
+    await page.getByRole("button", { name: "Export view (CSV)", exact: true }).click()
+    const file = await download
+    expect(await readFile((await file.path())!, "utf8")).toBe('\uFEFF"Name","City"\r\n"Grace","Chicago"\r\n')
+    const storedView = await db.query("select config from public.organization_data_views where id='10000000-0000-4000-8000-000000002001'")
+    expect(JSON.parse(storedView.stdout.trim())).toMatchObject({ filter: { column: "column_2", value: "Chicago" }, sort: { direction: "desc" } })
     await page.setViewportSize({ width: 390, height: 844 })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     expect(errors).toEqual([])
@@ -446,7 +498,7 @@ describe("native CSV controlled browser", () => {
     server = await createServer({ configFile: false, root: process.cwd(), cacheDir: path.resolve(".tmp/p04/csv-vite-cache"), define: { "process.env": "{}" },
       optimizeDeps: { entries: ["tests/acceptance/fixtures/workspace-data-views-browser.tsx"] },
       resolve: { alias: { "@": path.resolve("src") } }, esbuild: { jsx: "automatic" },
-      server: { host: "127.0.0.1", port: 3187, strictPort: true, watch: null },
+      server: { host: "127.0.0.1", port: 0, watch: null },
       plugins: [{ name: "controlled-native-csv", enforce: "pre", transform(_code, module) {
         if (module.endsWith("/workspace-data-views/source-actions.ts")) return `
           const call = async (route, input) => (await fetch(route, {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(input)})).json();
@@ -476,8 +528,8 @@ describe("native CSV controlled browser", () => {
         })
       } }],
     })
-    await server.listen(); origin = "http://127.0.0.1:3187"
-    console.info(`P04 CSV browser server PID ${process.pid}, port 3187, cwd ${process.cwd()}`)
+    await server.listen(); origin = `http://127.0.0.1:${(server.httpServer!.address() as AddressInfo).port}`
+    console.info(`P04 CSV browser server PID ${process.pid}, origin ${origin}, cwd ${process.cwd()}`)
     browser = await chromium.launch({ headless: true })
   }, 30000)
   afterAll(async () => { release?.(); await browser?.close(); await server?.close() })

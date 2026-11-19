@@ -1,5 +1,7 @@
 # Open Work Index
 
+**November19 task38 native tables:** Local CSV-entry/race and320px export fixes verified75 domain/export +24 browser cases, types/lint. `fix/m2-native-tables-20261119`; canonical PRD B0 holds exact staging491→494 package and independent readback plan. Package unapplied; authenticated staging acceptance pending. Total11/76 complete.
+
 **November19 M2 integration:** Task34 complete; PRD acceptance inventory11/76 complete,65 open. Form/Share source51780b52 integrated onto shared9b19493d through `chore/m2-integration-20261119`;203 acceptance cases,19 browser cases (one scroll-timing assertion recheck), scoped types/lint passed. Canonical PRD B0 contains evidence and remaining gates. No deployment or paid/provider action.
 
 **Independent M2 form lifecycle — November19:** Manual form and Share lifecycle verified on staging ledger490. Fixed hidden opportunity loading; actual Share saved-page selection/preview/publish/Make Private passes, both pages404, original responses retained/exportable. Current single placement preserved. Resume [PRD B0](../plans/2026-10-27-particle-system-execution-spec.md#b0-managed-agent-execution-checkpoint--november14), “M2 authenticated continuation”; branch `fix/m2-form-lifecycle-20261118`. Owned app3220/PostgreSQL stopped. Full M2, integration/release and other owners’ paid/provider gates remain.
