@@ -1,6 +1,6 @@
 # Open Work Index
 
-**Independent M2 form lifecycle — November19:** Approved staging publication correction applied, ledger490. Real submissions, correction/reload, CSV, access denial, source edit/unplace and retained history verified; both temporary pages withdrawn. Remaining: Share panel queued behind resource matching. Resume [PRD B0](../plans/2026-10-27-particle-system-execution-spec.md#b0-managed-agent-execution-checkpoint--november14), “M2 authenticated continuation”; branch `fix/m2-form-lifecycle-20261118`. Owned app3220/PostgreSQL stopped; no production or paid calls.
+**Independent M2 form lifecycle — November19:** Manual form and Share lifecycle verified on staging ledger490. Fixed hidden opportunity loading; actual Share saved-page selection/preview/publish/Make Private passes, both pages404, original responses retained/exportable. Current single placement preserved. Resume [PRD B0](../plans/2026-10-27-particle-system-execution-spec.md#b0-managed-agent-execution-checkpoint--november14), “M2 authenticated continuation”; branch `fix/m2-form-lifecycle-20261118`. Owned app3220/PostgreSQL stopped. Full M2, integration/release and other owners’ paid/provider gates remain.
 
 **Retained earlier continuation — November15 (superseded by current managed-agent checkpoint):** P02/P09 prepare corrected documented request and exposure contract default OFF; P01/P03 advance existing M2 canonical-note placement through exact backend/consumer allocations. No new paid call; both unresolved liabilities preserved. See canonical B0.
 

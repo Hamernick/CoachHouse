@@ -27,6 +27,7 @@ function MatchSession({target,title,canEdit,onSaved}:Props) {
   const publicationFilterId=useId(),publicationHelpId=useId()
   const [recentPublication,setRecentPublication]=useState(false)
   const [open,setOpen]=useState(false),[keyword,setKeyword]=useState("")
+  const [activated,setActivated]=useState(false)
   const [matches,setMatches]=useState<ResourceOpportunityMatch[]>([]),[pending,setPending]=useState(false),[error,setError]=useState<string|null>(null),[message,setMessage]=useState("")
   const [loading,setLoading]=useState(true)
   const alive=useRef(true),busy=useRef(false),generation=useRef(0)
@@ -42,9 +43,11 @@ function MatchSession({target,title,canEdit,onSaved}:Props) {
     finally{if(alive.current&&request===generation.current)setLoading(false)}
   },[organizationId,resourceId,resourceRevision])
   useEffect(()=>{
-    alive.current=true;void load()
+    alive.current=true
+    // A collapsed resource section must not queue a server action ahead of Share.
+    if(activated)void load()
     return()=>{alive.current=false}
-  },[load])
+  },[activated,load])
   const search=async()=>{
     if(busy.current||loading)return
     busy.current=true;setPending(true);setError(null);setMessage("");generation.current++
@@ -113,7 +116,7 @@ function MatchSession({target,title,canEdit,onSaved}:Props) {
     }catch{if(alive.current)setError("Draft preparation interrupted. Try again to recover the same document.")}
     finally{busy.current=false;if(alive.current)setPending(false)}
   }
-  return <Collapsible open={open} onOpenChange={setOpen} className="rounded-2xl border border-border/60 bg-muted/30 p-3">
+  return <Collapsible open={open} onOpenChange={value=>{setOpen(value);if(value)setActivated(true)}} className="rounded-2xl border border-border/60 bg-muted/30 p-3">
     <CollapsibleTrigger asChild><Button variant="ghost" className="h-auto w-full justify-start whitespace-normal rounded-lg px-1 py-2 text-left">Opportunities for {title}</Button></CollapsibleTrigger>
     <CollapsibleContent forceMount className="space-y-3 pt-2 data-[state=closed]:hidden">
       {canEdit&&<form onSubmit={event=>{event.preventDefault();void search()}} className="space-y-2">
