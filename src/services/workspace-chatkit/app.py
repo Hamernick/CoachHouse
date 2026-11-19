@@ -11,7 +11,7 @@ from chatkit.errors import CustomStreamError
 from chatkit.server import ChatKitServer, StreamingResult
 from chatkit.types import (
     AssistantMessageContent, AssistantMessageContentPartAdded, AssistantMessageContentPartTextDelta,
-    AssistantMessageItem, ClientEffectEvent, ThreadItemAddedEvent, ThreadItemDoneEvent, ThreadItemUpdatedEvent,
+    AssistantMessageItem, ClientEffectEvent, ProgressUpdateEvent, ThreadItemAddedEvent, ThreadItemDoneEvent, ThreadItemUpdatedEvent,
 )
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -63,7 +63,9 @@ class WorkspaceChat(ChatKitServer[dict]):
                     if "questionnaire" in event:
                         yield ClientEffectEvent(name="questionnaire_ready", data={"run": turn["run"]})
                         return
-                    if "delta" in event:
+                    if "activity" in event:
+                        yield ProgressUpdateEvent(text=event["activity"])
+                    elif "delta" in event:
                         if not text:
                             yield ThreadItemAddedEvent(item=message)
                             yield ThreadItemUpdatedEvent(item_id=message.id, update=AssistantMessageContentPartAdded(
@@ -81,7 +83,7 @@ class WorkspaceChat(ChatKitServer[dict]):
                             raise CustomStreamError("The saved answer changed. Reopen this chat.")
                         context["settled"] = True
                         yield ThreadItemDoneEvent(item=message.model_copy(update={
-                            "content": [AssistantMessageContent(text=event["answer"])]}))
+                            "content": [AssistantMessageContent(text=event["answer"], annotations=event.get("annotations", []))]}))
                         return
         raise CustomStreamError("The stream was interrupted. Reopen this chat.")
 

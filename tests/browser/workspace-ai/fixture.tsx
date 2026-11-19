@@ -33,6 +33,7 @@ import { Toaster } from "sonner"
 import { Button } from "../../../src/components/ui/button"
 import { RichTextEditor } from "../../../src/components/rich-text-editor"
 import { useRoadmapEditorState } from "../../../src/components/roadmap/roadmap-editor/hooks/use-roadmap-editor-state"
+import { WorkspaceChatKitDocuments } from "../../../src/features/workspace-ai/components/workspace-chatkit"
 import { WorkspaceNewPlan } from "../../../src/features/workspace-ai/components/workspace-new-plan"
 import { WorkspaceAiComposer } from "../../../src/features/workspace-ai/components/workspace-ai-composer"
 import { useAiDocumentBridge } from "../../../src/features/workspace-ai/hooks/document-bridge"
@@ -102,8 +103,11 @@ function Fixture() {
     </div></WorkspaceWindowHeaderScope>
     {showAdditional ? <DocumentEditor section={additionalSection} sourceScope={sourceScope} /> : null}
     <div className="fixed inset-x-0 bottom-4 z-20 mx-auto max-w-xl">
-      <WorkspaceNewPlan {...sourceScope} canvasId={null} revision={0} disabled={false} enabled={new URLSearchParams(window.location.search).has("planner")} onProposal={async()=>false}>{planner => <WorkspaceAiComposer sourceScope={sourceScope} organizationName="Fictional Garden Collective">{assistant => <ParticleComposer disabled={false} pending={false} error={null}
-        saved={false} assistant={assistant} planner={planner} onCreate={async () => false} onRetry={() => undefined} />}</WorkspaceAiComposer>}</WorkspaceNewPlan>
+      {new URLSearchParams(window.location.search).has("document-chatkit") ? <WorkspaceChatKitDocuments {...sourceScope}
+        canvasId={null} revision={0} disabled={false} organizationName="Fictional Garden Collective">
+        {assistant => <ParticleComposer disabled={false} pending={false} error={null} saved={false} assistant={assistant} onCreate={async () => false} onRetry={() => undefined} />}
+      </WorkspaceChatKitDocuments> : <WorkspaceNewPlan {...sourceScope} canvasId={null} revision={0} disabled={false} enabled={new URLSearchParams(window.location.search).has("planner")} onProposal={async()=>false}>{planner => <WorkspaceAiComposer sourceScope={sourceScope} organizationName="Fictional Garden Collective">{assistant => <ParticleComposer disabled={false} pending={false} error={null}
+        saved={false} assistant={assistant} planner={planner} onCreate={async () => false} onRetry={() => undefined} />}</WorkspaceAiComposer>}</WorkspaceNewPlan>}
     </div>
     <Toaster />
   </main>

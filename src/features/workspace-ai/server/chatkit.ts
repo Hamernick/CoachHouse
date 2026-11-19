@@ -37,7 +37,7 @@ export async function handleWorkspaceChatKit(request: Request) {
     let turn = null
     if (root) {
       const page = message.type === "items.list" ? message.params : null
-      thread = await readChatThread(scope, root, page?.limit ?? 20, page?.after ?? undefined, Boolean(page && page.order !== "asc"))
+      thread = await readChatThread(scope, root, new URL(request.url).origin, page?.limit ?? 20, page?.after ?? undefined, Boolean(page && page.order !== "asc"))
     }
     if (message.type === "threads.list") {
       const list = await getWorkspaceConversation(scope)

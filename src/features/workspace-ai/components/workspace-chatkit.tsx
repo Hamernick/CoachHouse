@@ -8,11 +8,13 @@ import Script from "next/script"
 import { useSearchParams } from "next/navigation"
 import { useTheme } from "next-themes"
 import { ChatKit, useChatKit, type CommandsOption } from "@openai/chatkit-react"
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react"
 import { COMPOSER_SIGNED_OUT_EVENT, readConversationSelection, writeConversationSelection } from "../lib/conversation-composer-draft"
 import { quoteWorkspaceResearch, stopWorkspaceResearch } from "../research-actions"
 import type { NewObjectiveTarget } from "../research-types"
 import { observeChatKitStream, type ChatKitTurnTransport } from "../lib/chatkit-turn-transport"
+import { ChatKitDocumentConsent, type DocumentProcessingApproval } from "./chatkit-document-consent"
+import { WorkspaceAiComposer, type ComposerAssistance } from "./workspace-ai-composer"
 import { WorkspaceChatKitReview } from "./workspace-chatkit-review"
 import { WorkspaceChatSidebar } from "./chat-sidebar"
 import { useResearchConversation } from "./use-research-conversation"
@@ -20,7 +22,7 @@ import { useResearchConversation } from "./use-research-conversation"
 type Quote = { maximumCredits: number; tariffVersion: string; billingMode?: "staging_allowance"; nativeContext?: boolean }
 const endpoint = "/api/workspace-ai/chatkit"
 
-export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, disabled, commands, onOpenPlan }: Omit<NewObjectiveTarget, "mode"> & { disabled: boolean; userId: string; commands?: CommandsOption; onOpenPlan?: (id: string) => void }) {
+export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, disabled, commands, onOpenPlan, openDocument }: Omit<NewObjectiveTarget, "mode"> & { disabled: boolean; userId: string; commands?: CommandsOption; openDocument?: () => void; onOpenPlan?: (id: string) => void }) {
   const target = useMemo(() => ({ mode: "new_objective" as const, organizationId, canvasId, revision }), [organizationId, canvasId, revision])
   const scope = useMemo(() => ({ userId, organizationId, canvasId }), [userId, organizationId, canvasId])
   const { search } = useComposerContextCache(target)
@@ -31,6 +33,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
   const [failure, setFailure] = useState("")
   const [active, setActive] = useState<string | null>(null)
   const [signedOut, setSignedOut] = useState(false)
+  const [approval, setApproval] = useState<DocumentProcessingApproval | null>(null)
   const [requiresAgreement, setRequiresAgreement] = useState(false)
   const alive = useRef(false)
   const [handoffThread, setHandoffThread] = useState<string | null>(null)
@@ -58,12 +61,13 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
   useEffect(() => {
     let current = true
     setQuote(null)
+    setApproval(null)
     setRequiresAgreement(false)
     setFailure("")
     quoteWorkspaceResearch(target).then(result => {
       if (!current || "error" in result || !("maximumCredits" in result)) return
       if ("embedding" in result && result.embedding) setRequiresAgreement(true)
-      else setQuote({ maximumCredits: result.maximumCredits, tariffVersion: result.tariffVersion,
+      setQuote({ maximumCredits: result.maximumCredits, tariffVersion: result.tariffVersion,
         ...("billingMode" in result ? { billingMode: result.billingMode, nativeContext: Boolean(result.nativeContext) } : {}) })
     }).catch(() => { if (current) setFailure("Chat could not be loaded.") })
     return () => { current = false }
@@ -72,6 +76,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
   const [selected, setSelected] = useState<string | null>(null)
   const conversation = useResearchConversation(target, !signedOut, (_id, _automatic, _target, threadId) => {
     if (threadId && !lastRun.current) {
+      setApproval(null)
       writeConversationSelection(scope, threadId)
       setHandoffThread(threadId)
       setSelected(threadId)
@@ -84,7 +89,9 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     (current.status === "succeeded" && current.responseKind === "proposal"))
   const savedPlan = current?.savedPlan
   const needsWorkspaceComposer = current?.status === "succeeded" && (savedPlan ? !onOpenPlan : current.responseKind === "proposal")
-  const reviewAgreement = requiresAgreement && !needsWorkspaceComposer && !reviewing
+  const reviewAgreement = requiresAgreement && !awaitingResponse
+  const parent = current?.id ?? null
+  const approved = approval !== null && approval.parent === parent && approval.tariffVersion === quote?.tariffVersion && approval.maximumCredits === quote?.maximumCredits
   const transport = useCallback<typeof fetch>(async (url, init) => {
     const request = new Request(url instanceof Request ? url : new URL(String(url), location.href), init)
     if (request.url !== new URL(endpoint, location.href).href) throw new Error("Unexpected chat endpoint.")
@@ -96,6 +103,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
       if (awaitingResponse) throw new Error("Finish the current turn before sending another message.")
       if (reviewBusy) throw new Error("Finish saving your changes before sending a message.")
       if (!quote) throw new Error("New messages are unavailable.")
+      if (requiresAgreement && (!approved || conversation.loading || (message.params.thread_id ?? null) !== handoffThread)) throw new Error("Review and approve document processing before sending.")
       const tags = message.params.input.content.filter((part: { type: string }) => part.type === "input_tag")
       const sourceIds = new Set(tags.map((tag: { id: string }) => tag.id))
       if (sourceIds.size > 10) throw new Error("Choose up to 10 context items.")
@@ -109,15 +117,16 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
       lastRun.current = turn
       setActive(id)
       headers.set("x-chat-run", id)
-      headers.set("x-chat-quote", JSON.stringify(quote))
+      headers.set("x-chat-quote", JSON.stringify({ ...quote, ...(requiresAgreement ? { embeddingApproval: approval!.tariffVersion, approvalParent: parent } : {}) }))
       const response = await fetch(request, { headers, credentials: "same-origin" })
       if (response.status === 409 && tags.length)
         throw new Error("Selected context changed. Select it again.")
+      if (response.ok && requiresAgreement) setApproval(null)
       if (response.ok && alive.current) writeConversationSelection(scope, message.params?.thread_id ?? id)
       return observeChatKitStream(response, request.signal, turn)
     }
     return fetch(request, { headers, credentials: "same-origin" })
-  }, [target, scope, quote, disabled, signedOut, reviewBusy, awaitingResponse])
+  }, [target, scope, quote, disabled, signedOut, reviewBusy, awaitingResponse, requiresAgreement, approved, approval, parent, conversation.loading, handoffThread])
 
   const finish = async (allowStop: boolean) => {
     if (!alive.current) return
@@ -147,7 +156,18 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
         }))
       },
     },
-    commands: disabled ? undefined : commands,
+    commands: disabled ? undefined : openDocument ? {
+      enabled: true,
+      async onSearch(query) {
+        const items = await commands?.onSearch?.(query) ?? []
+        const label = "Work on a document…"
+        return label.toLowerCase().includes(query.trim().toLowerCase()) ? [...items, { id: "work-on-document", label, icon: "document" }] : items
+      },
+      async onSelect(command) {
+        if (command.id === "work-on-document") return openDocument()
+        return commands?.onSelect?.(command)
+      },
+    } : commands,
     composer: { attachments: { enabled: false } },
     threadItemActions: { feedback: false, retry: false },
     disclaimer: quote && !quote.billingMode && quote.maximumCredits > 0 ? { text: `Up to ${quote.maximumCredits} credits per message` } : undefined,
@@ -164,6 +184,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     onError: ({ error }) => { void finish(false); setFailure(error.message || "Chat could not be loaded.") },
   })
   const fresh = () => {
+    setApproval(null)
     writeConversationSelection(scope, null)
     setHandoffThread(null)
     conversation.clear()
@@ -173,12 +194,11 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
   const handoffHref = useMemo(() => {
     const handoff = new URLSearchParams(params.toString())
     handoff.set("chat", "workspace")
-    if (reviewAgreement) handoff.set("review", "document-processing")
-    else handoff.delete("review")
+    handoff.delete("review")
     if (handoffThread) handoff.set("thread", handoffThread)
     else handoff.delete("thread")
     return `?${handoff}`
-  }, [params, handoffThread, reviewAgreement])
+  }, [params, handoffThread])
   if (signedOut) return null
   return <div data-workspace-chatkit data-workspace-chat-session="true" className="nodrag nopan nowheel w-full">
     <WorkspaceChatSidebar conversation={conversation} disabled={disabled || Boolean(active) || reviewBusy} onNew={fresh} onDeleted={fresh} />
@@ -208,9 +228,23 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
       {savedPlan && onOpenPlan && <Button type="button" variant="ghost" aria-label={`Open ${savedPlan.title} on board`} onClick={() => onOpenPlan(savedPlan.id)}>
         {savedPlan.title}
       </Button>}
-      {!active && !conversation.loading && !conversation.error && (reviewAgreement || needsWorkspaceComposer) && <a href={handoffHref} className="inline-block px-3 py-1 text-sm text-muted-foreground underline">
-        {reviewAgreement ? "Review document processing agreement" : "Continue to board review"}
+      {!active && !conversation.loading && !conversation.error && reviewAgreement && <ChatKitDocumentConsent
+        key={JSON.stringify([parent, handoffThread, revision, quote?.tariffVersion])} target={target} parent={parent}
+        approved={approved} onApprove={setApproval} />}
+      {!active && !conversation.loading && !conversation.error && needsWorkspaceComposer && <a href={handoffHref} className="inline-block px-3 py-1 text-sm text-muted-foreground underline">
+        Continue to board review
       </a>}
     </div>
   </div>
+}
+
+
+export function WorkspaceChatKitDocuments({ children, organizationName, ...chat }: ComponentProps<typeof WorkspaceChatKit> & {
+  children: (assistant: ComposerAssistance) => ReactNode
+  organizationName?: string
+}) {
+  return <WorkspaceAiComposer sourceScope={chat} organizationName={organizationName}>{assistant => <>
+    <div hidden={assistant.active}><WorkspaceChatKit {...chat} openDocument={assistant.openDocument} /></div>
+    {assistant.active ? children(assistant) : assistant.panel}
+  </>}</WorkspaceAiComposer>
 }

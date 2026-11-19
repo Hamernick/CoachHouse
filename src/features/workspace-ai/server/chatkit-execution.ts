@@ -6,10 +6,13 @@ import { newObjectiveTargetSchema } from "../research-types"
 import { researchSnapshotSchema } from "../lib/research-snapshot"
 import { loadResearchContext } from "./research-context"
 import { executeWorkspaceResearch } from "./research-run"
+import { chatAnnotations } from "./chatkit-history"
+import { researchPhaseLabels } from "../lib/research-phase"
 import { verifyBridge } from "./chatkit-bridge"
 import { readAiRequestBody } from "./request-body"
 
 export const chatQuote = z.object({ maximumCredits: z.number().int().nonnegative(), tariffVersion: z.string().min(1).max(80),
+  embeddingApproval: z.string().min(1).max(80).optional(), approvalParent: z.uuid().nullable().optional(),
   billingMode: z.literal("staging_allowance").optional() })
 const execution = z.object({ actor: z.uuid(), scope: newObjectiveTargetSchema, root: z.uuid().nullable(), run: z.uuid(),
   prompt: z.string().trim().min(1).max(2000), quote: chatQuote, context: composerContextReferencesSchema.optional() })
@@ -24,24 +27,26 @@ export async function executeChatKitTurn(request: Request) {
     const history = turn.root ? await getWorkspaceConversation(turn.scope, turn.root) : null
     const parent = history?.turns?.at(-1)
     if (turn.root && (!parent || parent.unavailable)) return new Response(null, { status: 409 })
+    const { approvalParent, ...quote } = turn.quote
+    if (quote.embeddingApproval && (quote.embeddingApproval !== quote.tariffVersion || approvalParent !== (parent?.id ?? null))) return new Response(null, { status: 409 })
     const next = parent ? await prepareWorkspaceConversationTurn(turn.scope, parent.id) : { target: turn.scope }
     if (!next.target) return new Response(null, { status: 409 })
     const headers = new Headers({ origin: new URL(request.url).origin, host: request.headers.get("host") ?? "",
       cookie: request.headers.get("cookie") ?? "", "content-type": "application/json" })
     const research = new Request(request.url, { method: "POST", headers, signal: request.signal,
-      body: JSON.stringify({ id: turn.run, target: next.target, parentRunId: parent?.id, prompt: turn.prompt, context: turn.context, skill: "planning", ...turn.quote }) })
+      body: JSON.stringify({ id: turn.run, target: next.target, parentRunId: parent?.id, prompt: turn.prompt, context: turn.context, skill: "planning", ...quote }) })
     const encoder = new TextEncoder()
     let connected = true
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         const emit = (event: object) => { if (connected) controller.enqueue(encoder.encode(JSON.stringify(event) + "\n")) }
         try {
-          const response = await executeWorkspaceResearch(research, undefined, delta => emit({ delta }))
+          const response = await executeWorkspaceResearch(research, phase => emit({ activity: researchPhaseLabels[phase] }), delta => emit({ delta }))
           const result = await response.json()
           if (!response.ok || result.run?.id !== turn.run) throw new Error()
           const run = researchSnapshotSchema.parse(result.run)
           if (run.pendingQuestion) emit({ questionnaire: true })
-          else if (run.result?.summary) emit({ answer: run.result.summary })
+          else if (run.result?.summary) emit({ answer: run.result.summary, annotations: chatAnnotations(run.result.sources, new URL(request.url).origin) })
           else throw new Error()
         } catch { emit({ error: true }) }
         finally { if (connected) controller.close() }

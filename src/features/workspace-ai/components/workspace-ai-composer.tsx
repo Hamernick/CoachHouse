@@ -12,7 +12,7 @@ import { DocumentContextPicker } from "./document-context-picker"
 import type { AiDocumentProposal, AiStreamPart } from "../types"
 
 export type ComposerAssistance = {
-  active: boolean; pending: boolean; controls: ReactNode; panel?: ReactNode; revising?:boolean
+  openDocument?: () => void; active: boolean; pending: boolean; controls: ReactNode; panel?: ReactNode; revising?:boolean
   submit: (prompt: string) => Promise<boolean>
 }
 type Props = { sourceScope:AiDocumentScope; organizationName?:string; children:(assistant:ComposerAssistance)=>ReactNode }
@@ -232,5 +232,5 @@ function WorkspaceAiComposerContent({children,sourceScope,organizationName}:Prop
       {showOriginal && proposal ? <div className="max-h-48 overflow-auto rounded-xl border border-border/60 p-3 text-muted-foreground"><p className="whitespace-pre-wrap">{proposal.original.replace(/<[^>]*>/g,"") || "Empty document"}</p></div> : null}
     </section>}
   </>
-  return children({ active, pending, controls, panel: active || error || usage ? panel : null, submit, revising: Boolean(revision) })
+  return children({ active, pending, controls, openDocument: editors.length && !pending ? () => setActive(true) : undefined, panel: active || error || usage ? panel : null, submit, revising: Boolean(revision) })
 }

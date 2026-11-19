@@ -23,7 +23,7 @@ import {
 } from "@/features/workspace-particles/client"
 import { useWorkspaceCanvasOverlayDrawerRequest } from "./workspace-canvas-overlay-drawer-container"
 type Props = { session: ReturnType<typeof useParticleFlow>["controls"] }
-const WorkspaceChatKit = dynamic(() => import("@/features/workspace-ai/client").then(module => module.WorkspaceChatKit), { ssr: false })
+const WorkspaceChatKitDocuments = dynamic(() => import("@/features/workspace-ai/client").then(module => module.WorkspaceChatKitDocuments), { ssr: false })
 const SharePanel = dynamic(() => import("@/features/workspace-sharing/client").then((module) => module.WorkspaceSharePanel), {
   ssr: false, loading: () => <div className="p-3 text-sm" role="status">Loading Share…</div>,
 })
@@ -77,9 +77,13 @@ export function WorkspaceParticleComposerSlot({ session,sourceScope,organization
     const disabled = !session.editable || session.pending || Boolean(session.error)
     return <ParticleChatManualCreation disabled={disabled} onBrowse={browseParticles}
       onCreate={(type, title) => session.create(type, title, undefined, { fromChat: true, inspect: false })}>
-      {commands => <WorkspaceChatKit onOpenPlan={id => session.focusCanvas(id)} commands={commands} userId={sourceScope.userId} key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])}
-        disabled={disabled}
-        organizationId={sourceScope.organizationId} canvasId={workspaceCanvasId ?? null} revision={revision} />}
+      {commands => <WorkspaceChatKitDocuments commands={commands} {...sourceScope} organizationName={organizationName}
+        key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])} disabled={disabled}
+        onOpenPlan={id => session.focusCanvas(id)} canvasId={workspaceCanvasId ?? null} revision={revision}>
+        {assistant => <ParticleComposer assistant={assistant} disabled={!session.editable} pending={session.pending}
+          error={session.error} saved={session.saved} onBrowse={browseParticles} onRetry={() => void session.retry()}
+          onCreate={(type, title) => session.create(type, title, undefined, { fromChat: true, inspect: false })} />}
+      </WorkspaceChatKitDocuments>}
     </ParticleChatManualCreation>
   }
   return (

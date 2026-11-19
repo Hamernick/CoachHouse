@@ -1,13 +1,23 @@
 import "server-only"
 import { getWorkspaceConversation } from "../conversation-actions"
-import type { NewObjectiveTarget } from "../research-types"
+import type { NewObjectiveTarget, ResearchSource } from "../research-types"
 import type { ResearchConversationTurn } from "../lib/research-conversation"
 
-export function chatItem(role: "user" | "assistant", text: string, run: string, thread: string, created: string) {
+export function chatAnnotations(sources: readonly ResearchSource[], origin: string) {
+  return sources.flatMap(source => {
+    let url: URL
+    try { url = new URL(source.href, origin) } catch { return [] }
+    if (!["http:", "https:"].includes(url.protocol) || (source.href.startsWith("/") && url.origin !== origin)) return []
+    return [{ type: "annotation" as const, source: { type: "url" as const, url: url.href, title: source.title,
+      ...(source.evidence ? { description: source.evidence.coverage.replaceAll("_", " ") } : {}) } }]
+  })
+}
+
+export function chatItem(role: "user" | "assistant", text: string, run: string, thread: string, created: string, annotations: ReturnType<typeof chatAnnotations> = []) {
   const base = { id: run + ":" + role, thread_id: thread, created_at: created }
   return role === "user"
     ? { ...base, type: "user_message", content: [{ type: "input_text", text }], attachments: [], inference_options: {} }
-    : { ...base, type: "assistant_message", content: [{ type: "output_text", text, annotations: [] }] }
+    : { ...base, type: "assistant_message", content: [{ type: "output_text", text, annotations }] }
 }
 
 export function chatThread(id: string, created: string, title: string | null, items = page([])) {
@@ -22,13 +32,13 @@ function page(items: ReturnType<typeof chatItem>[], limit = 20, after?: string) 
   return { data, has_more: hasMore, after: hasMore ? data.at(-1)?.id : null }
 }
 
-function turnItems(turn: ResearchConversationTurn) {
+function turnItems(turn: ResearchConversationTurn, origin: string) {
   if (turn.unavailable) return []
-  const item = (role: "user" | "assistant", text: string) => chatItem(role, text, turn.id, turn.rootId, turn.createdAt)
+  const item = (role: "user" | "assistant", text: string) => chatItem(role, text, turn.id, turn.rootId, turn.createdAt, role === "assistant" ? chatAnnotations(turn.sources ?? [], origin) : [])
   return [...(turn.prompt ? [item("user", turn.prompt)] : []), ...(turn.summary ? [item("assistant", turn.summary)] : [])]
 }
 
-export async function readChatThread(target: NewObjectiveTarget, id: string, limit: number, after?: string, descending = false) {
+export async function readChatThread(target: NewObjectiveTarget, id: string, origin: string, limit: number, after?: string, descending = false) {
   const latest = await getWorkspaceConversation(target, id)
   if (!latest.turns?.length) throw new Error("Chat could not be loaded.")
   let turns = latest.turns
@@ -39,7 +49,7 @@ export async function readChatThread(target: NewObjectiveTarget, id: string, lim
     turns = [...older.turns, ...turns]
     cursor = older.beforeTurn
   }
-  const items = turns.flatMap(turnItems)
+  const items = turns.flatMap(turn => turnItems(turn, origin))
   return chatThread(id, turns[0].createdAt, turns.find(turn => !turn.unavailable)?.title ?? null,
     page(descending ? items.reverse() : items, limit, after))
 }
