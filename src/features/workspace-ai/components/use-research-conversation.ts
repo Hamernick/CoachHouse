@@ -18,8 +18,10 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
   const recorded = useRef(new Map<string, string>())
   const epoch = useRef(0), alive = useRef(false), root = useRef<string | null>(null)
   const latestTarget = useRef(target); latestTarget.current = target
+  const initialRestorePending = useRef(true)
   const restore = useRef(onRestore); restore.current = onRestore
   async function refresh(options: { id?: string; rootId?: string; preferredRoot?: string; restore?: boolean; automatic?: boolean } = {}) {
+    if (options.rootId || options.id) initialRestorePending.current = false
     const version = ++epoch.current
     refreshing.current = true
     setLoading(true); setError(null)
@@ -30,11 +32,11 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
       if ("error" in list) throw new Error(list.error)
       setEntries(list.entries)
       const remembered = options.automatic ? rememberedThread?.() : undefined
-      if (remembered === "" && !options.preferredRoot) return
+      if (remembered === "" && !options.preferredRoot) { initialRestorePending.current = false; return }
       const accessibleThread = remembered && list.entries.find(entry => entry.rootId === remembered)?.rootId
       const selected = options.rootId ?? options.preferredRoot ?? (options.id ? list.entries.find(entry => entry.id === options.id)?.rootId : root.current)
         ?? accessibleThread ?? (options.restore ? list.entries.at(-1)?.rootId : undefined)
-      if (!selected) return
+      if (!selected) { initialRestorePending.current = false; return }
       const reply = await getWorkspaceConversation(latestTarget.current, selected)
       if (!alive.current || version !== epoch.current) return
       if ("error" in reply || !reply.turns) throw new Error("Chat unavailable")
@@ -46,16 +48,18 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
         if ("error" in older || !older.turns) throw new Error("Chat unavailable")
         restored = [...older.turns, ...restored]; cursor = older.beforeTurn ?? null
       }
+      initialRestorePending.current = false
       root.current = selected; setRootId(selected); setTurns(restored); setBeforeTurn(cursor)
       if (options.restore && reply.entries.at(-1)) restore.current(reply.entries.at(-1)!.id, Boolean(options.automatic), reply.turns.at(-1)?.target, selected)
     } catch { if (options.id) recorded.current.delete(options.id); if (alive.current && version === epoch.current) { setTurns([]); setBeforeTurn(null); setError("Chat could not be loaded. Retry.") } }
     finally { if (alive.current && version === epoch.current) { refreshing.current = false; setLoading(false) } }
   }
-  const reload = useEffectEvent(() => { if (!refreshing.current && !mutation.current) void refresh() })
+  const retry = () => refresh(initialRestorePending.current ? { restore: true, automatic: true, preferredRoot: initialThread ?? undefined } : {})
+  const reload = useEffectEvent(() => { if (!refreshing.current && !mutation.current) void retry() })
   const initial = useEffectEvent(() => { void refresh({ restore: true, automatic: true, preferredRoot: initialThread ?? undefined }) })
   useEffect(() => {
     alive.current = true
-    if (enabled) initial()
+    if (enabled) { initialRestorePending.current = true; initial() }
     let timer: ReturnType<typeof setTimeout> | undefined
     const visibility = () => {
       clearTimeout(timer)
@@ -122,7 +126,7 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
         if (!alive.current) recorded.current.delete(id)
       })
     },
-    retry: () => refresh(),
-    clear: () => { epoch.current += 1; refreshing.current = false; root.current = null; setRootId(null); setTurns([]); setBeforeTurn(null); loadedPages.current = 1; setLoading(false); setError(null) },
+    retry,
+    clear: () => { initialRestorePending.current = false; epoch.current += 1; refreshing.current = false; root.current = null; setRootId(null); setTurns([]); setBeforeTurn(null); loadedPages.current = 1; setLoading(false); setError(null) },
   }
 }

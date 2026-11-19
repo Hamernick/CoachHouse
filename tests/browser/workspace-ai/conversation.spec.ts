@@ -5,11 +5,13 @@ import type { ResearchRequest, ResearchResult, ManagedQuestionResponseRequest } 
 import type { ManagedQuestionProjection } from "../../../src/features/workspace-ai/managed-conversation-types"
 
 for (const protocol of ["json", "stream"] as const) test(`private conversation reloads, refines and adds only the latest plan (${protocol})`, async ({ page }) => {
+  let historyOffline = false
   let recoveryReads = 0
   let threadReads = 0
   let readGate: Promise<void> | undefined
   const turns: { request: ResearchRequest; result: ResearchResult; rootId: string }[] = []
   await page.route("**/__fixture/conversation", async route => {
+    if (historyOffline) return route.fulfill({ json: { error: "Chat could not be loaded. Retry." } })
     await readGate
     const rootId = route.request().postDataJSON().rootId
     if (rootId) threadReads++
@@ -75,7 +77,14 @@ for (const protocol of ["json", "stream"] as const) test(`private conversation r
   await expect(page.getByRole("combobox", { name: "Choose chat" })).toHaveCount(0)
   await expect(page.getByRole("complementary", { name: "App sidebar" }).getByRole("button", { name: "New chat", exact: true })).toBeVisible()
   expect(recoveryReads).toBe(0)
+  historyOffline = protocol === "json"
   await page.reload()
+  if (historyOffline) {
+    const retry = page.getByRole("button", { name: "Retry loading chats" })
+    await expect(retry).toBeVisible()
+    historyOffline = false
+    await retry.click()
+  }
   await expect(page.getByRole("region", { name: "Chat conversation" })).not.toBeVisible()
   await input.hover()
   await page.getByRole("button", { name: "Open", exact: true }).click()
