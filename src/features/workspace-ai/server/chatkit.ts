@@ -1,4 +1,6 @@
 import "server-only"
+import { composerContextReferenceSchema, composerContextReferencesSchema } from "@/lib/workspace/composer-context"
+import { resolveComposerContextLabels } from "./composer-context"
 import { z } from "zod"
 import { getWorkspaceConversation } from "../conversation-actions"
 import { newObjectiveTargetSchema } from "../research-types"
@@ -8,7 +10,11 @@ import { chatQuote } from "./chatkit-execution"
 import { chatThread, readChatThread } from "./chatkit-history"
 import { readAiRequestBody } from "./request-body"
 
-const input = z.object({ content: z.tuple([z.object({ type: z.literal("input_text"), text: z.string().trim().min(1).max(2000) })]),
+const input = z.object({ content: z.array(z.discriminatedUnion("type", [
+  z.object({ type: z.literal("input_text"), text: z.string().max(2000) }),
+  z.object({ type: z.literal("input_tag"), id: composerContextReferenceSchema.shape.id,
+    data: z.object({ revision: composerContextReferenceSchema.shape.revision.optional() }) }),
+])).min(1).max(41),
   attachments: z.array(z.never()).max(0), quoted_text: z.literal("").nullish(), inference_options: z.object({}).default({}) })
 const read = z.object({ thread_id: z.uuid(), after: z.string().nullish(), limit: z.number().int().min(1).max(100).nullish(), order: z.enum(["asc", "desc"]).optional() })
 const payload = z.discriminatedUnion("type", [
@@ -39,8 +45,25 @@ export async function handleWorkspaceChatKit(request: Request) {
       threads = list.entries.map(entry => chatThread(entry.rootId, entry.createdAt, entry.customTitle ?? entry.title ?? null))
     }
     if ("input" in message.params) {
-      const actor = (await loadResearchContext(scope, false)).user.id
-      turn = { actor, scope, root, prompt: message.params.input.content[0].text, run: z.uuid().parse(request.headers.get("x-chat-run")),
+      const context = await loadResearchContext(scope, false)
+      const parts = message.params.input.content
+      const versions = new Map<string, string | null>()
+      for (const part of parts) {
+        if (part.type !== "input_tag") continue
+        const revision = part.data.revision ?? null
+        if (versions.has(part.id) && versions.get(part.id) !== revision)
+          return Response.json({ error: "Selected context changed. Select it again." }, { status: 409, headers: noStore })
+        versions.set(part.id, revision)
+      }
+      const references = composerContextReferencesSchema.parse(Array.from(versions, ([id, revision]) => ({ id, revision })))
+      const labels = references.length ? await resolveComposerContextLabels(context, references) : []
+      if (labels.length !== references.length) return Response.json({ error: "Selected context changed. Select it again." }, { status: 409, headers: noStore })
+      const names = new Map(labels.map(record => [record.id, record.title]))
+      const prompt = z.string().trim().min(1).max(2000).parse(parts.map(part => part.type === "input_text"
+        ? part.text : `@{${names.get(part.id)}}`).join(""))
+      message.params.input.content = [{ type: "input_text", text: prompt }]
+      turn = { actor: context.user.id, scope, root, prompt, ...(references.length ? { context: references } : {}),
+        run: z.uuid().parse(request.headers.get("x-chat-run")),
         quote: chatQuote.parse(JSON.parse(request.headers.get("x-chat-quote") ?? "null")) }
     }
     const body = JSON.stringify({ message: { ...message, metadata: {} }, thread, threads, turn })

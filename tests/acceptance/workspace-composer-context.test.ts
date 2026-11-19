@@ -30,6 +30,38 @@ const document: KnowledgeRecord={id:"document:mission",kind:"document",title:"Mi
 beforeEach(()=>{vi.clearAllMocks();vi.stubEnv("WORKSPACE_AI_PERSONAL_MEMORY_ENABLED","0");vi.stubEnv("WORKSPACE_AI_ORGANIZATION_MEMORY_ENABLED","0");mocks.context.mockResolvedValue(context);mocks.load.mockImplementation(async kind=>kind==="document"?[document]:[]);mocks.team.mockResolvedValue([])})
 afterEach(()=>vi.unstubAllEnvs())
 describe("composer context evidence",()=>{
+ it("binds ChatKit tags to authorized source titles and revisions before forwarding a turn", async () => {
+  const { handleWorkspaceChatKit } = await import("@/features/workspace-ai/server/chatkit")
+  vi.stubEnv("WORKSPACE_CHATKIT_SERVICE_URL", "https://service.test")
+  vi.stubEnv("WORKSPACE_CHATKIT_BRIDGE_KEY", "0".repeat(64))
+  const forward = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"))
+  const request = (revision: string) => new Request("https://workspace.test/api/workspace-ai/chatkit", {
+   method: "POST", headers: { origin: "https://workspace.test", "x-chat-scope": JSON.stringify(target),
+    "x-chat-run": ID(42), "x-chat-quote": JSON.stringify({ maximumCredits: 10, tariffVersion: "fixture" }) },
+   body: JSON.stringify({ type: "threads.create", params: { input: { attachments: [], content: [
+    { type: "input_text", text: "Review " }, { type: "input_tag", id: document.id, text: "Spoofed name", data: { revision } },
+   ] } } }),
+  })
+  try {
+   expect((await handleWorkspaceChatKit(request("stale"))).status).toBe(409)
+   expect(forward).not.toHaveBeenCalled()
+   expect((await handleWorkspaceChatKit(request("1"))).status).toBe(200)
+   const body = JSON.parse(String(forward.mock.calls[0][1]?.body))
+   expect(body.turn).toMatchObject({ actor: context.user.id, prompt: "Review @{Mission}", context: [{ id: document.id, revision: "1" }] })
+   expect(body.message.params.input.content).toEqual([{ type: "input_text", text: body.turn.prompt }])
+   const { bridgeHeaders } = await import("@/features/workspace-ai/server/chatkit-bridge")
+   const { executeChatKitTurn } = await import("@/features/workspace-ai/server/chatkit-execution")
+   const research = await import("@/features/workspace-ai/server/research-run")
+   const dispatch = vi.spyOn(research, "executeWorkspaceResearch").mockResolvedValue(Response.json({}, { status: 409 }))
+   try {
+    const raw = JSON.stringify(body.turn)
+    const headers = await bridgeHeaders("execute", raw, "")
+    const response = await executeChatKitTurn(new Request("https://workspace.test/execute", { method: "POST", headers, body: raw }))
+    await response.text()
+    expect(await dispatch.mock.calls[0][0].json()).toMatchObject({ prompt: body.turn.prompt, context: body.turn.context })
+   } finally { dispatch.mockRestore() }
+  } finally { forward.mockRestore() }
+ })
  it("revalidates exact selected IDs with current actor context and returns references only",async()=>{
   mocks.load.mockImplementation(async (_kind, query, exact) => {
    expect(query).toBe(""); expect(exact).toBeTruthy()

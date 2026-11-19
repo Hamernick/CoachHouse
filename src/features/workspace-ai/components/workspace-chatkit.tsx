@@ -3,6 +3,7 @@
 import Maximize2Icon from "lucide-react/dist/esm/icons/maximize-2"
 import MinusIcon from "lucide-react/dist/esm/icons/minus"
 import { Button } from "@/components/ui/button"
+import { useComposerContextCache } from "./use-composer-context-cache"
 import Script from "next/script"
 import { useSearchParams } from "next/navigation"
 import { useTheme } from "next-themes"
@@ -15,12 +16,13 @@ import { observeChatKitStream, type ChatKitTurnTransport } from "../lib/chatkit-
 import { WorkspaceChatSidebar } from "./chat-sidebar"
 import { useResearchConversation } from "./use-research-conversation"
 
-type Quote = { maximumCredits: number; tariffVersion: string; billingMode?: "staging_allowance" }
+type Quote = { maximumCredits: number; tariffVersion: string; billingMode?: "staging_allowance"; nativeContext?: boolean }
 const endpoint = "/api/workspace-ai/chatkit"
 
 export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, disabled, commands }: Omit<NewObjectiveTarget, "mode"> & { disabled: boolean; userId: string; commands?: CommandsOption }) {
   const target = useMemo(() => ({ mode: "new_objective" as const, organizationId, canvasId, revision }), [organizationId, canvasId, revision])
   const scope = useMemo(() => ({ userId, organizationId, canvasId }), [userId, organizationId, canvasId])
+  const { search } = useComposerContextCache(target)
   const panelId = useId()
   const [minimized, setMinimized] = useState(false)
   const [quote, setQuote] = useState<Quote | null>(null)
@@ -60,7 +62,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
       if (!current || "error" in result || !("maximumCredits" in result)) return
       if ("embedding" in result && result.embedding) setRequiresAgreement(true)
       else setQuote({ maximumCredits: result.maximumCredits, tariffVersion: result.tariffVersion,
-        ...("billingMode" in result ? { billingMode: result.billingMode } : {}) })
+        ...("billingMode" in result ? { billingMode: result.billingMode, nativeContext: Boolean(result.nativeContext) } : {}) })
     }).catch(() => { if (current) setFailure("Chat could not be loaded.") })
     return () => { current = false }
   }, [target])
@@ -74,6 +76,13 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     if (["threads.create", "threads.add_user_message"].includes(message.type)) {
       if (disabled || signedOut) throw new Error("This workspace is unavailable for editing.")
       if (!quote) throw new Error("New messages are unavailable.")
+      const tags = message.params.input.content.filter((part: { type: string }) => part.type === "input_tag")
+      const sourceIds = new Set(tags.map((tag: { id: string }) => tag.id))
+      if (sourceIds.size > 10) throw new Error("Choose up to 10 context items.")
+      if (tags.length && quote.billingMode) {
+        if (!quote.nativeContext) throw new Error("This chat cannot use selected sources.")
+        if (sourceIds.size !== 1 || !tags[0].id.startsWith("document:")) throw new Error("Choose one workspace document for this chat.")
+      }
       const id = crypto.randomUUID()
       const turn = { id, text: "", interrupted: false, ended: false }
       setHandoffThread(message.params?.thread_id ?? id)
@@ -82,6 +91,8 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
       headers.set("x-chat-run", id)
       headers.set("x-chat-quote", JSON.stringify(quote))
       const response = await fetch(request, { headers, credentials: "same-origin" })
+      if (response.status === 409 && tags.length)
+        throw new Error("Selected context changed. Select it again.")
       if (response.ok && alive.current) writeConversationSelection(scope, message.params?.thread_id ?? id)
       return observeChatKitStream(response, request.signal, turn)
     }
@@ -115,6 +126,15 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     api: { url: endpoint, domainKey, fetch: transport },
     theme: { colorScheme: resolvedTheme === "dark" ? "dark" : "light" },
     header: { enabled: false }, history: { enabled: false }, thread: { autoScroll: true },
+    entities: disabled ? undefined : {
+      showComposerMenu: true,
+      onTagSearch: async query => {
+        const result = await search(query)
+        return result.items.filter(item => item.available).map(({ id, title, group, revision }) => ({
+          id, title, group, data: revision === null ? undefined : { revision },
+        }))
+      },
+    },
     commands: disabled ? undefined : commands,
     composer: { attachments: { enabled: false } },
     threadItemActions: { feedback: false, retry: false },

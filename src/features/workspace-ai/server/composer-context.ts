@@ -56,15 +56,21 @@ export function fitManagedNativeComposerContext(prepared: ManagedNativeContextPr
 }
 
 /** Exact authorized reads, not the bounded picker search. No content leaves this check. */
-export async function revalidateComposerContext(context: ResearchContext, references: readonly ComposerContextReference[]) {
+export async function resolveComposerContextLabels(context: ResearchContext, references: readonly ComposerContextReference[]) {
   const refs = composerContextReferencesSchema.parse(references)
   const load = knowledgeLoader(context)
   const results = await Promise.allSettled(refs.map(ref => readKnowledgeRecord(load, ref.id)))
-  return refs.filter((ref, index) => {
+  return refs.flatMap((ref, index) => {
     const result = results[index]
-    return result.status === "fulfilled" && result.value?.revision === ref.revision
-      && (result.value.contentAvailable || Boolean(result.value.file) || isDriveKnowledgeRecord(result.value))
+    if (result.status !== "fulfilled" || !result.value || result.value.revision !== ref.revision ||
+      !(result.value.contentAvailable || result.value.file || isDriveKnowledgeRecord(result.value))) return []
+    return [{ ...ref, title: result.value.title }]
   })
+}
+
+export async function revalidateComposerContext(context: ResearchContext, references: readonly ComposerContextReference[]) {
+  const records = await resolveComposerContextLabels(context, references)
+  return records.map(({ id, revision }) => ({ id, revision }))
 }
 
 export async function listComposerContext(context: ResearchContext, query: string) {

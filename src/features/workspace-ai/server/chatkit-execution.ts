@@ -1,4 +1,5 @@
 import "server-only"
+import { composerContextReferencesSchema } from "@/lib/workspace/composer-context"
 import { z } from "zod"
 import { getWorkspaceConversation, prepareWorkspaceConversationTurn } from "../conversation-actions"
 import { newObjectiveTargetSchema } from "../research-types"
@@ -11,7 +12,7 @@ import { readAiRequestBody } from "./request-body"
 export const chatQuote = z.object({ maximumCredits: z.number().int().nonnegative(), tariffVersion: z.string().min(1).max(80),
   billingMode: z.literal("staging_allowance").optional() })
 const execution = z.object({ actor: z.uuid(), scope: newObjectiveTargetSchema, root: z.uuid().nullable(), run: z.uuid(),
-  prompt: z.string().trim().min(1).max(2000), quote: chatQuote })
+  prompt: z.string().trim().min(1).max(2000), quote: chatQuote, context: composerContextReferencesSchema.optional() })
 
 export async function executeChatKitTurn(request: Request) {
   try {
@@ -28,7 +29,7 @@ export async function executeChatKitTurn(request: Request) {
     const headers = new Headers({ origin: new URL(request.url).origin, host: request.headers.get("host") ?? "",
       cookie: request.headers.get("cookie") ?? "", "content-type": "application/json" })
     const research = new Request(request.url, { method: "POST", headers, signal: request.signal,
-      body: JSON.stringify({ id: turn.run, target: next.target, parentRunId: parent?.id, prompt: turn.prompt, skill: "planning", ...turn.quote }) })
+      body: JSON.stringify({ id: turn.run, target: next.target, parentRunId: parent?.id, prompt: turn.prompt, context: turn.context, skill: "planning", ...turn.quote }) })
     const encoder = new TextEncoder()
     let connected = true
     const stream = new ReadableStream<Uint8Array>({
