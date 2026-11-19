@@ -25,6 +25,7 @@ class ChatKitTests(unittest.IsolatedAsyncioTestCase):
                 settled = asyncio.Event()
                 calls = []
                 def execute(request):
+                    self.assertEqual(request.headers["origin"], "http://localhost:3190")
                     calls.append(json.loads(request.content))
                     return httpx.Response(200, stream=ExecutorStream(settled))
                 client = httpx.AsyncClient(transport=httpx.MockTransport(execute))

@@ -9,7 +9,7 @@ import { chatThread, readChatThread } from "./chatkit-history"
 import { readAiRequestBody } from "./request-body"
 
 const input = z.object({ content: z.tuple([z.object({ type: z.literal("input_text"), text: z.string().trim().min(1).max(2000) })]),
-  attachments: z.array(z.never()).max(0), quoted_text: z.null().optional(), inference_options: z.object({}).default({}) })
+  attachments: z.array(z.never()).max(0), quoted_text: z.literal("").nullish(), inference_options: z.object({}).default({}) })
 const read = z.object({ thread_id: z.uuid(), after: z.string().nullish(), limit: z.number().int().min(1).max(100).nullish(), order: z.enum(["asc", "desc"]).optional() })
 const payload = z.discriminatedUnion("type", [
   z.object({ type: z.literal("threads.list"), params: read.omit({ thread_id: true }) }),

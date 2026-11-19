@@ -49,6 +49,7 @@ class WorkspaceChat(ChatKitServer[dict]):
         origin = os.environ["WORKSPACE_APP_ORIGIN"]
         if urlsplit(origin).scheme != "https" and origin != "http://localhost:3190":
             raise RuntimeError("Invalid workspace callback origin")
+        headers["Origin"] = origin
         text = ""
         async with httpx.AsyncClient(timeout=125, trust_env=False) as client:
             async with client.stream("POST", origin + "/api/internal/workspace-chatkit/execute",
