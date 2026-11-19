@@ -1,0 +1,111 @@
+import hashlib
+import hmac
+import json
+import os
+import time
+from datetime import datetime, timezone
+from urllib.parse import urlsplit
+
+import httpx
+from chatkit.errors import CustomStreamError
+from chatkit.server import ChatKitServer, StreamingResult
+from chatkit.types import (
+    AssistantMessageContent, AssistantMessageContentPartAdded, AssistantMessageContentPartTextDelta,
+    AssistantMessageItem, ThreadItemAddedEvent, ThreadItemDoneEvent, ThreadItemUpdatedEvent,
+)
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import Response, StreamingResponse
+from starlette.routing import Route
+
+from store import WorkspaceStore
+
+
+def encode(value):
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
+def signature(timestamp, purpose, cookie, body):
+    raw = encode([timestamp, purpose, cookie, body]).encode()
+    return hmac.new(os.environ["WORKSPACE_CHATKIT_BRIDGE_KEY"].encode(), raw, hashlib.sha256).hexdigest()
+
+
+class WorkspaceChat(ChatKitServer[dict]):
+    async def handle_stream_cancelled(self, thread, pending_items, context):
+        # Losing this HTTP stream does not establish user intent to stop a run.
+        return
+
+    async def respond(self, thread, input_user_message, context):
+        turn = context["turn"]
+        if input_user_message.id != turn["run"] + ":user" or input_user_message.content[0].text != turn["prompt"]:
+            raise CustomStreamError("Chat input changed. Reopen the conversation.")
+        message = AssistantMessageItem(thread_id=thread.id, id=turn["run"] + ":assistant",
+                                      created_at=datetime.now(timezone.utc), content=[])
+        body = encode(turn)
+        stamp = str(int(time.time()))
+        cookie = context["cookie"]
+        headers = {"Content-Type": "application/json", "cookie": cookie, "x-chatkit-time": stamp,
+                   "x-chatkit-signature": signature(stamp, "execute", cookie, body)}
+        origin = os.environ["WORKSPACE_APP_ORIGIN"]
+        if urlsplit(origin).scheme != "https" and origin != "http://localhost:3190":
+            raise RuntimeError("Invalid workspace callback origin")
+        text = ""
+        async with httpx.AsyncClient(timeout=125, trust_env=False) as client:
+            async with client.stream("POST", origin + "/api/internal/workspace-chatkit/execute",
+                                     headers=headers, content=body.encode()) as response:
+                if response.status_code != 200:
+                    raise CustomStreamError("Chat could not start. Check its saved history.")
+                async for line in response.aiter_lines():
+                    event = json.loads(line)
+                    if "error" in event:
+                        raise CustomStreamError("Chat could not finish. Check its saved history.")
+                    if "questionnaire" in event:
+                        raise CustomStreamError("Open the workspace composer to continue the questionnaire.")
+                    if "delta" in event:
+                        if not text:
+                            yield ThreadItemAddedEvent(item=message)
+                            yield ThreadItemUpdatedEvent(item_id=message.id, update=AssistantMessageContentPartAdded(
+                                content_index=0, content=AssistantMessageContent(text="")))
+                        text += event["delta"]
+                        yield ThreadItemUpdatedEvent(item_id=message.id, update=AssistantMessageContentPartTextDelta(
+                            content_index=0, delta=event["delta"]))
+                    elif "answer" in event:
+                        if text and text != event["answer"]:
+                            raise CustomStreamError("The saved answer changed. Reopen this chat.")
+                        context["settled"] = True
+                        yield ThreadItemDoneEvent(item=message.model_copy(update={
+                            "content": [AssistantMessageContent(text=event["answer"])]}))
+                        return
+        raise CustomStreamError("The stream was interrupted. Reopen this chat.")
+
+
+server = WorkspaceChat(store=WorkspaceStore())
+
+
+async def process(request: Request):
+    timestamp = request.headers.get("x-chatkit-time", "")
+    if not timestamp.isascii() or not timestamp.isdigit() or len(timestamp) != 10 or abs(time.time() - int(timestamp)) > 30:
+        return Response(status_code=403)
+    chunks = bytearray()
+    async for chunk in request.stream():
+        if len(chunks) + len(chunk) > 2_000_000:
+            return Response(status_code=413)
+        chunks.extend(chunk)
+    try:
+        body = chunks.decode()
+    except UnicodeDecodeError:
+        return Response(status_code=400)
+    cookie = request.headers.get("cookie", "")
+    if not hmac.compare_digest(signature(timestamp, "process", cookie, body),
+                               request.headers.get("x-chatkit-signature", "")):
+        return Response(status_code=403)
+    context = json.loads(body)
+    message = context.pop("message")
+    context["cookie"] = cookie
+    result = await server.process(encode(message), context=context)
+    if isinstance(result, StreamingResult):
+        return StreamingResponse(result, media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+    return Response(content=result.json, media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+app = Starlette(routes=[Route("/chatkit", process, methods=["POST"])])

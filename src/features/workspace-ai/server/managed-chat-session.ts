@@ -236,7 +236,7 @@ async function consumeManagedChatTurn(input: ManagedNormalChatInput, client: Ope
   if (text.length > 1500) throw new Error("Managed reply prefix exceeds its limit")
   for await (const event of events) {
     if (signal.aborted) break
-    await read()
+    const authority = await read()
     if (event.type === "agent.session.created") {
       if (binding.sessionId && event.session.id !== binding.sessionId) throw new Error("Managed session mismatch")
       binding.sessionId = id(event.session.id)
@@ -271,6 +271,10 @@ async function consumeManagedChatTurn(input: ManagedNormalChatInput, client: Ope
     if (event.type === "agent.session.turn.output_text.delta") {
       if (text.length + event.delta.length > 1500) { await cancelManagedTurn(input, client); return deniedChat(runId, "output_too_large", true) }
       text += event.delta
+      // Source-bearing turns keep their existing final disclosure check.
+      if (event.delta && !authority.nativeContext && !input.configuration.nativeContextProfileHash) {
+        input.onAnswerDelta?.(event.delta)
+      }
     }
     if (event.type === "agent.session.turn.completed" || event.type === "agent.session.turn.failed" || event.type === "agent.session.turn.cancelled") {
       if (event.turn.session_id !== binding.sessionId) throw new Error("Managed terminal mismatch")

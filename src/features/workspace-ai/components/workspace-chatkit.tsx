@@ -1,13 +1,15 @@
 "use client"
 
 import Script from "next/script"
+import { useSearchParams } from "next/navigation"
 import { useTheme } from "next-themes"
 import { ChatKit, useChatKit } from "@openai/chatkit-react"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { COMPOSER_SIGNED_OUT_EVENT } from "../lib/conversation-composer-draft"
 import { Button } from "@/components/ui/button"
 import { quoteWorkspaceResearch, stopWorkspaceResearch } from "../research-actions"
 import type { NewObjectiveTarget } from "../research-types"
+import { observeChatKitStream, type ChatKitTurnTransport } from "../lib/chatkit-turn-transport"
 import { WorkspaceChatSidebar } from "./chat-sidebar"
 import { useResearchConversation } from "./use-research-conversation"
 
@@ -22,27 +24,52 @@ export function WorkspaceChatKit({ organizationId, canvasId, revision, disabled 
   const [signedOut, setSignedOut] = useState(false)
   const [version, setVersion] = useState(0)
   const alive = useRef(false)
-  const lastRun = useRef<string | null>(null)
+  const [handoffThread, setHandoffThread] = useState<string | null>(null)
+  const params = useSearchParams()
+  const handoffHref = useMemo(() => {
+    const handoff = new URLSearchParams(params.toString())
+    handoff.set("chat", "workspace")
+    if (handoffThread) handoff.set("thread", handoffThread)
+    else handoff.delete("thread")
+    return `?${handoff}`
+  }, [params, handoffThread])
+  const lastRun = useRef<({ id: string } & ChatKitTurnTransport) | null>(null)
+  useLayoutEffect(() => {
+    const leaving = () => { lastRun.current = null; alive.current = false }
+    const restored = () => { alive.current = true }
+    alive.current = true
+    window.addEventListener("pagehide", leaving)
+    window.addEventListener("pageshow", restored)
+    return () => {
+      leaving()
+      window.removeEventListener("pagehide", leaving)
+      window.removeEventListener("pageshow", restored)
+    }
+  }, [])
   const { resolvedTheme } = useTheme()
   const domainKey = process.env.NEXT_PUBLIC_CHATKIT_DOMAIN_KEY || (process.env.NODE_ENV === "development" ? "local-dev" : "")
   useEffect(() => {
-    const clear = () => setSignedOut(true)
+    const clear = () => { lastRun.current = null; setSignedOut(true) }
     window.addEventListener(COMPOSER_SIGNED_OUT_EVENT, clear)
     return () => window.removeEventListener(COMPOSER_SIGNED_OUT_EVENT, clear)
   }, [])
   useEffect(() => {
     let current = true
-    alive.current = true
     setQuote(null)
     setFailure("")
     quoteWorkspaceResearch(target).then(result => {
       if (!current) return
-      if ("error" in result || !("maximumCredits" in result)) setFailure("Chat is unavailable for this workspace.")
+      if ("error" in result || !("maximumCredits" in result)) {
+        const code = "failure" in result ? result.failure?.code : undefined
+        setFailure(code === "staging_expired" ? "The staging AI allowance has expired."
+          : code === "ai_disabled" ? "AI generation is disabled for this preview."
+          : code ? `New messages are unavailable (${code.replaceAll("_", " ")}).` : "Pricing is unavailable for new messages.")
+      }
       else if ("embedding" in result && result.embedding) setFailure("Use the workspace composer to review the document processing agreement.")
       else setQuote({ maximumCredits: result.maximumCredits, tariffVersion: result.tariffVersion,
         ...("billingMode" in result ? { billingMode: result.billingMode } : {}) })
     }).catch(() => { if (current) setFailure("Chat could not be loaded.") })
-    return () => { current = false; alive.current = false }
+    return () => { current = false }
   }, [target, version])
 
   const transport = useCallback<typeof fetch>(async (url, init) => {
@@ -55,35 +82,49 @@ export function WorkspaceChatKit({ organizationId, canvasId, revision, disabled 
       if (disabled || signedOut) throw new Error("This workspace is unavailable for editing.")
       if (!quote) throw new Error("Chat pricing is unavailable.")
       const id = crypto.randomUUID()
-      lastRun.current = id
+      const turn = { id, interrupted: false, ended: false }
+      setHandoffThread(message.params?.thread_id ?? id)
+      lastRun.current = turn
       setActive(id)
       headers.set("x-chat-run", id)
       headers.set("x-chat-quote", JSON.stringify(quote))
+      const response = await fetch(request, { headers, credentials: "same-origin" })
+      return observeChatKitStream(response, request.signal, turn)
     }
     return fetch(request, { headers, credentials: "same-origin" })
   }, [target, quote, disabled, signedOut])
 
   const [selected, setSelected] = useState<string | null>(null)
   const conversation = useResearchConversation(target, !signedOut, (_id, _automatic, _target, threadId) => {
-    if (threadId) setSelected(threadId)
+    if (threadId && !lastRun.current) { setHandoffThread(threadId); setSelected(threadId) }
   })
-  const finish = () => {
+  const finish = async (allowStop: boolean) => {
     if (!alive.current) return
     setActive(null)
-    if (lastRun.current) void conversation.record(lastRun.current, "complete")
+    const run = lastRun.current
+    lastRun.current = null
+    if (!run) return
+    if (run.interrupted && allowStop) {
+      try {
+        const result = await stopWorkspaceResearch(run.id, target)
+        if ("error" in result && alive.current) setFailure(result.error || "Check the saved chat for the current run status.")
+      } catch { if (alive.current) setFailure("Stop could not be confirmed. Check the saved chat.") }
+    }
+    if (alive.current) await conversation.record(run.id, "refresh")
   }
   const kit = useChatKit({
     initialThread: selected,
     api: { url: endpoint, domainKey, fetch: transport },
     theme: { colorScheme: resolvedTheme === "dark" ? "dark" : "light", radius: "round" },
-    header: { enabled: false }, history: { enabled: false },
-    composer: { placeholder: "Message Coach House" },
+    header: { enabled: false }, history: { enabled: false }, thread: { autoScroll: true },
+    composer: { placeholder: "Message Coach House", attachments: { enabled: false } },
     threadItemActions: { feedback: false, retry: false },
-    disclaimer: { text: quote?.billingMode === "staging_allowance" ? "Staging allowance · No member credits" : `Up to ${quote?.maximumCredits ?? 0} credits per message` },
-    onResponseEnd: finish,
-    onError: ({ error }) => { finish(); setFailure(error.message || "Chat could not be loaded.") },
+    disclaimer: quote ? { text: quote.billingMode === "staging_allowance" ? "Staging allowance · No member credits" : `Up to ${quote.maximumCredits} credits per message` } : undefined,
+    onResponseEnd: () => { void finish(true) },
+    onError: ({ error }) => { void finish(false); setFailure(error.message || "Chat could not be loaded.") },
   })
   const fresh = () => {
+    setHandoffThread(null)
     conversation.clear()
     setSelected(null)
     if (kit.ref.current?.setThreadId) void kit.setThreadId(null)
@@ -94,13 +135,11 @@ export function WorkspaceChatKit({ organizationId, canvasId, revision, disabled 
     <Script src="https://cdn.platform.openai.com/deployments/chatkit/chatkit.js" onError={() => setFailure("ChatKit could not load.")} />
     {failure && <div role="alert" className="flex items-center gap-2 p-3 text-sm">{failure}
       <Button variant="ghost" size="sm" onClick={() => setVersion(value => value + 1)}>Reload chat</Button>
-      <a href="?chat=workspace" className="underline">Workspace composer</a></div>}
+      </div>}
     {conversation.error && <p role="alert" className="p-3 text-sm">{conversation.error}</p>}
-    {quote && domainKey && !conversation.error ? <ChatKit key={selected ?? "new"} control={kit.control} className="block h-[min(34rem,70dvh)] w-full" />
+    {domainKey && !conversation.error ? <ChatKit key={selected ?? "new"} control={kit.control} className="block h-[min(34rem,70dvh)] w-full" />
       : !failure && !conversation.error && <p role="status" className="p-3 text-sm">{domainKey ? "Loading chat…" : "Chat domain is unavailable."}</p>}
-    {active && <Button variant="ghost" size="sm" onClick={async () => {
-      const stopped = await stopWorkspaceResearch(active, target)
-      if ("error" in stopped) setFailure(stopped.error ?? "Check the saved chat for the current run status.")
-    }}>Stop response</Button>}
+
+    <a href={handoffHref} className="inline-block px-3 py-1 text-sm text-muted-foreground underline">Open workspace composer</a>
   </div>
 }

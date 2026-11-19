@@ -1,6 +1,8 @@
 import "server-only"
 
-export async function readAiRequestBody(request: Request) {
+export function readAiRequestBody(request: Request, raw: true): Promise<string>
+export function readAiRequestBody(request: Request): Promise<unknown>
+export async function readAiRequestBody(request: Request, raw = false) {
   const limit=12000
   if (Number(request.headers.get("content-length"))>limit) throw new Error("Request is too large.")
   const reader=request.body?.getReader()
@@ -15,6 +17,7 @@ export async function readAiRequestBody(request: Request) {
       if(bytes>limit) { await reader.cancel(); throw new Error("Request is too large.") }
       chunks.push(value)
     }
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown
+    const body = Buffer.concat(chunks).toString("utf8")
+    return raw ? body : JSON.parse(body) as unknown
   } finally { reader.releaseLock() }
 }

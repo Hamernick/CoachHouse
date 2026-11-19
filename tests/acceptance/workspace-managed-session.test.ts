@@ -655,8 +655,10 @@ function normalChatFixture(continuation = false, project = "proj_normal_fixture"
 describe("production normal-message adapter with controlled ports", () => {
   it.each([false, true])("persists a bounded reply and fences old roots; continuation=%s", async continuation => {
     const f = normalChatFixture(continuation)
-    expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "recorded", runId: scope.runId,
+    const onAnswerDelta = vi.fn(() => expect(f.port.complete).not.toHaveBeenCalled())
+    expect(await runManagedNormalChatTurn({ ...f.input, onAnswerDelta })).toMatchObject({ state: "recorded", runId: scope.runId,
       snapshot: { id: scope.runId, result: { responseKind: "answer", summary: "A normal reply" } } })
+    expect(onAnswerDelta).toHaveBeenCalledExactlyOnceWith("A normal reply")
     expect(f.port.claim).toHaveBeenCalledWith({ kind: continuation ? "continue" : "start" })
     expect(f.input.loadClient).toHaveBeenCalledTimes(1)
     expect(f.port.complete).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: "succeeded", summary: "A normal reply", usage: null }))
@@ -752,7 +754,9 @@ describe("production normal-message adapter with controlled ports", () => {
     }
     if (failure === "foreign") f.foreign()
     if (failure === "overflow") f.reply("x".repeat(1501))
-    expect((await runManagedNormalChatTurn(f.input)).state).toBe(failure === "overflow" ? "denied" : "unknown")
+    const onAnswerDelta = vi.fn()
+    expect((await runManagedNormalChatTurn({ ...f.input, onAnswerDelta })).state).toBe(failure === "overflow" ? "denied" : "unknown")
+    expect(onAnswerDelta).not.toHaveBeenCalled()
     expect(f.port.complete).not.toHaveBeenCalled(); expect(f.port.cancel).toHaveBeenCalledExactlyOnceWith({ operationId: managedNormalChatStopOperationId(scope.runId) })
   })
 })

@@ -7,3 +7,5 @@ export { prepareResearchApplication } from "./server/research-application"
 export { applyResearchForm } from "./server/research-application"
 export { readResearchFormRun } from "./server/research-run"
 export { handleWorkspaceChatKit } from "./server/chatkit"
+
+export { executeChatKitTurn } from "./server/chatkit-execution"

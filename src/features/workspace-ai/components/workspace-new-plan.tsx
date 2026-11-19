@@ -25,6 +25,7 @@ type Planner = {
 }
 type Props = {
   organizationId: string; userId: string; canvasId: string | null; revision: number
+  initialThread?: string | null
   enabled?: boolean; children: (planner: Planner | undefined) => ReactNode
   onOpenPlan?: (id: string) => void
   disabled: boolean; onProposal: (result: ResearchResult, draft?: ResearchDraft, placement?: ResearchPlacement) => Promise<boolean>
@@ -34,7 +35,7 @@ type Props = {
 export function WorkspaceNewPlan(props: Props) {
   return <NewPlanSession key={`${props.userId}:${props.organizationId}:${props.canvasId ?? "default"}`} {...props} />
 }
-function NewPlanSession({ organizationId, userId, canvasId, revision, disabled, onProposal, onOpenPlan, children, enabled = true }: Props) {
+function NewPlanSession({ organizationId, userId, canvasId, revision, disabled, onProposal, onOpenPlan, children, initialThread, enabled = true }: Props) {
   const [target, setTarget] = useState<ResearchTarget | null>(null)
   const [boardRevision, setBoardRevision] = useState(revision)
   const [input, updateInput] = useState("")
@@ -83,7 +84,7 @@ function NewPlanSession({ organizationId, userId, canvasId, revision, disabled, 
     setBoardRevision(revision)
     setTarget(restoredTarget ?? { mode: "new_objective", organizationId, canvasId, revision })
     setTurn(previous => ({ key: previous.key + 1, restoreRunId: id }))
-  })
+  }, initialThread)
   const clearSignedOutDrafts = useEffectEvent(() => {
     signedOut.current = true; pendingRestore.current = null; submittedDraft.current = null
     clearConversationComposerActor(composerDraftStorage(), userId); drafts.current.clear()

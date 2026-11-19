@@ -4,7 +4,7 @@ import { getWorkspaceConversation, updateWorkspaceConversation } from "../conver
 import type { NewObjectiveTarget, ResearchTarget } from "../research-types"
 import type { ChatMutation, ResearchConversationEntry, ResearchConversationTurn } from "../lib/research-conversation"
 
-export function useResearchConversation(target: NewObjectiveTarget, enabled: boolean, onRestore: (id: string, automatic: boolean, target?: ResearchTarget, threadId?: string) => void) {
+export function useResearchConversation(target: NewObjectiveTarget, enabled: boolean, onRestore: (id: string, automatic: boolean, target?: ResearchTarget, threadId?: string) => void, initialThread?: string | null) {
   const [entries, setEntries] = useState<ResearchConversationEntry[]>([])
   const [turns, setTurns] = useState<ResearchConversationTurn[]>([])
   const [rootId, setRootId] = useState<string | null>(null)
@@ -19,7 +19,7 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
   const epoch = useRef(0), alive = useRef(false), root = useRef<string | null>(null)
   const latestTarget = useRef(target); latestTarget.current = target
   const restore = useRef(onRestore); restore.current = onRestore
-  async function refresh(options: { id?: string; rootId?: string; restore?: boolean; automatic?: boolean } = {}) {
+  async function refresh(options: { id?: string; rootId?: string; preferredRoot?: string; restore?: boolean; automatic?: boolean } = {}) {
     const version = ++epoch.current
     refreshing.current = true
     setLoading(true); setError(null)
@@ -29,7 +29,7 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
       if (!alive.current || version !== epoch.current) return
       if ("error" in list) throw new Error(list.error)
       setEntries(list.entries)
-      const selected = options.rootId ?? (options.id ? list.entries.find(entry => entry.id === options.id)?.rootId : root.current)
+      const selected = options.rootId ?? options.preferredRoot ?? (options.id ? list.entries.find(entry => entry.id === options.id)?.rootId : root.current)
         ?? (options.restore ? list.entries.at(-1)?.rootId : undefined)
       if (!selected) return
       const reply = await getWorkspaceConversation(latestTarget.current, selected)
@@ -49,7 +49,7 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
     finally { if (alive.current && version === epoch.current) { refreshing.current = false; setLoading(false) } }
   }
   const reload = useEffectEvent(() => { if (!refreshing.current && !mutation.current) void refresh() })
-  const initial = useEffectEvent(() => { void refresh({ restore: true, automatic: true }) })
+  const initial = useEffectEvent(() => { void refresh({ restore: true, automatic: true, preferredRoot: initialThread ?? undefined }) })
   useEffect(() => {
     alive.current = true
     if (enabled) initial()

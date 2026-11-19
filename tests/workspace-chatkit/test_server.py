@@ -1,0 +1,56 @@
+import asyncio
+import json
+import os
+import unittest
+from unittest.mock import patch
+
+import httpx
+from app import server
+
+
+class ExecutorStream(httpx.AsyncByteStream):
+    def __init__(self, allow_settlement):
+        self.allow_settlement = allow_settlement
+
+    async def __aiter__(self):
+        yield b'{"delta":"Hello"}\n'
+        await self.allow_settlement.wait()
+        yield b'{"answer":"Hello"}\n'
+
+
+class ChatKitTests(unittest.IsolatedAsyncioTestCase):
+    async def test_streams_before_settlement_and_uses_saved_run_ids(self):
+        for root in [None, "existing-thread"]:
+            with self.subTest(root=root):
+                settled = asyncio.Event()
+                calls = []
+                def execute(request):
+                    calls.append(json.loads(request.content))
+                    return httpx.Response(200, stream=ExecutorStream(settled))
+                client = httpx.AsyncClient(transport=httpx.MockTransport(execute))
+                turn = {"actor": "actor", "root": root, "run": "saved-run", "prompt": "Hello"}
+                thread = {"id": root, "created_at": "2026-11-19T00:00:00Z", "items": {"data": [], "has_more": False}}
+                context = {"thread": thread if root else None, "turn": turn, "cookie": ""}
+                message = {"input": {"content": [{"type": "input_text", "text": "Hello"}], "attachments": [], "inference_options": {}}}
+                if root:
+                    message["thread_id"] = root
+                operation = "threads.add_user_message" if root else "threads.create"
+                request = {"type": operation, "params": message, "metadata": {}}
+                env = {"WORKSPACE_CHATKIT_BRIDGE_KEY": "0" * 64, "WORKSPACE_APP_ORIGIN": "http://localhost:3190"}
+                events = []
+                with patch.dict(os.environ, env), patch("app.httpx.AsyncClient", return_value=client):
+                    result = await server.process(json.dumps(request), context)
+                    async with asyncio.timeout(5):
+                        async for raw in result:
+                            event = json.loads(raw.removeprefix(b"data: "))
+                            events.append(event)
+                            if event.get("update", {}).get("delta") == "Hello":
+                                self.assertFalse(context.get("settled"))
+                                settled.set()
+                self.assertEqual(calls, [turn])
+                self.assertTrue(context["settled"])
+                self.assertTrue(any(e.get("stream_options", {}).get("allow_cancel") for e in events))
+                items = [e["item"] for e in events if e["type"] == "thread.item.done"]
+                self.assertEqual([i["id"] for i in items], ["saved-run:user", "saved-run:assistant"])
+                self.assertTrue(all(i["thread_id"] == (root or "saved-run") for i in items))
+                self.assertEqual(items[-1]["content"][0]["text"], "Hello")

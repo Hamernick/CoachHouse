@@ -5,6 +5,7 @@
   "packageManager": "pnpm@10.28.0",
   "scripts": {
     "preinstall": "node scripts/enforce-package-manager.mjs",
+    "dev:chatkit": "uv run --python 3.12 --with-requirements src/services/workspace-chatkit/requirements.txt src/services/workspace-chatkit/local.py",
     "dev": "next dev",
     "clean:next": "node scripts/clean-next-cache.mjs",
     "check:next-cache": "node scripts/check-next-cache-size.mjs",

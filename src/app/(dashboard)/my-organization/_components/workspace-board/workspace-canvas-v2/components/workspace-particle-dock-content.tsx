@@ -65,7 +65,8 @@ export function WorkspaceParticleInspectorSlot({ session, workspaceCanvasId }: P
 export function WorkspaceParticleComposerSlot({ session,sourceScope,organizationName,workspaceCanvasId }: Props & {workspaceCanvasId?:string;sourceScope:{userId:string;organizationId:string};organizationName?:string}) {
   const request = useWorkspaceCanvasOverlayDrawerRequest()
   const planPlacement = useResearchPlacement()
-  const chatKit = useSearchParams().get("chat") === "chatkit"
+  const params = useSearchParams()
+  const chatKit = params.get("chat") !== "workspace" && process.env.NEXT_PUBLIC_WORKSPACE_CHATKIT_PREVIEW === "true"
   if (chatKit && process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true" && session.graph && session.canEdit) {
     return <WorkspaceChatKit key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])}
       disabled={!session.editable || session.pending || Boolean(session.error)}
@@ -74,6 +75,7 @@ export function WorkspaceParticleComposerSlot({ session,sourceScope,organization
   return (
     <>
     <WorkspaceNewPlan
+      initialThread={params.get("thread")}
       onOpenPlan={id => { session.focusCanvas(id) }}
       enabled={process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true" && Boolean(session.graph) && session.canEdit}
       {...sourceScope} canvasId={workspaceCanvasId ?? null} revision={session.graph?.revision ?? 0}
