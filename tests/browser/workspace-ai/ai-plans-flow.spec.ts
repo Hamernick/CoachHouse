@@ -81,20 +81,19 @@ test("stops generation without applying a plan", async ({ page }) => {
 
 test("document context is deliberate, retained through recovery and removable after discard", async ({ page }) => {
   const context = page.getByRole("combobox", { name: "Plan document context" })
-  await expect(context).toHaveText("No document")
-  await context.click()
-  await page.getByRole("option", { name: "Mission", exact: true }).click()
+  await expect(context).toHaveValue("none")
+  await context.selectOption({ label: "Mission" })
   await generate(page)
   await expect(context).toBeDisabled()
   await expect(page.getByRole("heading", { name: "Community event proposal", exact: true })).toBeVisible()
   expect(await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("objective-ai-runs") || "{}")))).toEqual([expect.objectContaining({ document: expect.objectContaining({ sectionId: "mission" }) })])
   await page.reload(); await open(page)
-  await expect(context).toHaveText("Mission")
+  await expect(context).toHaveValue("mission")
   await expect(context).toBeDisabled()
   await page.getByRole("button", { name: "Discard proposal", exact: true }).click()
   await expect(context).toBeEnabled()
-  await context.click(); await page.getByRole("option", { name: "No document", exact: true }).click()
-  await expect(context).toHaveText("No document")
+  await context.selectOption("none")
+  await expect(context).toHaveValue("none")
 })
 
 test("revises a saved plan in place, preserves completed steps and recovers guarded undo", async ({ page }) => {

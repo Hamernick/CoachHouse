@@ -145,14 +145,14 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     if (kit.ref.current?.setThreadId) void kit.setThreadId(null)
   }
   if (signedOut) return null
-  return <div className="nodrag nopan nowheel w-full">
+  return <div data-workspace-chatkit className="nodrag nopan nowheel w-full">
     <WorkspaceChatSidebar conversation={conversation} disabled={disabled || Boolean(active)} onNew={fresh} onDeleted={fresh} />
     <Script src="https://cdn.platform.openai.com/deployments/chatkit/chatkit.js" onError={() => setFailure("ChatKit could not load.")} />
     {failure && <div role="alert" className="flex items-center gap-2 p-3 text-sm">{failure}
       <Button variant="ghost" size="sm" onClick={() => setVersion(value => value + 1)}>Reload chat</Button>
       </div>}
     {conversation.error && <p role="alert" className="p-3 text-sm">{conversation.error}</p>}
-    {domainKey && !conversation.error ? <ChatKit key={selected ?? "new"} control={kit.control} className="block h-[min(34rem,70dvh)] w-full" />
+    {domainKey && !conversation.error ? <ChatKit key={selected ?? "new"} control={kit.control} className="block h-[var(--workspace-chat-panel-height,min(34rem,70dvh))] w-full" />
       : !failure && !conversation.error && <p role="status" className="p-3 text-sm">{domainKey ? "Loading chat…" : "Chat domain is unavailable."}</p>}
 
     <a href={handoffHref} className="inline-block px-3 py-1 text-sm text-muted-foreground underline">Open workspace composer</a>

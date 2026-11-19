@@ -75,7 +75,7 @@ export function WorkspaceParticleComposerSlot({ session,sourceScope,organization
   return (
     <>
     <WorkspaceNewPlan
-      initialThread={params.get("thread")}
+      initialThread={params.get("thread") ?? (params.get("chat") === "workspace" ? null : undefined)}
       onOpenPlan={id => { session.focusCanvas(id) }}
       enabled={process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true" && Boolean(session.graph) && session.canEdit}
       {...sourceScope} canvasId={workspaceCanvasId ?? null} revision={session.graph?.revision ?? 0}

@@ -80,11 +80,11 @@ function NewPlanSession({ organizationId, userId, canvasId, revision, disabled, 
     const text = context.control.access?.sanitize(draft?.text ?? "") ?? ""
     updateInput(text); setFollowup(text)
     context.control.reconcile(draft?.context ?? [])
-    if (!automatic) setFocusVersion(version => version + 1)
+    if (!automatic || initialThread) setFocusVersion(version => version + 1)
     setBoardRevision(revision)
     setTarget(restoredTarget ?? { mode: "new_objective", organizationId, canvasId, revision })
     setTurn(previous => ({ key: previous.key + 1, restoreRunId: id }))
-  }, initialThread)
+  }, initialThread, () => initialThread === null ? "" : undefined)
   const clearSignedOutDrafts = useEffectEvent(() => {
     signedOut.current = true; pendingRestore.current = null; submittedDraft.current = null
     clearConversationComposerActor(composerDraftStorage(), userId); drafts.current.clear()

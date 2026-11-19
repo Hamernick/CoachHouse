@@ -31,6 +31,8 @@ function AnchoredChat({ children }: { children: ReactNode }) {
   const [size, setSize] = useState<Point>({ x: 0, y: 0 })
   const [touch, setTouch] = useState(false)
   const [anchor, setAnchor] = useState<Point | null>(null)
+  const [chatKit, setChatKit] = useState(false)
+  const [navigationBottom, setNavigationBottom] = useState(56)
   const [height, setHeight] = useState(72)
   const [planningHeight, setPlanningHeight] = useState(0)
   const [composerHeight, setComposerHeight] = useState(44)
@@ -45,12 +47,14 @@ function AnchoredChat({ children }: { children: ReactNode }) {
   const [returnFocused, setReturnFocused] = useState(false)
   const returnVersion = useRef(0)
   const returnZoom = touch ? 1 : DESKTOP_RETURN_ZOOM
-  const returnScale = returnZoom * CANVAS_CHAT_SCALE
-  const width = Math.min(touch ? 700 : DESKTOP_CHAT_WIDTH, Math.max(240, size.x - 100) / returnScale)
-  const renderedZoom = viewport.zoom * CANVAS_CHAT_SCALE
+  const compactChatKit = touch && chatKit
+  const chatScale = compactChatKit ? 1 : CANVAS_CHAT_SCALE
+  const returnScale = returnZoom * chatScale
+  const width = Math.min(touch ? 700 : DESKTOP_CHAT_WIDTH, Math.max(240, size.x - (compactChatKit ? 32 : 100)) / returnScale)
+  const renderedZoom = viewport.zoom * chatScale
   const projected = anchor ? { x: anchor.x * viewport.zoom + viewport.x, y: anchor.y * viewport.zoom + viewport.y } : { x: size.x / 2, y: size.y * .45 }
   const planningReserve = planningHeight > 0 ? planningHeight + 12 : 0
-  const homeAtZoom = (zoom: number) => ({ x: size.x / 2, y: size.y - 64 - (36 + planningReserve) * zoom * CANVAS_CHAT_SCALE })
+  const homeAtZoom = (zoom: number) => ({ x: size.x / 2, y: size.y - 64 - (36 + planningReserve) * zoom * chatScale })
   const target = intro ? { x: size.x / 2, y: size.y * .45 } : homeAtZoom(viewport.zoom)
   const awayDistance = Math.hypot(projected.x - target.x, projected.y - target.y)
   const paintedWidth = width * renderedZoom
@@ -76,6 +80,9 @@ function AnchoredChat({ children }: { children: ReactNode }) {
       const nextSize = { x: bounds.width, y: bounds.height }
       setSize(old => old.x === nextSize.x && old.y === nextSize.y ? old : nextSize)
       setHeight(chat.current?.offsetHeight ?? 72)
+      setChatKit(Boolean(chat.current?.querySelector("[data-workspace-chatkit]")))
+      const navigation = surface.querySelector("[data-workspace-top-navigation]")
+      setNavigationBottom(navigation ? Math.ceil(navigation.getBoundingClientRect().bottom - bounds.top) + GAP : 56)
       const planning = chat.current?.querySelector<HTMLElement>("[data-workspace-chat-planning]") ?? null
       if (planning !== observedPlanning) {
         if (observedPlanning) resize.unobserve(observedPlanning)
@@ -191,8 +198,8 @@ function AnchoredChat({ children }: { children: ReactNode }) {
   // Give the transcript the available height at the readable scale. At closer
   // desktop zooms, cap its scroll area so the panel still fits at home.
   const panelScale = touch ? returnScale : Math.max(returnScale, renderedZoom)
-  const panelPlanningReserve = touch && planningHeight > 0 ? Math.min(240, size.y * .3 / returnScale) + 12 : planningReserve
-  const availablePanelHeight = (size.y - 64 - 56) / panelScale - composerHeight - 18 - panelPlanningReserve
+  const panelPlanningReserve = touch && !compactChatKit && planningHeight > 0 ? Math.min(240, size.y * .3 / returnScale) + 12 : planningReserve
+  const availablePanelHeight = (size.y - 64 - (compactChatKit ? Math.max(56, navigationBottom) : 56)) / panelScale - composerHeight - 18 - panelPlanningReserve
   const panelHeight = Math.max(0, Math.min(touch ? 560 : 800, availablePanelHeight))
 
   return <>
