@@ -1,7 +1,7 @@
 "use client"
 import { createContext, useContext, useRef, useState, type ReactNode } from "react"
 
-type Intent = { kind: "objective" | "opportunity"; submit: (title: string) => Promise<boolean>; maxLength: number }
+type Intent = { kind: "objective" | "activity" | "resource" | "opportunity"; submit: (title: string) => Promise<boolean>; maxLength: number }
 type PlanningComposer = {
   intent: Intent | null; draft: string; pending: boolean; focusVersion: number
   choose: (intent: Intent) => void; clear: () => void; setDraft: (value: string) => void

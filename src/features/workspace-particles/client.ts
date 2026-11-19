@@ -1,4 +1,5 @@
 export { particleChatCommands } from "./lib/chatkit-particle-commands"
+export { ParticleChatManualCreation } from "./components/particle-chat-manual-creation"
 export { proposalNoteEditOperations } from "./lib/particle-plan-note-edits"
 export { ParticleFocusedPreview } from "./components/particle-focused-preview"
 export * from "./lib"

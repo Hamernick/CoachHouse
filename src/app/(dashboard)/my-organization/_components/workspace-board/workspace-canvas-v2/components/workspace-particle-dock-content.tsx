@@ -9,7 +9,7 @@ import { WorkspaceAiComposer, WorkspaceNewPlan } from "@/features/workspace-ai/c
 
 import {
   ParticleComposer,
-  particleChatCommands,
+  ParticleChatManualCreation,
   particlePlanOutcomeReferences,
   ParticleLayoutActions,
   ParticleHistoryActions,
@@ -73,9 +73,14 @@ export function WorkspaceParticleComposerSlot({ session,sourceScope,organization
   }
   const chatKit = params.get("chat") !== "workspace" && process.env.NEXT_PUBLIC_WORKSPACE_CHATKIT_PREVIEW === "true"
   if (chatKit && process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true" && session.graph && session.canEdit) {
-    return <WorkspaceChatKit commands={particleChatCommands(browseParticles)} userId={sourceScope.userId} key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])}
-      disabled={!session.editable || session.pending || Boolean(session.error)}
-      organizationId={sourceScope.organizationId} canvasId={workspaceCanvasId ?? null} revision={session.graph.revision} />
+    const revision = session.graph.revision
+    const disabled = !session.editable || session.pending || Boolean(session.error)
+    return <ParticleChatManualCreation disabled={disabled} onBrowse={browseParticles}
+      onCreate={(type, title) => session.create(type, title, undefined, { fromChat: true, inspect: false })}>
+      {commands => <WorkspaceChatKit commands={commands} userId={sourceScope.userId} key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])}
+        disabled={disabled}
+        organizationId={sourceScope.organizationId} canvasId={workspaceCanvasId ?? null} revision={revision} />}
+    </ParticleChatManualCreation>
   }
   return (
     <>
