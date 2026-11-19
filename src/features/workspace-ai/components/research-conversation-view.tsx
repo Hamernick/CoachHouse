@@ -1,6 +1,6 @@
 "use client"
 
-import { ResearchSources } from "./research-sources"
+import { ResearchChatReply } from "./research-chat-response"
 import CheckIcon from "lucide-react/dist/esm/icons/check"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -52,7 +52,7 @@ export function ResearchConversationView({ conversation, currentId, currentPromp
                     </Button>
                   </TooltipTrigger><TooltipContent>Added to board</TooltipContent></Tooltip>
                 </MessageContent></Message>}
-                {turn.id !== current && turn.summary && <Message><MessageContent><Bubble variant="ghost"><BubbleContent className="whitespace-pre-wrap">{turn.summary}</BubbleContent></Bubble>{Boolean(turn.sources?.length) && <ResearchSources sources={turn.sources!} />}</MessageContent></Message>}
+                {turn.id !== current && turn.summary && <Message><MessageContent><ResearchChatReply text={turn.summary} sources={turn.sources} /></MessageContent></Message>}
             </div>
           </MessageScrollerItem>)}
         </div>

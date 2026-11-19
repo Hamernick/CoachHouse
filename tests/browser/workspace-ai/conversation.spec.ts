@@ -38,7 +38,8 @@ for (const protocol of ["json", "stream"] as const) test(`private conversation r
       const response = createUIMessageStreamResponse({ stream: createUIMessageStream({ execute: ({writer}) => {
         writer.write({ type: "start", messageId: request.id })
         const events = [{ kind: "run.started", payload: {} }, { kind: "phase.changed", payload: { phase: "reading" } },
-          { kind: "run.snapshot", payload: { watermark: 3, run } }, { kind: "run.terminal", payload: { status: "succeeded" } }]
+          { kind: "phase.changed", payload: { phase: "reading" } }, { kind: "phase.changed", payload: { phase: "validating" } },
+          { kind: "run.snapshot", payload: { watermark: 5, run } }, { kind: "run.terminal", payload: { status: "succeeded" } }]
         events.forEach((event, index) => writer.write({ type: "data-research", data: { ...identity, sequence: index + 1, ...event }, transient: true }))
         writer.write({ type: "finish" })
       } }) })
@@ -57,6 +58,12 @@ for (const protocol of ["json", "stream"] as const) test(`private conversation r
   await input.press("Enter")
   await page.getByRole("button", { name: "Generate plan", exact: true }).click()
   await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeEnabled()
+  if (protocol === "stream") {
+    const activity = page.locator("details").filter({ has: page.getByText("Activity", { exact: true }) })
+    await activity.locator("summary").press("Enter")
+    await expect(activity.getByRole("listitem")).toHaveText(["Request started.", "Reading workspace sources…", "Checking the proposed plan…", "Response saved."])
+    await activity.locator("summary").press("Enter")
+  }
   await expect(input).toBeEnabled()
   await expect(input).toHaveText("")
   await input.fill("Make it smaller: one raised bed")
@@ -828,7 +835,8 @@ test("staging allowance stays truthful through quote, usage and submission while
   expect(requests[2]).not.toHaveProperty("billingMode")
 })
 
-test("an uncertain plain reply recovers the same run and a late read cannot replace another chat", async ({ page }) => {
+test("an uncertain plain reply recovers the same run and a late read cannot replace another chat", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
   const first = "00000000-0000-4000-8000-000000000701"
   const second = "00000000-0000-4000-8000-000000000702"
   const requests: ResearchRequest[] = []
@@ -891,6 +899,10 @@ test("an uncertain plain reply recovers the same run and a late read cannot repl
   await page.reload()
   await sidebar.getByRole("button", { name: "First private chat", exact: true }).click()
   await expect(chat.getByText("Recovered advice for the first chat.", { exact: true })).toBeVisible()
+  await chat.getByRole("listitem").filter({ hasText: "Start with a small pilot." }).getByRole("button", { name: "Copy response" }).press("Enter")
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Start with a small pilot.")
+  await chat.getByRole("button", { name: "Copy response" }).last().click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Recovered advice for the first chat.")
   await expect(page.getByRole("button", { name: "Add to board", exact: true })).toHaveCount(0)
   expect(requests).toHaveLength(1)
   expect(draftReads).toBe(0)

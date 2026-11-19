@@ -1,7 +1,6 @@
 "use client"
 import { isResearchReply } from "../lib/research-response"
-import { Bubble, BubbleContent } from "@/components/ui/bubble"
-import { ResearchSources } from "./research-sources"
+import { ResearchChatActivity, ResearchChatReply, type ChatActivityStep } from "./research-chat-response"
 import { useResearchChatStream } from "./use-research-chat-stream"
 import { ManagedChatQuestionnaire } from "./managed-chat-questionnaire"
 import type { ManagedQuestionProjection } from "../managed-conversation-types"
@@ -52,7 +51,7 @@ export function WorkspaceResearch(props: Props) {
   return <ResearchSession key={`${props.userId}:${identity(props.target)}`} {...props} />
 }
 function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, context, contextDetails, children, target, userId, planContext, stale: targetStale, initialPrompt = "", onPromptChange, onProposal, onClose }: Props) {
-  const sendChat = useResearchChatStream(userId)
+  const { send: sendChat, activity } = useResearchChatStream(userId)
   const [prompt, setPrompt] = useState(initialPrompt), [skill, setSkill] = useState<ResearchRequest["skill"]>(initialResearchSkill(target))
   const [quote, setQuote] = useState<Quote | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false)
   const alive=useRef(true)
@@ -409,7 +408,7 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
     } } : undefined
   const questionPanel = renderQuestionPanel({ question: pendingQuestion, runId, target, userId, onResponse: respondToQuestion,
     onRefreshRun: async () => { await recover(false, runId, true) }, onBusyChange: setQuestionBusy })
-  return renderResearchSession({ children, navigationBlocked: [busy, dirty, recovery.uncertain, questionBusy].some(Boolean), followup, panel: questionPanel ?? (hideResearchPanel(quietReview, Boolean(children), checking, Boolean(result)) ? null : replyOrProposal(result, error, panel)), prompt, setPrompt, onPromptChange, busy: questionInputBusy(busy, pendingQuestion), checking, runId, result, stale, quote, embeddingApproved, failure, start })
+  return renderResearchSession({ children, activity, navigationBlocked: [busy, dirty, recovery.uncertain, questionBusy].some(Boolean), followup, panel: questionPanel ?? (hideResearchPanel(quietReview, Boolean(children), checking, Boolean(result)) ? null : replyOrProposal(result, error, panel)), prompt, setPrompt, onPromptChange, busy: questionInputBusy(busy, pendingQuestion), checking, runId, result, stale, quote, embeddingApproved, failure, start })
 }
 
 function renderQuestionPanel(props: {
@@ -444,14 +443,19 @@ type ComposerState = { embeddingApproved?: boolean; prompt: string; busy: boolea
 function researchSubmitDisabled(state: ComposerState) {
   return Boolean(state.quote?.embedding && !state.embeddingApproved) || state.busy || state.checking || Boolean(state.runId) || Boolean(state.result) || state.stale || !state.quote || !state.prompt.trim() || state.prompt.length > 2000 || Boolean(state.failure && researchRecovery[state.failure].action === "reopen")
 }
-function renderResearchSession({ children, navigationBlocked, followup, panel, setPrompt, onPromptChange, start, ...state }: ComposerState & {
-  children: Props["children"]; navigationBlocked?: boolean; followup?: ResearchComposer["followup"]; panel: ReactNode; setPrompt: (value: string) => void; onPromptChange: Props["onPromptChange"]; start: () => Promise<void>
+function renderResearchSession({ children, activity, navigationBlocked, followup, panel, setPrompt, onPromptChange, start, ...state }: ComposerState & {
+  children: Props["children"]; activity: readonly ChatActivityStep[]; navigationBlocked?: boolean; followup?: ResearchComposer["followup"]; panel: ReactNode; setPrompt: (value: string) => void; onPromptChange: Props["onPromptChange"]; start: () => Promise<void>
 }) {
-  return children ? children({ panel, navigationBlocked, followup, hasRun: Boolean(state.runId || state.result || followup), prompt: state.prompt, onChange: value => { setPrompt(value); onPromptChange?.(value) },
+  if (!children) return panel
+  const chatPanel = panel && <div className="space-y-2">
+    {state.runId && activity.length > 0 && <ResearchChatActivity key={state.runId} steps={activity} />}
+    {panel}
+  </div>
+  return children({ panel: chatPanel, navigationBlocked, followup, hasRun: Boolean(state.runId || state.result || followup), prompt: state.prompt, onChange: value => { setPrompt(value); onPromptChange?.(value) },
     pending: state.busy || state.checking,
     inputDisabled: state.busy,
     submitDisabled: researchSubmitDisabled(state), submit: start,
-  }) : panel
+  })
 }
 
 function ResearchDraftStatus({ dirty, autosaving, saved, attempted, busy }: {
@@ -491,8 +495,7 @@ function showVerifiedPreview(hasPreview: boolean, stale: boolean, checking: bool
 function replyOrProposal(result: ResearchResult | null, error: string | null, proposal: ReactNode) {
   if (!result || !isResearchReply(result)) return proposal
   return <div className="space-y-2">
-    <Bubble variant="ghost"><BubbleContent className="whitespace-pre-wrap">{result.summary}</BubbleContent></Bubble>
-    {result.sources.length > 0 && <ResearchSources sources={result.sources} />}
+    <ResearchChatReply key={result.runId} text={result.summary} sources={result.sources} />
     {visibleResearchNotice(error) && <p role="alert" className="text-xs text-destructive">{visibleResearchNotice(error)}</p>}
   </div>
 }

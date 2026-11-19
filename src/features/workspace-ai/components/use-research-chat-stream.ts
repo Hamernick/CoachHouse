@@ -4,6 +4,7 @@ import { useRef, useState } from "react"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport, createUIMessageStream, createUIMessageStreamResponse, type UIMessage } from "ai"
 import { createResearchProgressReceiver, type ResearchProgress } from "../lib/research-progress"
+import type { ChatActivityStep } from "./research-chat-response"
 import type { ResearchChatRequest } from "../research-types"
 
 type Reply = { run?: unknown; error?: string; failure?: { code?: unknown }; reserved?: boolean }
@@ -14,6 +15,7 @@ type Active = { controller: AbortController; receive: ReturnType<typeof createRe
 
 export function useResearchChatStream(userId: string) {
   const active = useRef<Active | null>(null)
+  const [activity, setActivity] = useState<ChatActivityStep[]>([])
   const [transport] = useState(() => new DefaultChatTransport<ChatMessage>({
     api: "/api/workspace-ai/research", headers: { "x-coach-house-chat": "1" },
     prepareSendMessagesRequest: ({ body }) => { if (!body) throw new Error("Chat request unavailable"); return { body } },
@@ -46,12 +48,16 @@ export function useResearchChatStream(userId: string) {
       const event = run.receive(part.data)
       if (!event) return
       run.touch(); run.event(event)
+      const step = event.kind === "run.started" ? "started"
+        : event.kind === "phase.changed" ? event.payload.phase
+        : event.kind === "run.terminal" ? event.payload.status : null
+      if (step) setActivity(previous => previous.at(-1) === step ? previous : [...previous, step])
       if (event.kind === "run.snapshot") run.snapshot = event
       if (event.kind === "run.terminal") run.terminal = true
     },
     onError: () => { if (active.current) active.current.failed = true },
   })
-  return async (request: ResearchChatRequest, signal: AbortSignal, onEvent: Active["event"], displayText?: string): Promise<Reply | null> => {
+  const send = async (request: ResearchChatRequest, signal: AbortSignal, onEvent: Active["event"], displayText?: string): Promise<Reply | null> => {
     if (active.current) throw new Error("A chat request is already running")
     const controller = new AbortController()
     let idle: ReturnType<typeof setTimeout>
@@ -63,6 +69,7 @@ export function useResearchChatStream(userId: string) {
     signal.addEventListener("abort", stop, { once: true })
     try {
       if (signal.aborted) return null
+      setActivity([])
       touch(); chat.setMessages([])
       const text = "kind" in request ? displayText : request.prompt
       await chat.sendMessage(text ? { text } : { parts: [] }, { body: request })
@@ -75,4 +82,5 @@ export function useResearchChatStream(userId: string) {
       controller.abort(); active.current = null
     }
   }
+  return { send, activity }
 }
