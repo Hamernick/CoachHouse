@@ -5,6 +5,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import type { Json } from "@/lib/supabase"
 import { priceAiUsage } from "../lib"
 import type { ManagedChatStagingReadinessInput, ManagedChatStagingReadiness, ManagedChatAccountingPorts, ManagedChatAccountingUnknown, ManagedChatScope, AiCreditAccount, AiRateCard, AiUsage } from "../types"
+import { stagingSubmissionLimit } from "../types"
 import type { ManagedAccountingCommand } from "../managed-types"
 
 /** Internal server port. The database owns authorization, locking and tickets.
@@ -332,7 +333,7 @@ export async function readManagedChatStagingPolicy(input: ManagedChatStagingRead
     ]).parse(data)
     if (result.state === "ready") {
       if (result.binding.policyId !== input.policyId || result.binding.providerProjectId !== input.providerProjectId || result.binding.environment !== input.environment
-        || result.submissionsUsed + result.remainingSubmissions !== 20 || result.remainingSubmissions === 0 || result.activeNewTurns !== 0
+        || result.submissionsUsed + result.remainingSubmissions !== stagingSubmissionLimit(input.policyId) || result.remainingSubmissions === 0 || result.activeNewTurns !== 0
         || Date.parse(result.expiresAt) <= Date.now()) return unknown
     } else if (result.policyId !== input.policyId) return unknown
     return result

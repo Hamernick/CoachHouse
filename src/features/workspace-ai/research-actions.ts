@@ -1,6 +1,6 @@
 "use server"
 import { managedChatRequestDeployment, managedChatStopRequestAllowed } from "./server/managed-chat-session"
-import { readManagedChatStagingPolicy, MANAGED_CHAT_STAGING_LIMITS } from "@/features/ai-credits/accounting"
+import { readManagedChatStagingPolicy, MANAGED_CHAT_STAGING_LIMITS, stagingSubmissionLimit } from "@/features/ai-credits/accounting"
 import { managedQuestionReadRequestSchema, managedQuestionDraftRequestSchema, managedQuestionCancelRequestSchema } from "./research-types"
 import type { ManagedQuestionReadRequest, ManagedQuestionDraftRequest, ManagedQuestionCancelRequest, ManagedQuestionRead, ManagedQuestionWrite, ManagedQuestionCancelActionResult, ManagedStagingChatQuote } from "./managed-types"
 import { loadManagedQuestionConversationPort, loadManagedConversationStopPort } from "./server/managed-conversation"
@@ -58,7 +58,7 @@ export async function quoteWorkspaceResearch(target:ResearchTarget, publicBrief?
       const quote: ManagedStagingChatQuote = { billingMode: "staging_allowance", maximumCredits: 0,
         tariffVersion: managed.configuration.tariff.version, provider: "OpenAI", model: MANAGED_CHAT_STAGING_LIMITS.model,
         ...(managed.nativeContextEnabled ? { nativeContext: { sourceKind: "native_document" as const, maximumSources: 1 as const, maximumCharacters: 6000 as const } } : {}),
-        stagingAllowance: { maximumSubmissions: MANAGED_CHAT_STAGING_LIMITS.maximumSubmissions,
+        stagingAllowance: { maximumSubmissions: stagingSubmissionLimit(binding.policyId),
           remainingSubmissions: policy.remainingSubmissions, expiresAt: policy.expiresAt, memberBilling: "disabled" } }
       return quote
     }

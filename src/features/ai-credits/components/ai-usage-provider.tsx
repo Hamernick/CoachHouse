@@ -11,7 +11,7 @@ type Quote = {
   model?: string
   billingMode?: "staging_allowance"
   stagingAllowance?: {
-    maximumSubmissions: 20
+    maximumSubmissions: 3 | 20
     remainingSubmissions: number
     expiresAt: string
     memberBilling: "disabled"

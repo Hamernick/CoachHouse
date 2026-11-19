@@ -153,6 +153,10 @@ export const MANAGED_CHAT_STAGING_LIMITS = Object.freeze({
   model: "gpt-6.1-sol", requestTimeoutMs: 15_000, turnDeadlineMs: 120_000,
   retries: 0, memberMaxCredits: 0,
 } as const)
+export const CHATKIT_TRIAL_POLICY_ID = "bc3c015e-c615-4c02-bbf0-a34996221985"
+export function stagingSubmissionLimit(policyId: string) {
+  return policyId === CHATKIT_TRIAL_POLICY_ID ? 3 : MANAGED_CHAT_STAGING_LIMITS.maximumSubmissions
+}
 export type ManagedChatStagingBinding = {
   policyId: string
   environment: "staging"
