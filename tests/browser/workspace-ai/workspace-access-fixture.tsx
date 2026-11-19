@@ -9,8 +9,8 @@ import { WorkspaceActionsMenu } from "@/features/workspace-management/components
 import { SidebarProvider } from "@/components/ui/sidebar"
 import { NavMainWorkspaceItem } from "@/components/nav-main/workspace-group"
 import { WorkspaceCanvasAccessBoundary } from "@/features/workspace-management/components/workspace-canvas-access-boundary"
-import { WorkspaceChatNavigationProvider, WorkspaceChatSidebarSlot, WorkspaceChatSidebar } from "@/features/workspace-ai/components/chat-sidebar"
-import { useResearchConversation } from "@/features/workspace-ai/components/use-research-conversation"
+import { WorkspaceChatNavigationProvider, WorkspaceChatSidebarSlot } from "@/features/workspace-ai/components/chat-sidebar"
+import { WorkspaceChatKit } from "@/features/workspace-ai/components/workspace-chatkit"
 export function WorkspaceAccessFixture() {
  const [trigger,setTrigger]=useState<HTMLButtonElement|null>(null)
  const [deleted,setDeleted]=useState<HTMLButtonElement|null>(null)
@@ -46,13 +46,9 @@ function SidebarStabilityFixture() {
    <Button onClick={() => setViewerId(secondaryViewer)}>Switch fixture account</Button>
    <WorkspaceCanvasAccessBoundary orgId={orgId} canvasId={canvasId} viewerId={viewerId} role="owner" canEdit>
     <WorkspaceManagementBridge orgId={orgId} currentId={canvasId} canEdit workspaces={orgId === primaryOrg ? mainCatalog : otherCatalog}/>
-    <SidebarConversation key={`${orgId}:${canvasId}:${viewerId}`} orgId={orgId} canvasId={canvasId}/>
+    <WorkspaceChatKit key={`${orgId}:${canvasId}:${viewerId}`} userId={viewerId} organizationId={orgId} canvasId={canvasId} revision={1} disabled={false}/>
     <p>Admitted fixture canvas</p>
    </WorkspaceCanvasAccessBoundary>
   </main>
  </WorkspaceChatNavigationProvider></WorkspaceManagementProvider></SidebarProvider>
-}
-function SidebarConversation({ orgId, canvasId }: { orgId: string; canvasId: string | null }) {
- const conversation = useResearchConversation({ mode: "new_objective", organizationId: orgId, canvasId, revision: 1 }, true, () => undefined)
- return <WorkspaceChatSidebar conversation={conversation} disabled={false} onNew={() => undefined}/>
 }

@@ -178,13 +178,23 @@ for (const protocol of ["json", "stream"] as const) test(`private conversation r
   expect(turns).toHaveLength(3)
 })
 
-test("chat sidebar collapses, renames, pins and deletes persisted entries", async ({ page }) => {
+for (const chat of ["workspace", "chatkit"]) test(`chat sidebar collapses, renames, pins and deletes persisted entries (${chat})`, async ({ page }) => {
   const entries = ["First chat", "Second chat", "Third chat"].map((title, index) => ({
     id: `00000000-0000-4000-8000-${String(index + 201).padStart(12, "0")}`,
     rootId: `00000000-0000-4000-8000-${String(index + 201).padStart(12, "0")}`,
     turn: 1, createdAt: `2026-11-05T12:0${index}:00Z`, status: "failed", title, pinned: false, metadataRevision: 0, deleted: false,
   }))
   let providerCalls = 0
+  if (chat === "chatkit") await page.route("**/api/workspace-ai/chatkit", route => {
+    const { type, params } = route.request().postDataJSON()
+    if (!["threads.get_by_id", "items.list"].includes(type)) { providerCalls++; return route.abort() }
+    const entry = entries.find(row => row.rootId === params.thread_id && !row.deleted)
+    if (!entry) return route.fulfill({ status: 404 })
+    const items = { data: [{ type: "assistant_message", id: entry.id + ":assistant", thread_id: entry.rootId,
+      created_at: entry.createdAt, content: [{ type: "output_text", text: "Saved answer " + entry.id, annotations: [] }] }], has_more: false, after: null }
+    return route.fulfill({ json: type === "items.list" ? items : { id: entry.rootId, created_at: entry.createdAt,
+      title: entry.title, status: { type: "active" }, items } })
+  })
   await page.route("**/api/workspace-ai/research", route => { providerCalls++; return route.abort() })
   await page.route("**/__fixture/conversation", route => {
     const {rootId} = route.request().postDataJSON()
@@ -202,11 +212,13 @@ test("chat sidebar collapses, renames, pins and deletes persisted entries", asyn
     if (change.action === "delete") entry.deleted=true
     return route.fulfill({json:{ok:true}})
   })
-  await page.goto("/?revisions&new-objective")
+  await page.goto(`/?revisions&new-objective&chat=${chat}`)
   const sidebar = page.getByRole("complementary", {name:"App sidebar"})
   const recent = sidebar.getByRole("button",{name:"Recents",exact:true})
   const newChat = sidebar.getByRole("button",{name:"New chat",exact:true})
   await expect(newChat).toBeEnabled()
+  const transcript = page.frameLocator("openai-chatkit iframe")
+  if (chat === "chatkit") await expect(transcript.getByText("Saved answer " + entries[2].id)).toBeVisible()
   const a=await recent.boundingBox(),b=await newChat.boundingBox()
   expect(Math.abs(a!.y+a!.height/2-b!.y-b!.height/2)).toBeLessThan(2)
   await page.mouse.move(800,800)
@@ -229,6 +241,8 @@ test("chat sidebar collapses, renames, pins and deletes persisted entries", asyn
   await page.reload();await expect(newChat).toBeEnabled()
   await expect(sidebar.locator('[data-sidebar="menu-button"]').first()).toHaveText("Renamed chat")
   await sidebar.getByRole("button",{name:"Renamed chat",exact:true}).click()
+  await expect(sidebar.getByRole("button",{name:"Renamed chat",exact:true})).toHaveAttribute("aria-current","page")
+  if (chat === "chatkit") await expect(transcript.getByText("Saved answer " + entries[0].id)).toBeVisible()
   await expect(newChat).toBeEnabled()
   await sidebar.getByRole("button",{name:"Options for Renamed chat",exact:true}).click()
   await page.getByRole("menuitem",{name:"Delete",exact:true}).click()

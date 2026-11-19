@@ -23,11 +23,12 @@ export function ChatSidebarRow({ entry, selected, disabled, onOpen, onUpdate, on
   const input = useRef<HTMLInputElement>(null), row = useRef<HTMLButtonElement>(null)
   const edited = useRef(false)
   useEffect(() => {
-    if (!renaming) { if (edited.current) row.current?.focus(); edited.current = false; return }
+    if (!renaming) { if (edited.current && !disabled && !pending) { row.current?.focus(); edited.current = false } return }
+    if (pending || disabled) return
     edited.current = true
     const frame = requestAnimationFrame(() => { input.current?.focus(); input.current?.select() })
     return () => cancelAnimationFrame(frame)
-  }, [renaming])
+  }, [renaming, disabled, pending])
   const identity = { rootId: entry.rootId, revision: entry.metadataRevision ?? 0 }
   const finish = async (change: ChatMutation) => {
     setPending(true)
