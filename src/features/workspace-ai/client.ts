@@ -18,3 +18,4 @@ export { ResearchBoardDropProvider } from "./components/research-board-drop"
 export type { ResearchPlacement } from "./lib/research-placement"
 
 export { WorkspaceChatNavigationProvider, WorkspaceChatSidebarSlot } from "./components/chat-sidebar"
+export { WorkspaceChatKit } from "./components/workspace-chatkit"

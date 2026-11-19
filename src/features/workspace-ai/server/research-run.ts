@@ -170,7 +170,7 @@ async function managedChatResponse(result: ManagedNormalChatResult, id: string, 
 /** The existing transport and saved-run protocol also present managed plain replies.
  * Selecting managed chat never falls back to the legacy generation path. */
 async function handleManagedWorkspaceChat(request: Request, input: import("../research-types").ResearchRequest,
-  deployment: ReturnType<typeof managedNormalChatDeployment>) {
+  deployment: ReturnType<typeof managedNormalChatDeployment>, reportPhase?: (phase: ResearchPhase) => void) {
   const headers = { "Cache-Control": "no-store" }
   if (!deployment.configuration.generationEnabled) return Response.json({ error: "Chat is unavailable.", failure: { code: "ai_disabled" }, reserved: false }, { status: 409, headers })
   if ((deployment.stagingRequested && !deployment.configuration.staging)
@@ -228,6 +228,7 @@ async function handleManagedWorkspaceChat(request: Request, input: import("../re
           const heartbeat = setInterval(() => phase("planning"), 10_000)
           try { return await execute() } finally { clearInterval(heartbeat) }
         })
+    if (admission.state === "reserved") reportPhase?.("planning")
     return execute()
   } catch (error) {
     if (error instanceof Error && "reason" in error && error.reason === "profile_changed")
@@ -283,7 +284,11 @@ async function handleManagedQuestionResponse(request: Request, input: ManagedQue
   } catch { return unavailable("run_interrupted") }
 }
 
-export async function handleWorkspaceResearch(request:Request) {
+export function handleWorkspaceResearch(request: Request) {
+  return executeWorkspaceResearch(request)
+}
+
+export async function executeWorkspaceResearch(request: Request, reportPhase?: (phase: ResearchPhase) => void) {
   const headers={"Cache-Control":"no-store"}
   if(request.headers.get("origin")!==new URL(request.url).origin) return Response.json({error:"Request origin not allowed."},{status:403,headers})
   let reserved:string|null=null, reservationAttempt:string|null=null, responseId:string|null=null
@@ -301,7 +306,7 @@ export async function handleWorkspaceResearch(request:Request) {
       try { return researchRequestSchema.parse(body) }
       catch { throw new ResearchRecoveryError("invalid_request") }
     })()
-    if (managed.selected) return handleManagedWorkspaceChat(request, input, managed)
+    if (managed.selected) return handleManagedWorkspaceChat(request, input, managed, reportPhase)
     if (input.billingMode === "staging_allowance") return Response.json({ error: "Chat is unavailable.", failure: { code: "staging_not_authorized" }, reserved: false }, { status: 409, headers })
     const context=await loadResearchContext(input.target), {config,documentEmbedding}=resolveDocumentEmbeddingConfig(researchConfig(input.publicResearch),configuredDocumentEmbedding())
     if(input.tariffVersion!==config.tariff.version || input.maximumCredits!==config.maxCredits
@@ -363,7 +368,7 @@ export async function handleWorkspaceResearch(request:Request) {
     // transport acceptance. No new provider, ledger or autonomous execution.
     if (process.env.WORKSPACE_AI_PROGRESS_STREAM === "1" && request.headers.get("accept")?.includes("text/event-stream"))
       return researchProgressStream({runId:input.id,requestId:input.id,target:input.target,scope:{organizationId:input.target.organizationId,canvasId:context.canvasId,userId:context.user.id}},execute)
-    return execute()
+    return execute(reportPhase)
   } catch(error) {
     if(reservationAttempt && !reserved && error instanceof AiAdmissionDenied) {
       return Response.json({...researchRecoveryResponse(new ResearchRecoveryError(error.reason)),reserved:false},{status:409,headers})

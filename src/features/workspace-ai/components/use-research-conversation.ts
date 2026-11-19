@@ -4,7 +4,7 @@ import { getWorkspaceConversation, updateWorkspaceConversation } from "../conver
 import type { NewObjectiveTarget, ResearchTarget } from "../research-types"
 import type { ChatMutation, ResearchConversationEntry, ResearchConversationTurn } from "../lib/research-conversation"
 
-export function useResearchConversation(target: NewObjectiveTarget, enabled: boolean, onRestore: (id: string, automatic: boolean, target?: ResearchTarget) => void) {
+export function useResearchConversation(target: NewObjectiveTarget, enabled: boolean, onRestore: (id: string, automatic: boolean, target?: ResearchTarget, threadId?: string) => void) {
   const [entries, setEntries] = useState<ResearchConversationEntry[]>([])
   const [turns, setTurns] = useState<ResearchConversationTurn[]>([])
   const [rootId, setRootId] = useState<string | null>(null)
@@ -44,7 +44,7 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
         restored = [...older.turns, ...restored]; cursor = older.beforeTurn ?? null
       }
       root.current = selected; setRootId(selected); setTurns(restored); setBeforeTurn(cursor)
-      if (options.restore && reply.entries.at(-1)) restore.current(reply.entries.at(-1)!.id, Boolean(options.automatic), reply.turns.at(-1)?.target)
+      if (options.restore && reply.entries.at(-1)) restore.current(reply.entries.at(-1)!.id, Boolean(options.automatic), reply.turns.at(-1)?.target, selected)
     } catch { if (options.id) recorded.current.delete(options.id); if (alive.current && version === epoch.current) { setTurns([]); setBeforeTurn(null); setError("Chat could not be loaded. Retry.") } }
     finally { if (alive.current && version === epoch.current) { refreshing.current = false; setLoading(false) } }
   }
@@ -106,7 +106,7 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
   return { entries, turns, rootId, error, loading, mutating, update, beforeTurn, loadingEarlier, loadEarlier,
     show: (id: string) => {
       const entry = entries.find(entry => entry.rootId === id)
-      if (entry) restore.current(entry.id, false, entry.target)
+      if (entry) restore.current(entry.id, false, entry.target, entry.rootId)
       if (root.current === id && refreshing.current) return Promise.resolve()
       return refresh({ rootId: id, restore: !entry })
     },

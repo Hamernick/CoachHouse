@@ -3,6 +3,7 @@
 import { createWorkspaceFormSourceAction } from "../../../../_lib/workspace-particle-actions"
 
 import dynamic from "next/dynamic"
+import { useSearchParams } from "next/navigation"
 import type { ReactNode } from "react"
 import { WorkspaceAiComposer, WorkspaceNewPlan } from "@/features/workspace-ai/client"
 
@@ -21,6 +22,7 @@ import {
 } from "@/features/workspace-particles/client"
 import { useWorkspaceCanvasOverlayDrawerRequest } from "./workspace-canvas-overlay-drawer-container"
 type Props = { session: ReturnType<typeof useParticleFlow>["controls"] }
+const WorkspaceChatKit = dynamic(() => import("@/features/workspace-ai/client").then(module => module.WorkspaceChatKit), { ssr: false })
 const SharePanel = dynamic(() => import("@/features/workspace-sharing/client").then((module) => module.WorkspaceSharePanel), {
   ssr: false, loading: () => <div className="p-3 text-sm" role="status">Loading Share…</div>,
 })
@@ -63,6 +65,12 @@ export function WorkspaceParticleInspectorSlot({ session, workspaceCanvasId }: P
 export function WorkspaceParticleComposerSlot({ session,sourceScope,organizationName,workspaceCanvasId }: Props & {workspaceCanvasId?:string;sourceScope:{userId:string;organizationId:string};organizationName?:string}) {
   const request = useWorkspaceCanvasOverlayDrawerRequest()
   const planPlacement = useResearchPlacement()
+  const chatKit = useSearchParams().get("chat") === "chatkit"
+  if (chatKit && process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true" && session.graph && session.canEdit) {
+    return <WorkspaceChatKit key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])}
+      disabled={!session.editable || session.pending || Boolean(session.error)}
+      organizationId={sourceScope.organizationId} canvasId={workspaceCanvasId ?? null} revision={session.graph.revision} />
+  }
   return (
     <>
     <WorkspaceNewPlan

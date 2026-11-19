@@ -101,6 +101,9 @@ importers:
       '@openai/apps-sdk-ui':
         specifier: 0.2.2
         version: 0.2.2(@types/react-dom@19.2.3(@types/react@19.2.10))(@types/react@19.2.10)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(tailwindcss@4.1.18)
+      '@openai/chatkit-react':
+        specifier: ^1.6.1
+        version: 1.6.1(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
       '@paper-design/shaders-react':
         specifier: ^0.0.71
         version: 0.0.71(@types/react@19.2.10)(react@19.2.4)
@@ -1406,6 +1409,15 @@ packages:
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
       tailwindcss: ^4.0.10
+
+  '@openai/chatkit-react@1.6.1':
+    resolution: {integrity: sha512-NraG0KJMouWG4uuXS5mAlcU8DNvu8lNp4YfpJiA4yzR6S9hnPsiPwbwhGXnMk8JxBQEitmSB1lMivJn/I2wopg==}
+    peerDependencies:
+      react: '>=18'
+      react-dom: '>=18'
+
+  '@openai/chatkit@1.9.0':
+    resolution: {integrity: sha512-AbqNYaCkQfOauFIk/xL3LFmZ/zIBJuvV71EMUK1o1Tu3/qCG5qRjuDnTUVLkkX9Al2ZYQ6yB1oyWN0jNhoBRMQ==}
 
   '@opentelemetry/api-logs@0.57.2':
     resolution: {integrity: sha512-uIX52NnTM0iBh84MShlpouI7UKqkZ7MrUszTmaypHBu4r7NofznSnQRfJ+uUeDtQDj6w8eFGg5KBLDAwAPz1+A==}
@@ -7618,6 +7630,14 @@ snapshots:
       - '@types/react-dom'
       - react-dom
       - supports-color
+
+  '@openai/chatkit-react@1.6.1(react-dom@19.2.4(react@19.2.4))(react@19.2.4)':
+    dependencies:
+      '@openai/chatkit': 1.9.0
+      react: 19.2.4
+      react-dom: 19.2.4(react@19.2.4)
+
+  '@openai/chatkit@1.9.0': {}
 
   '@opentelemetry/api-logs@0.57.2':
     dependencies:
