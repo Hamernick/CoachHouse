@@ -327,9 +327,9 @@ describe("roadmap calendar month agenda", () => {
       "src/components/roadmap/roadmap-calendar/components/roadmap-calendar-month-agenda-panel-parts.tsx"
     )
 
-    expect(calendarAction).toMatch(
-      /<RoadmapCalendar\s+hideHeaderCopy\s+compactHeaderControls/
-    )
+    const shellCalendar = calendarAction.match(/<RoadmapCalendar\s[\s\S]*?\/>/)?.[0]
+    expect(shellCalendar).toMatch(/\bhideHeaderCopy\s/)
+    expect(shellCalendar).toMatch(/\bcompactHeaderControls\s/)
     expect(calendar).toContain("compactHeaderControls = false")
     expect(calendar).toContain("compactHeaderControls={compactHeaderControls}")
     expect(roadmapEditorShell).toContain("<RoadmapCalendar />")

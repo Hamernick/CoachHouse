@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useLayoutEffect, useState } from "react"
 import { createPortal } from "react-dom"
 
 type HeaderActionsPortalProps = {
@@ -10,14 +10,13 @@ type HeaderActionsPortalProps = {
 
 export function HeaderActionsPortal({ children, slot = "center" }: HeaderActionsPortalProps) {
   const [mountNode, setMountNode] = useState<HTMLElement | null>(null)
-  const content = useMemo(() => children, [children])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const targetId = `site-header-actions-${slot}`
     const el = document.getElementById(targetId)
     setMountNode(el as HTMLElement | null)
   }, [slot])
 
   if (!mountNode) return null
-  return createPortal(content, mountNode)
+  return createPortal(children, mountNode)
 }

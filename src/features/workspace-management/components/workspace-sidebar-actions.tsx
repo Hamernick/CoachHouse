@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useState, type ReactNode } from "react"
 import { usePathname } from "next/navigation"
+import { WorkspaceSidebarLoadingRows } from "@/components/workspace/workspace-page-loading"
 import Link from "next/link"
 import PlusIcon from "lucide-react/dist/esm/icons/plus"
 import { Button } from "@/components/ui/button"
@@ -24,7 +25,9 @@ export function WorkspaceSidebarActions({ children }: { children?: ReactNode }) 
   const admission = context?.admission ?? 0
   useLayoutEffect(() => { setDialog(null) }, [admission, pending, scope?.orgId])
   if (pathname !== "/workspace") return null
-  if (!scope) return pending ? <CollapsibleContent aria-busy="true"><p role="status" className="px-[var(--shell-rail-item-padding,0.5rem)] py-2 text-sm text-muted-foreground">Loading workspaces…</p></CollapsibleContent> : null
+  if (!scope) return <CollapsibleContent data-workspace-loading-only={pending ? undefined : true} className="group-data-[collapsible=icon]:hidden">
+    <WorkspaceSidebarLoadingRows nested label="Loading workspaces…" />
+  </CollapsibleContent>
   return <>
     {scope.canEdit ? <SidebarMenuAction disabled={pending} className="top-0 peer-data-[size=default]/menu-button:top-0 right-0 size-11 rounded-md md:size-8 text-sidebar-foreground/60 transition-colors hover:text-sidebar-foreground" aria-label="Create workspace" title="Create workspace" onClick={(event) => setDialog({ workspace: null, returnFocus: event.currentTarget, kind: "edit" })}><PlusIcon aria-hidden /></SidebarMenuAction> : null}
     <CollapsibleContent aria-busy={pending} className="overflow-hidden group-data-[collapsible=icon]:hidden data-[state=closed]:animate-[accordion-up_140ms_ease-out] data-[state=open]:animate-[accordion-down_160ms_ease-out] motion-reduce:data-[state=closed]:animate-none motion-reduce:data-[state=open]:animate-none">

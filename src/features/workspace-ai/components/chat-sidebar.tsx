@@ -1,6 +1,8 @@
 "use client"
 
 import { createContext, useContext, useLayoutEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from "react"
+import { usePathname } from "next/navigation"
+import { WorkspaceSidebarLoadingRows } from "@/components/workspace/workspace-page-loading"
 import ChevronDownIcon from "lucide-react/dist/esm/icons/chevron-down"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Button } from "@/components/ui/button"
@@ -24,7 +26,11 @@ export function WorkspaceChatNavigationProvider({ children }: { children: ReactN
 
 export function WorkspaceChatSidebarSlot() {
   const state = useContext(SidebarStateContext)
-  return <div data-workspace-chat-sidebar>{state.available ? <ChatSidebarContents presentation={state.current} /> : null}</div>
+  const workspace = usePathname() === "/workspace"
+  const canLoad = workspace && process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true"
+  return <div data-workspace-chat-sidebar data-workspace-loading-only={state.available ? undefined : true}>
+    {(state.available || canLoad) && <ChatSidebarContents presentation={state.current} />}
+  </div>
 }
 
 // Canvas sessions publish only their currently authorized controls. The shell
@@ -57,7 +63,10 @@ function ChatSidebarContents({ presentation }: { presentation: ChatSidebarProps 
         {conversation?.error ? <SidebarMenu><SidebarMenuItem><SidebarMenuButton type="button" onClick={() => void conversation.retry()} disabled={blocked}>Retry loading chats</SidebarMenuButton></SidebarMenuItem></SidebarMenu>
           : <SidebarMenu>{conversation && entries.map(entry => <ChatSidebarRow key={entry.rootId} entry={entry} selected={conversation.rootId === entry.rootId} disabled={blocked}
             onOpen={() => void conversation.show(entry.rootId)} onUpdate={conversation.update} onDeleted={presentation?.onDeleted} />)}</SidebarMenu>}
-        {conversation && !conversation.error && entries.length === 0 && <p role="status" className="px-2 py-1 text-sm text-muted-foreground">{conversation.loading ? "Loading chats…" : "No chats"}</p>}
+        {!conversation && <div data-workspace-loading-only><WorkspaceSidebarLoadingRows label="Loading chats…" /></div>}
+        {conversation && !conversation.error && entries.length === 0 && (conversation.entriesLoaded
+          ? <p role="status" className="px-2 py-1 text-sm text-muted-foreground">No chats</p>
+          : <WorkspaceSidebarLoadingRows label="Loading chats…" />)}
       </SidebarGroupContent></CollapsibleContent>
     </Collapsible>
   </SidebarGroup>

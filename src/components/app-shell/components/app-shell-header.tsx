@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react"
 import Link from "next/link"
-import dynamic from "next/dynamic"
+import { Skeleton } from "@/components/ui/skeleton"
+import { AppShellCalendarAction } from "./app-shell-calendar-action"
 
 import MenuIcon from "lucide-react/dist/esm/icons/menu"
 import PanelRightCloseIcon from "lucide-react/dist/esm/icons/panel-right-close"
@@ -16,12 +17,9 @@ import { cn } from "@/lib/utils"
 import { RIGHT_RAIL_ID } from "../constants"
 import { useRightRailPresence } from "../right-rail"
 
-const AppShellCalendarAction = dynamic(
-  () => import("./app-shell-calendar-action").then((mod) => mod.AppShellCalendarAction),
-  { ssr: false, loading: () => <span aria-hidden className="block size-9" /> }
-)
-
 type AppShellHeaderProps = {
+  workspace?: boolean
+  showGlobalSearch?: boolean
   breadcrumbs?: ReactNode
   hasUser: boolean
   notificationIdentity?: string | null
@@ -32,6 +30,8 @@ type AppShellHeaderProps = {
 }
 
 export function AppShellHeader({
+  workspace,
+  showGlobalSearch,
   breadcrumbs,
   hasUser,
   notificationIdentity,
@@ -111,9 +111,13 @@ export function AppShellHeader({
           >
             <div
               id="site-header-actions-right"
-              className="flex flex-wrap items-center gap-1 empty:hidden md:flex-nowrap"
-            />
-            <div id="site-header-actions-search" className="flex items-center empty:hidden" />
+              className={workspace ? "contents" : "flex flex-wrap items-center gap-1 empty:hidden md:flex-nowrap"}
+            >
+              {workspace && <Skeleton data-workspace-loading-only aria-hidden className="hidden h-8 w-11 rounded-full only:block sm:w-20 motion-reduce:animate-none" />}
+            </div>
+            <div id="site-header-actions-search" className="flex items-center empty:hidden">
+              {showGlobalSearch && <Skeleton aria-hidden className="hidden size-9 rounded-md only:block max-md:size-11 motion-reduce:animate-none" />}
+            </div>
             {hasUser && !onboardingLocked ? (
               <AppShellCalendarAction />
             ) : null}

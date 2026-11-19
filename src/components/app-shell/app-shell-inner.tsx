@@ -259,6 +259,7 @@ export function AppShellInner({
     </ShellMainContent>
   )
 
+  const showGlobalSearch = hasUser && !onboardingLocked && !isAdminContext && platformAccessLevel !== "coach"
   return (
     <AiUsageProvider key={user?.email ?? "anonymous"} enabled={hasUser && !onboardingLocked && process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true"} scope={`${pathname}:${searchParams?.get("workspace") ?? ""}`}>
     <WorkspaceChatNavigationProvider>
@@ -347,6 +348,8 @@ export function AppShellInner({
               )}
             >
               <AppShellHeader
+                workspace={isWorkspaceHomeRoute && !onboardingLocked}
+                showGlobalSearch={showGlobalSearch}
                 breadcrumbs={breadcrumbs}
                 hasUser={hasUser}
                 notificationIdentity={user?.email}
@@ -425,12 +428,7 @@ export function AppShellInner({
               showAccelerator,
               showMemberWorkspace: showMemberWorkspaceNav,
             }}
-            showGlobalSearch={
-              hasUser &&
-              !onboardingLocked &&
-              !isAdminContext &&
-              platformAccessLevel !== "coach"
-            }
+            showGlobalSearch={showGlobalSearch}
             showWorkspace={hasUser && showWorkspaceHome && !isAdminContext}
             onboardingLocked={onboardingLocked}
             rightOpen={rightOpen}

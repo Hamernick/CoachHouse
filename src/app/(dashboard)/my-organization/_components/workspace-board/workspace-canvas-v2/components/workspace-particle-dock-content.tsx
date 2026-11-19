@@ -23,7 +23,7 @@ import {
 } from "@/features/workspace-particles/client"
 import { useWorkspaceCanvasOverlayDrawerRequest } from "./workspace-canvas-overlay-drawer-container"
 type Props = { session: ReturnType<typeof useParticleFlow>["controls"] }
-const WorkspaceChatKitDocuments = dynamic(() => import("@/features/workspace-ai/client").then(module => module.WorkspaceChatKitDocuments), { ssr: false })
+const WorkspaceChatKitDocuments = dynamic(() => import("@/features/workspace-ai/client").then(module => module.WorkspaceChatKitDocuments), { ssr: false, loading: () => <span hidden data-workspace-chat-loading /> })
 const SharePanel = dynamic(() => import("@/features/workspace-sharing/client").then((module) => module.WorkspaceSharePanel), {
   ssr: false, loading: () => <div className="p-3 text-sm" role="status">Loading Share…</div>,
 })

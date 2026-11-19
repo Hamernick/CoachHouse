@@ -1147,3 +1147,8 @@ html:has([data-public-home-flat-surfaces]) body *::after {
     backdrop-filter: none;
   }
 }
+
+/* The streamed route and canvas admission share the same loading surface. */
+body:not(:has([data-workspace-loading], [data-workspace-chat-loading])) [data-workspace-loading-only] {
+  display: none;
+}

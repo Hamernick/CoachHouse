@@ -5,7 +5,8 @@ import type { NewObjectiveTarget, ResearchTarget } from "../research-types"
 import type { ChatMutation, ResearchConversationEntry, ResearchConversationTurn } from "../lib/research-conversation"
 
 export function useResearchConversation(target: NewObjectiveTarget, enabled: boolean, onRestore: (id: string, automatic: boolean, target?: ResearchTarget, threadId?: string) => void, initialThread?: string | null, rememberedThread?: () => string | undefined) {
-  const [entries, setEntries] = useState<ResearchConversationEntry[]>([])
+  const [listedEntries, setEntries] = useState<ResearchConversationEntry[] | null>(null)
+  const entries = listedEntries ?? []
   const [turns, setTurns] = useState<ResearchConversationTurn[]>([])
   const [rootId, setRootId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -110,7 +111,7 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
     } catch { return "Chat could not be updated. Reload and retry." }
     finally { mutation.current = false; if (alive.current) setMutating(false) }
   }
-  return { entries, turns, rootId, error, loading, mutating, update, beforeTurn, loadingEarlier, loadEarlier,
+  return { entries, entriesLoaded: listedEntries !== null, turns, rootId, error, loading, mutating, update, beforeTurn, loadingEarlier, loadEarlier,
     show: (id: string) => {
       const entry = entries.find(entry => entry.rootId === id)
       if (entry) restore.current(entry.id, false, entry.target, entry.rootId)
@@ -127,6 +128,6 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
       })
     },
     retry,
-    clear: () => { initialRestorePending.current = false; epoch.current += 1; refreshing.current = false; root.current = null; setRootId(null); setTurns([]); setBeforeTurn(null); loadedPages.current = 1; setLoading(false); setError(null) },
+    clear: () => { initialRestorePending.current = false; epoch.current += 1; refreshing.current = false; root.current = null; setRootId(null); setTurns([]); setBeforeTurn(null); loadedPages.current = 1; setLoading(false); setError(null); if (enabled && listedEntries === null) void refresh() },
   }
 }

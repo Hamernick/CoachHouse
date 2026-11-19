@@ -1,16 +1,11 @@
 import type { ReactNode } from "react"
-import dynamic from "next/dynamic"
+import { AppShellCalendarAction } from "./app-shell-calendar-action"
 import XIcon from "lucide-react/dist/esm/icons/x"
 
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Button } from "@/components/ui/button"
 import { SidebarHeader, useSidebar } from "@/components/ui/sidebar"
 import { SidebarBrand } from "./sidebar-brand"
-
-const AppShellCalendarAction = dynamic(
-  () => import("./app-shell-calendar-action").then((mod) => mod.AppShellCalendarAction),
-  { ssr: false, loading: () => <span aria-hidden className="block h-11 w-full" /> }
-)
 
 export function AppShellSidebarHeader({
   children,

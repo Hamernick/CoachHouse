@@ -2,6 +2,43 @@ import { test, expect } from "@playwright/test"
 
 const viewer = "99500000-0000-4000-8000-000000000003"
 
+test("first load and reload reserve sidebar rows until each authorized list settles", async ({ page }) => {
+  // This check gates history reads independently of the remote transcript iframe.
+  await page.route("https://cdn.platform.openai.com/**/chatkit.js", route => route.fulfill({ contentType: "application/javascript", body: "" }))
+  let admit!: () => void, list!: () => void
+  let admission = new Promise<void>(resolve => { admit = resolve })
+  let history = new Promise<void>(resolve => { list = resolve })
+  await page.route("**/__fixture/canvas-access", async route => {
+    await admission
+    await route.fulfill({ json: { allowed: true, viewerId: viewer, role: "owner", canEdit: true } })
+  })
+  await page.route("**/__fixture/conversation", async route => {
+    await history
+    await route.fulfill({ json: { entries: [] } })
+  })
+  const sidebar = page.getByRole("complementary", { name: "Stable app sidebar" })
+  for (const reload of [false, true]) {
+    if (reload) {
+      admission = new Promise<void>(resolve => { admit = resolve })
+      history = new Promise<void>(resolve => { list = resolve })
+      await page.reload({ waitUntil: "domcontentloaded" })
+    } else await page.goto("/?workspace-access&sidebar-stability", { waitUntil: "domcontentloaded" })
+    const recents = sidebar.getByRole("button", { name: "Recents", exact: true })
+    await expect(recents).toBeVisible()
+    const node = await recents.elementHandle()
+    await expect(sidebar.getByText("Loading workspaces…")).toBeVisible()
+    await expect(sidebar.getByText("Loading chats…")).toBeVisible()
+    await expect(sidebar.getByText("No chats")).toHaveCount(0)
+    admit()
+    await expect(sidebar.getByRole("link", { name: "Planning" })).toBeVisible()
+    await expect(sidebar.getByText("Loading chats…")).toBeVisible()
+    list()
+    await expect(sidebar.getByText("No chats")).toBeVisible()
+    await expect(sidebar.locator('[data-slot="skeleton"]:visible')).toHaveCount(0)
+    expect(await node!.evaluate(el => el.isConnected)).toBe(true)
+  }
+})
+
 test("sidebar catalog and Recents disclosure stay mounted across admitted canvas changes", async ({ page }) => {
   let release: (() => Promise<void>) | undefined
   await page.route("**/__fixture/canvas-access", async route => {

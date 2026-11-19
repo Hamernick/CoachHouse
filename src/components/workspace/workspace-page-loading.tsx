@@ -11,6 +11,15 @@ export function WorkspaceLoadingIndicator() {
   )
 }
 
+export function WorkspaceSidebarLoadingRows({ label, nested = false }: { label: string; nested?: boolean }) {
+  return <div role="status" className={cn("px-2", nested && "ml-4")}>
+    <span className="sr-only">{label}</span>
+    {["w-24", "w-16"].map(width => <div key={width} aria-hidden className={cn("flex items-center", nested ? "h-7" : "h-8")}>
+      <Skeleton className={cn("h-3 max-w-full motion-reduce:animate-none", width)} />
+    </div>)}
+  </div>
+}
+
 export function WorkspacePanelLoading() {
   return (
     <div role="status" data-workspace-panel-loading="true" className="space-y-3 p-4">
