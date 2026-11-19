@@ -111,7 +111,7 @@ export type ManagedStagingChatQuote = {
     maximumCharacters: 6000
   }
   stagingAllowance: {
-    maximumSubmissions: 3 | 20
+    maximumSubmissions: 2 | 3 | 20
     remainingSubmissions: number
     expiresAt: string
     memberBilling: "disabled"
