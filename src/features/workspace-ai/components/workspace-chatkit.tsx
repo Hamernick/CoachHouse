@@ -13,19 +13,21 @@ import { COMPOSER_SIGNED_OUT_EVENT, readConversationSelection, writeConversation
 import { quoteWorkspaceResearch, stopWorkspaceResearch } from "../research-actions"
 import type { NewObjectiveTarget } from "../research-types"
 import { observeChatKitStream, type ChatKitTurnTransport } from "../lib/chatkit-turn-transport"
+import { WorkspaceChatKitReview } from "./workspace-chatkit-review"
 import { WorkspaceChatSidebar } from "./chat-sidebar"
 import { useResearchConversation } from "./use-research-conversation"
 
 type Quote = { maximumCredits: number; tariffVersion: string; billingMode?: "staging_allowance"; nativeContext?: boolean }
 const endpoint = "/api/workspace-ai/chatkit"
 
-export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, disabled, commands }: Omit<NewObjectiveTarget, "mode"> & { disabled: boolean; userId: string; commands?: CommandsOption }) {
+export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, disabled, commands, onOpenPlan }: Omit<NewObjectiveTarget, "mode"> & { disabled: boolean; userId: string; commands?: CommandsOption; onOpenPlan?: (id: string) => void }) {
   const target = useMemo(() => ({ mode: "new_objective" as const, organizationId, canvasId, revision }), [organizationId, canvasId, revision])
   const scope = useMemo(() => ({ userId, organizationId, canvasId }), [userId, organizationId, canvasId])
   const { search } = useComposerContextCache(target)
   const panelId = useId()
   const [minimized, setMinimized] = useState(false)
   const [quote, setQuote] = useState<Quote | null>(null)
+  const [reviewBusy, setReviewBusy] = useState(false)
   const [failure, setFailure] = useState("")
   const [active, setActive] = useState<string | null>(null)
   const [signedOut, setSignedOut] = useState(false)
@@ -67,6 +69,22 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     return () => { current = false }
   }, [target])
 
+  const [selected, setSelected] = useState<string | null>(null)
+  const conversation = useResearchConversation(target, !signedOut, (_id, _automatic, _target, threadId) => {
+    if (threadId && !lastRun.current) {
+      writeConversationSelection(scope, threadId)
+      setHandoffThread(threadId)
+      setSelected(threadId)
+    }
+  }, undefined, () => readConversationSelection(scope))
+  const latest = conversation.turns.at(-1)
+  const current = latest && latest.rootId === handoffThread && !latest.unavailable ? latest : null
+  const awaitingResponse = current?.status === "running" || current?.status === "reconciling"
+  const reviewing = current && !current.applied && (awaitingResponse ||
+    (current.status === "succeeded" && current.responseKind === "proposal"))
+  const savedPlan = current?.savedPlan
+  const needsWorkspaceComposer = current?.status === "succeeded" && (savedPlan ? !onOpenPlan : current.responseKind === "proposal")
+  const reviewAgreement = requiresAgreement && !needsWorkspaceComposer && !reviewing
   const transport = useCallback<typeof fetch>(async (url, init) => {
     const request = new Request(url instanceof Request ? url : new URL(String(url), location.href), init)
     if (request.url !== new URL(endpoint, location.href).href) throw new Error("Unexpected chat endpoint.")
@@ -75,6 +93,8 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     const message = await request.clone().json()
     if (["threads.create", "threads.add_user_message"].includes(message.type)) {
       if (disabled || signedOut) throw new Error("This workspace is unavailable for editing.")
+      if (awaitingResponse) throw new Error("Finish the current turn before sending another message.")
+      if (reviewBusy) throw new Error("Finish saving your changes before sending a message.")
       if (!quote) throw new Error("New messages are unavailable.")
       const tags = message.params.input.content.filter((part: { type: string }) => part.type === "input_tag")
       const sourceIds = new Set(tags.map((tag: { id: string }) => tag.id))
@@ -97,16 +117,8 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
       return observeChatKitStream(response, request.signal, turn)
     }
     return fetch(request, { headers, credentials: "same-origin" })
-  }, [target, scope, quote, disabled, signedOut])
+  }, [target, scope, quote, disabled, signedOut, reviewBusy, awaitingResponse])
 
-  const [selected, setSelected] = useState<string | null>(null)
-  const conversation = useResearchConversation(target, !signedOut, (_id, _automatic, _target, threadId) => {
-    if (threadId && !lastRun.current) {
-      writeConversationSelection(scope, threadId)
-      setHandoffThread(threadId)
-      setSelected(threadId)
-    }
-  }, undefined, () => readConversationSelection(scope))
   const finish = async (allowStop: boolean) => {
     if (!alive.current) return
     setActive(null)
@@ -141,6 +153,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     disclaimer: quote && !quote.billingMode && quote.maximumCredits > 0 ? { text: `Up to ${quote.maximumCredits} credits per message` } : undefined,
     onEffect: ({ name, data }) => {
       const run = lastRun.current
+      if (name === "questionnaire_ready" && run && data?.run === run.id) void conversation.record(run.id, "refresh")
       if (name === "interrupted_reply" && run && data?.run === run.id && typeof data.delta === "string"
         && typeof data.proof === "string" && run.text.length + data.delta.length <= 1500) {
         run.text += data.delta
@@ -157,13 +170,6 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     setSelected(null)
     if (kit.ref.current?.setThreadId) void kit.setThreadId(null)
   }
-  const latest = conversation.turns.at(-1)
-  const needsWorkspaceComposer = latest?.rootId === handoffThread && !latest.unavailable && (
-    latest.savedPlan || (latest.target && latest.target.mode !== "new_objective") ||
-    ["running", "reconciling"].includes(latest.status) ||
-    (latest.status === "succeeded" && (latest.responseKind === "proposal" || latest.responseKind === "clarify"))
-  )
-  const reviewAgreement = requiresAgreement && !needsWorkspaceComposer
   const handoffHref = useMemo(() => {
     const handoff = new URLSearchParams(params.toString())
     handoff.set("chat", "workspace")
@@ -175,7 +181,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
   }, [params, handoffThread, reviewAgreement])
   if (signedOut) return null
   return <div data-workspace-chatkit data-workspace-chat-session="true" className="nodrag nopan nowheel w-full">
-    <WorkspaceChatSidebar conversation={conversation} disabled={disabled || Boolean(active)} onNew={fresh} onDeleted={fresh} />
+    <WorkspaceChatSidebar conversation={conversation} disabled={disabled || Boolean(active) || reviewBusy} onNew={fresh} onDeleted={fresh} />
     <Script src="https://cdn.platform.openai.com/deployments/chatkit/chatkit.js" onError={() => setFailure("ChatKit could not load.")} />
     <div className="flex justify-end">
       <Button type="button" variant="ghost" size="icon" className="size-7 rounded-full [@media(pointer:coarse)]:size-11"
@@ -187,11 +193,23 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     <div id={panelId} hidden={minimized}>
       {failure && <p role="alert" className="p-3 text-sm">{failure}</p>}
       {conversation.error && <p role="alert" className="p-3 text-sm">{conversation.error}</p>}
-      {domainKey && !conversation.error ? <ChatKit key={selected ?? "new"} control={kit.control} className="block h-[var(--workspace-chat-panel-height,min(34rem,70dvh))] w-full" />
-        : !failure && !conversation.error && <p role="status" className="p-3 text-sm">{domainKey ? "Loading chat…" : "Chat domain is unavailable."}</p>}
+      <div className="flex h-[var(--workspace-chat-panel-height,min(34rem,70dvh))] flex-col">
+        {domainKey && !conversation.error ? <ChatKit key={selected ?? "new"} control={kit.control} className="block min-h-0 w-full flex-1" />
+          : !failure && !conversation.error && <p role="status" className="p-3 text-sm">{domainKey ? "Loading chat…" : "Chat domain is unavailable."}</p>}
 
+        {!active && reviewing && !conversation.error && <WorkspaceChatKitReview key={current.id}
+          runId={current.id} userId={userId} target={current.target ?? target} disabled={disabled}
+          onBusy={setReviewBusy} onStatus={(id, status) => {
+            if (status === current.status) return
+            void conversation.record(id, status)
+            if (kit.ref.current?.fetchUpdates) void kit.fetchUpdates().catch(() => setFailure("Chat could not be refreshed."))
+          }} />}
+      </div>
+      {savedPlan && onOpenPlan && <Button type="button" variant="ghost" aria-label={`Open ${savedPlan.title} on board`} onClick={() => onOpenPlan(savedPlan.id)}>
+        {savedPlan.title}
+      </Button>}
       {!active && !conversation.loading && !conversation.error && (reviewAgreement || needsWorkspaceComposer) && <a href={handoffHref} className="inline-block px-3 py-1 text-sm text-muted-foreground underline">
-        {reviewAgreement ? "Review document processing agreement" : "Open workspace composer"}
+        {reviewAgreement ? "Review document processing agreement" : "Continue to board review"}
       </a>}
     </div>
   </div>

@@ -77,7 +77,7 @@ export function WorkspaceParticleComposerSlot({ session,sourceScope,organization
     const disabled = !session.editable || session.pending || Boolean(session.error)
     return <ParticleChatManualCreation disabled={disabled} onBrowse={browseParticles}
       onCreate={(type, title) => session.create(type, title, undefined, { fromChat: true, inspect: false })}>
-      {commands => <WorkspaceChatKit commands={commands} userId={sourceScope.userId} key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])}
+      {commands => <WorkspaceChatKit onOpenPlan={id => session.focusCanvas(id)} commands={commands} userId={sourceScope.userId} key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])}
         disabled={disabled}
         organizationId={sourceScope.organizationId} canvasId={workspaceCanvasId ?? null} revision={revision} />}
     </ParticleChatManualCreation>

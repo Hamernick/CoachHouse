@@ -40,7 +40,7 @@ export type ResearchComposer = {
   followup?: { id: string; prepare: () => Promise<boolean> }
   pending: boolean; inputDisabled: boolean; submitDisabled: boolean; submit: () => Promise<void>
 }
-type Props = { parentRunId?: string; restoreRunId?: string; autoStart?: boolean; onRunChange?: (id: string, status: string) => void; context?: ComposerContextReference[]; contextDetails?: readonly Pick<ComposerContextItem, "id" | "detail">[]; children?: (composer: ResearchComposer) => ReactNode; target: ResearchTarget; userId: string; planContext?: ResearchPlanContext; stale?: boolean; initialPrompt?: string; onPromptChange?: (prompt: string) => void; onProposal: (result: ResearchResult, draft?: ResearchDraft, placement?: ResearchPlacement) => Promise<boolean>; onClose: () => void }
+type Props = { parentRunId?: string; restoreRunId?: string; autoStart?: boolean; onRunChange?: (id: string, status: string) => void; context?: ComposerContextReference[]; contextDetails?: readonly Pick<ComposerContextItem, "id" | "detail">[]; children?: (composer: ResearchComposer) => ReactNode; target: ResearchTarget; userId: string; planContext?: ResearchPlanContext; stale?: boolean; initialPrompt?: string; onPromptChange?: (prompt: string) => void; onProposal?: (result: ResearchResult, draft?: ResearchDraft, placement?: ResearchPlacement) => Promise<boolean>; onClose: () => void }
 type RunResponse = { run?: unknown; error?: string; failure?: { code?: unknown } }
 const scopeIdentity = (target: ResearchTarget) => target.mode === "new_objective" ? `${target.organizationId}:new_objective:${target.canvasId ?? "default"}` : `${target.organizationId}:${target.objectiveId}:${target.plan?.id ?? "new"}${target.proposalId ? `:proposal:${target.proposalId}` : ""}`
 const identity = (target: ResearchTarget) => `${scopeIdentity(target)}:${target.revision}:${target.plan?.revision ?? ""}`
@@ -297,7 +297,7 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
   }, [])
   const stale = Boolean(targetStale || (result && identity(result.target) !== identity(target)))
   const add = async (placement?: ResearchPlacement) => {
-    if (!result || isResearchReply(result) || working.current || checkingRun.current || stale || !recovery.ready || recovery.busy || recovery.uncertain) return
+    if (!onProposal || !result || isResearchReply(result) || working.current || checkingRun.current || stale || !recovery.ready || recovery.busy || recovery.uncertain) return
     working.current = true; setBusy(true); setError(null)
     try {
       setAttempted(true)
@@ -395,7 +395,7 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
     <div className="flex flex-wrap items-center justify-end gap-2 empty:hidden">
       {showRunActions(runId, message) && !result && canCheck && <><Button color="secondary" type="button" variant="ghost" size="md" disabled={checking} onClick={() => void recover(true)}>Stop</Button><Button color="secondary" type="button" variant="outline" size="md" disabled={busy || checking || stale} onClick={() => void recover()}>Check status</Button></>}
       {!children && showRunActions(runId, message) && <Button color="secondary" type="button" variant="ghost" size="md" disabled={busy || recovery.busy || recovery.uncertain} onClick={() => leave("discard")}>Discard</Button>}
-      {result && <ResearchBoardAddButton disabled={addDisabled} newObjective={target.mode === "new_objective"} onAdd={add} />}
+      {result && onProposal && <ResearchBoardAddButton disabled={addDisabled} newObjective={target.mode === "new_objective"} onAdd={add} />}
       {!children && !runId && !result && <Button color="primary" type="submit" size="md" disabled={busy || !quote || !embeddingApproved || !prompt.trim() || Boolean(failure && researchRecovery[failure].action === "reopen")}>{target.mode === "new_objective" ? "Generate plan" : "Research"}</Button>}
     </div>
   </form>

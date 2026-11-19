@@ -61,7 +61,8 @@ class WorkspaceChat(ChatKitServer[dict]):
                     if "error" in event:
                         raise CustomStreamError("Chat could not finish. Check its saved history.")
                     if "questionnaire" in event:
-                        raise CustomStreamError("Open the workspace composer to continue the questionnaire.")
+                        yield ClientEffectEvent(name="questionnaire_ready", data={"run": turn["run"]})
+                        return
                     if "delta" in event:
                         if not text:
                             yield ThreadItemAddedEvent(item=message)

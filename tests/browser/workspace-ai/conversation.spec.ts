@@ -349,7 +349,20 @@ for (const protocol of ["json", "stream"] as const) test(`reopened chat revises 
   })
   const openHandoff = async () => {
     await page.goto("/?revisions&new-objective&chat=chatkit")
-    await page.getByRole("link", { name: "Open workspace composer" }).click()
+    if (turns.length === 1 && !await saved(turns[0].request.id)) {
+      const review = page.getByRole("region", { name: "Planning review" })
+      await review.getByRole("button", { name: "Edit preview" }).click()
+      await review.getByText("Prerequisites (1)", { exact: true }).click()
+      await expect(review.getByRole("group", { name: "Prerequisites for item 2" }).getByRole("checkbox")).toBeChecked()
+      const summary = review.getByRole("textbox", { name: "Summary", exact: true })
+      await summary.fill("Prepare the garden with our volunteers.")
+      await expect(review.getByText("Draft saved · not added to plan", { exact: true })).toBeVisible()
+      await page.reload()
+      await expect(summary).toHaveValue("Prepare the garden with our volunteers.")
+      await review.getByRole("button", { name: "Review changes" }).click()
+      await expect(review.getByRole("button", { name: "Add to board" })).toHaveCount(0)
+    }
+    await page.getByRole("link", { name: "Continue to board review" }).click()
     expect(new URL(page.url()).searchParams.get("thread")).toBe(turns[0].request.id)
   }
   await page.goto("/?revisions&new-objective")
@@ -616,8 +629,8 @@ test("structured questions preserve drafts and scope, reconcile one answer and r
   await expect(widget.getByRole("radio", { name: "Small pilot", exact: true })).toBeChecked()
   await page.goto("/?revisions&new-objective&chat=chatkit")
   await sidebar.getByRole("button", { name: "Planning questions", exact: true }).click()
-  await page.getByRole("link", { name: "Open workspace composer" }).click()
-  expect(new URL(page.url()).searchParams.get("thread")).toBe(turns[0].request.id)
+  await expect(page.getByRole("region", { name: "Planning review" })).toBeVisible()
+  expect(new URL(page.url()).searchParams.get("chat")).toBe("chatkit")
   await expect(widget.getByRole("radio", { name: "Small pilot", exact: true })).toBeChecked()
   expect(turns).toHaveLength(1)
   await page.setViewportSize({ width: 390, height: 844 })
@@ -654,6 +667,8 @@ test("structured questions preserve drafts and scope, reconcile one answer and r
   await expect(widget.getByRole("button", { name: "Submit answers", exact: true })).toBeDisabled()
   turns[0].complete = true; turns[0].question.state = "answered"; turns[0].question.receipt!.state = "accepted"
   await widget.getByRole("button", { name: "Check question status", exact: true }).click()
+  await expect(widget).toHaveCount(0)
+  await page.goto("/?revisions&new-objective&chat=workspace&thread=" + turns[0].request.id)
   await expect(page.getByText("Start with the small pilot.", { exact: true })).toBeVisible()
   expect(responses).toHaveLength(1); expect(turns).toHaveLength(1)
   await input.fill("Ask another question"); await input.press("Enter")
