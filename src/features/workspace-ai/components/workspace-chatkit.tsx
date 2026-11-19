@@ -148,20 +148,22 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     }
     if (alive.current) await conversation.record(run.id, "refresh")
   }
+  const documentOnly = quote?.billingMode === "staging_allowance"
   const kit = useChatKit({
     initialThread: selected,
     api: { url: endpoint, domainKey, fetch: transport },
     theme: { colorScheme: resolvedTheme === "dark" ? "dark" : "light" },
     header: { enabled: false }, history: { enabled: false }, thread: { autoScroll: true },
-    entities: disabled ? undefined : {
+    entities: disabled || !quote || (documentOnly && !quote.nativeContext) ? undefined : {
       showComposerMenu: true,
       onTagSearch: async query => {
         const request = ++lookup.current
         try {
           const result = await search(query)
           if (request !== lookup.current) return []
-          const matches = result.items.filter(item => item.available)
-          if (!matches.length && result.unavailable.length) toast.error("Context could not be loaded.", { id: panelId })
+          const matches = result.items.filter(item => item.available && (!documentOnly || item.id.startsWith("document:")))
+          const unavailable = documentOnly ? result.unavailable.includes("Documents") : result.unavailable.length > 0
+          if (!matches.length && unavailable) toast.error("Context could not be loaded.", { id: panelId })
           else if (!matches.length && !query.trim()) toast("No matches", { id: panelId })
           else toast.dismiss(panelId)
           return matches.map(({ id, title, group, revision }) => ({
