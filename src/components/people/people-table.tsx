@@ -112,6 +112,7 @@ function PeopleTableComponent({
         const toastId = toast.loading("Updating manager…")
         const result = await upsertPersonAction({
           id: person.id,
+          expectedRevision: person.contactMetadata?.revision ?? 0,
           name: person.name,
           title: person.title ?? null,
           email: person.email ?? null,
@@ -121,6 +122,7 @@ function PeopleTableComponent({
         })
         if ("error" in result) {
           toast.error(result.error, { id: toastId })
+          router.refresh()
         } else {
           toast.success("Updated", { id: toastId })
           router.refresh()

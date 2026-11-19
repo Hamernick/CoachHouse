@@ -426,6 +426,23 @@ describe("authenticated contact history actions", () => {
       verification: "unverified",
     })
   })
+  it("refuses a manager change when the current actor cannot edit contacts", async () => {
+    mocks.canEdit.mockReturnValue(false)
+    expect(await upsertPersonAction({ ...person, reportsToId: "manager-1", expectedRevision: 0 })).toEqual({ error: "Forbidden" })
+    expect(mocks.mutate).not.toHaveBeenCalled()
+  })
+  it("rejects a stale manager change without overwriting newer contact fields, then accepts the refreshed revision", async () => {
+    await importWorkspacePeople(request())
+    const stale = structuredClone(profile.org_people[0])
+    await upsertPersonAction({ ...stale, name: "Updated elsewhere", email: "current@example.test", expectedRevision: stale.contactMetadata?.revision })
+    const current = structuredClone(profile.org_people[0])
+    const staleChange = await upsertPersonAction({ ...stale, reportsToId: "manager-1", expectedRevision: stale.contactMetadata?.revision })
+    expect(staleChange).toHaveProperty("error")
+    expect(profile.org_people[0]).toEqual(current)
+    expect(await upsertPersonAction({ ...current, reportsToId: "manager-1", expectedRevision: current.contactMetadata?.revision })).toHaveProperty("ok", true)
+    expect(profile.org_people[0]).toMatchObject({ name: "Updated elsewhere", email: "current@example.test", reportsToId: "manager-1" })
+    expect(profile.org_people[0].contactMetadata?.revision).toBe((current.contactMetadata?.revision ?? 0) + 1)
+  })
   it("commits people and undo history together while preserving a concurrent profile edit", async () => {
     const { mutateOrganizationPeopleProfile } = await vi.importActual<
       typeof import("@/lib/people/profile-write")
