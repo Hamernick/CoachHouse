@@ -44,6 +44,34 @@ function prepareActor(supabase: Record<string, unknown>) {
 }
 
 describe("program primary-object persistence", () => {
+  it.each(["Program", "Initiative", "Web resource"])("retains %s identity and rejects a stale displayed revision", async (objectKind) => {
+    const revision = "2026-11-19T12:00:00.000Z"
+    const nextRevision = "2026-11-19T12:00:01.000Z"
+    const read = { eq: vi.fn().mockReturnThis(), maybeSingle: vi.fn().mockResolvedValue({ data: { image_url: null, wizard_snapshot: { objectKind, future: "keep" }, updated_at: revision }, error: null }) }
+    const write = { eq: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(), maybeSingle: vi.fn().mockResolvedValue({ data: { id: "program-1", updated_at: nextRevision }, error: null }) }
+    const update = vi.fn(() => write)
+    const from = vi.fn((table: string) => { if (!["programs", "organizations"].includes(table)) throw Error("Unexpected side effect: " + table); return { select: () => read, update } })
+    prepareActor({ from })
+    const patch = { title: "Edited", wizardSnapshot: { objectKind, title: "Edited" } }
+    expect(await updateProgramAction("program-1", patch, undefined, { updatedAt: "2026-11-18T12:00:00.000Z" })).toMatchObject({ conflict: true })
+    expect(update).not.toHaveBeenCalled()
+    expect(await updateProgramAction("program-1", patch, undefined, { updatedAt: revision })).toEqual({ ok: true, updatedAt: nextRevision })
+    expect(write.eq).toHaveBeenCalledWith("id", "program-1")
+    expect(write.eq).toHaveBeenCalledWith("user_id", "org-1")
+    expect(write.eq).toHaveBeenCalledWith("updated_at", revision)
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ title: "Edited", wizard_snapshot: { objectKind, title: "Edited", future: "keep" } }))
+    write.maybeSingle.mockResolvedValue({ data: null as never, error: null })
+    expect(await updateProgramAction("program-1", { title: "Race" }, undefined, { updatedAt: revision })).toMatchObject({ conflict: true })
+  })
+  it("does not report a saved activity type after a snapshot storage failure", async () => {
+    const read = { eq: vi.fn().mockReturnThis(), maybeSingle: vi.fn().mockResolvedValue({ data: { image_url: null, wizard_snapshot: {}, updated_at: "2026-11-19T12:00:00.000Z" }, error: null }) }
+    const write = { eq: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(), maybeSingle: vi.fn().mockResolvedValue({ data: null, error: { message: "wizard_snapshot unavailable" } }) }
+    const update = vi.fn(() => write)
+    prepareActor({ from: vi.fn(() => ({ select: () => read, update })) })
+    expect(await updateProgramAction("program-1", { wizardSnapshot: { objectKind: "Initiative" } })).toHaveProperty("error")
+    expect(update).toHaveBeenCalledTimes(1)
+  })
+
   beforeEach(() => {
     sharing.publicSharingEnabled = true
     revalidateTagMock.mockClear()

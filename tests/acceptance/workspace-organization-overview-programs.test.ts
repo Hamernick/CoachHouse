@@ -101,7 +101,7 @@ describe("workspace organization overview programs", () => {
     expect(isWorkspaceProgramsPreviewOnlyStep(null)).toBe(false)
   })
 
-  it("uses Activity copy and keeps owner activity cards editable", () => {
+  it("uses Resource copy and keeps owner activity cards editable", () => {
     const workspaceProgramsCard = readSource(
       "src/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-programs-card.tsx"
     )
@@ -155,8 +155,8 @@ describe("workspace organization overview programs", () => {
       "src/app/api/account/program-media/route.ts"
     )
 
-    expect(workspaceProgramsCard).toContain('title="No activity to display"')
-    expect(workspaceProgramsCard).toContain('"Untitled activity"')
+    expect(workspaceProgramsCard).toContain('title="No resources to display"')
+    expect(workspaceProgramsCard).toContain('"Untitled resource"')
     expect(workspaceProgramsCard).toContain("Open activity")
     expect(workspaceProgramsCard).toContain(
       'className="bg-background rounded-[25px] p-3 shadow-none"'
@@ -202,9 +202,9 @@ describe("workspace organization overview programs", () => {
       'className="h-8 rounded-lg px-3 text-xs shadow-none"'
     )
     expect(workspaceProgramsRenderer).toContain(
-      'aria-label="Previous activity"'
+      'aria-label="Previous resource"'
     )
-    expect(workspaceProgramsRenderer).toContain('aria-label="Next activity"')
+    expect(workspaceProgramsRenderer).toContain('aria-label="Next resource"')
     expect(workspaceProgramsRenderer).toContain("carouselApi?.scrollPrev()")
     expect(workspaceProgramsRenderer).toContain("carouselApi?.scrollNext()")
     expect(workspaceProgramsRenderer).toContain(
@@ -251,28 +251,22 @@ describe("workspace organization overview programs", () => {
     expect(workspaceNodeCard).toContain(
       'cardId === "organization-overview" ||\n    cardId === "programs" ||'
     )
-    expect(dashboardCard).toContain('title="No activity to display"')
-    expect(dashboardCard).toContain("Add activity")
+    expect(dashboardCard).toContain('title="No resources to display"')
+    expect(dashboardCard).toContain("Add resource")
     expect(dashboardCard).toContain("Start activity builder")
     expect(dashboardCard).toContain("Supported activity types")
-    expect(dashboardCard).toContain("Untitled activity")
+    expect(dashboardCard).toContain("Untitled resource")
     expect(dashboardCard).toContain("Open full view")
     expect(dashboardCard).not.toContain("ArrowUpRightIcon")
     expect(orgProfileCard).toContain("canEdit={canEdit}")
-    expect(orgProfileNavigation).toContain('variant="line"')
-    expect(orgProfileNavigation).toContain("after:bg-primary")
-    expect(orgProfileNavigation).toContain("data-[state=active]:shadow-none")
-    expect(orgProfileNavigation).toContain(
-      'data-org-profile-tabs-separator="true"'
-    )
-    expect(orgProfileNavigation).toContain("flex w-full border-b px-6")
-    expect(orgProfileNavigation).toContain(
-      "h-10 w-fit max-w-full group-data-[orientation=horizontal]/tabs:h-10 items-end justify-start gap-1"
-    )
-    expect(orgProfileNavigation).toContain("h-10 flex-none items-center")
-    expect(orgProfileNavigation).toContain(
-      "group-data-[orientation=horizontal]/tabs:after:bottom-[-1px] after:z-10"
-    )
+    expect(orgProfileNavigation).toContain('data-tour="org-profile-tabs"')
+    expect(orgProfileNavigation).toContain("max-w-full")
+    expect(orgProfileNavigation).toContain("overflow-x-auto overscroll-x-contain")
+    expect(orgProfileNavigation).toContain("touch-manipulation")
+    expect(orgProfileNavigation).toContain("motion-reduce:transition-none")
+    expect(orgProfileNavigation).toContain("[@media(pointer:coarse)]:h-11")
+    expect(orgProfileNavigation).toContain("[@media(pointer:coarse)]:min-w-11")
+    expect(orgProfileNavigation).toContain('aria-controls={`${tabsIdBase}-content-${item.value}`}')
     expect(orgProfileNavigation).not.toContain(
       "h-10 w-full items-end justify-start gap-3"
     )
@@ -290,7 +284,7 @@ describe("workspace organization overview programs", () => {
     expect(orgProfileShared).toContain('layout = "split"')
     expect(orgProfileShared).toContain('layout?: "split" | "stacked"')
     expect(orgProfileShared).toContain(
-      'layout === "stacked"\n      ? "grid gap-4"'
+      'layout === "stacked"\n      ? "grid gap-2"'
     )
     expect(orgProfileShared).toContain(
       '"grid min-w-0 content-start gap-1 self-start"'
@@ -316,21 +310,21 @@ describe("workspace organization overview programs", () => {
     expect(peopleTab).toContain("href={peopleDrawerHref}")
     expect(peopleTab).not.toContain('href="/people"')
     expect(supportersTab).toContain('layout="stacked"')
-    expect(programsTab).toContain('aria-label="Activity visibility info"')
-    expect(programsTab).toContain("Activity appears in your overview")
+    expect(programsTab).toContain('aria-label="Resource visibility info"')
+    expect(programsTab).toContain("Resource appears in your overview")
     expect(programsTab).toContain('ctaLabel={canEdit ? "Edit"')
     expect(programsTab).toContain(
       "canEdit ? () => onProgramEdit(program) : undefined"
     )
-    expect(programsTab).toContain("Untitled activity")
+    expect(programsTab).toContain("Untitled resource")
     expect(programsTab).toContain(
-      'title={editMode ? "No activity yet" : "No activity to display"}'
+      'title={editMode ? "No activity yet" : "No resources to display"}'
     )
-    expect(orgProfileConfig).toContain('{ value: "programs", label: "Activity"')
+    expect(orgProfileConfig).toContain('{ value: "programs", label: "Resource"')
     expect(publicCardSections).toContain(
-      '<h2 className="text-lg font-semibold">Activity</h2>'
+      '<h2 className="text-lg font-semibold">Resource</h2>'
     )
-    expect(publicCardSections).toContain("Untitled activity")
+    expect(publicCardSections).toContain("Untitled resource")
     expect(myOrganizationPage).toContain(
       "const canEdit = isAdmin || canEditOrganization(role)"
     )

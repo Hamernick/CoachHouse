@@ -51,16 +51,22 @@ export function mapOrgProfileFieldErrors(
 
 export function prepareOrgProfileSave(company: OrgProfile, saved: OrgProfile) {
   const payload = prepareCoreDocumentProfileSave(company, saved)
+  for (const key of Object.keys(payload) as Array<keyof typeof payload>) {
+    if (["expectedOrganizationId", "expectedProfileRevision", "coreDocumentPublication", "narrativeRevisions"].includes(key)) continue
+    if (JSON.stringify(company[key as keyof OrgProfile]) === JSON.stringify(saved[key as keyof OrgProfile])) delete payload[key]
+  }
   if (JSON.stringify(company.brandIdentity) === JSON.stringify(saved.brandIdentity)) delete payload.brandIdentity
   return payload
 }
 
 export function acknowledgeOrgProfileSave(company: OrgProfile, result: {
+  profileRevision?: string
   brandIdentity?: OrgProfile["brandIdentity"]
   narrativeRevisions?: OrgProfile["narrativeRevisions"]
   coreDocumentPublication?: OrgProfile["coreDocumentPublication"]
 }): OrgProfile {
   return { ...company,
+    ...(result.profileRevision ? { expectedProfileRevision: result.profileRevision } : {}),
     ...(result.brandIdentity ? { brandIdentity: result.brandIdentity } : {}),
     ...(result.narrativeRevisions ? { narrativeRevisions: result.narrativeRevisions } : {}),
     ...(result.coreDocumentPublication ? { coreDocumentPublication: result.coreDocumentPublication } : {}),

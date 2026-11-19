@@ -48,6 +48,7 @@ const WORKSPACE_PROGRAM_SELECT = [
   "cta_label",
   "cta_url",
   "wizard_snapshot",
+  "updated_at",
 ].join(", ")
 
 const WORKSPACE_PROGRAM_LEGACY_SELECT = [

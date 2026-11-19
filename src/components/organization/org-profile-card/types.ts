@@ -28,6 +28,7 @@ export type BrandTypographyConfig = {
 
 export type OrgProfile = {
   brandIdentity?: OrganizationBrandIdentity
+  expectedProfileRevision?: string
   expectedOrganizationId?: string
   name?: string | null
   description?: string | null
@@ -114,6 +115,7 @@ export type OrgProfileErrors = Record<string, string>
 
 export type OrgProgram = {
   id: string
+  updated_at?: string | null
   title?: string | null
   subtitle?: string | null
   description?: string | null

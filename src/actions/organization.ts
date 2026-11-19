@@ -101,8 +101,31 @@ type OrgProfilePayload = {
   isPublic?: boolean | null
   coreDocumentPublication?: CoreDocumentPublicationPatch
   brandIdentity?: OrganizationBrandIdentity
+  expectedProfileRevision?: string
   expectedOrganizationId?: string
   narrativeRevisions?: OrganizationNarrativeRevisions
+}
+
+const organizationProfileWritableFields = {
+  expectedProfileRevision: true,
+  name: true, description: true, tagline: true, ein: true,
+  formationStatus: true, rep: true, email: true, phone: true,
+  address: true, addressStreet: true, addressCity: true, addressState: true,
+  addressPostal: true, addressCountry: true, locationType: true, locationUrl: true,
+  logoUrl: true, brandMarkUrl: true, headerUrl: true, publicUrl: true,
+  donateUrl: true, twitter: true, facebook: true, linkedin: true,
+  instagram: true, youtube: true, tiktok: true, newsletter: true,
+  github: true, vision: true, mission: true, need: true,
+  values: true, originStory: true, theoryOfChange: true, programs: true,
+  reports: true, boilerplate: true, brandVoiceAudience: true, brandVoiceTone: true,
+  brandVoiceStyle: true, brandVoicePersonality: true, brandVoiceGuidelines: true, brandVoiceAvoid: true,
+  brandPrimary: true, brandColors: true, brandThemePresetId: true, brandAccentPresetId: true,
+  brandTypographyPresetId: true, brandTypography: true, publicSlug: true, isPublic: true,
+  coreDocumentPublication: true, brandIdentity: true, expectedOrganizationId: true, narrativeRevisions: true,
+} satisfies Record<keyof OrgProfilePayload, true>
+
+function hasStaleProfileRevision(payload: OrgProfilePayload, organization: { updated_at: string } | null) {
+  return payload.expectedProfileRevision !== undefined && payload.expectedProfileRevision !== organization?.updated_at
 }
 
 export async function updateOrganizationProfileAction(
@@ -124,6 +147,9 @@ export async function updateOrganizationProfileAction(
   if (!validation.success) {
     return { error: validation.error, field: validation.field }
   }
+
+  const unregistered = Object.keys(payload).find(key => !Object.hasOwn(organizationProfileWritableFields, key))
+  if (unregistered) return { error: "This organization field is not editable here.", field: unregistered }
 
   if (typeof payload.name === "string") {
     payload = { ...payload, name: payload.name.trim() }
@@ -155,6 +181,9 @@ export async function updateOrganizationProfileAction(
   }
 
   if (expectedReview && expectedReview.updatedAt !== orgRow?.updated_at) return { error: "This organization was updated elsewhere. Reload before publishing." }
+
+  if (hasStaleProfileRevision(payload, orgRow))
+    return { error: "This organization was updated elsewhere. Reload before saving.", conflict: true }
 
   const current = (orgRow?.profile ?? {}) as Record<string, unknown>
   const brandSave = await prepareOrganizationBrandIdentitySave({ supabase, orgId, incoming: payload.brandIdentity })
@@ -240,7 +269,7 @@ export async function updateOrganizationProfileAction(
   ])
 
   for (const [k, v] of Object.entries(payload)) {
-    if (["expectedOrganizationId", "brandIdentity", "narrativeRevisions", "coreDocumentPublication"].includes(k)) continue
+    if (["expectedOrganizationId", "expectedProfileRevision", "brandIdentity", "narrativeRevisions", "coreDocumentPublication"].includes(k)) continue
     if (k === "mission" || k === "vision" || k === "values") continue
     if (k === "need" || k === "originStory" || k === "theoryOfChange") continue
     // Store EIN in both the column and profile for now (column is canonical)
@@ -456,6 +485,7 @@ export async function updateOrganizationProfileAction(
   })
   return {
     ok: true,
+    ...(persistence.updatedAt ? { profileRevision: persistence.updatedAt } : {}),
     ...(brandSave.value ? { brandIdentity: brandSave.value } : {}),
     coreDocumentPublication: resolveCoreDocumentPublication(next),
     narrativeRevisions: resolveOrganizationNarrativeRevisions(next),

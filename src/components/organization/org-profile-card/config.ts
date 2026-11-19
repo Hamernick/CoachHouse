@@ -148,6 +148,7 @@ export function normalizeCompanyProfile(source: OrgProfile): OrgProfile {
     brandVoiceAvoid: source.brandVoiceAvoid ?? "",
     brandIdentity: source.brandIdentity,
     expectedOrganizationId: source.expectedOrganizationId,
+    expectedProfileRevision: source.expectedProfileRevision,
     coreDocumentPublication: source.coreDocumentPublication,
     narrativeRevisions: source.narrativeRevisions ?? {
       mission: null,

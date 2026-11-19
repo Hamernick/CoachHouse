@@ -16,6 +16,7 @@ import type {
 import type { FormationStepState, MyOrganizationSearchParams } from "./types"
 
 type OrganizationRow = {
+  updated_at?: string
   ein: string | null
   public_slug: string | null
   is_public: boolean | null
@@ -251,6 +252,7 @@ export function buildInitialOrganizationProfile({
     isPublic: Boolean(organization?.is_public ?? false),
     brandIdentity: readOrganizationBrandIdentity(brandIdentity),
     expectedOrganizationId: organizationId,
+    expectedProfileRevision: organization?.updated_at,
     coreDocumentPublication: resolveCoreDocumentPublication(profile),
     narrativeRevisions: resolveOrganizationNarrativeRevisions(profile),
   }

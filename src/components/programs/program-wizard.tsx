@@ -91,6 +91,7 @@ export function ProgramWizard({
   const editedRef = useRef(false)
   const editRevisionRef = useRef(0)
   const closingRef = useRef(false)
+  const savedRevisionRef = useRef<string | null>(null)
   const savedPayloadRef = useRef<UpdateProgramPayload>({})
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve())
   useWorkspaceEditorStatus({
@@ -107,16 +108,18 @@ export function ProgramWizard({
   const saveProgram = useCallback(
     (payload: UpdateProgramPayload) => {
       const run = async () => {
-        const patch = organizationId
-          ? buildProgramUpdatePatch(savedPayloadRef.current, payload)
-          : payload
+        const patch = buildProgramUpdatePatch(savedPayloadRef.current, payload)
         if (!Object.keys(patch).length) return { ok: true }
         const response = await updateProgramAction(
           program?.id ?? "",
           patch,
-          organizationId
+          organizationId,
+          { updatedAt: savedRevisionRef.current },
         )
-        if (!("error" in response)) savedPayloadRef.current = payload
+        if (!("error" in response)) {
+          savedPayloadRef.current = payload
+          if ("updatedAt" in response && typeof response.updatedAt === "string") savedRevisionRef.current = response.updatedAt
+        }
         return response
       }
       const result = saveQueueRef.current.then(run, run)
@@ -182,6 +185,7 @@ export function ProgramWizard({
 
     if (mode === "edit" && program?.id) {
       const hydrated = hydrateFromProgram(program)
+      savedRevisionRef.current = program.updated_at ?? null
       savedPayloadRef.current = serializePayload(hydrated)
       setForm(hydrated)
       hydratedRef.current = true

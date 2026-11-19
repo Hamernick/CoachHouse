@@ -3,6 +3,7 @@ import type { ProgramWizardFormState } from "./schema"
 
 export type ProgramRecord = {
   id: string
+  updated_at?: string | null
   title: string | null
   subtitle?: string | null
   description?: string | null

@@ -126,7 +126,8 @@ export type UpdateProgramPayload = Partial<CreateProgramPayload>
 export async function updateProgramAction(
   id: string,
   payload: UpdateProgramPayload,
-  organizationId?: string
+  organizationId?: string,
+  expectedSource?: { updatedAt: string | null },
 ) {
   const { supabase: sessionSupabase, session } = await requireServerSession("/organization")
   const userId = session.user.id
@@ -144,6 +145,8 @@ export async function updateProgramAction(
   }
   const orgId = staffAccess?.orgId ?? activeOrg!.orgId
   const supabase = staffAccess?.supabase ?? sessionSupabase
+  if (expectedSource && (!expectedSource.updatedAt || !Number.isFinite(Date.parse(expectedSource.updatedAt))))
+    return { error: "Reload this activity before saving.", conflict: true }
   const allowPublicSharing = publicSharingEnabled
   if (payload.isPublic === true && !allowPublicSharing) {
     return { error: "Public sharing is not available yet. Your activity visibility has not changed." }
@@ -158,7 +161,7 @@ export async function updateProgramAction(
 
   let previousImageUrl: string | null = null
   let previousBannerImageUrl: string | null = null
-  let expectedUpdatedAt: string | null = null
+  let expectedUpdatedAt: string | null = expectedSource?.updatedAt ?? null
   let nextWizardSnapshot: Record<string, unknown> | undefined
   if (imageTouched || hasKey("wizardSnapshot")) {
     const { data: existing, error: existingError } = await (supabase as any)
@@ -176,7 +179,9 @@ export async function updateProgramAction(
     } | null
     if (!existingRow) return { error: "Activity not found or no longer editable." }
     previousImageUrl = existingRow.image_url ?? null
-    expectedUpdatedAt = existingRow?.updated_at ?? null
+    if (expectedSource && existingRow.updated_at !== expectedSource.updatedAt)
+      return { error: "This activity was updated elsewhere. Reload before saving.", conflict: true }
+    expectedUpdatedAt = expectedSource?.updatedAt ?? existingRow.updated_at ?? null
     previousBannerImageUrl = existingRow
       ? resolveProgramBannerImageUrl(existingRow)
       : null
@@ -254,18 +259,10 @@ export async function updateProgramAction(
     if (expectedUpdatedAt) {
       query = query.eq("updated_at", expectedUpdatedAt)
     }
-    return query.select("id").maybeSingle()
+    return query.select(expectedSource ? "id, updated_at" : "id").maybeSingle()
   }
 
-  let { data: updatedProgram, error } = await executeUpdate(update)
-
-  if (error && /wizard_snapshot/i.test(error.message)) {
-    const legacyUpdate = { ...update }
-    delete (legacyUpdate as { wizard_snapshot?: unknown }).wizard_snapshot
-    const retry = await executeUpdate(legacyUpdate)
-    updatedProgram = retry.data
-    error = retry.error
-  }
+  const { data: updatedProgram, error } = await executeUpdate(update)
 
   if (error) return { error: error.message }
   if (!updatedProgram) {
@@ -304,7 +301,7 @@ export async function updateProgramAction(
     }
   }
   await revalidateOrganizationProgramViews(supabase, orgId)
-  return { ok: true }
+  return expectedSource ? { ok: true, updatedAt: updatedProgram.updated_at as string } : { ok: true }
 }
 
 async function revalidateOrganizationProgramViews(

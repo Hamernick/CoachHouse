@@ -1,6 +1,6 @@
 import type { UpdateProgramPayload } from "@/actions/programs"
 
-// Staff edit only fields changed in the builder. Keep legacy dates, fields the
+// Edit only fields changed in the builder. Keep legacy dates, fields the
 // builder does not expose, and newer snapshot keys owned by the organization.
 export function buildProgramUpdatePatch(before: UpdateProgramPayload, after: UpdateProgramPayload): UpdateProgramPayload {
   const changes = Object.fromEntries(Object.entries(after).filter(([key, value]) =>

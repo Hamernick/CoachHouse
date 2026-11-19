@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
+import { prepareOrgProfileSave, acknowledgeOrgProfileSave } from "@/components/organization/org-profile-card/hooks/use-org-profile-editor-state-helpers"
 import { updateOrganizationProfileAction } from "@/actions/organization"
 import {
   ORG_PROFILE_BRAND_COLOR_LIMIT,
@@ -96,6 +97,26 @@ function prepareOrganizationSave(existingProfile: Record<string, unknown>, optio
 }
 
 describe("organization profile persistence validation", () => {
+  it("sends only changed registered fields and advances the displayed source revision", () => {
+    const saved = { name: "Keep", tagline: "Before", expectedProfileRevision: "revision-1" }
+    const payload = prepareOrgProfileSave({ ...saved, tagline: "After" }, saved)
+    expect(payload).not.toHaveProperty("name")
+    expect(payload).toMatchObject({ tagline: "After", expectedProfileRevision: "revision-1" })
+    expect(acknowledgeOrgProfileSave(saved, { profileRevision: "revision-2" }).expectedProfileRevision).toBe("revision-2")
+  })
+  it("rejects a stale displayed organization revision without touching the newer source", async () => {
+    const saved = prepareOrganizationSave({ name: "Current", tagline: "Newer" })
+    expect(await updateOrganizationProfileAction({ tagline: "Stale", expectedProfileRevision: "2026-08-04T18:00:00.000Z" })).toMatchObject({ conflict: true })
+    expect(saved.getUpdatedProfile()).toBeNull()
+  })
+
+  it.each(["org_people", "memberships", "role", "billing", "__proto__"])("rejects unregistered field %s without touching stored source data", async (field) => {
+    const saved = prepareOrganizationSave({ name: "Keep", org_people: [{ id: "contact" }], future: true })
+    const payload = JSON.parse(JSON.stringify({ name: "Allowed" }).slice(0, -1) + ',' + JSON.stringify(field) + ':"forged"}')
+    expect(await updateOrganizationProfileAction(payload)).toMatchObject({ error: expect.any(String), field })
+    expect(saved.getUpdatedProfile()).toBeNull()
+  })
+
   beforeEach(() => {
     resetTestMocks()
     authMocks.requireServerSession.mockReset()
