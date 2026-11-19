@@ -1,10 +1,13 @@
 "use client"
 
+import Maximize2Icon from "lucide-react/dist/esm/icons/maximize-2"
+import MinusIcon from "lucide-react/dist/esm/icons/minus"
+import { Button } from "@/components/ui/button"
 import Script from "next/script"
 import { useSearchParams } from "next/navigation"
 import { useTheme } from "next-themes"
 import { ChatKit, useChatKit } from "@openai/chatkit-react"
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { COMPOSER_SIGNED_OUT_EVENT, readConversationSelection, writeConversationSelection } from "../lib/conversation-composer-draft"
 import { quoteWorkspaceResearch, stopWorkspaceResearch } from "../research-actions"
 import type { NewObjectiveTarget } from "../research-types"
@@ -18,6 +21,8 @@ const endpoint = "/api/workspace-ai/chatkit"
 export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, disabled }: Omit<NewObjectiveTarget, "mode"> & { disabled: boolean; userId: string }) {
   const target = useMemo(() => ({ mode: "new_objective" as const, organizationId, canvasId, revision }), [organizationId, canvasId, revision])
   const scope = useMemo(() => ({ userId, organizationId, canvasId }), [userId, organizationId, canvasId])
+  const panelId = useId()
+  const [minimized, setMinimized] = useState(false)
   const [quote, setQuote] = useState<Quote | null>(null)
   const [failure, setFailure] = useState("")
   const [active, setActive] = useState<string | null>(null)
@@ -148,16 +153,25 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     return `?${handoff}`
   }, [params, handoffThread, reviewAgreement])
   if (signedOut) return null
-  return <div data-workspace-chatkit className="nodrag nopan nowheel w-full">
+  return <div data-workspace-chatkit data-workspace-chat-session="true" className="nodrag nopan nowheel w-full">
     <WorkspaceChatSidebar conversation={conversation} disabled={disabled || Boolean(active)} onNew={fresh} onDeleted={fresh} />
     <Script src="https://cdn.platform.openai.com/deployments/chatkit/chatkit.js" onError={() => setFailure("ChatKit could not load.")} />
-    {failure && <p role="alert" className="p-3 text-sm">{failure}</p>}
-    {conversation.error && <p role="alert" className="p-3 text-sm">{conversation.error}</p>}
-    {domainKey && !conversation.error ? <ChatKit key={selected ?? "new"} control={kit.control} className="block h-[var(--workspace-chat-panel-height,min(34rem,70dvh))] w-full" />
-      : !failure && !conversation.error && <p role="status" className="p-3 text-sm">{domainKey ? "Loading chat…" : "Chat domain is unavailable."}</p>}
+    <div className="flex justify-end">
+      <Button type="button" variant="ghost" size="icon" className="size-7 rounded-full [@media(pointer:coarse)]:size-11"
+        aria-label={minimized ? "Open chat" : "Minimize chat"} aria-expanded={!minimized} aria-controls={panelId}
+        onClick={() => setMinimized(value => !value)}>
+        {minimized ? <Maximize2Icon aria-hidden /> : <MinusIcon aria-hidden />}
+      </Button>
+    </div>
+    <div id={panelId} hidden={minimized}>
+      {failure && <p role="alert" className="p-3 text-sm">{failure}</p>}
+      {conversation.error && <p role="alert" className="p-3 text-sm">{conversation.error}</p>}
+      {domainKey && !conversation.error ? <ChatKit key={selected ?? "new"} control={kit.control} className="block h-[var(--workspace-chat-panel-height,min(34rem,70dvh))] w-full" />
+        : !failure && !conversation.error && <p role="status" className="p-3 text-sm">{domainKey ? "Loading chat…" : "Chat domain is unavailable."}</p>}
 
-    {!active && !conversation.loading && !conversation.error && (reviewAgreement || needsWorkspaceComposer) && <a href={handoffHref} className="inline-block px-3 py-1 text-sm text-muted-foreground underline">
-      {reviewAgreement ? "Review document processing agreement" : "Open workspace composer"}
-    </a>}
+      {!active && !conversation.loading && !conversation.error && (reviewAgreement || needsWorkspaceComposer) && <a href={handoffHref} className="inline-block px-3 py-1 text-sm text-muted-foreground underline">
+        {reviewAgreement ? "Review document processing agreement" : "Open workspace composer"}
+      </a>}
+    </div>
   </div>
 }
