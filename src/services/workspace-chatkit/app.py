@@ -11,7 +11,7 @@ from chatkit.errors import CustomStreamError
 from chatkit.server import ChatKitServer, StreamingResult
 from chatkit.types import (
     AssistantMessageContent, AssistantMessageContentPartAdded, AssistantMessageContentPartTextDelta,
-    AssistantMessageItem, ThreadItemAddedEvent, ThreadItemDoneEvent, ThreadItemUpdatedEvent,
+    AssistantMessageItem, ClientEffectEvent, ThreadItemAddedEvent, ThreadItemDoneEvent, ThreadItemUpdatedEvent,
 )
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -67,6 +67,11 @@ class WorkspaceChat(ChatKitServer[dict]):
                             yield ThreadItemUpdatedEvent(item_id=message.id, update=AssistantMessageContentPartAdded(
                                 content_index=0, content=AssistantMessageContent(text="")))
                         text += event["delta"]
+                        scope = turn["scope"]
+                        proof = signature("", "interrupted-reply", "", encode([
+                            turn["actor"], scope["organizationId"], scope["canvasId"], turn["run"], text]))
+                        yield ClientEffectEvent(name="interrupted_reply", data={
+                            "run": turn["run"], "delta": event["delta"], "proof": proof})
                         yield ThreadItemUpdatedEvent(item_id=message.id, update=AssistantMessageContentPartTextDelta(
                             content_index=0, delta=event["delta"]))
                     elif "answer" in event:

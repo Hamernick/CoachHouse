@@ -33,6 +33,13 @@ async function signature(timestamp: string, purpose: string, body: string, cooki
   return createHmac("sha256", key).update(JSON.stringify([timestamp, purpose, cookie, body])).digest("hex")
 }
 
+export async function verifyInterruptedReply(actor: string, organization: string, canvas: string | null, run: string, text: string, mac: string) {
+  if (!/^[a-f0-9]{64}$/.test(mac) || text.length > 1500 || !text.trim()) return false
+  const body = JSON.stringify([actor, organization, canvas, run, text])
+  const expected = await signature("", "interrupted-reply", body, "")
+  return timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(mac, "hex"))
+}
+
 export async function bridgeHeaders(purpose: string, body: string, cookie: string) {
   const timestamp = String(Math.floor(Date.now() / 1000))
   return { "content-type": "application/json", cookie, "x-chatkit-time": timestamp,

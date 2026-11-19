@@ -306,6 +306,7 @@ export type ManagedChatStopPort = {
  */
 export type ManagedChatPort = {
   readonly identity: Readonly<ManagedChatIdentity>
+  readonly previousResponseCanceled?: true
   readonly prompt: string
   /** Present only for the separately authorized question profile. */
   readonly questions?: ManagedQuestionPort

@@ -52,9 +52,12 @@ export function managedChatCreateRequest(prompt: string, questionsEnabled = fals
   return { agent: managedChatAgent(questionsEnabled, nativeContextEnabled), environment: { type: "none" }, input: managedChatMessage(prompt, disclosure),
     review: "none", vault_ids: [], stream: true }
 }
-export function managedChatContinuationRequest(runId: string, prompt: string, disclosure?: NativeDisclosure) {
+export function managedChatContinuationRequest(runId: string, prompt: string, disclosure?: NativeDisclosure, previousResponseCanceled = false) {
+  const text = previousResponseCanceled && !disclosure
+    ? JSON.stringify({ previousResponseStatus: "canceled", message: prompt })
+    : managedChatMessage(prompt, disclosure)
   return { "Idempotency-Key": runId, events: [{ type: "agent.session.input.message" as const,
-    input: [{ role: "user" as const, content: [{ type: "input_text" as const, text: managedChatMessage(prompt, disclosure) }] }] }] }
+    input: [{ role: "user" as const, content: [{ type: "input_text" as const, text }] }] }] }
 }
 export function managedChatRequestFits(input: { runId: string; prompt: string; questionsEnabled?: boolean; nativeContextEnabled?: boolean; disclosure?: NativeDisclosure; continuation?: boolean }) {
   const request = input.continuation ? managedChatContinuationRequest(input.runId, input.prompt, input.disclosure)
@@ -360,7 +363,7 @@ export async function runManagedNormalChatTurn(input: ManagedNormalChatInput & {
       const stream = await api.events.stream(binding.sessionId, options)
       controller = stream.controller; events = stream
       await read()
-      const sent = await api.events.create(binding.sessionId, managedChatContinuationRequest(runId, prompt, nativeDisclosure), options).withResponse()
+      const sent = await api.events.create(binding.sessionId, managedChatContinuationRequest(runId, prompt, nativeDisclosure, port.previousResponseCanceled), options).withResponse()
       binding.requestId = safeRequestId(sent.request_id)
       if ((await port.bind({ providerSessionId: binding.sessionId, rootTurnId: null, providerRequestId: binding.requestId, transport: "accepted" })).state !== "recorded")
         throw new Error("Managed submission receipt unknown")

@@ -151,7 +151,7 @@ export async function listWorkspaceResearch(target: ResearchTarget) {
     return { runs }
   } catch { return { error: "Previous research could not be loaded. Try again." } }
 }
-export async function stopWorkspaceResearch(id:string,target:ResearchTarget) {
+export async function stopWorkspaceResearch(id:string,target:ResearchTarget, partial?: { text: string; proof: string }) {
   try {
     z.uuid().parse(id)
     z.uuid().parse(target.organizationId)
@@ -163,6 +163,12 @@ export async function stopWorkspaceResearch(id:string,target:ResearchTarget) {
       const providerProjectId = process.env.OPENAI_PROJECT_ID ?? ""
       const result = await stopManagedNormalChatTurn({ port: stop, operationId: managedNormalChatStopOperationId(id), providerProjectId,
         loadClient: () => loadManagedNormalChatClient(providerProjectId), loadRecoveryClient: loadManagedNormalChatClient })
+      // Always issue Stop first. Saving transcript content requires fresh read authority.
+      if (partial && target.mode === "new_objective") {
+        const { saveInterruptedReply } = await import("./server/chatkit-interrupted-reply")
+        if (!await saveInterruptedReply(id, actor.user.id, target, partial))
+          return { error: "Check the saved chat for the Stop status. The partial reply could not be saved." }
+      }
       return result.state === "unknown" ? { error: "Research could not be stopped. Check status." } : { ok: true, requested: result.state === "requested" }
     }
     await readResearchRun(id,target)

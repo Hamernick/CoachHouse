@@ -28,7 +28,7 @@ class ChatKitTests(unittest.IsolatedAsyncioTestCase):
                     calls.append(json.loads(request.content))
                     return httpx.Response(200, stream=ExecutorStream(settled))
                 client = httpx.AsyncClient(transport=httpx.MockTransport(execute))
-                turn = {"actor": "actor", "root": root, "run": "saved-run", "prompt": "Hello"}
+                turn = {"actor": "actor", "scope": {"organizationId": "org", "canvasId": None}, "root": root, "run": "saved-run", "prompt": "Hello"}
                 thread = {"id": root, "created_at": "2026-11-19T00:00:00Z", "items": {"data": [], "has_more": False}}
                 context = {"thread": thread if root else None, "turn": turn, "cookie": ""}
                 message = {"input": {"content": [{"type": "input_text", "text": "Hello"}], "attachments": [], "inference_options": {}}}
@@ -47,6 +47,9 @@ class ChatKitTests(unittest.IsolatedAsyncioTestCase):
                             if event.get("update", {}).get("delta") == "Hello":
                                 self.assertFalse(context.get("settled"))
                                 settled.set()
+                proof = next(e for e in events if e["type"] == "client_effect")
+                self.assertEqual(proof["data"]["delta"], "Hello")
+                self.assertRegex(proof["data"]["proof"], r"^[0-9a-f]{64}$")
                 self.assertEqual(calls, [turn])
                 self.assertTrue(context["settled"])
                 self.assertTrue(any(e.get("stream_options", {}).get("allow_cancel") for e in events))

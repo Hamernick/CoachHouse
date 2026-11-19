@@ -137,7 +137,8 @@ async function bindStopReceipt(scope: Pick<ManagedChatIdentity, "runId" | "organ
   } catch { return unknown(scope.runId) }
 }
 
-function conversationPort({ identity, prompt, canvasId, authorize, reserve, claimInput, questions, nativeContext, nativeContextProfileHash }: {
+function conversationPort({ identity, prompt, previousResponseCanceled, canvasId, authorize, reserve, claimInput, questions, nativeContext, nativeContextProfileHash }: {
+  previousResponseCanceled?: true
   identity: Readonly<ManagedChatIdentity>; prompt: string; canvasId: string | null
   authorize?: () => Promise<void>; reserve: ManagedChatPort["reserve"]; claimInput: boolean; questions?: ManagedQuestionPort
   nativeContext?: () => ManagedNativeContextBinding | undefined
@@ -164,7 +165,7 @@ function conversationPort({ identity, prompt, canvasId, authorize, reserve, clai
     return authority
   }
   const port: ManagedChatPort = {
-    identity, prompt, ...(questions ? { questions } : {}),
+    identity, prompt, ...(previousResponseCanceled ? { previousResponseCanceled } : {}), ...(questions ? { questions } : {}),
     reserve,
     readAuthority,
     async claim({ kind }) {
@@ -228,6 +229,7 @@ export async function createManagedConversationPort(input: {
   if (references.length > 1 || (references.length && (!nativeContext || references[0].id !== nativeContext.sourceId
     || references[0].revision !== nativeContext.sources[0].revision)) || (explicitNative && references.length !== 1))
     throw new ManagedConversationUnavailable("unsupported_scope")
+  let previousResponseCanceled: true | undefined
   let rootId = request.id, turn = 1
   if (request.parentRunId) {
     const parent = authorizedSchema.extend({ status: z.enum(["succeeded", "failed", "canceled"]), targetRevision: z.number().int().nonnegative() })
@@ -236,6 +238,7 @@ export async function createManagedConversationPort(input: {
     if (parent.data.identity.configurationHash !== configurationHash) throw new ManagedConversationUnavailable("profile_changed")
     if (parent.data.canvasId !== context.canvasId || parent.data.targetRevision !== request.target.revision)
       throw new ManagedConversationUnavailable("conversation_changed")
+    if (parent.data.status === "canceled" && !input.questionsEnabled && !parent.data.nativeContextProfileHash) previousResponseCanceled = true
     rootId = parent.data.identity.conversationId; turn = parent.data.identity.turn + 1
     if (parent.data.nativeContextProfileHash) {
       if (parent.data.nativeContextProfileHash !== configurationHash) throw new ManagedConversationUnavailable("profile_changed")
@@ -256,11 +259,12 @@ export async function createManagedConversationPort(input: {
     turn, draftRevision: 0, configurationHash,
     accessRevision: hash({ runtime: "managed_chat", organizationId: scope.organizationId, actorId: scope.actorId, canvasId: context.canvasId, rootId }),
     inputHash: hash({ request, actorId: scope.actorId, canvasId: context.canvasId, rootId, turn, draftRevision: 0, configurationHash,
+      ...(previousResponseCanceled ? { previousResponseCanceled } : {}),
       ...(nativeContext ? { nativeContext: { sourceId: nativeContext.sourceId, sourceVersion: nativeContext.sourceVersion,
         fingerprint: nativeContext.dependencies.records[0].fingerprint, disclosureHash: explicitNative ? nativeContext.disclosureHash : null } } : {}) }),
   }))
   const questions = input.questionsEnabled ? questionPort(scope, { configurationHash, questionsEnabled: true }) : undefined
-  return conversationPort({ identity, prompt: request.prompt, canvasId: context.canvasId,
+  return conversationPort({ identity, previousResponseCanceled, prompt: request.prompt, canvasId: context.canvasId,
     authorize: () => assertResearchCanvasAccess(context), claimInput: true, questions,
     nativeContext: () => nativeContext, nativeContextProfileHash: () => nativeProfileHash,
     async reserve(configuration) {

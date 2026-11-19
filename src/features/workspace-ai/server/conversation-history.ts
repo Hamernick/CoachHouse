@@ -38,7 +38,7 @@ export async function readConversationHistoryTurn(context: ResearchContext, entr
   const planPart = messages.flatMap(message => message.parts).find(part => part.type === "data-plan" || part.type === "data-reply")
   return { ...entry, target, messages, ...(sources?.length ? { sources } : {}), prompt: conversationMessageText(messages, "user"),
     title: planPart ? planPart.data.title : null,
-    summary: conversationMessageText(messages, "assistant") || null, applied: Boolean(saved), unavailable: false,
+    summary: conversationMessageText(messages, "assistant") || (raw.cancel_requested_at && raw.status !== "succeeded" && raw.status !== "failed" ? raw.chatkit_interrupted_reply : null) || null, applied: Boolean(saved), unavailable: false,
     ...(saved ? { savedPlan: { id: saved.objective.id, title: saved.objective.title, description: null } } : {}),
   }
 }

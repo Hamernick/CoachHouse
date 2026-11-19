@@ -33,7 +33,7 @@ export function WorkspaceChatKit({ organizationId, canvasId, revision, disabled 
     else handoff.delete("thread")
     return `?${handoff}`
   }, [params, handoffThread])
-  const lastRun = useRef<({ id: string } & ChatKitTurnTransport) | null>(null)
+  const lastRun = useRef<({ id: string; text: string; proof?: string } & ChatKitTurnTransport) | null>(null)
   useLayoutEffect(() => {
     const leaving = () => { lastRun.current = null; alive.current = false }
     const restored = () => { alive.current = true }
@@ -82,7 +82,7 @@ export function WorkspaceChatKit({ organizationId, canvasId, revision, disabled 
       if (disabled || signedOut) throw new Error("This workspace is unavailable for editing.")
       if (!quote) throw new Error("Chat pricing is unavailable.")
       const id = crypto.randomUUID()
-      const turn = { id, interrupted: false, ended: false }
+      const turn = { id, text: "", interrupted: false, ended: false }
       setHandoffThread(message.params?.thread_id ?? id)
       lastRun.current = turn
       setActive(id)
@@ -106,7 +106,7 @@ export function WorkspaceChatKit({ organizationId, canvasId, revision, disabled 
     if (!run) return
     if (run.interrupted && allowStop) {
       try {
-        const result = await stopWorkspaceResearch(run.id, target)
+        const result = await stopWorkspaceResearch(run.id, target, run.proof && run.text.trim() ? { text: run.text, proof: run.proof } : undefined)
         if ("error" in result && alive.current) setFailure(result.error || "Check the saved chat for the current run status.")
       } catch { if (alive.current) setFailure("Stop could not be confirmed. Check the saved chat.") }
     }
@@ -120,6 +120,14 @@ export function WorkspaceChatKit({ organizationId, canvasId, revision, disabled 
     composer: { placeholder: "Message Coach House", attachments: { enabled: false } },
     threadItemActions: { feedback: false, retry: false },
     disclaimer: quote ? { text: quote.billingMode === "staging_allowance" ? "Staging allowance · No member credits" : `Up to ${quote.maximumCredits} credits per message` } : undefined,
+    onEffect: ({ name, data }) => {
+      const run = lastRun.current
+      if (name === "interrupted_reply" && run && data?.run === run.id && typeof data.delta === "string"
+        && typeof data.proof === "string" && run.text.length + data.delta.length <= 1500) {
+        run.text += data.delta
+        run.proof = data.proof
+      }
+    },
     onResponseEnd: () => { void finish(true) },
     onError: ({ error }) => { void finish(false); setFailure(error.message || "Chat could not be loaded.") },
   })

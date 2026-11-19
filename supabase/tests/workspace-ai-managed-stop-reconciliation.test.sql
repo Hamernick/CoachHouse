@@ -55,6 +55,7 @@ select pg_temp.stop_check(current_user='service_role' and not(select rolsuper fr
 select pg_temp.stop_check(not has_function_privilege('authenticated','public.manage_workspace_ai_managed_stop(text,uuid,uuid,uuid,jsonb)','execute')
  and not has_function_privilege('anon','public.manage_workspace_ai_managed_stop(text,uuid,uuid,uuid,jsonb)','execute'),'browser roles cannot access private provider bindings');
 select pg_temp.stop_start('f7100000-0000-4000-8000-000000000001');
+select pg_temp.stop_check(not public.save_chatkit_interrupted_reply('f7100000-0000-4000-8000-000000000001','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',null,'partial reply'),'disconnect alone does not save a stopped reply');
 select pg_temp.stop_check(pg_temp.stop_read('f7100000-0000-4000-8000-000000000001')->>'state'='not_requested','active work without Stop never requests metadata recovery');
 select pg_temp.stop_reject('f7100000-0000-4000-8000-000000000001',pg_temp.stop_observation('f7100000-0000-4000-8000-000000000001'),'terminal metadata cannot cancel work without Stop intent');
 select pg_temp.stop_check(pg_temp.stop_call('cancel','f7100000-0000-4000-8000-000000000001',jsonb_build_object('operationId',gen_random_uuid()))->>'state'='claimed','explicit Stop owns one cancel claim');
@@ -75,6 +76,12 @@ update public.workspace_ai_runs set provider_microdollars=10,usage=jsonb_set(usa
  where id='f7100000-0000-4000-8000-000000000001';
 set local role service_role;
 select pg_temp.stop_check(pg_temp.stop_finish('f7100000-0000-4000-8000-000000000001',pg_temp.stop_observation('f7100000-0000-4000-8000-000000000001'))->>'status'='canceled','provider completed is retained separately from application canceled');
+select pg_temp.stop_check(public.save_chatkit_interrupted_reply('f7100000-0000-4000-8000-000000000001','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',null,'partial reply'),'save authorized interrupted reply');
+select pg_temp.stop_check(public.save_chatkit_interrupted_reply('f7100000-0000-4000-8000-000000000001','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',null,'partial reply'),'same Stop receipt is idempotent');
+select pg_temp.stop_check(not public.save_chatkit_interrupted_reply('f7100000-0000-4000-8000-000000000001','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002',null,'changed reply'),'different receipt cannot overwrite partial');
+select pg_temp.stop_check((select chatkit_interrupted_reply='partial reply' and status='canceled' and proposal is null from public.workspace_ai_runs where id='f7100000-0000-4000-8000-000000000001'),'recover partial without changing settlement');
+select pg_temp.stop_check(public.read_workspace_ai_run('f7100000-0000-4000-8000-000000000001','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002')->>'chatkit_interrupted_reply'='partial reply','fresh authorized read returns saved partial');
+select pg_temp.stop_check(not has_function_privilege('authenticated','public.save_chatkit_interrupted_reply(uuid,uuid,uuid,text,text)','execute'),'browser cannot author assistant text');
 select pg_temp.stop_check((select status='canceled' and settled_at is not null and charged_credits=0 and proposal is null
  and provider_cost_state='unconfirmed' and max_provider_microdollars is null and provider_microdollars=200
  and usage#>>'{managed,accounting,observationSequence}'='2' and usage#>>'{managed,accounting,usage,cachedInputTokens}'='0'
