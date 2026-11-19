@@ -7,6 +7,7 @@ const read=():ResourceOpportunityMatch[]=>JSON.parse(localStorage.getItem(key)??
 // The real RPC stores every resource but returns only the authorized target resource.
 const write=(rows:ResourceOpportunityMatch[],resourceId:string)=>{localStorage.setItem(key,JSON.stringify(rows));return{matches:rows.filter(row=>row.need.resourceId===resourceId),opportunity:null}}
 export async function getResourceOpportunityMatches(target:ResourceMatchTarget){
+ localStorage.setItem("matching-read-count",String(Number(localStorage.getItem("matching-read-count")??0)+1))
  const control=localStorage.getItem('matching-read-control')
  if(control==='blocked')await new Promise<void>(resolve=>window.addEventListener('matching-fixture-release-read',()=>resolve(),{once:true}))
  localStorage.removeItem('matching-read-control')

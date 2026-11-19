@@ -90,7 +90,9 @@ export async function runFormIntake(actorId: string | null, command: FormIntakeC
       versionId, ...(command.action === "submit" ? { audience: command.audience } : {}) }))
     if (version.id !== versionId) throw new Error("Unconfirmed form version")
     if (command.action === "submit") {
-      const result = validateFormSubmission(version, command.submission)
+      // The authorized immutable version owns source identity. New public/guest
+      // clients need no canonical source ID; legacy IDs still must match exactly.
+      const result = validateFormSubmission(version, { ...command.submission, formId: command.submission.formId ?? version.formId })
       if (!result.ok) throw new FormIntakeError(400, result.issues[0]?.message ?? "Check your answers.")
       // Hash normalized, version-bound answers; corrected canonical values are never
       // used to decide whether the original submission is an exact retry.

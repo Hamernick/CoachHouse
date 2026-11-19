@@ -296,6 +296,89 @@ Observe an intended user creating, finding, editing, recovering and sharing enab
 
 Use distinct states: Not started, Building, Locally verified, Integrated verified, Live qualified, Released, or Blocked. “Done” must identify the relevant gate. An implementation commit is not live acceptance. A required capability cannot disappear to improve the percentage.
 
+### PRD task totals — November19
+
+**11/76 complete; 65 open (including partial or unverified work). Task #34, integrate the verified form and Share fixes into the shared MVP baseline, is complete.** These are acceptance-sized tasks derived from the mandatory PRD, not milestone counts, equal-effort estimates or release percentages. Complete means the stated task has its required recorded evidence; local-only/provider-unqualified work remains Open. Security, accessibility, permissions and recovery clauses remain binding within each task. Numbering is stable; do not remove requirements to improve the count. Explicitly deferred §14 work (including conditional full workbooks) is excluded; no requirement is silently deferred. More detailed existing ChatKit/billing checklists remain evidence, not additional duplicate denominator entries. Reconcile completion when current evidence changes; the full PRD is complete only when all 76 are closed and release gates pass.
+
+| # | Milestone | Acceptance task | Status | Requirement / evidence |
+| --- | --- | --- | --- | --- |
+| 1 | M1a | Qualify official SDK, account, model and synthetic session creation | Complete | §8/A8; B0 actual qualification |
+| 2 | M1a | Real application-function round trip and same-session follow-up | Complete | §11/A8; B0 actual qualification |
+| 3 | M1a | Qualify server identity, session binding and denied/revoked continuation | Open | §8.1/8.3/A3 |
+| 4 | M1a | Actual provider cancellation and exactly-once application settlement | Complete | §8.1/A8; November19 integration runlog |
+| 5 | M1a | Recover a disconnected turn without new inference or duplicate effects | Complete | §8.1/A8; November19 integration runlog |
+| 6 | M1a | Qualify retention, region, deletion and processing policy for enabled data | Open | §14.1/A8 |
+| 7 | M1a | Qualify finite exposure and missing/revised provider usage reconciliation | Open | §8.4/14.1/A8 |
+| 8 | M1b | Natural multi-turn answers, streaming, copy and saved reply reload | Complete | §4.1; November19 integration runlog |
+| 9 | M1b | Private chat create/select/rename/delete, pagination and cross-device history | Open | A1 |
+| 10 | M1b | Recover unsent composer input across reload and workspace/chat switching | Open | §4.2/A1; ChatKit task9 remains partial |
+| 11 | M1b | Question types, optional skip/custom answers, saved drafts and safe continuation | Open | §4.3/A1; earlier live question proof retained, full current UI coverage open |
+| 12 | M1b | Revise plans, alternatives, dependencies and conditional branches | Open | §4.1/A2/C05/C06 |
+| 13 | M1b | Review/accept/amend drafts with current revisions, conflicts and undo | Open | §4.2/A1 |
+| 14 | M1b | Truthful operation states, late-event isolation and unknown-effect recovery | Open | §4.2/8.1/A1 |
+| 15 | M1c | Authorized searchable @ context selection and revision-bearing references | Complete | A1; November19 integration runlog native selection and stale-reference checks |
+| 16 | M1c | Ground answers in current native source bodies with citations and revocation | Open | §8.2/A6; separate M1c owner |
+| 17 | M1c | Private upload validation, extraction, coverage and attachment recovery | Open | A1/A6 |
+| 18 | M1c | Authorized Drive selection/body access with current owner/account rights | Open | A1/A6 |
+| 19 | M1c | Useful current web research with inspected public queries and source links | Open | §4.1/8.3 |
+| 20 | M3 | Qualified native semantic/hybrid retrieval and embedding policy | Open | §8.2/A6 |
+| 21 | M1d | Hosted execution configuration and safe linked-session continuity | Open | §2/A8 |
+| 22 | M1d | Validate/ingest generated files with permanent versions and provenance | Open | §9/A8 |
+| 23 | M1d | Generate/revise documents, preserve targeted edits, save/reopen/export | Open | C01/§9/A1 |
+| 24 | M1d | Generate tables/charts, exact calculations and declared downloadable CSV | Open | §4.1/C03/C12 |
+| 25 | M1d | Generate/preview/revise/save/download and externally open PPTX | Open | C10/§9/A8 |
+| 26 | M1d | Qualified PDF generation/preview/download from editable sources | Open | C10/§9/A8 |
+| 27 | M1d | Email/announcement/social-format drafts independent of provider sending | Open | C02/§4.1 |
+| 28 | M1d | Image generation/revision and supported media upload/replace/playback | Open | C11/§14 |
+| 29 | M1d | Schema-validated dynamic JSON UI with working registered actions | Open | §4.1/A2 |
+| 30 | M1d | Save independently; Add one/selected/all and whole-plan placement safely | Open | §4.2/A1 |
+| 31 | M2 | Manual form create/save/reopen/edit/Add/unplace/reuse with stable source | Complete | C04/A4/A5; B0 M2 authenticated continuation |
+| 32 | M2 | Immutable form publication, validated submission and exact retry semantics | Complete | §9/A5; B0 M2 authenticated continuation and retained SQL/domain proof |
+| 33 | M2 | Authorized response correction/recovery, full formula-safe CSV and denial | Complete | §9/A5; B0 M2 authenticated continuation |
+| 34 | M2 | Integrate verified form/Share changes into current shared MVP baseline | Complete | §12/13; B0 M2 local integration checkpoint |
+| 35 | M2 | Real managed form generation/revision/application with current authority | Open | C04/A5; AI application remains unqualified |
+| 36 | M2 | Optional normal-column Sheets copy/export with durable delivery recovery | Open | A5/A6 |
+| 37 | M2 | Independent notes/documents: manual and AI range edits, reuse and versions | Open | C01/A1/A4 |
+| 38 | M2 | Native table import/copy, schema/cell edits, saved views and generic CSV | Open | C03/A6 |
+| 39 | M2 | Independent objectives/plans/tasks/checklists, assignment and deletion safety | Open | C05/§7/A4 |
+| 40 | M2 | Entity-card reuse and registered field edits without implicit membership | Open | C07/A3 |
+| 41 | M2 | Budgets/forecasts/finance records and exact permitted corrections/exports | Open | C09/A6 |
+| 42 | M2 | Sourced reports/metrics with explicit period/currency/freshness and exports | Open | C12/A6 |
+| 43 | M2 | Live eligible Sheets reads and complete exact analysis | Open | §11/A6 |
+| 44 | M2 | Live Gmail reads/private drafts/reviewed send and uncertain-effect recovery | Open | §9/A9 |
+| 45 | M2 | Native schedules/live Calendar reads/reviewed changes and effect recovery | Open | C08/§9/A9 |
+| 46 | M3 | Explicit personal/shared Memory UI and conversational writer with off/delete | Open | §8.2/A6 |
+| 47 | M3 | Versioned planning/artifact skills and qualified packages/licenses | Open | §8.2/A8 |
+| 48 | M3 | Bounded Decisions adapter, held-out thresholds and safe unavailable states | Open | §2/8.2/11 |
+| 49 | M3 | Fresh sourced funding research/comparison, eligibility and recorded go/no-go | Open | A6 |
+| 50 | M3 | Editable funding narratives/budgets/attachments with preserved sources | Open | A6/C09 |
+| 51 | M4 | Resource/folder View/Edit/Manage, field access and no audience widening | Open | §7/8.3/A3 |
+| 52 | M4 | Collaborative revision conflicts, subscriptions and revoked derived context | Open | A1/A3 |
+| 53 | M4 | Authenticated scoped external invitations/view/edit without membership | Open | C13/A3/A9 |
+| 54 | M4 | Form Share selection/preview/publish/withdraw with retained answers | Complete | C13/A9; B0 actual authenticated Share journey |
+| 55 | M4 | Multi-source branded public compositions and authorized live metric bindings | Open | C13/A9 |
+| 56 | M4 | Revocable public links and supported expiry across every access path | Open | §9/A9 |
+| 57 | M4 | Historical/private asset URL and cache revocation with original bytes retained | Open | A9 known storage blocker |
+| 58 | M4 | Registered sizes/previews, focused expansion, stable camera/layout and menus | Open | §6/A7 |
+| 59 | M4 | Keyboard/IME/focus/touch, themes, narrow screens and complete UI states | Open | §6/A7 |
+| 60 | M4 | Canonical required-work progress, Work/Time/Ongoing and explicit completion | Open | §6/A7 |
+| 61 | M5 | Paid eligibility, monthly/annual anniversary grants and cancellation rules | Open | §8.5 |
+| 62 | M5 | Shared balance/history/reset UI, member caps and usable exhaustion states | Open | §8.5/A8 |
+| 63 | M5 | Versioned tariff, covered cost/rounding, reservations and settlement | Open | §8.5/A8 |
+| 64 | M5 | Owner USD10 Checkout and exactly one 1000-credit lot after verified payment | Open | §8.5/A8 |
+| 65 | M5 | Concurrency/reset/replay and zero member charge on failed/canceled runs | Open | §8.5/A8 |
+| 66 | M5 | Refund/dispute/closure obligations and purchased-credit survival | Open | §8.5/9/A8 |
+| 67 | M5 | Approved live funded model and payment verification with independent costs | Open | §8.5/14.1 |
+| 68 | M5 | Consumer/legacy inventory, additive migration and identity/content/access parity | Open | §10/A4 |
+| 69 | M5 | Tested reverse projection or controlled write-hold rollback and reconciliation | Open | §10/A4 |
+| 70 | M5 | Retire duplicate runtime/routes after parity; preserve history and saved work | Open | §10/A4 |
+| 71 | M5 | Representative fundraising journey plus simple/chat-only/file-analysis cases | Open | §4.4/11 |
+| 72 | M5 | Frozen latency/success/cost thresholds and representative near-cap performance | Open | §12 |
+| 73 | M5 | Observed intended-user usability without developer guidance | Open | §12 |
+| 74 | M5 | Required current-revision hosted quality, review and release checks | Open | §12/B5 |
+| 75 | M5 | Approved production migration/configuration/cutover and deployment | Open | §10/B5 |
+| 76 | M5 | Authenticated production acceptance and final PRD/recovery closeout | Open | §11 M5/§13/B5 |
+
 ### Current handoff
 
 Appendix B is the authoritative current checkpoint. Its B0 reconciliation supersedes the original B1–B6 snapshot where newer evidence is explicit. Preserve owner worktrees and receipts; do not copy an old “passed” label onto the managed runtime.
@@ -570,6 +653,26 @@ Do not delete `research-provider.ts` or `research-run.ts` wholesale: runtime dup
 <a id="architecture-revision--november13"></a>
 
 ### B0. Managed-agent execution checkpoint — November14
+
+**M2 local integration — November19 (task #34 complete):** Integrated source lane `51780b52` and its seven commits onto shared MVP baseline `9b19493d` through isolated candidate `chore/m2-integration-20261119` at `/Users/calebhamernick/Development/coach-house-platform-m2-integration-20261119`, then advanced `chore/mvp-integration-20261112` locally. No implementation conflicts; the monthly-log conflict retains both histories. All18 source/test/migration files initially matched the qualified lane exactly; current ChatKit code and billing/M1c work remain preserved. One pre-existing browser assertion read scrollLeft immediately after ArrowRight; it now waits for the same >0 condition without changing product code or weakening the assertion.
+
+**Combined evidence:** 203 acceptance cases across intake/hydration/form/access passed (9.96s);18/19 browser cases initially passed, and the one scroll-timing correction passed its focused rerun (11.3s), yielding all19 passing cases. Scoped TypeScript and changed-test ESLint passed. One AST graph refresh follows live/browser checks. Existing authenticated staging create/edit/reuse/intake/correction/export/Share proof and unchanged SQL role/CAS/race receipts are reused; neither19010000 nor19020000 was reapplied. Commands, code hashes and failure/recheck logs: candidate `.tmp/m2-integration/receipt.json`. This is local integration, not hosted quality, deployment, production acceptance or completion of all M2. No paid/provider calls, remote Git, production changes or preview restarts. Next: select an open numbered task without entering billing/M1c ownership. Efficiency: reused unchanged SQL/live evidence; reran only the failed browser case after its assertion fix, not the passing group. No measured overall speedup claimed.
+
+**M2 authenticated continuation — November19 (approved staging fixes applied; manual form and Share lifecycle verified):** The user's “approved. keep going” authorized publication correction19020000 and the synthetic journey. Applied the exact package8b714f5bb9c140a067aee004e3ff73e4b79543932973ff0bb69b14e120e19564 once to staging `zsgpmivauqfsnrqbrgqb`; independent readback confirms ledger490 and helper35f264908433777119405eb388d93dc4, unchanged function identity/owner/ACL. Prior approved bridge19010000 remains applied (ledger487→489). Do not reapply either migration. No production, paid AI, billing, entitlement, membership, account or remote Git changes. Owned worktree `/Users/calebhamernick/Development/coach-house-platform-m2-form-lifecycle-20261118`, branch `fix/m2-form-lifecycle-20261118`, baseline13ece2c8; preceding implementation2ab40ade and correction-recoveryc74722fc preserved.
+
+**Working outcome:** Actual authenticated UI create/save/reopen/edit/Add/unplace/re-add passed. Fixed public/guest intake to bind submissions to the already-authorized immutable form version instead of passing the canvas placement ID as canonical source identity. Existing supplied source IDs still require exact matching; normalized answer hashes, replay and authorization remain intact. Two anonymous browser submissions succeeded; owner corrected the second answer and verified it after reload; actual all-response CSV contains both rows and the corrected value. Anonymous export401 and unrelated-user export403 expose no answers. Later source edit “Notes”→“Updated Notes” persisted and appeared on the existing card after reload. Final removal committed; fresh browser confirms no card and the canonical form remains available under Saved forms. Independent database reads confirm one source, zero placements, two unchanged published versions with original “Notes”, and two accepted responses including revision2 correction. Owner export still succeeds after withdrawal and removal.
+
+**Publication reconciliation and Share follow-through:** Two earlier timed-out publication commands committed after the correction. Both were independently found and withdrawn. Pages `d881557a-303f-4245-ab88-41d34147b361` and `e38057c6-7653-4cc7-95c5-4b249d3f95c3` remain private, both public URLs404, history retained. The previous Share loading blocker is FIXED: selecting a form no longer queues a collapsed opportunity section's server read ahead of Share. Matches load on first expansion; collapsing/reopening retains the loaded session, switching resource resets it, and explicit error recovery remains available. No finance permissions, source projection, RPC or provider behavior changed. Actual authenticated UI now passed Share opening, saved-page selection, replacing the retired placement with the current one, preview of Updated Notes, publishing the existing page, and Make Private. Network evidence confirms no hidden `getResourceOpportunityMatches` request during that journey. Independent readback confirms two private pages, three immutable versions, two original accepted responses and owner export200 after withdrawal. Manual Share acceptance is now verified; full M2/PRD remains incomplete because AI/provider/billing work has separate owners and gates.
+
+**Evidence and verification:** Private evidence is in `.tmp/m2-auth/`: `publication-package.json` records applied/independently verified approval; `submit-responses-fixed.log`, `denials.log`, `responses-all-private.csv`, `withdrawal-verification.json`, `reconcile-unplace.log`, `after-unplace-export.log`, `final-lifecycle-after-private.json`, and `form-after-private.json` establish the live outcomes. `share-network-private.json` captures the queued action; `share-action-read-private.json` confirms direct editor loading. Earlier 49 canvas/form/note-placement tests and SQL publication/CAS/replay proof remain valid at2ab40ade and were reused. Current intake binding/hydration166 tests and form-domain20 tests pass; seven-file lint and scoped TypeScript pass. Commands, source hashes and graph status are recorded in `verification-intake-binding.json`. One pre-existing static markup assertion expected View directly inside a button; updated it to verify button labels through the existing inner span, retaining the no-Edit requirement. Initial scoped-type run omitted the existing Tiptap extension registration; included the actual extension module without product changes. Original failed receipts retained. The final unplace exceeded the harness's five-second observation window; readback and a fresh browser confirmed its committed result, without retrying the mutation.
+
+**Exact next action and recovery:** Continue the next uncompleted PRD requirement; do not repeat this manual form/Share acceptance or replay applied migrations. Workspace `2f668b39-b005-46f4-9426-9fbec9fbd74f`, canonical form `ddbfa845-5de4-8de2-817e-274850f9aad3`, retained response version `472c399b-eeee-57f7-8f8d-7ff99653f4b7`. Source was re-added once for Share testing; current placement `d4b0b9cd-2683-4f33-b31f-cb2dfd27525b` is deliberately preserved, previous two placements retired. Both pages are already private; do not republish/withdraw without a new testing need. Owned app3220 (last PID98378) and PostgreSQL55484 stopped/preserved. Resume using Node22 `.tmp/m2-auth/launch.mjs --start`, current `sessions-private.json`, `journey-private.json`, `sql/custody.json`. Preserve3190/3191/M1c/billing and all receipts. Latest live evidence: `share-controls-live.log`, `share-controls-network-private.json`, `share-final-lifecycle-private.json`, `share-form-final-private.json`, `share-withdrawal.log`. All17 matching browser tests pass (2.5m), including lazy loading, retries, preservation, and resource switching; scoped lint and TypeScript pass. `verification-share-loading.json` records commands, hashes, graph result and revision. A checkbox harness used check() on a control that disappears when selected; replaced that with click plus the selected-row assertion, no product workaround. Local integration, hosted quality/review and release remain separate gates. Efficiency: reused previous186 form tests and SQL proof; only the changed matching interaction receives a new browser regression run. No measured speedup claimed.
+
+**Independent M2 form lifecycle — November18 (locally verified correction recovery):** User assigned this chat the manual form lifecycle while M1c waits for its separate live gate. Isolated branch `fix/m2-form-lifecycle-20261118`, worktree `/Users/calebhamernick/Development/coach-house-platform-m2-form-lifecycle-20261118`, integrated baseline `13ece2c8`, implementation `c74722fc`. Fixed response correction recovery: a lost save reply followed by 401/403 now retains the exact operation, payload and locked draft until restored access confirms it. Existing permission checks remain authoritative; no new write is inferred from restored access. Changed only `src/features/organization-forms/components/organization-form-responses.tsx`; added `tests/browser/workspace-ai/form-response-correction-recovery.spec.ts`. No other chat was contacted or launched.
+
+**Evidence and boundary:** Existing manual create/save/reopen, canonical editing, Add/unplace/reuse and CSV export browser group passed 11 cases (1.0m). Both added 401/403 recovery cases failed before the fix, then the affected final browser group passed 9 cases (46.0s), including exact request reuse, reload, conflict/access recovery and CSV permissions/limits. Existing intake/export adapter suites passed 206 cases (4.30s); affected ESLint, scoped Next-aware TypeScript and diff checks passed. One AST-only Graphify update completed: 34,618 nodes / 113,321 edges; both changed paths refreshed. Exact commands, source hashes, logs and preserved pre-fix traces: owned worktree `.tmp/m2/verification.json`. These browser tests use controlled HTTP fixtures; this is not real authenticated browser-to-database, managed AI form application, hosted CI, integration, deployment or full M2 acceptance. No paid calls, hosted changes or preview restarts.
+
+**Resume:** Review/integrate `c74722fc` locally, then qualify the existing manual lifecycle through one authenticated synthetic backend journey (create → save/reopen → Add/unplace preserving source → responses/correction → complete CSV), reusing prior native SQL evidence where the revision still matches. Managed generation/application remains a separate required path. Preserve M1c and billing checkpoints and all existing previews. Efficiency: reused the seven unaffected source-authoring/placement cases after the correction-only edit; reran only the affected nine browser cases and final scoped checks. No end-to-end speedup claimed.
 
 **Current authoritative status — November18:** The single-run staging questionnaire passed. The next boundary is one permitted synthetic workspace source. Exact hashes, commands and recovery are in the existing integration verification receipt. Earlier proposals are historical.
 

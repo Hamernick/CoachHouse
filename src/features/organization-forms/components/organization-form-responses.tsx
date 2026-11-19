@@ -162,7 +162,9 @@ function ResponseCellEditor({ response, question, value: initial, onSaved, onCan
       onSaved(saved)
     }
     catch (failure) {
-      const uncertain = !(failure instanceof IntakeRequestError) || failure.uncertain
+      // A later access denial cannot resolve an earlier lost save reply.
+      // Keep the immutable operation until restored access can confirm it.
+      const uncertain = !(failure instanceof IntakeRequestError) || failure.uncertain || (Boolean(retry) && [401, 403].includes(failure.status))
       setConflict(failure instanceof IntakeRequestError && failure.status === 409)
       setRetry(uncertain ? command : null)
       setError(failure instanceof IntakeRequestError ? failure.message : "Unable to confirm. Retry the same request.")

@@ -55,8 +55,10 @@ describe("organization form drafts", () => {
     expect(html).not.toContain(`workspace-particle:form:${ID(800)}:`)
     expect(html).toContain("Your name")
     expect(html).toContain("Short answer")
-    expect(html).toContain(">View</button>")
-    expect(html).not.toContain(">Edit</button>")
+    const buttonLabels = [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)]
+      .map((match) => match[1].replace(/<[^>]*>/g, "").trim())
+    expect(buttonLabels).toContain("View")
+    expect(buttonLabels).not.toContain("Edit")
   })
   it("renders an honest empty preview without fake questions or response controls", () => {
     const html = renderToStaticMarkup(createElement(ParticleFormPreview, { definition: { questions: [] } }))
