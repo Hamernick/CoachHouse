@@ -4,6 +4,7 @@ import Maximize2Icon from "lucide-react/dist/esm/icons/maximize-2"
 import MinusIcon from "lucide-react/dist/esm/icons/minus"
 import { Button } from "@/components/ui/button"
 import { useComposerContextCache } from "./use-composer-context-cache"
+import { toast } from "sonner"
 import Script from "next/script"
 import { useSearchParams } from "next/navigation"
 import { useTheme } from "next-themes"
@@ -27,6 +28,11 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
   const scope = useMemo(() => ({ userId, organizationId, canvasId }), [userId, organizationId, canvasId])
   const { search } = useComposerContextCache(target)
   const panelId = useId()
+  const lookup = useRef(0)
+  useLayoutEffect(() => () => {
+    lookup.current += 1
+    toast.dismiss(panelId)
+  }, [panelId, search])
   const [minimized, setMinimized] = useState(false)
   const [quote, setQuote] = useState<Quote | null>(null)
   const [reviewBusy, setReviewBusy] = useState(false)
@@ -150,10 +156,23 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     entities: disabled ? undefined : {
       showComposerMenu: true,
       onTagSearch: async query => {
-        const result = await search(query)
-        return result.items.filter(item => item.available).map(({ id, title, group, revision }) => ({
-          id, title, group, data: revision === null ? undefined : { revision },
-        }))
+        const request = ++lookup.current
+        try {
+          const result = await search(query)
+          if (request !== lookup.current) return []
+          const matches = result.items.filter(item => item.available)
+          if (!matches.length && result.unavailable.length) toast.error("Context could not be loaded.", { id: panelId })
+          else if (!matches.length && !query.trim()) toast("No matches", { id: panelId })
+          else toast.dismiss(panelId)
+          return matches.map(({ id, title, group, revision }) => ({
+            id, title, group, data: revision === null ? undefined : { revision },
+          }))
+        } catch (error) {
+          if (request === lookup.current && !(error instanceof DOMException && error.name === "AbortError")) {
+            toast.error("Context could not be loaded.", { id: panelId })
+          }
+          return []
+        }
       },
     },
     commands: disabled ? undefined : openDocument ? {

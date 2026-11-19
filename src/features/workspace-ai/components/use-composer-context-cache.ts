@@ -63,7 +63,7 @@ export function useComposerContextCache({ organizationId, canvasId, revision }: 
     if (cache.isCurrent() && entry && entry.expires > Date.now()) return entry.value
   }, [cache])
   const search = useCallback((query: string): Promise<ComposerContextResult> => {
-    if (!cache.isCurrent() || document.visibilityState === "hidden") return Promise.reject(new Error("Context needs refreshing."))
+    if (!cache.isCurrent() || document.visibilityState === "hidden") return Promise.reject(new DOMException("Context needs refreshing.", "AbortError"))
     const key = query.trim().toLocaleLowerCase(), cached = getCached(key)
     if (cached) return Promise.resolve(cached)
     const pending = cache.pending.get(key)
@@ -72,7 +72,7 @@ export function useComposerContextCache({ organizationId, canvasId, revision }: 
     const request = listWorkspaceComposerContext(cache.target, key).then(value => {
       // A request admitted before scope/lifecycle invalidation cannot repopulate
       // either the cache or the menu's own response state afterward.
-      if (!cache.isCurrent(epoch)) throw new Error("Context needs refreshing.")
+      if (!cache.isCurrent(epoch)) throw new DOMException("Context needs refreshing.", "AbortError")
       cache.expire(invalidate)
       if (!value.unavailable.length) {
         cache.results.set(key, { value, expires: Date.now() + MAX_AGE })
