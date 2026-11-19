@@ -154,7 +154,9 @@ export const MANAGED_CHAT_STAGING_LIMITS = Object.freeze({
   retries: 0, memberMaxCredits: 0,
 } as const)
 export const CHATKIT_TRIAL_POLICY_ID = "bc3c015e-c615-4c02-bbf0-a34996221985"
+export const CHATKIT_RECOVERY_POLICY_ID = "f224449b-3d61-4158-8433-ba939f1513ed"
 export function stagingSubmissionLimit(policyId: string) {
+  if (policyId === CHATKIT_RECOVERY_POLICY_ID) return 2
   return policyId === CHATKIT_TRIAL_POLICY_ID ? 3 : MANAGED_CHAT_STAGING_LIMITS.maximumSubmissions
 }
 export type ManagedChatStagingBinding = {

@@ -4,7 +4,7 @@ import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
 import type { SessionCreateParamsStreaming } from "openai/resources/beta/agents/sessions/sessions"
 import { createHash } from "node:crypto"
 import { z } from "zod"
-import { CHATKIT_TRIAL_POLICY_ID } from "@/features/ai-credits/accounting"
+import { CHATKIT_RECOVERY_POLICY_ID, CHATKIT_TRIAL_POLICY_ID } from "@/features/ai-credits/accounting"
 import type { ManagedChatStagingBinding } from "@/features/ai-credits/accounting"
 import { managedQuestionnaireSchema } from "../research-types"
 import { knowledgeDisclosedRecordSchema } from "../lib/knowledge-tool-contract"
@@ -76,8 +76,9 @@ const localChatPin: ManagedLocalSurface = Object.freeze({ kind: "localhost", ori
 const localQuestionChatPin: ManagedLocalSurface = Object.freeze({ ...localChatPin, policyId: "e1d9accb-cbed-5d75-8ad7-6f2799f21188" })
 const localSingleRunQuestionChatPin: ManagedLocalSurface = Object.freeze({ ...localChatPin, policyId: "08b9ed12-8418-4214-a5d5-acb9036e4438" })
 function localProfilePin(questionsEnabled: boolean) {
-  if (!questionsEnabled && process.env.WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID === CHATKIT_TRIAL_POLICY_ID)
-    return { ...localChatPin, policyId: CHATKIT_TRIAL_POLICY_ID }
+  const policyId = process.env.WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID
+  if (!questionsEnabled && (policyId === CHATKIT_TRIAL_POLICY_ID || policyId === CHATKIT_RECOVERY_POLICY_ID))
+    return { ...localChatPin, policyId }
   if (!questionsEnabled) return localChatPin
   return process.env.WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID === localSingleRunQuestionChatPin.policyId
     ? localSingleRunQuestionChatPin : localQuestionChatPin
