@@ -11,10 +11,11 @@ import {
 import type { WorkspaceCanvasPersonNodeData } from "./workspace-canvas-person-node-model"
 import type { Node, ReactFlowInstance } from "@xyflow/react"
 
+import { useSharedWorkspacePersonPlacements } from "./use-shared-workspace-person-placements"
+import type { ParticleSession } from "@/features/workspace-particles/client"
 import type { OrgPersonWithImage } from "@/components/people/supporters-showcase"
 
 import {
-  patchWorkspaceBoardUiPreferences,
   type WorkspaceBoardUiPreferenceScope,
 } from "../../workspace-board-ui-preferences"
 import { useStoredWorkspacePersonPlacements } from "./use-stored-workspace-person-placements"
@@ -56,7 +57,9 @@ export function useWorkspaceCanvasPeoplePlacementController({
   presentationMode,
   flowInstanceRef,
   uiPreferencesScope,
+  particleSession,
 }: {
+  particleSession: ParticleSession
   allowPeopleCanvasInteraction: boolean
   enabled: boolean
   tutorialActive: boolean
@@ -69,8 +72,10 @@ export function useWorkspaceCanvasPeoplePlacementController({
     () => new Map(people.map((person) => [person.id, person])),
     [people]
   )
-  const [workspacePersonPlacements, setWorkspacePersonPlacements] =
+  const [legacyPlacements] =
     useStoredWorkspacePersonPlacements({ enabled, uiPreferencesScope })
+  const availablePersonIds = useMemo(() => new Set(workspacePersonById.keys()), [workspacePersonById])
+  const { placements: workspacePersonPlacements, commit: commitWorkspacePersonPlacements, editable } = useSharedWorkspacePersonPlacements({ session: particleSession, legacy: legacyPlacements, availablePersonIds, enabled: enabled && allowPeopleCanvasInteraction && !tutorialActive })
   const [fitRequest, setFitRequest] =
     useState<WorkspaceCanvasPersonFitRequest>(null)
   const fitRequestKeyRef = useRef(0)
@@ -81,42 +86,13 @@ export function useWorkspaceCanvasPeoplePlacementController({
   )
   const canMutatePeople = canMutateWorkspaceCanvasPeople({
     enabled,
-    interactionEnabled: allowPeopleCanvasInteraction,
+    interactionEnabled: allowPeopleCanvasInteraction && editable,
     tutorialActive,
   })
 
   useEffect(() => {
     if (!enabled) setFitRequest(null)
   }, [enabled])
-
-  const commitWorkspacePersonPlacements = useCallback(
-    (
-      updater: (
-        current: WorkspaceCanvasPersonPlacement[]
-      ) => WorkspaceCanvasPersonPlacement[]
-    ) => {
-      if (!enabled) return
-      setWorkspacePersonPlacements((current) => {
-        const next = updater(current)
-        if (next === current) return current
-
-        patchWorkspaceBoardUiPreferences(uiPreferencesScope, {
-          workspacePersonPlacements: next,
-        })
-        return next
-      })
-    },
-    [enabled, setWorkspacePersonPlacements, uiPreferencesScope]
-  )
-
-  useEffect(() => {
-    commitWorkspacePersonPlacements((current) => {
-      const next = current.filter((placement) =>
-        workspacePersonById.has(placement.personId)
-      )
-      return next.length === current.length ? current : next
-    })
-  }, [commitWorkspacePersonPlacements, workspacePersonById])
 
   const handleRemoveWorkspacePersonPlacement = useCallback(
     (personId: string) => {

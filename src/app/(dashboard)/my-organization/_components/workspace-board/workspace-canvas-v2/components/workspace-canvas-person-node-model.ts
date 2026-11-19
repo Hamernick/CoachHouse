@@ -9,6 +9,7 @@ export const WORKSPACE_CANVAS_PERSON_NODE_SIZE = {
 
 export type WorkspaceCanvasPersonPlacement = {
   personId: string
+  locked?: boolean
   x: number
   y: number
 }
@@ -97,7 +98,7 @@ export function buildWorkspaceCanvasPersonNode({
     type: "workspace-person",
     position: { x: placement.x, y: placement.y },
     zIndex: 8,
-    draggable: canEdit,
+    draggable: canEdit && !placement.locked,
     selectable: canEdit,
     dragHandle: ".workspace-person-node-drag-handle",
     style: {

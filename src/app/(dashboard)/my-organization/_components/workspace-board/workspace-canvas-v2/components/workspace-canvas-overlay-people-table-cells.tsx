@@ -258,7 +258,6 @@ export function WorkspacePeopleDrawerActionCell({
   const handleAddToCanvas = () => {
     const placedCount = onAddToCanvas([person.id])
     if (placedCount > 0) {
-      toast.success("Added to canvas")
       return
     }
     toast.error("Unable to add person to canvas.")

@@ -76,6 +76,7 @@ export {
   isPersonPlacement,
   personPlacements,
   planPersonPlacements,
+  planPersonPlacementChanges,
   planLocalPersonPlacementRecovery,
   type PersonPlacement,
 } from "./person-placement"

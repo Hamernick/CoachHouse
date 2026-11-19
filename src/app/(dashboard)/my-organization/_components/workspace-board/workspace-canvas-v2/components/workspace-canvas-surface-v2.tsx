@@ -120,6 +120,7 @@ function WorkspaceCanvasSurfaceV2Session({
     handleWorkspacePersonNodeDragStop,
     handleWorkspacePersonNodesDragStop,
   } = Runtime.useWorkspaceCanvasSurfacePeopleState({
+    particleSession,
     allowEditing,
     flowInstanceRef,
     organizationEditorData,

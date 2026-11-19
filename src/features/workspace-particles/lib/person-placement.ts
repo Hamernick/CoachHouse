@@ -104,3 +104,40 @@ export function planLocalPersonPlacementRecovery({
   })
   return planPersonPlacements({ graph, placements: candidates, uuid, now })
 }
+
+/** Explicit canvas edits only. Unchanged legacy cards are never migrated by a
+ * render; shared records (including hidden ones) remain authoritative. */
+export function planPersonPlacementChanges({ graph, before, after, uuid, now }: {
+  graph: ParticleGraph
+  before: readonly PersonPlacement[]
+  after: readonly PersonPlacement[]
+  uuid: () => string
+  now: string
+}): ParticleResult<ParticleOperation[]> {
+  if (!placementsSchema.safeParse(after).success)
+    return { ok: false, code: "invalid", error: "Invalid person placement." }
+  const previous = new Map(before.map(item => [item.personId, item]))
+  const next = new Map(after.map(item => [item.personId, item]))
+  const shared = personPlacements(graph)
+  const changed = after.filter(item => {
+    const old = previous.get(item.personId)
+    return !old || old.position.x !== item.position.x || old.position.y !== item.position.y
+  })
+  const removed = before.filter(item => !next.has(item.personId))
+  const planned = planPersonPlacements({ graph, placements: [...changed, ...removed.filter(item => !shared.has(item.personId))], uuid, now })
+  if (!planned.ok) return planned
+  const operations = planned.value.map(operation => operation.kind === "put_particle" && isPersonPlacement(operation.particle) && !next.has(operation.particle.data.personIds[0])
+    ? { ...operation, particle: placeParticle(operation.particle, false) } : operation)
+  for (const item of changed) {
+    const existing = shared.get(item.personId)
+    if (!existing || existing.canvasHidden || existing.locked) continue
+    if (existing.position.x === item.position.x && existing.position.y === item.position.y) continue
+    operations.push({ kind: "put_particle", particle: placeParticle(existing, true, item.position), expectedRevision: existing.revision })
+  }
+  for (const item of removed) {
+    const existing = shared.get(item.personId)
+    if (existing && !existing.canvasHidden)
+      operations.push({ kind: "put_particle", particle: placeParticle(existing, false), expectedRevision: existing.revision })
+  }
+  return { ok: true, value: operations }
+}

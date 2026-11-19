@@ -105,17 +105,6 @@ export function WorkspacePeopleDrawerSelectionActions({
   function handleAddToCanvas() {
     const placedCount = onAddPeopleToCanvas(selectedIds)
     if (placedCount > 0) {
-      let successMessage = "Added to canvas"
-      if (selectedUnplacedIds.length === 0) {
-        successMessage =
-          selectedCount === 1
-            ? "Showing person on canvas"
-            : "Showing selected people on canvas"
-      } else if (placedCount > 1) {
-        successMessage = `Added ${placedCount} people to canvas`
-      }
-
-      toast.success(successMessage)
       onClearSelection()
       return
     }

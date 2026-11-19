@@ -2,13 +2,16 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import { useParticleSession, type ParticleSession, type ParticleTransport } from "@/features/workspace-particles/hooks/use-particle-session"
+import { useSharedWorkspacePersonPlacements } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/use-shared-workspace-person-placements"
 import { usePersonPlacements } from "@/features/workspace-particles/hooks/use-person-placements"
 import {
   applyParticleBatch, particleSchema, readParticleGraph, placeParticle,
-  planPersonPlacements, planLocalPersonPlacementRecovery, personPlacements,
+  planPersonPlacements, planPersonPlacementChanges, planLocalPersonPlacementRecovery, personPlacements,
   type ParticleGraph, type ParticleResult, type PersonPlacement,
 } from "@/features/workspace-particles"
 import { batch, edge, graph, ID, NOW, particle } from "./fixtures/particle-fixtures"
+
+vi.mock("@/features/workspace-particles/client", async () => await import("@/features/workspace-particles/lib"))
 
 function value<T>(result: ParticleResult<T>): T {
   if (!result.ok) throw new Error(result.error)
@@ -182,5 +185,78 @@ describe("person controls share the Particle mutation session", () => {
     const editor = sharedSessionHarness()
     expect(await editor.people.add([placement(701, Number.NaN)])).toBe(false)
     expect(editor.transport).not.toHaveBeenCalled()
+  })
+})
+
+
+describe("canvas person placement edits", () => {
+  it("leaves untouched browser-only cards local and persists explicit edits", async () => {
+    const current = graph()
+    const legacy = placement(702)
+    const operations = value(planPersonPlacementChanges({ graph: current, before: [legacy], after: [legacy, placement()], uuid: () => ID(70), now: NOW }))
+    expect(operations).toHaveLength(1)
+    const saved = value(await applyParticleBatch(current, batch(110, operations), NOW)).graph
+    expect([...personPlacements(saved).keys()]).toEqual([ID(701)])
+  })
+  it("moves, hides and restores one shared record without losing connections", async () => {
+    let current = { ...await add(), connections: [edge(80, 1, 70, { revision: 1, relationship: "related_resource" })] }
+    const connections = current.connections
+    const edit = async (before: PersonPlacement[], after: PersonPlacement[], sequence: number) => {
+      const operations = value(planPersonPlacementChanges({ graph: current, before, after, uuid: () => ID(71), now: NOW }))
+      current = value(await applyParticleBatch(current, batch(sequence, operations, current.revision), NOW)).graph
+    }
+    await edit([placement()], [placement(701, 50)], 111)
+    expect(personPlacements(current).get(ID(701))?.position.x).toBe(50)
+    await edit([placement(701, 50)], [], 112)
+    expect(personPlacements(current).get(ID(701))?.canvasHidden).toBe(true)
+    await edit([], [placement()], 113)
+    expect(personPlacements(current).get(ID(701))).toMatchObject({ id: ID(70), canvasHidden: false })
+    expect(personPlacements(current).size).toBe(1)
+    expect(current.connections).toEqual(connections)
+  })
+  it("retains locks and writes a tombstone only for explicitly removed legacy cards", async () => {
+    const current = await add()
+    current.particles = current.particles.map(item => item.id === ID(70) ? { ...item, locked: true } : item)
+    expect(value(planPersonPlacementChanges({ graph: current, before: [placement()], after: [placement(701, 500)], uuid: () => ID(71), now: NOW }))).toEqual([])
+    const operations = value(planPersonPlacementChanges({ graph: current, before: [placement(), placement(702)], after: [placement()], uuid: () => ID(71), now: NOW }))
+    expect(operations).toHaveLength(1)
+    expect(operations[0]).toMatchObject({ kind: "put_particle", expectedRevision: null, particle: { canvasHidden: true, data: { personIds: [ID(702)] } } })
+  })
+})
+
+
+describe("live canvas shared person adapter", () => {
+  function render(session: ParticleSession, enabled = true) {
+    let result: ReturnType<typeof useSharedWorkspacePersonPlacements> | undefined
+    function Harness() {
+      result = useSharedWorkspacePersonPlacements({ session, enabled,
+        legacy: [{ personId: ID(701), x: 900, y: 900 }, { personId: ID(702), x: 50, y: 50 }],
+        availablePersonIds: new Set([ID(701), ID(702)]),
+      })
+      return null
+    }
+    renderToStaticMarkup(createElement(Harness))
+    return result!
+  }
+  it("projects shared hidden state over stale local data without writing on render", async () => {
+    const harness = sharedSessionHarness()
+    await harness.people.add([placement()])
+    await harness.people.remove(ID(701))
+    const session = { ...harness.session, graph: harness.persisted(), commit: vi.fn(harness.session.commit) }
+    const adapter = render(session)
+    expect(adapter.placements).toEqual([{ personId: ID(702), x: 50, y: 50 }])
+    expect(session.commit).not.toHaveBeenCalled()
+    adapter.commit(current => [...current, { personId: ID(701), x: 100, y: 100 }])
+    await vi.waitFor(() => expect(personPlacements(harness.persisted()).get(ID(701))?.canvasHidden).toBe(false))
+    expect(personPlacements(harness.persisted()).size).toBe(1)
+    expect(session.commit).toHaveBeenCalledTimes(1)
+  })
+  it("rejects mutation when canvas access or session editing is disabled", () => {
+    for (const enabled of [true, false]) {
+      const harness = sharedSessionHarness(!enabled)
+      const adapter = render(harness.session, enabled)
+      adapter.commit(() => [])
+      expect(harness.transport).not.toHaveBeenCalled()
+    }
   })
 })

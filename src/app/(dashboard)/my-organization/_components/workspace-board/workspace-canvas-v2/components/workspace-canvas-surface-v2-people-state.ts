@@ -1,5 +1,6 @@
 "use client"
 
+import type { ParticleSession } from "@/features/workspace-particles/client"
 import { useMemo, type MutableRefObject } from "react"
 import type { ReactFlowInstance } from "@xyflow/react"
 
@@ -8,6 +9,7 @@ import { useWorkspaceCanvasPeoplePlacementController } from "./workspace-canvas-
 import type { WorkspaceCanvasSurfaceV2Props } from "./workspace-canvas-surface-v2-types"
 
 export function useWorkspaceCanvasSurfacePeopleState({
+  particleSession,
   allowEditing,
   flowInstanceRef,
   organizationEditorData,
@@ -16,6 +18,7 @@ export function useWorkspaceCanvasSurfacePeopleState({
   uiPreferencesScope,
   workspaceDataDrawerCanEdit,
 }: {
+  particleSession: ParticleSession
   allowEditing: boolean
   flowInstanceRef: MutableRefObject<ReactFlowInstance | null>
   organizationEditorData: WorkspaceCanvasSurfaceV2Props["organizationEditorData"]
@@ -31,6 +34,7 @@ export function useWorkspaceCanvasSurfacePeopleState({
   const allowPeopleCanvasInteraction =
     allowEditing || workspaceDataDrawerCanEdit
   const peoplePlacementState = useWorkspaceCanvasPeoplePlacementController({
+    particleSession,
     allowPeopleCanvasInteraction,
     enabled: true,
     tutorialActive,
