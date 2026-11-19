@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import Script from "next/script"
 import { useSearchParams } from "next/navigation"
 import { useTheme } from "next-themes"
-import { ChatKit, useChatKit } from "@openai/chatkit-react"
+import { ChatKit, useChatKit, type CommandsOption } from "@openai/chatkit-react"
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { COMPOSER_SIGNED_OUT_EVENT, readConversationSelection, writeConversationSelection } from "../lib/conversation-composer-draft"
 import { quoteWorkspaceResearch, stopWorkspaceResearch } from "../research-actions"
@@ -18,7 +18,7 @@ import { useResearchConversation } from "./use-research-conversation"
 type Quote = { maximumCredits: number; tariffVersion: string; billingMode?: "staging_allowance" }
 const endpoint = "/api/workspace-ai/chatkit"
 
-export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, disabled }: Omit<NewObjectiveTarget, "mode"> & { disabled: boolean; userId: string }) {
+export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, disabled, commands }: Omit<NewObjectiveTarget, "mode"> & { disabled: boolean; userId: string; commands?: CommandsOption }) {
   const target = useMemo(() => ({ mode: "new_objective" as const, organizationId, canvasId, revision }), [organizationId, canvasId, revision])
   const scope = useMemo(() => ({ userId, organizationId, canvasId }), [userId, organizationId, canvasId])
   const panelId = useId()
@@ -115,6 +115,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     api: { url: endpoint, domainKey, fetch: transport },
     theme: { colorScheme: resolvedTheme === "dark" ? "dark" : "light" },
     header: { enabled: false }, history: { enabled: false }, thread: { autoScroll: true },
+    commands: disabled ? undefined : commands,
     composer: { attachments: { enabled: false } },
     threadItemActions: { feedback: false, retry: false },
     disclaimer: quote && !quote.billingMode && quote.maximumCredits > 0 ? { text: `Up to ${quote.maximumCredits} credits per message` } : undefined,

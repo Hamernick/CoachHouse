@@ -9,6 +9,7 @@ import { WorkspaceAiComposer, WorkspaceNewPlan } from "@/features/workspace-ai/c
 
 import {
   ParticleComposer,
+  particleChatCommands,
   particlePlanOutcomeReferences,
   ParticleLayoutActions,
   ParticleHistoryActions,
@@ -66,9 +67,13 @@ export function WorkspaceParticleComposerSlot({ session,sourceScope,organization
   const request = useWorkspaceCanvasOverlayDrawerRequest()
   const planPlacement = useResearchPlacement()
   const params = useSearchParams()
+  function browseParticles(query: string, open = true) {
+    session.setLibraryQuery(query)
+    if (open) request?.({ tab: "tools", focusKey: "particles" })
+  }
   const chatKit = params.get("chat") !== "workspace" && process.env.NEXT_PUBLIC_WORKSPACE_CHATKIT_PREVIEW === "true"
   if (chatKit && process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true" && session.graph && session.canEdit) {
-    return <WorkspaceChatKit userId={sourceScope.userId} key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])}
+    return <WorkspaceChatKit commands={particleChatCommands(browseParticles)} userId={sourceScope.userId} key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])}
       disabled={!session.editable || session.pending || Boolean(session.error)}
       organizationId={sourceScope.organizationId} canvasId={workspaceCanvasId ?? null} revision={session.graph.revision} />
   }
@@ -99,10 +104,7 @@ export function WorkspaceParticleComposerSlot({ session,sourceScope,organization
       error={session.error}
       saved={session.saved}
       onCreate={(type, title) => session.create(type, title, undefined, { fromChat: true, inspect: false })}
-      onBrowse={(query, open = true) => {
-        session.setLibraryQuery(query)
-        if (open) request?.({ tab: "tools", focusKey: "particles" })
-      }}
+      onBrowse={browseParticles}
       onRetry={() => void session.retry()}
     />}</WorkspaceAiComposer>}</WorkspaceNewPlan>
     </>
