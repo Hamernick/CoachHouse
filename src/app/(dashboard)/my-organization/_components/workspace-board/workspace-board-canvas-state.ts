@@ -213,12 +213,14 @@ export function useWorkspaceBoardTutorialNavigation({
 }
 
 export function usePersistWorkspaceBoardState({
+  nodePositionSavePendingRef,
   allowEditing,
   boardState,
   lastPersistedBoardContentRef,
   persistRequestIdRef,
   setBoardState,
 }: {
+  nodePositionSavePendingRef: MutableRefObject<boolean>
   allowEditing: boolean
   boardState: WorkspaceBoardState
   lastPersistedBoardContentRef: MutableRefObject<WorkspaceBoardState>
@@ -238,28 +240,28 @@ export function usePersistWorkspaceBoardState({
       requestId,
       ...summarizeWorkspaceBoardVisibility(boardState),
     })
+    let current = true
     const timer = window.setTimeout(() => {
+      if (nodePositionSavePendingRef.current || isBoardStateContentEqual(boardState, lastPersistedBoardContentRef.current)) return
       void (async () => {
         logWorkspaceBoardDebug("persist_board_state_start", {
           requestId,
           ...summarizeWorkspaceBoardVisibility(boardState),
         })
         const response = await saveWorkspaceBoardStateAction(boardState)
+          .catch(() => ({ error: "Unable to save workspace layout." }))
+        if (!current) return
         if (!("ok" in response)) {
           logWorkspaceBoardDebug("persist_board_state_error", {
             requestId,
             error: response.error,
           })
-          console.error(
-            "[workspace-board] Unable to persist board state.",
-            response.error
-          )
           toast.error("Workspace changes could not be saved.", {
             id: "workspace-board-save-error",
             description: "Your changes remain here. Retry when ready.",
             action: {
               label: "Retry",
-              onClick: () => setBoardState((previous) => ({ ...previous })),
+              onClick: () => { if (current) setBoardState((previous) => ({ ...previous })) },
             },
           })
           return
@@ -283,12 +285,16 @@ export function usePersistWorkspaceBoardState({
       })()
     }, 550)
 
-    return () => window.clearTimeout(timer)
+    return () => {
+      current = false
+      window.clearTimeout(timer)
+    }
   }, [
     allowEditing,
     boardState,
     lastPersistedBoardContentRef,
     persistRequestIdRef,
+    nodePositionSavePendingRef,
     setBoardState,
   ])
 }

@@ -102,6 +102,7 @@ export function WorkspaceBoardCanvas({
   const lastPersistedBoardContentRef = useRef<WorkspaceBoardState>(
     hydratedSeedBoardState
   )
+  const nodePositionSavePendingRef = useRef(false)
   const persistRequestIdRef = useRef(0)
   const acceleratorStepNodeVisible = boardState.acceleratorUi?.stepOpen === true
   const tutorialActive = boardState.onboardingFlow.active
@@ -224,6 +225,7 @@ export function WorkspaceBoardCanvas({
     },
   })
   const handlePersistNodePosition = useWorkspaceNodePositionPersistence({
+    nodePositionSavePendingRef,
     allowEditing,
     boardState,
     lastPersistedBoardContentRef,
@@ -346,6 +348,7 @@ export function WorkspaceBoardCanvas({
     preserveFocusKeyWhenDisabled: tutorialCompletionExitRequest !== null,
   })
   usePersistWorkspaceBoardState({
+    nodePositionSavePendingRef,
     allowEditing,
     boardState,
     lastPersistedBoardContentRef,

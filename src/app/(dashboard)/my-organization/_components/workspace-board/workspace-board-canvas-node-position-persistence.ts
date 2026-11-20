@@ -13,35 +13,37 @@ import {
   logWorkspaceBoardDebug,
   summarizeWorkspaceBoardVisibility,
 } from "./workspace-board-debug"
-import { buildWorkspaceBoardStateWithNodePosition } from "./workspace-board-canvas-helpers"
+import { buildWorkspaceBoardStateWithNodePosition, isBoardStateContentEqual } from "./workspace-board-canvas-helpers"
 import type {
   WorkspaceBoardState,
   WorkspaceCardId,
 } from "./workspace-board-types"
 
 export function useWorkspaceNodePositionPersistence({
+  nodePositionSavePendingRef,
   allowEditing,
   boardState,
   lastPersistedBoardContentRef,
   setBoardState,
 }: {
+  nodePositionSavePendingRef: MutableRefObject<boolean>
   allowEditing: boolean
   boardState: WorkspaceBoardState
   lastPersistedBoardContentRef: MutableRefObject<WorkspaceBoardState>
   setBoardState: Dispatch<SetStateAction<WorkspaceBoardState>>
 }) {
-  const nodePositionPersistInFlightRef = useRef(false)
   const boardStateRef = useRef(boardState)
   boardStateRef.current = boardState
   const pendingNodePositionBoardStateRef = useRef<{
     boardState: WorkspaceBoardState
+    previousBoardState: WorkspaceBoardState
     cardId: WorkspaceCardId
     x: number
     y: number
   } | null>(null)
   const flushNodePositionPersist = useCallback(() => {
-    if (nodePositionPersistInFlightRef.current) return
-    nodePositionPersistInFlightRef.current = true
+    if (nodePositionSavePendingRef.current) return
+    nodePositionSavePendingRef.current = true
 
     void (async () => {
       while (pendingNodePositionBoardStateRef.current) {
@@ -59,16 +61,12 @@ export function useWorkspaceNodePositionPersistence({
           cardId: pendingNodePosition.cardId,
           x: pendingNodePosition.x,
           y: pendingNodePosition.y,
-        })
+        }).catch(() => ({ error: "Unable to save workspace layout." }))
         if (!("ok" in response)) {
           logWorkspaceBoardDebug("persist_node_position_error", {
             cardId: pendingNodePosition.cardId,
             error: response.error,
           })
-          console.error(
-            "[workspace-board] Unable to persist node position.",
-            response.error
-          )
           continue
         }
 
@@ -77,7 +75,10 @@ export function useWorkspaceNodePositionPersistence({
           responseUpdatedAt: response.boardState.updatedAt,
           ...summarizeWorkspaceBoardVisibility(response.boardState),
         })
-        lastPersistedBoardContentRef.current = nextBoardState
+        // This action confirms one position, not other pending board edits.
+        if (isBoardStateContentEqual(lastPersistedBoardContentRef.current, pendingNodePosition.previousBoardState)) {
+          lastPersistedBoardContentRef.current = nextBoardState
+        }
         setBoardState((previous) =>
           previous.updatedAt === response.boardState.updatedAt
             ? previous
@@ -88,9 +89,12 @@ export function useWorkspaceNodePositionPersistence({
         )
       }
 
-      nodePositionPersistInFlightRef.current = false
+      nodePositionSavePendingRef.current = false
+      // Resume the full save if a failed position or another board edit is still dirty.
+      setBoardState(previous => isBoardStateContentEqual(previous, lastPersistedBoardContentRef.current)
+        ? previous : { ...previous })
     })()
-  }, [lastPersistedBoardContentRef, setBoardState])
+  }, [lastPersistedBoardContentRef, nodePositionSavePendingRef, setBoardState])
 
   return useCallback(
     (cardId: WorkspaceCardId, x: number, y: number) => {
@@ -107,6 +111,7 @@ export function useWorkspaceNodePositionPersistence({
       boardStateRef.current = nextBoardState
       pendingNodePositionBoardStateRef.current = {
         boardState: nextBoardState,
+        previousBoardState: currentBoardState,
         cardId,
         x,
         y,
