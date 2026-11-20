@@ -128,6 +128,71 @@ function hasStaleProfileRevision(payload: OrgProfilePayload, organization: { upd
   return payload.expectedProfileRevision !== undefined && payload.expectedProfileRevision !== organization?.updated_at
 }
 
+function prepareProfileLocation(payload: OrgProfilePayload, current: Record<string, unknown>, next: Record<string, unknown>, initial: boolean) {
+  const touched = initial || ["address", "addressStreet", "addressCity", "addressState", "addressPostal", "addressCountry", "locationType"].some(key => key in payload)
+  const addressMapping: Array<[keyof OrgProfilePayload, string]> = [
+    ["addressStreet", "address_street"],
+    ["addressCity", "address_city"],
+    ["addressState", "address_state"],
+    ["addressPostal", "address_postal"],
+    ["addressCountry", "address_country"],
+  ]
+
+  if (touched) {
+    for (const [camel, snake] of addressMapping) {
+      const raw = payload[camel]
+      let normalized: string | null
+      if (typeof raw === "string") {
+        const trimmed = normalizeWhitespace(raw)
+        normalized = trimmed.length > 0 ? trimmed : null
+      } else if (raw === null) {
+        normalized = null
+      } else {
+        const existing = next[snake] as string | null | undefined
+        const trimmed = normalizeWhitespace(existing)
+        normalized = trimmed.length > 0 ? trimmed : null
+      }
+      next[snake] = normalized
+      delete next[camel as string]
+    }
+  }
+
+  const normalizedLocation = normalizeOrganizationLocationFields({
+    street: next["address_street"],
+    city: next["address_city"],
+    state: next["address_state"],
+    postal: next["address_postal"],
+    country: next["address_country"],
+  })
+
+  const fallbackAddress =
+    typeof payload.address === "string" &&
+    normalizeWhitespace(payload.address).length > 0
+      ? normalizeWhitespace(payload.address)
+      : typeof current["address"] === "string" &&
+          normalizeWhitespace(current["address"]).length > 0
+        ? normalizeWhitespace(current["address"])
+        : null
+
+
+  if (touched) {
+    next["address_street"] = normalizedLocation.street || null
+    next["address_city"] = normalizedLocation.city || null
+    next["address_state"] = normalizedLocation.state || null
+    next["address_postal"] = normalizedLocation.postal || null
+    next["address_country"] = normalizedLocation.country || null
+    next.address = buildOrganizationAddress({
+      street: normalizedLocation.street,
+      city: normalizedLocation.city,
+      state: normalizedLocation.state,
+      postal: normalizedLocation.postal,
+      country: normalizedLocation.country,
+      fallbackAddress,
+    })
+  }
+  return { normalizedLocation, fallbackAddress, touched }
+}
+
 export async function updateOrganizationProfileAction(
   payload: OrgProfilePayload,
   expectedReview?: { organizationId: string; updatedAt: string },
@@ -317,61 +382,7 @@ export async function updateOrganizationProfileAction(
     }
   }
 
-  const addressMapping: Array<[keyof OrgProfilePayload, string]> = [
-    ["addressStreet", "address_street"],
-    ["addressCity", "address_city"],
-    ["addressState", "address_state"],
-    ["addressPostal", "address_postal"],
-    ["addressCountry", "address_country"],
-  ]
-
-  for (const [camel, snake] of addressMapping) {
-    const raw = payload[camel]
-    let normalized: string | null
-    if (typeof raw === "string") {
-      const trimmed = normalizeWhitespace(raw)
-      normalized = trimmed.length > 0 ? trimmed : null
-    } else if (raw === null) {
-      normalized = null
-    } else {
-      const existing = next[snake] as string | null | undefined
-      const trimmed = normalizeWhitespace(existing)
-      normalized = trimmed.length > 0 ? trimmed : null
-    }
-    next[snake] = normalized
-    delete next[camel as string]
-  }
-
-  const normalizedLocation = normalizeOrganizationLocationFields({
-    street: next["address_street"],
-    city: next["address_city"],
-    state: next["address_state"],
-    postal: next["address_postal"],
-    country: next["address_country"],
-  })
-  next["address_street"] = normalizedLocation.street || null
-  next["address_city"] = normalizedLocation.city || null
-  next["address_state"] = normalizedLocation.state || null
-  next["address_postal"] = normalizedLocation.postal || null
-  next["address_country"] = normalizedLocation.country || null
-
-  const fallbackAddress =
-    typeof payload.address === "string" &&
-    normalizeWhitespace(payload.address).length > 0
-      ? normalizeWhitespace(payload.address)
-      : typeof current["address"] === "string" &&
-          normalizeWhitespace(current["address"]).length > 0
-        ? normalizeWhitespace(current["address"])
-        : null
-
-  next.address = buildOrganizationAddress({
-    street: normalizedLocation.street,
-    city: normalizedLocation.city,
-    state: normalizedLocation.state,
-    postal: normalizedLocation.postal,
-    country: normalizedLocation.country,
-    fallbackAddress,
-  })
+  const { normalizedLocation, fallbackAddress, touched: locationTouched } = prepareProfileLocation(payload, current, next, !orgRow)
 
   // Do not delete unknown keys; preserve previously stored profile fields for forward compatibility.
 
@@ -426,10 +437,10 @@ export async function updateOrganizationProfileAction(
   }
 
   const isOnlineOnly = next.location_type === "online"
-  if (isOnlineOnly || (typeof next.address !== "string" && !fallbackAddress)) {
+  if (locationTouched && (isOnlineOnly || (typeof next.address !== "string" && !fallbackAddress))) {
     locationLat = null
     locationLng = null
-  } else if (!orgRow || ["address", "addressStreet", "addressCity", "addressState", "addressPostal", "addressCountry", "locationType"].some((key) => key in payload)) {
+  } else if (locationTouched) {
     const coords = await geocodeOrganizationLocation({
       street: normalizedLocation.street,
       city: normalizedLocation.city,

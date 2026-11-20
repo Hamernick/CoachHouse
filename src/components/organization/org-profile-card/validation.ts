@@ -34,7 +34,7 @@ const brandVoiceLongForm = organizationProfileBrandVoiceLongFormSchema
   .optional()
   .or(z.literal(""))
 
-export const organizationProfileSchema = z.object({
+const organizationProfileFieldsSchema = z.object({
   name: organizationProfileNameSchema,
   brandIdentity: organizationBrandIdentitySchema.optional(),
   tagline: z.string().max(160).optional().or(z.literal("")),
@@ -96,7 +96,12 @@ export const organizationProfileSchema = z.object({
     .optional()
     .or(z.literal("")),
   isPublic: z.boolean().optional(),
-}).superRefine((profile, context) => {
+})
+
+function validateFormation(profile: { formationStatus?: string; ein?: string }, context: z.RefinementCtx) {
   const error = getApprovedFormationEinError(profile.formationStatus, profile.ein)
   if (error) context.addIssue({ code: "custom", path: ["ein"], message: error })
-})
+}
+
+export const organizationProfileSchema = organizationProfileFieldsSchema.superRefine(validateFormation)
+export const organizationProfileEditSchema = organizationProfileFieldsSchema.partial().superRefine(validateFormation)

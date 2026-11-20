@@ -1,4 +1,5 @@
 import { prepareCoreDocumentProfileSave } from "@/lib/roadmap/core-document-publication"
+import { organizationProfileEditSchema } from "../validation"
 import type { OrgProfile, OrgProfileErrors } from "../types"
 
 export function applyOrgProfileUpdates(
@@ -71,4 +72,13 @@ export function acknowledgeOrgProfileSave(company: OrgProfile, result: {
     ...(result.narrativeRevisions ? { narrativeRevisions: result.narrativeRevisions } : {}),
     ...(result.coreDocumentPublication ? { coreDocumentPublication: result.coreDocumentPublication } : {}),
   }
+}
+
+export function validateOrgProfileEdit(company: OrgProfile, saved: OrgProfile) {
+  const payload = prepareOrgProfileSave(company, saved)
+  const formationTouched = Object.hasOwn(payload, "formationStatus") || Object.hasOwn(payload, "ein")
+  return organizationProfileEditSchema.safeParse({
+    ...payload,
+    ...(formationTouched ? { formationStatus: company.formationStatus, ein: company.ein } : {}),
+  })
 }

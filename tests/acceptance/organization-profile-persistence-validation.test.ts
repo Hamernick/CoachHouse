@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { prepareOrgProfileSave, acknowledgeOrgProfileSave } from "@/components/organization/org-profile-card/hooks/use-org-profile-editor-state-helpers"
+import { prepareOrgProfileSave, acknowledgeOrgProfileSave, validateOrgProfileEdit } from "@/components/organization/org-profile-card/hooks/use-org-profile-editor-state-helpers"
 import { updateOrganizationProfileAction } from "@/actions/organization"
 import {
   ORG_PROFILE_BRAND_COLOR_LIMIT,
@@ -103,6 +103,12 @@ describe("organization profile persistence validation", () => {
     expect(payload).not.toHaveProperty("name")
     expect(payload).toMatchObject({ tagline: "After", expectedProfileRevision: "revision-1" })
     expect(acknowledgeOrgProfileSave(saved, { profileRevision: "revision-2" }).expectedProfileRevision).toBe("revision-2")
+  })
+  it("preserves untouched location fields during a partial tagline save", async () => {
+    const profile = { name: "Keep", formationStatus: "approved", future: true }
+    const saved = prepareOrganizationSave(profile)
+    expect(await updateOrganizationProfileAction({ tagline: "Updated" })).toMatchObject({ ok: true })
+    expect(saved.getUpdatedProfile()).toEqual({ ...profile, tagline: "Updated" })
   })
   it("rejects a stale displayed organization revision without touching the newer source", async () => {
     const saved = prepareOrganizationSave({ name: "Current", tagline: "Newer" })
@@ -513,5 +519,17 @@ describe("organization brand identity persistence", () => {
     expect(await prepareOrganizationBrandIdentitySave({ supabase, orgId, incoming })).toHaveProperty("error")
     query.then.mockImplementation(resolve => resolve({ data: [{ ...canonical, storage_path: "other-org/library/logo.svg" }], error: null }))
     expect(await prepareOrganizationBrandIdentitySave({ supabase, orgId, incoming })).toHaveProperty("error")
+  })
+})
+
+describe("registered profile edit validation", () => {
+  it("allows a tagline edit without requiring repairs to untouched legacy fields", () => {
+    const saved = { name: "Legacy", formationStatus: "approved" as const, ein: "", tagline: "" }
+    expect(validateOrgProfileEdit({ ...saved, tagline: "Updated" }, saved).success).toBe(true)
+  })
+  it("still rejects clearing an approved EIN and invalid changed text", () => {
+    const saved = { name: "Legacy", formationStatus: "approved" as const, ein: "12-3456789" }
+    expect(validateOrgProfileEdit({ ...saved, ein: "" }, saved).success).toBe(false)
+    expect(validateOrgProfileEdit({ ...saved, tagline: "x".repeat(161) }, saved).success).toBe(false)
   })
 })

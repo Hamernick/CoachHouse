@@ -14,7 +14,7 @@ import {
 import { useRouter } from "next/navigation"
 import { getOrganizationLaunchReturnHref } from "@/lib/workspace/editor-navigation"
 
-import { prepareOrgProfileSave, acknowledgeOrgProfileSave } from "./use-org-profile-editor-state-helpers"
+import { prepareOrgProfileSave, acknowledgeOrgProfileSave, validateOrgProfileEdit } from "./use-org-profile-editor-state-helpers"
 
 import { updateOrganizationProfileAction } from "@/actions/organization"
 import { toast } from "@/lib/toast"
@@ -36,7 +36,6 @@ import type {
   OrgProgram,
   SlugStatus,
 } from "../types"
-import { organizationProfileSchema } from "../validation"
 import { slugifyLocal } from "../utils"
 import { RESERVED_SLUGS } from "../tabs/company-tab/constants"
 
@@ -203,7 +202,7 @@ export function useOrgProfileEditorState({
   const handleSave = useCallback(() => {
     if (!canEdit) return
     startTransition(async () => {
-      const parsed = organizationProfileSchema.safeParse(company)
+      const parsed = validateOrgProfileEdit(company, savedCompanyRef.current)
       if (!parsed.success) {
         const nextErrors = mapOrgProfileFieldErrors(
           parsed.error.flatten().fieldErrors
