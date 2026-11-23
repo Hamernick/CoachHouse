@@ -45,3 +45,5 @@ export type { ManagedChatStagingBinding, ManagedChatExternalLiabilityReference, 
 
 export { readManagedChatStagingPolicy } from "./server/accounting"
 export { managedChatNativeContextSchema } from "./server/accounting"
+
+export { managedCommercialQuote } from "./server/managed-commercial"

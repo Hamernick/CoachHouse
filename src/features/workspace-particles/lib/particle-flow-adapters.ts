@@ -1,4 +1,4 @@
-import { particlePlanBranchStates } from "./particle-plan-branches"
+import { particlePlanBranchStates, planFormOutcomeKey, type PlanFormOutcomes } from "./particle-plan-branches"
 import { visibleParticleConnections } from "./particle-placement"
 import { isSupportingParticle } from "./particle-creation-placement"
 import { MarkerType, type Edge } from "@xyflow/react"
@@ -18,7 +18,8 @@ export function particleConnectionsToFlow(
   graph: ParticleGraph,
   routes: ParticleLayout["routes"] = [],
   toolIds: readonly string[] = [],
-  preview: ParticleConnection | null = null
+  preview: ParticleConnection | null = null,
+  formOutcomes?: PlanFormOutcomes
 ): Edge[] {
   const visibleGraph = withPendingParticleConnection(graph, preview)
   const edges: Edge[] = visibleParticleConnections(visibleGraph, toolIds).map((connection) => {
@@ -68,13 +69,15 @@ export function particleConnectionsToFlow(
     const branches = [...(objective.data.planning?.plans ?? []).map(plan=>({plan,pending:false})),...(objective.data.planning?.proposals ?? []).filter(proposal=>proposal.status === "pending").map(proposal=>({plan:proposal,pending:true}))]
     for(const {plan,pending} of branches) {
       const links=plan.links ?? []
-      const states=particlePlanBranchStates(plan,graph.particles)
+      const choices = !pending ? formOutcomes?.get(planFormOutcomeKey(objective.id,plan.id)) : undefined
+      const states=particlePlanBranchStates(plan,graph.particles,choices)
       const pairs=[...plan.particleIds.filter(id=>!links.some(link=>link.target===id)).map(id=>({source:objective.id,target:id,outcome:undefined, dependency:false})),...links.map(link=>({...link, dependency:true}))]
       for(const pair of pairs) {
         if(![pair.source,pair.target].every(id=>graph.particles.some(item=>item.id===id&&!item.canvasHidden)))continue
         const decision=graph.particles.find(item=>item.id===pair.source)
         const outcome=decision?.type === "decision" ? decision.data.outcomes.find(item=>item.id===pair.outcome) : undefined
-        const inactive=states.get(pair.target)==="inactive" || Boolean(pair.outcome && decision?.type === "decision" && decision.data.selectedOutcome && decision.data.selectedOutcome!==pair.outcome)
+        const selected = choices?.has(pair.source) ? choices.get(pair.source) : decision?.type === "decision" ? decision.data.selectedOutcome : null
+        const inactive=states.get(pair.target)==="inactive" || Boolean(pair.outcome && selected && selected!==pair.outcome)
         const target = graph.particles.find(item=>item.id===pair.target)!
         const supporting = !pair.dependency && isSupportingParticle(target)
         edges.push({id:`plan-member:${objective.id}:${plan.id}:${pair.source}:${pair.target}${pair.outcome ? `:${pair.outcome}` : ""}`,source:pair.source,target:pair.target,

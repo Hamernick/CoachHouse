@@ -83,6 +83,9 @@ class WorkspaceChat(ChatKitServer[dict]):
                     raise CustomStreamError("Chat could not start. Check its saved history.")
                 async for line in response.aiter_lines():
                     event = json.loads(line)
+                    if event.get("admissionDenied") in ("credits_unavailable", "usage_limit"):
+                        yield ClientEffectEvent(name="admission_denied", data={"run": turn["run"], "reason": event["admissionDenied"]})
+                        return
                     if "error" in event:
                         raise CustomStreamError("Chat could not finish. Check its saved history.")
                     if "questionnaire" in event:

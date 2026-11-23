@@ -8,6 +8,8 @@ import { loadResearchContext } from "./research-context"
 import { bridgeHeaders, chatKitEndpoint, workspaceSessionCookie } from "./chatkit-bridge"
 import { chatQuote } from "./chatkit-execution"
 import { chatThread, readChatThread } from "./chatkit-history"
+import { managedAttachmentsEnabled } from "./managed-form-authoring"
+import { chatAttachmentReference, promptWithChatAttachment } from "./private-chat-attachment"
 import { readAiRequestBody } from "./request-body"
 
 const input = z.object({ content: z.array(z.discriminatedUnion("type", [
@@ -15,7 +17,7 @@ const input = z.object({ content: z.array(z.discriminatedUnion("type", [
   z.object({ type: z.literal("input_tag"), id: composerContextReferenceSchema.shape.id,
     data: z.object({ revision: composerContextReferenceSchema.shape.revision.optional() }) }),
 ])).min(1).max(41),
-  attachments: z.array(z.never()).max(0), quoted_text: z.literal("").nullish(), inference_options: z.object({}).default({}) })
+  attachments: z.array(chatAttachmentReference).max(1), quoted_text: z.literal("").nullish(), inference_options: z.object({}).default({}) })
 const read = z.object({ thread_id: z.uuid(), after: z.string().nullish(), limit: z.number().int().min(1).max(100).nullish(), order: z.enum(["asc", "desc"]).optional() })
 const payload = z.discriminatedUnion("type", [
   z.object({ type: z.literal("threads.list"), params: read.omit({ thread_id: true }) }),
@@ -59,11 +61,24 @@ export async function handleWorkspaceChatKit(request: Request) {
       const labels = references.length ? await resolveComposerContextLabels(context, references) : []
       if (labels.length !== references.length) return Response.json({ error: "Selected context changed. Select it again." }, { status: 409, headers: noStore })
       const names = new Map(labels.map(record => [record.id, record.title]))
-      const prompt = z.string().trim().min(1).max(2000).parse(parts.map(part => part.type === "input_text"
+      let prompt = z.string().trim().min(1).max(2000).parse(parts.map(part => part.type === "input_text"
         ? part.text : `@{${names.get(part.id)}}`).join(""))
+      const run = z.uuid().parse(request.headers.get("x-chat-run"))
+      const [file] = message.params.input.attachments
+      if (file) {
+        if (request.headers.get("x-chat-client") !== "managed" || !managedAttachmentsEnabled())
+          return Response.json({ error: "File processing is unavailable for this chat." }, { status: 409, headers: noStore })
+        const scopeId = root ?? run
+        if (scopeId !== request.headers.get("x-chat-upload-scope"))
+          return Response.json({ error: "Select the attachment again in this chat." }, { status: 409, headers: noStore })
+        const combined = await promptWithChatAttachment(prompt, context, scopeId, Boolean(root), file)
+        if (!combined) return Response.json({ error: "Shorten the message or attached text to fit the 2,000-character turn." }, { status: 422, headers: noStore })
+        prompt = combined
+        message.params.input.attachments = []
+      }
       message.params.input.content = [{ type: "input_text", text: prompt }]
-      turn = { actor: context.user.id, scope, root, prompt, ...(references.length ? { context: references } : {}),
-        run: z.uuid().parse(request.headers.get("x-chat-run")),
+      turn = { actor: context.user.id, scope, root, prompt, ...(request.headers.get("x-chat-client") === "managed" ? { managedOnly: true } : {}), ...(references.length ? { context: references } : {}),
+        run,
         quote: chatQuote.parse(JSON.parse(request.headers.get("x-chat-quote") ?? "null")) }
     }
     const body = JSON.stringify({ message: { ...message, metadata: {} }, thread, threads, turn })

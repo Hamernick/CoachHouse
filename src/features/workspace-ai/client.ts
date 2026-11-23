@@ -18,4 +18,6 @@ export { ResearchBoardDropProvider } from "./components/research-board-drop"
 export type { ResearchPlacement } from "./lib/research-placement"
 
 export { WorkspaceChatNavigationProvider, WorkspaceChatSidebarSlot } from "./components/chat-sidebar"
+export { ManagedPlanFormAnswer } from "./components/managed-plan-form-answer"
+export type { PlanFormExecution } from "./lib/managed-plan-form-step"
 export { WorkspaceChatKit, WorkspaceChatKitDocuments } from "./components/workspace-chatkit"

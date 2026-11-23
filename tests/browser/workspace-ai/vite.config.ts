@@ -23,6 +23,7 @@ export default defineConfig({
   plugins: [
     { name: "fixture-server-action-boundary", enforce: "pre", resolveId(source, importer) {
       if (source === "../../_lib/workspace-actions" && importer?.includes("/workspace-board/workspace-board-canvas-")) return resolve(__dirname, "board-save-actions.ts")
+      if (source === "../managed-plan-form-actions") return "\0fixture-managed-plan-form-actions"
       if (source === "../memory-actions" && importer?.includes("workspace-ai/components/")) return resolve(__dirname, "memory-actions.ts")
       if ((source === "@/features/workspace-objectives/client" || source === resolve(repo, "src/features/workspace-objectives/client")) && importer?.endsWith("workspace-chat-planning.tsx")) return resolve(repo, "src/features/workspace-objectives/components/planning-sidebar-surface.tsx")
       if ((source === "@/features/workspace-finance" || source === resolve(repo, "src/features/workspace-finance")) && importer?.endsWith("particle-widget-preview.tsx")) return "\0fixture-opportunity-preview"
@@ -47,7 +48,7 @@ export default defineConfig({
       if (source === "../conversation-actions" && importer?.includes("workspace-ai/components/")) return actions
       if (source === "../research-actions" && importer?.includes("workspace-ai/components/")) return actions
       if (source === "../refill-actions" && importer?.includes("ai-credits/components/")) return resolve(__dirname, "refill-actions.ts")
-      if (source === "../purchase-actions" && importer?.includes("ai-credits/components/")) return resolve(__dirname, "credit-actions.ts")
+      if ((source === "../purchase-actions" && importer?.includes("ai-credits/components/")) || (source === "./purchase-actions" && importer?.endsWith("/ai-credits/client.ts"))) return resolve(__dirname, "credit-actions.ts")
       if (source === "../allowance-actions" && importer?.includes("ai-credits/components/")) return resolve(__dirname, "credit-actions.ts")
       if (source === "../usage-summary-actions" && importer?.includes("ai-credits/components/")) return "\0fixture-usage-summary"
       if (source === "../usage-actions" && importer?.includes("ai-credits/components/")) return resolve(__dirname, "credit-actions.ts")
@@ -63,6 +64,13 @@ export default defineConfig({
       if ((source === "../server/actions" || source === "../actions") && importer?.includes("workspace-sharing/")) return resolve(__dirname, "sharing-actions.ts")
       return null
     }, load(id) {
+      if (id === "\0fixture-managed-plan-form-actions") return `async function call(path, body) {
+        const response = await fetch("/fixture/plan-form/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+        if (!response.ok) throw new Error("Plan form fixture request failed")
+        return response.json()
+      }
+      export const attachManagedPlanForm = input => call("attach", input)
+      export const accessManagedPlanFormStep = input => call("step", input)`
       if (id === "\0fixture-core-calendar") return 'export function RoadmapCalendar(){throw new Error("Calendar outside native core fixture")}'
       if (id === "\0fixture-core-history") return 'export async function loadOrganizationDocumentVersions(){throw new Error("Core collaboration remains disabled in this fixture")}'
       if (id === "\0fixture-usage-summary") return `import {creditAccount, creditOrg} from ${JSON.stringify(resolve(__dirname, "credit-actions.ts"))}; export async function loadCurrentAiUsage(){return {organizationId:creditOrg,account:creditAccount}}`

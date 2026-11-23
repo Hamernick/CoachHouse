@@ -47,6 +47,7 @@ export const particleWidgetSchema = z.discriminatedUnion("kind", [
     // Authorized read projection only. Placement identity/revision remain on
     // the Particle; the source writer exclusively owns this definition/token.
     source: formSourceReferenceSchema.optional(), sourceRevision: formSourceRevisionSchema.optional(),
+    planStep: z.strictObject({ canvasId: z.uuid().nullable(), objectiveId: z.uuid(), planId: z.uuid(), stepId: z.uuid() }).optional(),
   }).refine((value) => (value.source === undefined) === (value.sourceRevision === undefined), "Form source and revision must be provided together"),
   z.strictObject({
     kind: z.literal("notes"),

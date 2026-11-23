@@ -1,6 +1,7 @@
 "use client"
 
 import { useMemo, useRef, useState } from "react"
+import type { ParticleSession } from "@/features/workspace-particles/client"
 import type { ReactFlowInstance } from "@xyflow/react"
 
 import { useWorkspaceAcceleratorDrawer } from "./use-workspace-accelerator-drawer"
@@ -24,9 +25,10 @@ type WorkspaceCanvasSurfaceV2BootstrapProps = Pick<
   | "presentationMode"
   | "seed"
   | "workspaceDataDrawerCanEdit"
->
+> & { particleSession: ParticleSession }
 
 export function useWorkspaceCanvasSurfaceV2Bootstrap({
+  particleSession,
   allowEditing,
   boardState,
   onAcceleratorStateChange,
@@ -70,6 +72,7 @@ export function useWorkspaceCanvasSurfaceV2Bootstrap({
     viewerId: seed.viewerId,
   })
   const people = Runtime.useWorkspaceCanvasSurfacePeopleState({
+    particleSession,
     allowEditing,
     flowInstanceRef,
     organizationEditorData,

@@ -1,11 +1,14 @@
 import type { Particle, ParticleGraph } from "../types"
 import type { ParticlePlan } from "./particle-plan-schema"
 
+export type PlanFormOutcomes = ReadonlyMap<string, ReadonlyMap<string, string | null>>
+export const planFormOutcomeKey = (objectiveId: string, planId: string) => objectiveId + "/" + planId
+
 export type PlanBranchState = "active" | "waiting" | "inactive"
 type Plan = Pick<ParticlePlan, "particleIds" | "links">
 
 /** Reachability, not task completion. Converging alternatives use OR semantics. */
-export function particlePlanBranchStates(plan: Plan, particles: readonly Particle[]) {
+export function particlePlanBranchStates(plan: Plan, particles: readonly Particle[], selectedOutcomes?: ReadonlyMap<string, string | null>) {
   const states = new Map<string, PlanBranchState>()
   const visiting = new Set<string>()
   const visit = (id: string): PlanBranchState => {
@@ -18,8 +21,10 @@ export function particlePlanBranchStates(plan: Plan, particles: readonly Particl
       if (parent === "inactive") return "inactive"
       if (link.outcome) {
         const decision = particles.find(particle => particle.id === link.source)
-        if (decision?.type !== "decision" || !decision.data.selectedOutcome) return "waiting"
-        if (decision.data.selectedOutcome !== link.outcome) return "inactive"
+        if (decision?.type !== "decision") return "waiting"
+        const selected = selectedOutcomes?.has(link.source) ? selectedOutcomes.get(link.source) : decision.data.selectedOutcome
+        if (!selected) return "waiting"
+        if (selected !== link.outcome) return "inactive"
       }
       return parent
     })

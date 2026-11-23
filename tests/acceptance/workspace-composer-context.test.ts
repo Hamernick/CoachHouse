@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createHash } from "node:crypto"
-const mocks = vi.hoisted(() => ({ native: vi.fn(), drive: vi.fn(), personalMemory: vi.fn(), organizationMemory: vi.fn(), load: vi.fn(), context: vi.fn(), provider: vi.fn(), team: vi.fn() }))
+const mocks = vi.hoisted(() => ({ attachmentRpc: vi.fn(), native: vi.fn(), drive: vi.fn(), personalMemory: vi.fn(), organizationMemory: vi.fn(), load: vi.fn(), context: vi.fn(), provider: vi.fn(), team: vi.fn() }))
+vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: mocks.attachmentRpc }) }))
 vi.mock("openai",()=>({default:class {responses={create:mocks.provider}}}))
 vi.mock("@/features/workspace-ai/server/knowledge-records",async original => ({...await original<typeof import("@/features/workspace-ai/server/knowledge-records")>(),knowledgeLoader:()=>mocks.load}))
 vi.mock("@/features/workspace-ai/server/research-context",()=>({loadResearchContext:mocks.context}))
@@ -30,6 +31,44 @@ const document: KnowledgeRecord={id:"document:mission",kind:"document",title:"Mi
 beforeEach(()=>{vi.clearAllMocks();vi.stubEnv("WORKSPACE_AI_PERSONAL_MEMORY_ENABLED","0");vi.stubEnv("WORKSPACE_AI_ORGANIZATION_MEMORY_ENABLED","0");mocks.context.mockResolvedValue(context);mocks.load.mockImplementation(async kind=>kind==="document"?[document]:[]);mocks.team.mockResolvedValue([])})
 afterEach(()=>vi.unstubAllEnvs())
 describe("composer context evidence",()=>{
+ it("uploads bounded UTF-8 bytes and sends only the actor-bound saved content to the managed bridge", async () => {
+  const { uploadPrivateChatAttachment } = await import("@/features/workspace-ai/server/private-chat-attachment")
+  const { handleWorkspaceChatKit } = await import("@/features/workspace-ai/server/chatkit")
+  vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ATTACHMENTS", "1")
+  vi.stubEnv("WORKSPACE_CHATKIT_SERVICE_URL", "https://service.test")
+  vi.stubEnv("WORKSPACE_CHATKIT_BRIDGE_KEY", "0".repeat(64))
+  const origin = "https://workspace.test", run = ID(42), file = { name: "plan.md", content: "Neighborhood planting" }
+  const ref = { id: ID(43), revision: ID(44) }
+  mocks.attachmentRpc.mockResolvedValueOnce({ data: { name: file.name, reference: ref }, error: null })
+    .mockResolvedValueOnce({ data: file, error: null })
+  const upload = (bytes: Uint8Array<ArrayBuffer>) => {
+    const form = new FormData()
+    form.set("target", JSON.stringify(target)); form.set("uploadScope", run)
+    form.set("file", new File([bytes], file.name, { type: "text/markdown" }))
+    return uploadPrivateChatAttachment(new Request(origin + "/api/workspace-ai/attachments", { method: "POST", headers: { origin }, body: form }))
+  }
+  expect((await upload(new Uint8Array([0xff]))).status).toBe(422)
+  expect(mocks.attachmentRpc).not.toHaveBeenCalled()
+  expect(await (await upload(new TextEncoder().encode(file.content))).json()).toEqual({ name: file.name, reference: ref })
+  expect(mocks.attachmentRpc).toHaveBeenCalledWith("private_chat_attachment", expect.objectContaining({
+    p_actor: context.user.id, p_org: target.organizationId, p_conversation: run, p_file: file, p_reference: null }))
+  const send = (scope: string) => handleWorkspaceChatKit(new Request(origin + "/api/workspace-ai/chatkit", {
+    method: "POST", headers: { origin, "x-chat-client": "managed", "x-chat-upload-scope": scope, "x-chat-scope": JSON.stringify(target),
+      "x-chat-run": run, "x-chat-quote": JSON.stringify({ maximumCredits: 1, tariffVersion: "fixture" }) },
+    body: JSON.stringify({ type: "threads.create", params: { input: { attachments: [ref], content: [{ type: "input_text", text: "Summarize" }] } } }),
+  }))
+  const forward = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"))
+  try {
+    expect((await send(ID(45))).status).toBe(409)
+    expect(forward).not.toHaveBeenCalled()
+    expect((await send(run)).ok).toBe(true)
+    const { turn, message } = JSON.parse(String(forward.mock.calls[0][1]?.body))
+    expect(turn.managedOnly).toBe(true)
+    expect(JSON.parse(turn.prompt)).toEqual({ message: "Summarize", attachedText: file })
+    expect(message.params.input.attachments).toEqual([])
+    expect(mocks.attachmentRpc).toHaveBeenCalledWith("private_chat_attachment", expect.objectContaining({ p_actor: context.user.id, p_conversation: run, p_reference: ref }))
+  } finally { forward.mockRestore() }
+ })
  it("reopens the same saved thread after the ChatKit service recovers", async () => {
   const { handleWorkspaceChatKit } = await import("@/features/workspace-ai/server/chatkit")
   const history = await import("@/features/workspace-ai/server/chatkit-history")
@@ -94,6 +133,11 @@ describe("composer context evidence",()=>{
     const approved = await dispatch.mock.calls[1][0].json()
     expect(approved.embeddingApproval).toBe("fixture")
     expect(approved).not.toHaveProperty("approvalParent")
+    for (const [reserved, shouldPreserve] of [[false, true], [true, false]]) {
+     dispatch.mockResolvedValueOnce(Response.json({ reserved, failure: { code: "credits_unavailable" } }, { status: 409 }))
+     const refusal = await executeChatKitTurn(new Request("https://workspace.test/execute", { method: "POST", headers, body: raw }))
+     expect(JSON.parse(await refusal.text())).toEqual(shouldPreserve ? { admissionDenied: "credits_unavailable" } : { error: true })
+    }
    } finally { dispatch.mockRestore() }
   } finally { forward.mockRestore() }
  })

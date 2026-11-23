@@ -15,7 +15,7 @@ export const chatQuote = z.object({ maximumCredits: z.number().int().nonnegative
   embeddingApproval: z.string().min(1).max(80).optional(), approvalParent: z.uuid().nullable().optional(),
   billingMode: z.literal("staging_allowance").optional() })
 const execution = z.object({ actor: z.uuid(), scope: newObjectiveTargetSchema, root: z.uuid().nullable(), run: z.uuid(),
-  prompt: z.string().trim().min(1).max(2000), quote: chatQuote, context: composerContextReferencesSchema.optional() })
+  managedOnly: z.literal(true).optional(), prompt: z.string().trim().min(1).max(2000), quote: chatQuote, context: composerContextReferencesSchema.optional() })
 
 export async function executeChatKitTurn(request: Request) {
   try {
@@ -33,6 +33,7 @@ export async function executeChatKitTurn(request: Request) {
     if (!next.target) return new Response(null, { status: 409 })
     const headers = new Headers({ origin: new URL(request.url).origin, host: request.headers.get("host") ?? "",
       cookie: request.headers.get("cookie") ?? "", "content-type": "application/json" })
+    if (turn.managedOnly) headers.set("x-managed-only", "1")
     const research = new Request(request.url, { method: "POST", headers, signal: request.signal,
       body: JSON.stringify({ id: turn.run, target: next.target, parentRunId: parent?.id, prompt: turn.prompt, context: turn.context, skill: "planning", ...quote }) })
     const encoder = new TextEncoder()
@@ -43,6 +44,10 @@ export async function executeChatKitTurn(request: Request) {
         try {
           const response = await executeWorkspaceResearch(research, phase => emit({ activity: researchPhaseLabels[phase] }), delta => emit({ delta }))
           const result = await response.json()
+          if (!response.ok && result.reserved === false && ["credits_unavailable", "usage_limit"].includes(result.failure?.code)) {
+            emit({ admissionDenied: result.failure.code })
+            return
+          }
           if (!response.ok || result.run?.id !== turn.run) throw new Error()
           const run = researchSnapshotSchema.parse(result.run)
           if (run.pendingQuestion) emit({ questionnaire: true })

@@ -257,12 +257,15 @@ export const managedChatNativeContextSchema = z.object({
 }).strict().refine(context => context.sourceId === context.dependencies.records[0].id && context.sourceId === context.sources[0].id
   && context.sources[0].checkedAt === context.sources[0].evidence.readAt)
 const chatReserveCommon = chatIdentity.extend({ questionProfileHash: chatHash.nullable().optional(), nativeContext: managedChatNativeContextSchema.optional(), conversation: z.object({ prompt: z.string().min(1).max(2000), canvasId: z.uuid().nullable(), targetRevision: z.number().int().nonnegative() }).strict(),
-  generationEnabled: z.literal(true), memberBillingEnabled: z.literal(false),
+  generationEnabled: z.literal(true), memberBillingEnabled: z.boolean(),
   tariff: z.object({ version: chatText, model: chatText, inputMicrodollarsPerMillion: chatAmount,
     cachedMicrodollarsPerMillion: chatAmount, outputMicrodollarsPerMillion: chatAmount, microdollarsPerCredit: chatAmount.positive() }).strict(),
 })
 export const reserveManagedChatTurn: ManagedChatAccountingPorts["reserveManagedChatTurn"] = async input => {
-  if (input.generationEnabled !== true || input.memberBillingEnabled !== false)
+  if (input.generationEnabled !== true || (input.memberBillingEnabled && (input.staging || !input.maximumProviderExposureMicrodollars
+    || !Number.isSafeInteger(input.sessionSpendLimitCents) || (input.sessionSpendLimitCents ?? 0) <= 0
+    || (input.sessionSpendLimitCents ?? 0) * 10_000 > input.maximumProviderExposureMicrodollars
+    || input.maxCredits > 125 || input.maxCredits !== Math.ceil(input.maximumProviderExposureMicrodollars / input.tariff.microdollarsPerCredit))))
     return { state: "denied", runId: input.runId, reason: "ai_disabled" }
   if (input.questionProfileHash != null && (!input.staging || input.questionProfileHash !== input.configurationHash))
     return { state: "denied", runId: input.runId, reason: "staging_not_authorized" }
@@ -278,7 +281,7 @@ export const reserveManagedChatTurn: ManagedChatAccountingPorts["reserveManagedC
   }
   if (!Number.isSafeInteger(input.maximumProviderExposureMicrodollars) || (input.maximumProviderExposureMicrodollars ?? 0) <= 0
     || !input.boundEvidence?.trim()) return { state: "denied", runId: input.runId, reason: "provider_exposure_unbounded" }
-  if (!chatReserveCommon.extend({ maximumProviderExposureMicrodollars: chatAmount.positive(), boundEvidence: chatText, maxCredits: chatAmount }).strict().safeParse(input).success)
+  if (!chatReserveCommon.extend({ sessionSpendLimitCents: chatAmount.positive().optional(), maximumProviderExposureMicrodollars: chatAmount.positive(), boundEvidence: chatText, maxCredits: chatAmount }).strict().safeParse(input).success)
     return unknownChat(input.runId)
   return chatAccounting("reserve", { ...input }, chatAdmission)
 }

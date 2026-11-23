@@ -8,9 +8,12 @@ import { useLayoutEffect, useRef, type ReactNode } from "react"
 import { Message, MessageContent } from "@/components/ui/message"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { MessageScrollerProvider, MessageScroller, MessageScrollerViewport, MessageScrollerContent, MessageScrollerItem, MessageScrollerButton } from "@/components/ui/message-scroller"
+import type { ResearchConversationTurn } from "../lib/research-conversation"
 import type { useResearchConversation } from "./use-research-conversation"
 
-export function ResearchConversationView({ conversation, currentId, currentPrompt, pending, panel, onOpenPlan }: {
+export function ResearchConversationView({ conversation, currentId, currentPrompt, pending, panel, onOpenPlan, renderReply, renderPrompt }: {
+  renderPrompt?: (prompt: string) => ReactNode
+  renderReply?: (turn: ResearchConversationTurn) => ReactNode
   onOpenPlan?: (id: string) => void
   conversation: ReturnType<typeof useResearchConversation>; currentId?: string; currentPrompt: string; pending: boolean; panel: ReactNode
 }) {
@@ -42,7 +45,7 @@ export function ResearchConversationView({ conversation, currentId, currentPromp
         <div role="list" aria-label="Conversation" className="flex flex-col gap-5">
           {conversation.turns.filter(turn => !turn.unavailable).map(turn => <MessageScrollerItem key={turn.id} messageId={turn.id} scrollAnchor role="listitem">
             <div className="flex flex-col gap-3">
-                <Message align="end"><MessageContent><Bubble variant="muted"><BubbleContent className="whitespace-pre-wrap">{turn.prompt}</BubbleContent></Bubble></MessageContent></Message>
+                <Message align="end"><MessageContent><Bubble variant="muted"><BubbleContent className="whitespace-pre-wrap">{renderPrompt ? renderPrompt(turn.prompt) : turn.prompt}</BubbleContent></Bubble></MessageContent></Message>
                 {turn.savedPlan && <Message><MessageContent>
                   <Tooltip><TooltipTrigger asChild>
                     <Button variant="outline" className="h-auto max-w-full justify-start rounded-xl px-3 py-2 text-left font-normal shadow-none"
@@ -52,7 +55,7 @@ export function ResearchConversationView({ conversation, currentId, currentPromp
                     </Button>
                   </TooltipTrigger><TooltipContent>Added to board</TooltipContent></Tooltip>
                 </MessageContent></Message>}
-                {turn.id !== current && turn.summary && <Message><MessageContent><ResearchChatReply text={turn.summary} sources={turn.sources} /></MessageContent></Message>}
+                {(renderReply || turn.id !== current) && turn.summary && <Message><MessageContent>{renderReply ? renderReply(turn) : <ResearchChatReply text={turn.summary} sources={turn.sources} />}</MessageContent></Message>}
             </div>
           </MessageScrollerItem>)}
         </div>

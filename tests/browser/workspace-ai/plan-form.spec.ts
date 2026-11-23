@@ -1,0 +1,142 @@
+import { expect, test } from "@playwright/test"
+import { generated, planFormDatabase } from "./plan-form-database"
+
+test("generated form edit, keyboard Add, answer routing, denial and reopen in native PostgreSQL", async ({ page }) => {
+  test.skip(process.env.CH_PLAN_FORM_POSTGRES !== "1", "Set CH_PLAN_FORM_POSTGRES=1 with local PostgreSQL binaries installed.")
+  test.setTimeout(90000)
+  const db = await planFormDatabase()
+  const issues: string[] = []
+  let deny = false, loseFirstPlacementReceipt = true
+  let bind: Record<string,unknown> = {}, saved: Record<string,unknown> = {}
+  page.on("pageerror", error => issues.push(error.message))
+  try {
+    await page.route("**/fixture/plan-form/*", async route => {
+      const path = new URL(route.request().url()).pathname
+      let response: unknown
+      if (path.endsWith("/board")) response = db.board()
+      else {
+        const input = route.request().postDataJSON()
+        if (path.endsWith("/attach")) {
+          bind = input; response = await db.actions.attachManagedPlanForm(input)
+          if (loseFirstPlacementReceipt && response && typeof response === "object" && "placementId" in response) {
+            loseFirstPlacementReceipt = false
+            response = {error:"Placement receipt interrupted"}
+          }
+        }
+        else {
+          if (deny && input.action === "answer") db.actor(db.id(9))
+          try { response = await db.actions.accessManagedPlanFormStep(input) } finally { db.actor(db.org) }
+          if (input.action === "answer" && !deny) saved = input
+        }
+      }
+      await route.fulfill({json:response})
+    })
+    // The managed SDK wire is exercised separately with intercepted provider
+    // events. Deliver its bounded reply to the actual custom chat composer.
+    const prompt = "Generate an editable form asking volunteers when they can help."
+    let turn: { id: string; rootId: string; prompt: string; summary: string; status: string; turn: number; unavailable: boolean } | null = null
+    await page.route("**/__fixture/quote", route => route.fulfill({ json: {
+      billingMode: "staging_allowance", maximumCredits: 0, tariffVersion: "fixture-form",
+    } }))
+    await page.route("**/__fixture/conversation", route => {
+      const rootId = route.request().postDataJSON().rootId
+      return route.fulfill({ json: { entries: turn ? [turn] : [], ...(rootId ? { turns: turn?.id === rootId ? [turn] : [] } : {}) } })
+    })
+    await page.route("**/api/workspace-ai/chatkit", route => {
+      const request = route.request(), id = request.headers()["x-chat-run"]
+      expect(turn).toBeNull()
+      expect(request.headers()["x-chat-client"]).toBe("managed")
+      expect(request.postDataJSON().params.input.content).toEqual([{ type: "input_text", text: prompt }])
+      turn = { id, rootId: id, prompt, summary: JSON.stringify(generated), status: "succeeded", turn: 1, unavailable: false }
+      db.recordGeneration(id)
+      const done = { type: "thread.item.done", item: { id: id + ":assistant", content: [{ text: turn.summary }] } }
+      return route.fulfill({ contentType: "text/event-stream", body: "data: " + JSON.stringify(done) + "\n\n" })
+    })
+    await page.goto("/plan-form.html?staging-quote&chat=managed")
+    await expect(page.getByRole("button",{name:"Edit",exact:true})).toHaveCount(0)
+    const composer = page.getByRole("textbox", { name: "Message", exact: true })
+    await composer.fill(prompt)
+    await composer.press("Enter")
+    await page.getByRole("button",{name:"Edit",exact:true}).click()
+    await page.getByRole("textbox",{name:"Form title"}).fill("Shift availability")
+    await page.getByRole("button",{name:"Done",exact:true}).click()
+    await page.getByRole("combobox",{name:"Plan step",exact:true}).selectOption({index:1})
+    await page.getByRole("combobox",{name:"Next step for Weekday",exact:true}).selectOption("weekday")
+    await page.getByRole("combobox",{name:"Next step for Weekend",exact:true}).selectOption("weekend")
+    await page.getByRole("button",{name:"Add to plan"}).press("Enter")
+    await expect(page.getByText("Placement receipt interrupted",{exact:true})).toBeVisible()
+    const originalOperation = bind.operationId
+    await page.reload()
+    await page.getByRole("button",{name:"Add to plan"}).press("Enter")
+    await expect(page.getByText("Added to plan.",{exact:true})).toBeVisible()
+    expect(bind.operationId).toBe(originalOperation)
+    const first = await db.actions.attachManagedPlanForm(bind)
+    expect(first).toHaveProperty("placementId")
+    expect(db.sql("select count(*) from public.workspace_plan_form_steps")).toBe("1")
+    const sourceId = db.sql("select form_id from public.organization_workspace_placements")
+    const choices = page.getByRole("combobox",{name:"When can you help?"})
+    await choices.selectOption("Weekday")
+    await page.getByRole("button",{name:"Save answer"}).click()
+    await expect(page.getByLabel("Focused step")).toHaveText("Book weekday shift")
+    await page.reload()
+    await expect(choices).toHaveValue("Weekday")
+    await expect(page.getByRole("status").filter({hasText:"Next step Book weekday shift"})).toBeVisible()
+    const replay = await db.actions.accessManagedPlanFormStep(saved)
+    expect(replay).toMatchObject({execution:{revision:1,answer:"Weekday",formId:sourceId}})
+    deny = true
+    await choices.selectOption("Weekend")
+    await page.getByRole("button",{name:"Save answer"}).click()
+    await expect(page.getByRole("alert")).toBeVisible()
+    await page.reload()
+    await expect(choices).toHaveValue("Weekday")
+    deny = false
+    await choices.selectOption("Weekend")
+    await page.getByRole("button",{name:"Save answer"}).click()
+    await expect(page.getByLabel("Focused step")).toHaveText("Book weekend shift")
+    await page.reload()
+    await expect(choices).toHaveValue("Weekend")
+    await expect(page.getByRole("status").filter({hasText:"Next step Book weekend shift"})).toBeVisible()
+    expect(db.sql("select revision from public.workspace_plan_form_answers")).toBe("2")
+    expect(db.sql("select form_id from public.organization_workspace_placements")).toBe(sourceId)
+    // Round-trip a non-form board change through the actor-bound CAS. The board
+    // writer strips the read projection and retains the independently stored binding.
+    expect(db.sql(`begin; set local request.jwt.claim.role='service_role'; set local request.headers='{"x-coach-house-actor-id":"${db.org}"}';
+      with scope as (select state,updated_at,public.read_workspace_canvas_projection('${db.org}','${db.org}')->'state' visible
+      from public.organization_workspace_boards where org_id='${db.org}') select public.commit_workspace_board('${db.org}','${db.org}',
+      updated_at,state,jsonb_set(visible,'{particleGraph,revision}',to_jsonb((visible#>>'{particleGraph,revision}')::int+1)),visible) from scope; commit;`)).toBe("t")
+    expect(db.sql(`select state::text like '%"planStep"%' from public.organization_workspace_boards where org_id='${db.org}'`)).toBe("f")
+    expect(db.board().particles.some((p:{id:string})=>p.id===saved.placementId)).toBeTruthy()
+
+    // Drag the same saved source onto another plan, even though the decision particle is reused.
+    await page.getByRole("combobox",{name:"Plan step",exact:true}).selectOption({index:2})
+    await page.getByRole("combobox",{name:"Next step for Weekday",exact:true}).selectOption("weekday")
+    await page.getByRole("combobox",{name:"Next step for Weekend",exact:true}).selectOption("weekend")
+    const transfer = await page.evaluateHandle(() => new DataTransfer())
+    await page.getByRole("region",{name:"Shift availability"}).first().dispatchEvent("dragstart",{dataTransfer:transfer})
+    const pane = page.locator(".react-flow__pane")
+    const rect = await pane.boundingBox()
+    expect(rect).toBeTruthy()
+    const point = {clientX:Math.round(rect!.x+92),clientY:Math.round(rect!.y+75)}
+    await pane.dispatchEvent("dragover",{dataTransfer:transfer,...point})
+    await pane.dispatchEvent("drop",{dataTransfer:transfer,...point})
+    await expect(page.getByText("Added to plan.",{exact:true})).toBeVisible()
+    expect(db.sql("select count(distinct form_id) from public.organization_workspace_placements")).toBe("1")
+    expect(db.sql("select count(*) from public.workspace_plan_form_steps")).toBe("2")
+    expect(bind.layout).toMatchObject({positionMode:"manual",position:{x:92,y:75}})
+    const second = await db.actions.attachManagedPlanForm(bind)
+    if (!("placementId" in second)) throw new Error(second.error)
+    const other = await db.actions.accessManagedPlanFormStep({action:"read",organizationId:db.org,canvasId:null,formId:sourceId,placementId:second.placementId,
+      objectiveId:bind.objectiveId,planId:bind.planId,stepId:bind.stepId})
+    expect(other).toMatchObject({execution:{answer:null,nextStepId:null,revision:0}})
+    const detached = db.rpc("organization_form_source_command",{p_command:{action:"unplace_form_source",schemaVersion:1,organizationId:db.org,
+      canvasId:null,placementId:saved.placementId,formId:sourceId,operationId:db.id(2050),expectedPlacementRevision:0}})
+    expect(detached.error).toBeNull()
+    expect(db.sql("select revision from public.workspace_plan_form_answers")).toBe("2")
+    const replacement = await db.actions.attachManagedPlanForm({...bind,planId:db.id(2010),operationId:db.id(2051)})
+    if (!("placementId" in replacement)) throw new Error(replacement.error)
+    const restored = await db.actions.accessManagedPlanFormStep({action:"read",organizationId:db.org,canvasId:null,formId:sourceId,placementId:replacement.placementId,
+      objectiveId:bind.objectiveId,planId:db.id(2010),stepId:bind.stepId})
+    expect(restored).toMatchObject({execution:{answer:"Weekend",nextStepId:db.id(2003),revision:2}})
+    expect(issues).toEqual([])
+  } finally { db.close() }
+})

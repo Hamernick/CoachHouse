@@ -405,6 +405,33 @@ describe("default-off managed message route and existing stop action", () => {
    failure: { code: state === "unknown" ? "run_interrupted" : "work_exhausted" } })
   expect(mocks.questionRun).not.toHaveBeenCalled(); expect(mocks.managedClient).not.toHaveBeenCalled(); expect(mocks.reserve).not.toHaveBeenCalled()
  })
+ it("keeps custom chat on the managed executor when the legacy backend is selected", async () => {
+  vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", "legacy")
+  expect(await quoteWorkspaceResearch(chatTarget, undefined, true)).toMatchObject({ failure: { code: "ai_disabled" } })
+  const req = request(chatInput)
+  req.headers.set("x-managed-only", "1")
+  expect(await (await handleWorkspaceResearch(req)).json()).toMatchObject({ reserved: false, failure: { code: "ai_disabled" } })
+  expect(mocks.account).not.toHaveBeenCalled()
+  expect(mocks.provider).not.toHaveBeenCalled()
+ })
+ it("quotes an exhausted commercial wallet and rereads its verified refill without starting a run", async () => {
+  selectManaged()
+  vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENABLED", "1")
+  const { configuration } = managedNormalChatDeployment()
+  vi.stubEnv("WORKSPACE_AI_MANAGED_COMMERCIAL_PROFILE", JSON.stringify({
+    configurationHash: configuration.configurationHash, boundEvidence: "offline-test-profile",
+    maximumProviderExposureMicrodollars: 20000, sessionSpendLimitCents: 1,
+    tariff: { ...configuration.tariff, version: "fixture-paid" },
+  }))
+  try {
+    mocks.account.mockResolvedValue({ enabled: true, lots: [], history: [] })
+    expect(await quoteWorkspaceResearch(chatTarget)).toMatchObject({ availableCredits: 0, maximumCredits: 10, tariffVersion: "fixture-paid" })
+    mocks.account.mockResolvedValue({ enabled: true, lots: [{ kind: "purchased", credits: 1000, spent: 0, reserved: 0, expiresAt: null }], history: [] })
+    expect(await quoteWorkspaceResearch(chatTarget)).toMatchObject({ availableCredits: 1000, maximumCredits: 10 })
+    expect(mocks.managedRun).not.toHaveBeenCalled()
+    expect(mocks.reserve).not.toHaveBeenCalled()
+  } finally { vi.stubEnv("WORKSPACE_AI_MANAGED_COMMERCIAL_PROFILE", undefined) }
+ })
  it("quotes the authorized submission allowance without inventing a credit balance or provider ceiling", async () => {
   selectStaging(); mocks.stagingPolicy.mockResolvedValue(ready())
   expect(await quoteWorkspaceResearch(chatTarget)).toEqual({ billingMode: "staging_allowance", maximumCredits: 0,

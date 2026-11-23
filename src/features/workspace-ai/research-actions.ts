@@ -34,9 +34,10 @@ export async function stopWorkspaceResearchForm(input: unknown) {
   } catch { return { error: "Research could not be stopped. Check status." } }
 }
 
-export async function quoteWorkspaceResearch(target:ResearchTarget, publicBrief?: ResearchPublicBrief) {
+export async function quoteWorkspaceResearch(target:ResearchTarget, publicBrief?: ResearchPublicBrief, managedOnly = false) {
   try {
     const managed = await managedChatRequestDeployment()
+    if (managedOnly && !managed.selected) return { error: "Managed chat is unavailable.", failure: { code: "ai_disabled" } }
     if (managed.localRequested && (!managed.localRequestAllowed || !managed.selected || !managed.configuration.generationEnabled))
       return { error: "Chat is unavailable.", failure: { code: "ai_disabled" } }
     if (managed.selected) {
@@ -45,7 +46,16 @@ export async function quoteWorkspaceResearch(target:ResearchTarget, publicBrief?
       if (!managed.configuration.generationEnabled) return unavailable("ai_disabled")
       const binding = managed.configuration.staging
       if (managed.stagingRequested && !binding) return unavailable("staging_not_authorized")
-      if (!binding) return unavailable("provider_exposure_unbounded")
+      if (!binding) {
+        const config = managed.configuration
+        if (!config.memberBillingEnabled) return unavailable("provider_exposure_unbounded")
+        if (target.mode !== "new_objective" || publicBrief !== undefined || context.target.organizationId !== target.organizationId)
+          return unavailable("admission_unavailable")
+        const account = await readAiAccount(target.organizationId, context.user.id)
+        if (!account.enabled || account.paymentReview) return unavailable("ai_disabled")
+        return { maximumCredits: config.maxCredits, tariffVersion: config.tariff.version, provider: "OpenAI" as const,
+          model: config.tariff.model, availableCredits: aiCreditBalance(account).available }
+      }
       if (managed.questionsEnabled && !managed.configuration.questionProfileHash) return unavailable("staging_not_authorized")
       if (target.mode !== "new_objective" || publicBrief !== undefined || context.target.organizationId !== target.organizationId)
         return unavailable("staging_not_authorized")

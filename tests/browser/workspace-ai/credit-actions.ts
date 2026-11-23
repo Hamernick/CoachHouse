@@ -6,6 +6,11 @@ export const creditAccount: AiCreditAccount = { enabled: true, lots: [{ kind: "p
 const pack = { key: "fixture", credits: 1000, amount: 1000, currency: "usd" }
 const retiredPack = { ...pack, key: "retired-fixture" }
 export async function loadCreditPurchases(organizationId: string) {
+  if (new URLSearchParams(location.search).has("ledger-owner")) {
+    const response = await fetch("/__fixture/ledger-purchases", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ organizationId }) })
+    if (!response.ok) throw new Error("Ledger account unavailable")
+    return response.json() as Promise<{ account: AiCreditAccount; purchases: AiCreditPurchases }>
+  }
   if (localStorage.getItem("credit-read-failure")) throw new Error("Simulated balance outage")
   if (organizationId !== creditOrg) throw new Error("Organization changed")
   const credited = localStorage.getItem("credit-paid") === "true"
@@ -15,12 +20,17 @@ export async function loadCreditPurchases(organizationId: string) {
   const pendingPack = params.has("retired") && localStorage.getItem("credit-order-pack") !== pack.key ? retiredPack : pack
   const purchases: AiCreditPurchases = { canPurchase: !params.has("staff") && !params.has("sales-off"), packs: params.has("sales-off") || params.has("no-packs") ? [] : [pack],
     orders: id ? [{ ...pendingPack, ...(params.has("retired") ? { packKey: pendingPack.key } : {}), id, created_at: new Date().toISOString(), status: credited ? "paid" : localStorage.getItem("credit-expired") === id ? "expired" : "pending", paymentIssue: issue }] : [] }
-  return { account: { ...creditAccount, paymentReview: Boolean(issue), lots: [creditAccount.lots[0],
+  return { account: { ...creditAccount, paymentReview: Boolean(issue), lots: [{ ...creditAccount.lots[0], credits: params.get("chat") === "managed" ? 0 : creditAccount.lots[0].credits },
     ...(credited ? [{ ...creditAccount.lots[0], credits: 1000, restricted: Boolean(issue) }] : []),
     ...(localStorage.getItem("allowance-confirmed") ? [{ kind: "included" as const, credits: 500, spent: 0, reserved: 0, expiresAt: "2026-11-23T12:00:00Z" }] : [])] }, purchases }
 }
 export async function startCreditPurchase(input: { organizationId: string; id: string; pack: string }) {
   const params = new URLSearchParams(location.search)
+  if (params.has("ledger-owner")) {
+    const response = await fetch("/__fixture/ledger-checkout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) })
+    if (!response.ok) throw new Error("Ledger checkout unavailable")
+    return response.json() as Promise<{orderId: string; url: string}>
+  }
   if (params.has("sales-off")) throw new Error("Credit purchases are not enabled.")
   const calls = JSON.parse(localStorage.getItem("credit-calls") || "[]")
   localStorage.setItem("credit-calls", JSON.stringify([...calls, input]))

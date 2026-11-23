@@ -1,0 +1,25 @@
+@media (pointer: coarse) {
+  .session button,
+  .session textarea {
+    min-height: max(44px, var(--workspace-chat-touch-target, 44px));
+  }
+  .session button {
+    min-width: max(44px, var(--workspace-chat-touch-target, 44px));
+    touch-action: manipulation;
+  }
+  .session button,
+  .session p,
+  .session [role="status"],
+  .session summary {
+    font-size: max(14px, calc(var(--workspace-chat-input-size, 16px) * 0.875));
+    line-height: 1.4;
+  }
+  .session button svg {
+    width: max(16px, var(--workspace-chat-input-size, 16px));
+    height: max(16px, var(--workspace-chat-input-size, 16px));
+  }
+  .session textarea {
+    line-height: 1.4;
+    font-size: max(16px, var(--workspace-chat-input-size, 16px));
+  }
+}

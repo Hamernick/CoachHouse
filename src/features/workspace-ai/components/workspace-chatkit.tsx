@@ -20,10 +20,12 @@ import { WorkspaceChatKitReview } from "./workspace-chatkit-review"
 import { WorkspaceChatSidebar } from "./chat-sidebar"
 import { useResearchConversation } from "./use-research-conversation"
 
+import { ManagedChatSession } from "./managed-chat-session"
+
 type Quote = { maximumCredits: number; tariffVersion: string; billingMode?: "staging_allowance"; nativeContext?: boolean }
 const endpoint = "/api/workspace-ai/chatkit"
 
-export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, disabled, commands, onOpenPlan, openDocument, onProposal }: Omit<NewObjectiveTarget, "mode"> & { disabled: boolean; userId: string; commands?: CommandsOption; onProposal?: ComponentProps<typeof WorkspaceChatKitReview>["onProposal"]; openDocument?: () => void; onOpenPlan?: (id: string) => void }) {
+function NativeWorkspaceChat({ userId, organizationId, canvasId, revision, disabled, commands, onOpenPlan, openDocument, onProposal }: Omit<NewObjectiveTarget, "mode"> & { disabled: boolean; userId: string; commands?: CommandsOption; onProposal?: ComponentProps<typeof WorkspaceChatKitReview>["onProposal"]; openDocument?: () => void; onOpenPlan?: (id: string) => void }) {
   const target = useMemo(() => ({ mode: "new_objective" as const, organizationId, canvasId, revision }), [organizationId, canvasId, revision])
   const scope = useMemo(() => ({ userId, organizationId, canvasId }), [userId, organizationId, canvasId])
   const { search } = useComposerContextCache(target)
@@ -265,6 +267,12 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
   </div>
 }
 
+
+export function WorkspaceChatKit(props: ComponentProps<typeof NativeWorkspaceChat>) {
+  const params = useSearchParams()
+  if (["native", "chatkit"].includes(params.get("chat") ?? "")) return <NativeWorkspaceChat {...props} />
+  return <ManagedChatSession key={JSON.stringify([props.userId, props.organizationId, props.canvasId])} {...props} />
+}
 
 export function WorkspaceChatKitDocuments({ children, organizationName, ...chat }: ComponentProps<typeof WorkspaceChatKit> & {
   children: (assistant: ComposerAssistance) => ReactNode

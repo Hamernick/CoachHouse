@@ -68,6 +68,31 @@ export async function verifyWorkspaceChatCanvasAuthority({ postgresDirectory, po
   assert.equal(parsed(readRun(editor)).prompt,'Private prompt')
   assert.equal(parsed(list(editor,null))[0].id,defaultRoot)
   assert.equal(parsed(manage(owner,'read',0,'',false,other)).revision,0)
+  // This fixture supplies an open organization. The canvas, conversation,
+  // authenticated actor and RPC privilege checks are the production functions.
+  sql(`insert into auth.users(id) values('${owner}') on conflict do nothing;`)
+  const supplyOpenOrganization = sql("select to_regprocedure('public.guard_uploaded_document_organization(uuid)') is null") === "t"
+  if (supplyOpenOrganization)
+    sql("create function public.guard_uploaded_document_organization(uuid) returns void language plpgsql as $$begin return; end$$;")
+  sql(file('20261123070000_private_chat_attachments'))
+  const attachment=(actor,thread,existing,fileValue,reference,selectedCanvas=canvas)=> {
+    const arg=value=>value ? `'${JSON.stringify(value)}'::jsonb` : "null"
+    return `${context(actor)}select public.private_chat_attachment('${owner}','${actor}','${selectedCanvas}','${thread}',${existing},${arg(fileValue)},${arg(reference)});`
+  }
+  const fileValue={name:'agenda.md',content:'Opening question'}, draftChat=id(25)
+  const upload=attachment(owner,draftChat,false,fileValue,null)
+  const receipt=parsed(upload)
+  assert.deepEqual(parsed(upload),receipt)
+  assert.deepEqual(parsed(attachment(owner,draftChat,false,null,receipt.reference)),fileValue)
+  assert.deepEqual(parsed(attachment(owner,other,true,fileValue,null)).name,fileValue.name)
+  denied(attachment(owner,other,true,null,receipt.reference),/no rows/)
+  denied(attachment(editor,draftChat,false,null,receipt.reference))
+  denied(attachment(owner,root,true,fileValue,null))
+  denied(attachment(owner,id(99),true,fileValue,null))
+  denied(attachment(owner,draftChat,false,null,{...receipt.reference,revision:id(99)}),/no rows/)
+  denied("set role authenticated;select content from public.workspace_chat_attachments;",/permission denied/)
+  if (supplyOpenOrganization) sql("drop function public.guard_uploaded_document_organization(uuid)")
+  console.log('[private-chat-attachments] Full text, immutable retry, actor/chat/revision scope and direct read denial passed.')
   denied(manage(owner),/Chat unavailable/,'Owner cannot read another actor\'s personal chat')
   denied(readRun(editor,legacy))
   const recoveryBefore=sql('select calls from fixture_chat_recovery')

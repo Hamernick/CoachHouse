@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react"
 import CheckIcon from "lucide-react/dist/esm/icons/check"
 import CopyIcon from "lucide-react/dist/esm/icons/copy"
+import Markdown from "react-markdown"
+import remarkGfm from "remark-gfm"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -19,7 +21,15 @@ export function ResearchChatReply({ text, sources = [] }: { text: string; source
   }, [copied])
 
   return <div className="space-y-2">
-    <Bubble variant="ghost"><BubbleContent className="whitespace-pre-wrap">{text}</BubbleContent></Bubble>
+    <Bubble variant="ghost"><BubbleContent className="prose prose-sm dark:prose-invert min-w-0 max-w-full break-words">
+      <Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
+        img: () => null,
+        a: ({ href, children }) => href && /^(https?:\/\/|\/(?![\/\\]))/i.test(href)
+          ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <>{children}</>,
+        table: ({ children }) => <div className="max-w-full overflow-x-auto"><table>{children}</table></div>,
+        pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+      }}>{text}</Markdown>
+    </BubbleContent></Bubble>
     {sources.length > 0 && <ResearchSources sources={sources} />}
     <div className="flex items-center gap-2">
       <Tooltip>
@@ -39,6 +49,19 @@ export function ResearchChatReply({ text, sources = [] }: { text: string; source
         {copied === "success" ? "Response copied." : copied === "error" ? "Copy failed. Try again." : ""}
       </span>
     </div>
+  </div>
+}
+
+function CodeBlock({ children }: { children: React.ReactNode }) {
+  const [status, setStatus] = useState("")
+  return <div className="max-w-full overflow-hidden">
+    <pre className="overflow-x-auto">{children}</pre>
+    <Button type="button" variant="ghost" size="sm" onClick={async event => {
+      const text = event.currentTarget.previousElementSibling?.textContent
+      if (text === undefined || text === null) return
+      try { await navigator.clipboard.writeText(text); setStatus("Code copied.") }
+      catch { setStatus("Copy failed.") }
+    }}>Copy code</Button><span className="sr-only" role="status">{status}</span>
   </div>
 }
 

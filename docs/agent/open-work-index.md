@@ -1,5 +1,7 @@
 # Open Work Index
 
+**November 23 · Local unified delivery.** The [Unified Delivery Plan](</Users/calebhamernick/Downloads/Coach House - Unified Delivery Plan.md>) owns both journey results, verification commands and remaining gates. Isolated branch `feat/unified-delivery-20261123` from `d0e4d078`.
+
 **November19 task38 native tables:** Local CSV-entry/race and320px export fixes verified75 domain/export +24 browser cases, types/lint. `fix/m2-native-tables-20261119`; canonical PRD B0 holds exact staging491→494 package and independent readback plan. Package unapplied; authenticated staging acceptance pending. Total11/76 complete.
 
 **November19 M2 integration:** Task34 complete; PRD acceptance inventory11/76 complete,65 open. Form/Share source51780b52 integrated onto shared9b19493d through `chore/m2-integration-20261119`;203 acceptance cases,19 browser cases (one scroll-timing assertion recheck), scoped types/lint passed. Canonical PRD B0 contains evidence and remaining gates. No deployment or paid/provider action.

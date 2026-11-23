@@ -58,3 +58,22 @@ class ChatKitTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([i["id"] for i in items], ["saved-run:user", "saved-run:assistant"])
                 self.assertTrue(all(i["thread_id"] == (root or "saved-run") for i in items))
                 self.assertEqual(items[-1]["content"][0]["text"], "Hello")
+
+    async def test_exhaustion_returns_actor_run_denial_without_assistant_receipt(self):
+        env = {"WORKSPACE_CHATKIT_BRIDGE_KEY": "0" * 64, "WORKSPACE_APP_ORIGIN": "http://localhost:3190"}
+        for reason in ("credits_unavailable", "usage_limit"):
+            with self.subTest(reason=reason):
+                client = httpx.AsyncClient(transport=httpx.MockTransport(
+                    lambda _: httpx.Response(200, content=json.dumps({"admissionDenied": reason}) + "\n")))
+                turn = {"actor": "actor", "scope": {"organizationId": "org", "canvasId": None},
+                        "root": None, "run": "preserved-draft", "prompt": "Finish the plan."}
+                context = {"thread": None, "turn": turn, "cookie": ""}
+                request = {"type": "threads.create", "metadata": {}, "params": {"input": {
+                    "content": [{"type": "input_text", "text": turn["prompt"]}], "attachments": [], "inference_options": {}}}}
+                with patch.dict(os.environ, env), patch("app.httpx.AsyncClient", return_value=client):
+                    result = await server.process(json.dumps(request).encode(), context)
+                    events = [json.loads(chunk.decode().removeprefix("data: ").strip()) async for chunk in result]
+                self.assertTrue(any(e.get("name") == "admission_denied" and e["data"] == {"run": turn["run"], "reason": reason}
+                                    for e in events))
+                self.assertFalse(context.get("settled"))
+                self.assertFalse(any(e.get("item", {}).get("type") == "assistant_message" for e in events))

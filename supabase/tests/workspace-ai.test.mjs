@@ -4,14 +4,15 @@ import { execFileSync, spawnSync, spawn } from "node:child_process"
 import { accessSync, constants, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { testResearchDraftRace } from "./workspace-research-draft-races.mjs"
 import { testProviderExposureRaces } from "./workspace-ai-provider-exposure-races.mjs"
 
 const root = process.cwd()
 const postgresDirectory = process.env.POSTGRES_BINDIR?.trim() || resolvePgBin()
-const dataDirectory = mkdtempSync(join(tmpdir(), "ch-workspace-ai-"))
+let dataDirectory
 const port = String(57_000 + (process.pid % 1_000))
-const socketDirectory = "/tmp"
+let socketDirectory
 
 function resolvePgBin() {
   const candidates = []
@@ -68,11 +69,14 @@ function runSqlSection(path, start, end) {
 }
 
 let started = false
-try {
+export function startCommercialDatabase() {
+  if (started) throw new Error("This fixture already owns a database")
+  dataDirectory = mkdtempSync(join(tmpdir(), "ch-workspace-ai-"))
+  socketDirectory = mkdtempSync("/tmp/ch-ai-socket-")
   run("initdb", ["-D", dataDirectory, "-A", "trust", "-U", "postgres"])
   run("pg_ctl", [
     "-D", dataDirectory,
-    "-o", `-F -k ${socketDirectory} -p ${port}`,
+    "-o", `-F -c listen_addresses= -k ${socketDirectory} -p ${port}`,
     "-l", join(dataDirectory, "postgres.log"),
     "-w", "start",
   ])
@@ -126,6 +130,26 @@ try {
   // Synthetic test-only ceiling. Production requires explicit operator configuration.
   run("psql", ["-h",socketDirectory,"-p",port,"-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1","-q"],
     { input: "update public.ai_credit_policy set org_daily_provider_microdollars=10000000;" })
+  // Install the managed-finance dependencies in a separate disposable copy.
+  // Earlier accounting fixtures retain their historical schema and catalog.
+  run("psql", ["-h", socketDirectory, "-p", port, "-U", "postgres", "-d", "postgres", "-c", "create database commercial_ai template postgres"])
+  const commercialSql = (input, variables = {}) => run("psql", ["-h", socketDirectory, "-p", port, "-U", "postgres", "-d", "commercial_ai", "-XAtq", "-v", "ON_ERROR_STOP=1", ...Object.entries(variables).flatMap(([key, value]) => ["-v", key + "=" + value])], { input }).stdout.trim()
+  const source = path => readFileSync(join(root, path), "utf8")
+  commercialSql(source("supabase/tests/free-workspace-access.bootstrap.sql").split("create table public.subscriptions")[0])
+  commercialSql(source("supabase/migrations/20260921002000_preserve_document_activity_actor.sql").split("revoke all on function public.organization_activity_actor_id()")[0])
+  for (const path of [
+    "supabase/migrations/20261114190000_workspace_ai_managed_accounting.sql",
+    "supabase/migrations/20261115170000_workspace_ai_managed_chat_accounting.sql",
+    "supabase/migrations/20261123010000_managed_chat_commercial_credits.sql",
+  ]) commercialSql(source(path))
+  return commercialSql
+}
+
+async function verify() {
+  const commercialSql = startCommercialDatabase()
+  commercialSql(readFileSync(join(root, "supabase/tests/workspace-ai-commercial.assertions.sql"), "utf8"))
+  console.log("[workspace-ai] Commercial eligibility, exhausted draft, verified refill replay, cap, reservation, settlement and cancellation passed.")
+  if (process.argv.includes("--commercial-only")) return
   runSql("supabase/tests/workspace-ai.assertions.sql")
   runSql("supabase/tests/workspace-research.assertions.sql")
   runSql("supabase/tests/workspace-research-history.assertions.sql")
@@ -287,11 +311,21 @@ try {
     where target->'conversation'->>'parentId'='${pendingRoot}'),'one pending continuation wins the parent lock and turn uniqueness');` })
 
   console.log("[workspace-ai] Provider exposure, failed/canceled costs, UTC rollover and organization/platform races; Owner/member limits, stale edits, replay, UTC periods and capped concurrency; purchases, plan/application, accounting, cancellation and recovery passed.")
-} finally {
+}
+
+export function closeCommercialDatabase() {
   if (started) {
     spawnSync(join(postgresDirectory, "pg_ctl"), [
       "-D", dataDirectory, "-m", "fast", "-w", "stop",
     ])
   }
-  rmSync(dataDirectory, { force: true, recursive: true })
+  if (dataDirectory) rmSync(dataDirectory, { force: true, recursive: true })
+  if (socketDirectory) rmSync(socketDirectory, { force: true, recursive: true })
+  started = false
+  dataDirectory = undefined
+  socketDirectory = undefined
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try { await verify() } finally { closeCommercialDatabase() }
 }

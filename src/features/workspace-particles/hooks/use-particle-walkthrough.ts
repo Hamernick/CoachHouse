@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react"
 import type { Node, ReactFlowInstance, Viewport } from "@xyflow/react"
 import { toast } from "@/lib/toast"
+import type { PlanFormOutcomes } from "../lib/particle-plan-branches"
 import type { ParticleGraph } from "../types"
 import type { ParticleNodeData } from "../components/particle-node"
 import { readParticleWalkthrough, type ParticleWalkthroughReference } from "../lib/particle-walkthrough"
@@ -15,8 +16,9 @@ type Session = {
 }
 
 /** Personal navigation only. Persistence, membership and work status stay untouched. */
-export function useParticleWalkthrough({ graph, selectedId, dirty, flow, select, focusCanvas, setNodes, getSelectedIds, inspection }: {
+export function useParticleWalkthrough({ graph, formOutcomes, selectedId, dirty, flow, select, focusCanvas, setNodes, getSelectedIds, inspection }: {
   graph: ParticleGraph | null
+  formOutcomes?: PlanFormOutcomes
   selectedId: string | null
   dirty: RefObject<boolean>
   flow?: RefObject<ReactFlowInstance | null>
@@ -28,8 +30,8 @@ export function useParticleWalkthrough({ graph, selectedId, dirty, flow, select,
 }) {
   const [session, setSession] = useState<Session | null>(null)
   const sessionRef = useRef(session)
-  const latest = useRef({ graph, selectedId, select, focusCanvas, getSelectedIds, flow, inspection })
-  latest.current = { graph, selectedId, select, focusCanvas, getSelectedIds, flow, inspection }
+  const latest = useRef({ graph, formOutcomes, selectedId, select, focusCanvas, getSelectedIds, flow, inspection })
+  latest.current = { graph, formOutcomes, selectedId, select, focusCanvas, getSelectedIds, flow, inspection }
   const update = useCallback((value: Session | null) => { sessionRef.current = value; setSession(value) }, [])
   const cancel = useCallback(() => update(null), [update])
   useEffect(() => cancel(), [graph?.workspaceId, cancel])
@@ -40,7 +42,7 @@ export function useParticleWalkthrough({ graph, selectedId, dirty, flow, select,
   }, [dirty])
   const start = useCallback((reference: ParticleWalkthroughReference, element?: HTMLElement | null) => {
     const current = latest.current
-    const route = readParticleWalkthrough(current.graph, reference)
+    const route = readParticleWalkthrough(current.graph, reference, current.formOutcomes)
     const canvas = current.flow?.current
     if (!canvas || !guard()) return false
     if (!route?.items.length) { toast.error("This plan has no available walkthrough."); return false }
@@ -58,7 +60,7 @@ export function useParticleWalkthrough({ graph, selectedId, dirty, flow, select,
     const active = sessionRef.current
     if (!active || !guard()) return false
     const current = latest.current
-    const route = readParticleWalkthrough(current.graph, active.reference)
+    const route = readParticleWalkthrough(current.graph, active.reference, current.formOutcomes)
     if (!route) return false
     const index = route.items.findIndex(item => item.id === active.currentId)
     // Removed membership has no inferred position: restart explicitly instead.
@@ -92,7 +94,7 @@ export function useParticleWalkthrough({ graph, selectedId, dirty, flow, select,
     return true
   }, [cancel, guard, setNodes])
   const active = session?.reference.workspaceId === graph?.workspaceId ? session : null
-  const route = active ? readParticleWalkthrough(graph, active.reference) : null
+  const route = active ? readParticleWalkthrough(graph, active.reference, formOutcomes) : null
   const planUnavailable = Boolean(active && !route)
   useEffect(() => {
     if (planUnavailable) { cancel(); toast.error("Plan no longer available.") }

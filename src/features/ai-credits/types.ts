@@ -83,8 +83,10 @@ export type ManagedChatReserveInput = ManagedChatIdentity & {
   boundEvidence: string | null
   maxCredits: number
   tariff: AiRateCard
-  /** This build does not activate member billing. */
-  memberBillingEnabled: false
+  /** Commercial admission requires an independently pinned database policy. */
+  memberBillingEnabled: boolean
+  /** Wire limit for the independently qualified commercial profile. */
+  sessionSpendLimitCents?: number
   /** Server-owned opt-in; SQL independently authorizes its reusable staging policy. */
   staging?: ManagedChatStagingBinding
   /** Present only for a separately authorized question-enabled profile. */

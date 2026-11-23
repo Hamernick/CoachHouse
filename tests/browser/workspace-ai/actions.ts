@@ -36,7 +36,9 @@ export const quoteWorkspaceResearch = async (target?: unknown, publicResearch?: 
 }
 export const getWorkspaceResearch = async (id: string, target: unknown) => request("revision-read", {id,target})
 export const listWorkspaceResearch = async (target: unknown) => request("revision-history", {target})
-export const stopWorkspaceResearch = async () => ({error:"Stopping is unavailable in this deterministic fixture."})
+export const stopWorkspaceResearch = async (id: string, target: unknown, partial?: { text: string; proof: string }) =>
+  new URLSearchParams(location.search).get("chat") === "managed" ? request("managed-stop", { id, target, partial })
+    : {error:"Stopping is unavailable in this deterministic fixture."}
 export const objectivePlanningAccessAction = async () => ({isOrganizationOwner:true})
 
 export const accessWorkspaceResearchDraft = (id: string, target: unknown, input?: unknown) => request("research-draft", {id,target,input})

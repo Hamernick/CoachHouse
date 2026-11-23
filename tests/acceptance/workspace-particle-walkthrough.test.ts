@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest"
+import { particleConnectionsToFlow } from "@/features/workspace-particles/lib/particle-flow-adapters"
+import { planFormOutcomeKey } from "@/features/workspace-particles/lib/particle-plan-branches"
 import { readParticleWalkthrough } from "@/features/workspace-particles/lib/particle-walkthrough"
 import { ID, WORKSPACE, graph, particle } from "./fixtures/particle-fixtures"
 
@@ -49,6 +51,13 @@ describe("Particle walkthrough projection", () => {
     const route = readParticleWalkthrough(state, reference)!
     expect(route.items.slice(1).map(item => item.branch)).toEqual(["active", "inactive"])
     expect(route.items[2].condition).toContain("No")
+    const personal = new Map([[planFormOutcomeKey(reference.objectiveId,reference.planId), new Map([[ID(2),"no"]])]])
+    const personalRoute = readParticleWalkthrough(state,reference,personal)!
+    expect(personalRoute.items.slice(1).map(item => item.branch)).toEqual(["inactive","active"])
+    const edges = particleConnectionsToFlow(state,[],[],null,personal)
+    expect(edges.find(edge => edge.source === ID(2) && edge.target === ID(3))?.style?.opacity).toBe(0.3)
+    expect(edges.find(edge => edge.source === ID(2) && edge.target === ID(4))?.style?.opacity).toBe(1)
+    expect(decision.data.selectedOutcome).toBe("yes")
   })
   it("handles the 250-record cap and re-resolves current membership", () => {
     const { state, plan, reference } = fixture(249)

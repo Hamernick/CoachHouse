@@ -1,5 +1,5 @@
 import type { ParticleGraph } from "../types"
-import { particlePlanBranchLabel, particlePlanBranchStates } from "./particle-plan-branches"
+import { particlePlanBranchLabel, particlePlanBranchStates, planFormOutcomeKey, type PlanFormOutcomes } from "./particle-plan-branches"
 
 export type ParticleWalkthroughReference = {
   workspaceId: string
@@ -9,7 +9,7 @@ export type ParticleWalkthroughReference = {
 }
 
 /** Read current authorized membership, never a cached copy of plan content. */
-export function readParticleWalkthrough(graph: ParticleGraph | null, reference: ParticleWalkthroughReference) {
+export function readParticleWalkthrough(graph: ParticleGraph | null, reference: ParticleWalkthroughReference, formOutcomes?: PlanFormOutcomes) {
   if (!graph || graph.workspaceId !== reference.workspaceId) return null
   const objective = graph.particles.find(item => item.id === reference.objectiveId)
   if (objective?.type !== "objective" || objective.workspaceId !== graph.workspaceId) return null
@@ -32,7 +32,7 @@ export function readParticleWalkthrough(graph: ParticleGraph | null, reference: 
     remaining.delete(next)
   }
   const available = graph.particles.filter(item => item.workspaceId === graph.workspaceId && !item.canvasHidden)
-  const states = particlePlanBranchStates(plan, available)
+  const states = particlePlanBranchStates(plan, available, !reference.proposalId ? formOutcomes?.get(planFormOutcomeKey(reference.objectiveId,reference.planId)) : undefined)
   return {
     title: plan.title,
     proposed: Boolean(reference.proposalId),

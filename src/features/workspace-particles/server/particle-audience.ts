@@ -19,6 +19,7 @@ function referencedParticles(particle: Particle): string[] {
   }
   if (particle.type === "activity") {
     const widget = particle.data.widget
+    if (widget?.kind === "form" && widget.planStep) ids.push(widget.planStep.objectiveId, widget.planStep.stepId)
     if (widget?.kind === "document" && widget.source?.kind === "workspace_note") ids.push(widget.source.id)
   }
   return ids

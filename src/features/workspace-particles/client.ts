@@ -87,7 +87,7 @@ export type { ResearchTransport } from "./hooks/use-particle-research"
 
 export { particleCreationPosition, newlyAttachedParticles } from "./lib/particle-creation-placement"
 export { ParticlePlanningGuides } from "./components/particle-planning-guides"
-export { revealParticlePlacement, prepareParticlePlacementReveal, particlePlacementMeasurements } from "./lib/particle-placement-viewport"
+export { revealParticlePlacement, prepareParticlePlacementReveal, particlePlacementMeasurements, placeParticleBesideChat } from "./lib/particle-placement-viewport"
 
 export { ParticleResponsibilityPeople } from "./components/particle-responsibility-fields"
 

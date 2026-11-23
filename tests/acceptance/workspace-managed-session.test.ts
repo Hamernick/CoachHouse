@@ -634,7 +634,7 @@ function normalChatFixture(continuation = false, project = "proj_normal_fixture"
     if (method === "POST" && String(url).endsWith("/events")) return new Response(null, { status: 202, headers: { "x-request-id": "req_normal" } })
     const root = (id: string) => ({ ...turn(null), id, session_id: "sess_normal", subagent_id: null })
     const frames = [
-      ...(!continuation ? [{ type: "agent.session.created", event_id: "event_session", session: { id: "sess_normal" } }] : []),
+      ...(!continuation ? [{ type: "agent.session.created", event_id: "event_session", session: { id: "sess_normal", ...(body?.spend_control ? { spend_control: body.spend_control } : {}) } }] : []),
       ...(continuation ? [{ type: "agent.session.turn.created", event_id: "old", session_id: "sess_normal", turn_id: "turn_older", turn: root("turn_older") },
         { type: "agent.session.turn.output_text.delta", event_id: "old_text", session_id: "sess_normal", turn_id: "turn_older", delta: "Old hidden reply" }] : []),
       { type: "agent.session.turn.created", event_id: "created", session_id: "sess_normal", turn_id: "turn_normal", turn: root("turn_normal") },
@@ -652,7 +652,48 @@ function normalChatFixture(continuation = false, project = "proj_normal_fixture"
     foreign: () => { foreign = true }, reply: (text: string) => { reply = text } }
 }
 
+describe("bounded commercial managed chat", () => {
+  const financial = { memberBillingEnabled: true, sessionSpendLimitCents: 2,
+    maximumProviderExposureMicrodollars: 40_000, boundEvidence: "offline qualified fixture only" }
+
+  it("sends the provider threshold on the actual SDK create request after admission", async () => {
+    const f = normalChatFixture()
+    const result = await runManagedNormalChatTurn({ ...f.input, configuration: { ...f.input.configuration, ...financial } })
+    expect(result.state).toBe("recorded")
+    expect(f.http[0].body).toMatchObject({ spend_control: { limit: 2 } })
+    expect(f.port.reserve).toHaveBeenCalledBefore(vi.mocked(f.port.claim))
+  })
+
+  it("never submits a continuation when the existing provider threshold cannot be verified", async () => {
+    const f = normalChatFixture(true)
+    const result = await runManagedNormalChatTurn({ ...f.input, configuration: { ...f.input.configuration, ...financial } })
+    expect(result.state).not.toBe("recorded")
+    expect(f.http[0]).toMatchObject({ method: "GET" })
+    expect(f.http.some(request => JSON.stringify(request.body).includes("agent.session.input.message"))).toBe(false)
+  })
+})
+
 describe("production normal-message adapter with controlled ports", () => {
+  it("binds form guidance into the profile and settles only validated form output", async () => {
+    const priorHash = managedNormalChatConfigurationHash("proj_normal_fixture")
+    vi.stubEnv("WORKSPACE_AI_FORM_OUTPUTS", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    try {
+      const config = { kind: "plan_form", title: "Attendance", question: "Can you attend?", options: ["Yes", "No"] }
+      const f = normalChatFixture()
+      expect(f.input.configuration.configurationHash).not.toBe(priorHash)
+      f.reply(JSON.stringify(config))
+      const onAnswerDelta = vi.fn()
+      expect(await runManagedNormalChatTurn({ ...f.input, onAnswerDelta })).toMatchObject({
+        state: "recorded", snapshot: { result: { summary: JSON.stringify(config) } },
+      })
+      expect(f.http[0].body).toMatchObject({ agent: { instructions: expect.stringContaining("plan_form") } })
+      expect(onAnswerDelta).not.toHaveBeenCalled()
+      const invalid = normalChatFixture()
+      invalid.reply(JSON.stringify({ ...config, options: ["Yes", "Yes"] }))
+      expect(await runManagedNormalChatTurn(invalid.input)).toMatchObject({ state: "recorded", snapshot: { status: "failed", result: null } })
+    } finally { vi.unstubAllEnvs() }
+  })
   it.each([false, true])("persists a bounded reply and fences old roots; continuation=%s", async continuation => {
     const f = normalChatFixture(continuation)
     const onAnswerDelta = vi.fn(() => expect(f.port.complete).not.toHaveBeenCalled())

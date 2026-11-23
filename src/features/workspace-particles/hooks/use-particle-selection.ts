@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from "react"
 import type { Node, ReactFlowInstance } from "@xyflow/react"
+import type { PlanFormOutcomes } from "../lib/particle-plan-branches"
 import type { ParticleGraph } from "../types"
 import type { ParticleNodeData } from "../components/particle-node"
 import { useParticleExpansion } from "./use-particle-expansion"
@@ -23,7 +24,7 @@ import { readWorkspaceFocusViewport } from "@/lib/workspace-canvas/focus-viewpor
 import { interruptWorkspaceCamera } from "@/lib/workspace-canvas/camera-intent"
 
 export function useParticleSelection({
-  graph,
+  graph, formOutcomes,
   selectedId,
   selectParticle,
   setNodes,
@@ -33,6 +34,7 @@ export function useParticleSelection({
   expansionBlocked = false,
 }: {
   graph: ParticleGraph | null
+  formOutcomes?: PlanFormOutcomes
   selectedId: string | null
   selectParticle: (id: string | null) => void
   setNodes: Dispatch<SetStateAction<Node<ParticleNodeData>[]>>
@@ -154,7 +156,7 @@ export function useParticleSelection({
     else void canvas.setCenter(position.x + width / 2, position.y + height / 2, { zoom: 1, ...animation })
     return true
   }, [graph, flow, select, setNodes])
-  const walkthrough = useParticleWalkthrough({ graph, selectedId, dirty, flow, select, focusCanvas, setNodes, getSelectedIds,
+  const walkthrough = useParticleWalkthrough({ graph, formOutcomes, selectedId, dirty, flow, select, focusCanvas, setNodes, getSelectedIds,
     inspection: { view: inspectorView, shareParticleIds, calendarEntryId: calendarEntryRequest?.id } })
   const cancelWalkthrough = walkthrough.cancel
   const activeWalkthroughId = walkthrough.currentId

@@ -10,3 +10,9 @@ export async function listWorkspaceComposerContext(target: NewObjectiveTarget, q
   if(!response.ok)throw new Error("Context unavailable")
   return response.json()
 }
+
+export async function restoreWorkspaceComposerSources(target: NewObjectiveTarget, references: ComposerContextReference[]) {
+  const response = await fetch("/__fixture/composer-restore", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target, references }) })
+  if (!response.ok) throw new Error("Context unavailable")
+  return response.json()
+}

@@ -102,12 +102,14 @@ export async function readResearchFormRun(id: string, target: ResearchFormTarget
     resultRevision: result ? 1 : null,
     applicability: applied ? "already_applied" : result ? result.responseKind === "proposal" ? "review_required" : "read_only" : "unavailable" })
 }
-export async function readResearchRun(id:string,target:ResearchTarget) {
+export async function readResearchRun(id:string,target:ResearchTarget, options?: { requireManagedChat: boolean }) {
   z.uuid().parse(id)
   const deployment = await managedChatRequestDeployment()
   if (deployment.localRequested && !deployment.localRequestAllowed) throw new ResearchRecoveryError("verification_unavailable")
   const context=await loadResearchContext(target,false)
   const run=researchRunSchema.parse(await readAiRun(id,target.organizationId,context.user.id))
+  if (options?.requireManagedChat && (run.target.mode !== "new_objective" || run.target.runtime !== "managed_chat" || !run.target.conversation))
+    throw new ResearchRecoveryError("scope_mismatch")
   if (run.target.conversation) {
     const { data, error } = await createSupabaseAdminClient({ actorId: context.user.id, requestTimeoutMs: 10000 }).rpc("manage_workspace_research_conversation", {
       p_org_id: target.organizationId, p_actor_id: context.user.id, p_canvas_id: context.canvasId,
@@ -297,6 +299,8 @@ export async function executeWorkspaceResearch(request: Request, reportPhase?: (
   try {
     const body = await (async () => { try { return await readAiRequestBody(request) } catch { throw new ResearchRecoveryError("invalid_request") } })()
     const managed = await managedChatRequestDeployment(request)
+    if (request.headers.get("x-managed-only") === "1" && !managed.selected)
+      return Response.json({ error: "Managed chat is unavailable.", failure: { code: "ai_disabled" }, reserved: false }, { status: 409, headers })
     if (managed.localRequested && (!managed.localRequestAllowed || !managed.selected || !managed.configuration.generationEnabled))
       return Response.json({ error: "Chat is unavailable.", failure: { code: "ai_disabled" }, reserved: Boolean(body && typeof body === "object" && "kind" in body && body.kind === "managed_question_response") }, { status: 409, headers })
     if (body && typeof body === "object" && "kind" in body && body.kind === "managed_question_response") {

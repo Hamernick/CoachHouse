@@ -15,6 +15,7 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react"
 import type { ParticleNodeData } from "../components/particle-node"
+import { usePlanFormOutcomes } from "./use-plan-form-outcomes"
 import { useParticleAssignments } from "./use-particle-assignments"
 import { membershipResponsibilityKey } from "../lib/particle-membership-responsibility"
 import type { PlanningActor } from "../lib/particle-plan-authority"
@@ -69,6 +70,7 @@ export function useParticleFlow({
     getCurrentGraph,
     add,
   } = session
+  const {record: recordPlanFormOutcome, outcomes: formOutcomes} = usePlanFormOutcomes(graph, planningAccess?.userId)
   const [libraryQuery, setLibraryQuery] = useState("")
   const [nodes, setNodes] = useState<Node<ParticleNodeData>[]>([])
   const currentNodes = useRef(nodes)
@@ -168,7 +170,7 @@ export function useParticleFlow({
     (!pending || positions.isSaving())
   const getSelectedIds = useCallback(() => flow.current?.getNodes().filter((node) => node.selected).map((node) => node.id) ?? [], [])
   const { expandedId, expand, collapse, select, focusCanvas, walkthrough, calendarEntryRequest, inspectorView, shareParticleIds } = useParticleSelection({
-    graph,
+    graph, formOutcomes,
     selectedId,
     selectParticle,
     setNodes,
@@ -286,6 +288,7 @@ export function useParticleFlow({
   const controls = useMemo(
     () => ({
       ...session,
+      recordPlanFormOutcome,
       planningAccess,
       assignmentOnCanvas: true,
       canEdit,
@@ -315,6 +318,7 @@ export function useParticleFlow({
     }),
     [
       session,
+      recordPlanFormOutcome,
       planningAccess,
       canEdit,
       images,
@@ -348,10 +352,11 @@ export function useParticleFlow({
             graph,
             layout.routes,
             visibleToolIds,
-            connections.preview
+            connections.preview,
+            formOutcomes
           )
         : [],
-    [graph, layout.routes, visibleToolIds, connections.preview]
+    [graph, layout.routes, visibleToolIds, connections.preview, formOutcomes]
   )
   return { ...controls, controls, nodes, edges, ids, onNodesChange, move }
 }

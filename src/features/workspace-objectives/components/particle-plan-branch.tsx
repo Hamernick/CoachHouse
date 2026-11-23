@@ -2,7 +2,8 @@
 import { OrganizationFormBuilder } from "@/features/organization-forms/client"
 
 import { ParticleButton as Button, ParticleButton, ParticleMenu } from "@/components/ui/particle-ui"
-import { useRef, useState } from "react"
+import { useCallback, useRef, useState } from "react"
+import { ManagedPlanFormAnswer, type PlanFormExecution } from "@/features/workspace-ai/client"
 import { toast } from "@/lib/toast"
 import { MoreHorizontal, Check, X, ChevronRight } from "lucide-react"
 
@@ -29,7 +30,24 @@ export function ParticlePlanBranch({ objective, plan, proposal, controls, action
   const walkthrough = controls.walkthrough
   const walking = walkthrough?.reference?.objectiveId === objective.id && walkthrough.reference.planId === plan.id && walkthrough.reference.proposalId === proposal?.id
   const planning = planningOf(objective)
-  const branchStates=particlePlanBranchStates(plan,controls.graph?.particles ?? [])
+  const bindings = proposal ? [] : (controls.graph?.particles ?? []).flatMap(particle => {
+    const widget = particle.type === "activity" ? particle.data.widget : null
+    if (widget?.kind !== "form" || !widget.source || !widget.sourceRevision || !widget.planStep ||
+      widget.planStep.planId !== plan.id || widget.planStep.objectiveId !== objective.id) return []
+    const question = widget.definition.questions[0]
+    return question?.type === "single_choice" ? [{ particle, formId: widget.source.id, revision: widget.sourceRevision, step: widget.planStep, question }] : []
+  })
+  const [executions, setExecutions] = useState<Record<string, PlanFormExecution | null>>({})
+  const recordPlanFormOutcome = controls.recordPlanFormOutcome
+  const rememberAnswer = useCallback((id: string, execution: PlanFormExecution | null) => {
+    setExecutions(previous => ({...previous, [id]: execution}))
+    recordPlanFormOutcome?.(id, execution)
+  }, [recordPlanFormOutcome])
+  const selectedOutcomes = new Map(bindings.map(({ particle, step, revision }) => {
+    const execution = executions[particle.id]
+    return [step.stepId, execution?.sourceRevision === revision ? execution.outcome : null] as const
+  }))
+  const branchStates=particlePlanBranchStates(plan,controls.graph?.particles ?? [], selectedOutcomes)
   const progress = summarizePlanWork([plan], controls.graph?.particles ?? [])
   const editable = controls.canEdit && !controls.error && (proposal ? proposal.status === "pending" && (actions.owner || proposal.authorId === userId) : actions.owner)
   const save = (value: ParticlePlan, created?: Particle) => proposal
@@ -119,6 +137,12 @@ export function ParticlePlanBranch({ objective, plan, proposal, controls, action
     {!proposal && <p className="px-2 pb-1 text-xs tabular-nums text-muted-foreground">{progress.percent === null ? "No required work" : `${progress.completed} of ${progress.total} required work complete${objective.data.progress?.mode === "ongoing" ? "" : ` · ${progress.percent}%`}${progress.visibleScope ? " · Visible scope" : ""}`}</p>}
     {walking && <PlanWalkthroughControls walkthrough={walkthrough} />}
     <PlanningDisclosure open={open}>
+    {bindings.map(({ particle, formId, revision, step, question }) => <ManagedPlanFormAnswer
+      key={[userId,particle.workspaceId,step.canvasId,particle.id,revision,objective.revision,plan.revision].join("/")}
+      address={{ ...step, placementId: particle.id, formId, organizationId: particle.workspaceId }}
+      title={particle.title} question={question.label} options={question.options} sourceRevision={revision}
+      stepTitle={id => controls.graph?.particles.find(item => item.id === id)?.title}
+      onSaved={rememberAnswer} onFocus={controls.focusCanvas} />)}
       {plan.sources?.length ? <ul aria-label="Research sources" className="flex flex-wrap gap-1 px-2 pb-2">{plan.sources.map(source=><li key={source.id}><a href={source.href} target={source.kind === "web" ? "_blank" : undefined} rel="noreferrer" className="inline-block max-w-60 truncate rounded-full bg-muted px-2 py-1 text-xs underline-offset-2 hover:underline" title={`${source.title} · Checked ${new Date(source.checkedAt).toLocaleDateString()}`}>{source.title}</a></li>)}</ul> : null}
       {stale && <p className="px-2 text-xs text-muted-foreground">Plan or note changed. Reject this proposal and propose changes from the current plan.</p>}
       {proposal && <p className="px-2 pb-1 text-xs text-muted-foreground">{base ? `${added.length} added · ${removed.length} removed from plan · ${addedLinks.length + removedLinks.length} relationship changes${plan.title !== base.title ? " · Renamed" : ""}${JSON.stringify(plan.optionalParticleIds) !== JSON.stringify(base.optionalParticleIds) ? " · Required work changed" : ""}${JSON.stringify(plan.assignments) !== JSON.stringify(base.assignments) ? " · Responsibility changed" : ""}` : "New plan"}</p>}

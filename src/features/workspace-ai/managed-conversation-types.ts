@@ -10,7 +10,7 @@ import type { knowledgeDisclosedRecordSchema } from "./lib/knowledge-tool-contra
 /** Deployment-owned configuration; never accepted from a browser request. */
 export type ManagedConversationConfiguration = Pick<ManagedChatReserveInput,
   "generationEnabled" | "maximumProviderExposureMicrodollars" | "boundEvidence" |
-  "maxCredits" | "tariff" | "memberBillingEnabled" | "staging"> & {
+  "maxCredits" | "tariff" | "memberBillingEnabled" | "sessionSpendLimitCents" | "staging"> & {
     configurationHash: string
     /** Absent for the unchanged plain profile; equals configurationHash when enabled. */
     questionProfileHash?: string

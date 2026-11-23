@@ -585,7 +585,7 @@ describe("chat Return docking", () => {
       [{ x: 2000, y: 300 }, { x: 746, y: 300 }],
       [{ x: 400, y: 2000 }, { x: 400, y: 568 }],
     ]) {
-      const dock = resolveChatReturnDock(previous, target, target, surface, [], true)!
+      const dock: { x: number; y: number } = resolveChatReturnDock(previous, target, target, surface, [], true)!
       expect(dock).toEqual(expected)
       previous = dock
     }
@@ -594,7 +594,7 @@ describe("chat Return docking", () => {
     let previous: { x: number; y: number } | null = null
     for (let angle = -0.9; angle <= -0.6; angle += 0.001) {
       const target = { x: 400 + 2000 * Math.cos(angle), y: 300 + 2000 * Math.sin(angle) }
-      const dock = resolveChatReturnDock(previous, target, target, surface, [], true)!
+      const dock: { x: number; y: number } = resolveChatReturnDock(previous, target, target, surface, [], true)!
       if (previous) expect(Math.hypot(dock.x - previous.x, dock.y - previous.y)).toBeLessThan(1)
       previous = dock
     }

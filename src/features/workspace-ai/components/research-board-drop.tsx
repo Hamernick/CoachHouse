@@ -5,13 +5,18 @@ import { ParticleButton } from "@/components/ui/particle-ui"
 import { useReactFlow } from "@xyflow/react"
 import type { ResearchPlacement } from "../lib/research-placement"
 
+import type { ParticleGraph } from "@/features/workspace-particles"
+type PlanFormCanvas = { graph: ParticleGraph | null; owner: boolean; refresh: () => Promise<boolean>; actorId: string }
+const PlanFormCanvasContext = createContext<PlanFormCanvas | null>(null)
+export const usePlanFormCanvas = () => useContext(PlanFormCanvasContext)
+
 const MIME = "application/x-coach-house-research"
 type Drag = { id: string; place: (position: ResearchPlacement) => Promise<void> }
 const DropContext = createContext<{ begin: (drag: Drag) => void; cancel: () => void } | null>(null)
 
 /** Drag carries only an ephemeral identity; the live review owns the authorized save. */
-export function ResearchBoardDropProvider({ children, canvas, enabled }: {
-  children: ReactNode; canvas: HTMLElement | null; enabled: boolean
+export function ResearchBoardDropProvider({ children, canvas, enabled, planForms }: {
+  children: ReactNode; canvas: HTMLElement | null; enabled: boolean; planForms?: PlanFormCanvas
 }) {
   const flow = useReactFlow()
   const active = useRef<Drag | null>(null)
@@ -40,7 +45,7 @@ export function ResearchBoardDropProvider({ children, canvas, enabled }: {
     }
   }, [canvas, enabled, flow])
   const value = useMemo(() => ({ begin: (drag: Drag) => { active.current = drag }, cancel: () => { active.current = null } }), [])
-  return <DropContext.Provider value={value}>{children}</DropContext.Provider>
+  return <PlanFormCanvasContext.Provider value={planForms ? (enabled ? planForms : { ...planForms, owner: false }) : null}><DropContext.Provider value={value}>{children}</DropContext.Provider></PlanFormCanvasContext.Provider>
 }
 
 export function useResearchBoardDrag(place: (position: ResearchPlacement) => Promise<void>, disabled: boolean) {
@@ -49,7 +54,7 @@ export function useResearchBoardDrag(place: (position: ResearchPlacement) => Pro
   useEffect(() => () => context?.cancel(), [context])
   return {
     draggable: Boolean(context && !disabled),
-    onDragStart: (event: DragEvent<HTMLButtonElement>) => {
+    onDragStart: (event: DragEvent<HTMLElement>) => {
       if (!context || latest.current.disabled) { event.preventDefault(); return }
       const id = crypto.randomUUID()
       event.dataTransfer.effectAllowed = "copy"
