@@ -40,14 +40,8 @@ export function edgeTarget(target: Point, size: Point, obstacles: Rect[], previo
   for (let x = insetX; x <= size.x - insetX; x += footprint.width + GAP) for (let y = insetY; y <= size.y - insetY; y += footprint.height + GAP) interior.push({ x, y })
   return nearest(interior)
 }
-/** Keep a safe dock for the whole away session; camera movement only changes the arrow direction. */
+/** Follow the ray toward chat along the safe viewport perimeter. */
 export function resolveChatReturnDock(previous: Point | null, inline: Point, target: Point, size: Point, obstacles: Rect[], offscreen: boolean): Point | null {
-  if (previous && free(previous, size, obstacles, GAP, CHAT_RETURN_FOOTPRINT)) return previous
   if (!offscreen && free(inline, size, obstacles, GAP, CHAT_RETURN_FOOTPRINT)) return inline
   return edgeTarget(target, size, obstacles, previous, CHAT_RETURN_FOOTPRINT)
-}
-export function safeTransition(from: Point | null, to: Point, obstacles: Rect[], footprint: Footprint = defaultFootprint) {
-  if (!from) return false
-  const swept = { x: Math.min(from.x, to.x) - footprint.width / 2, y: Math.min(from.y, to.y) - footprint.height / 2, width: Math.abs(to.x - from.x) + footprint.width, height: Math.abs(to.y - from.y) + footprint.height }
-  return (Math.abs(from.x - to.x) < 1 || Math.abs(from.y - to.y) < 1) && obstacles.every(o => !overlaps(swept, o, GAP))
 }

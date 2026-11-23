@@ -1,7 +1,7 @@
 import { researchVisiblePlacement } from "@/features/workspace-particles/lib/research-visible-placement"
 import { researchPlanOperations } from "@/features/workspace-particles/lib/research-plan"
 import { particlePlacementBounds } from "@/features/workspace-particles/lib/particle-creation-placement"
-import { CHAT_RETURN_FOOTPRINT, buttonRect, free, isChatAway, overlaps, resolveChatReturnDock, safeTransition } from "@/lib/workspace-canvas/canvas-chat-geometry"
+import { CHAT_RETURN_FOOTPRINT, buttonRect, free, isChatAway, overlaps, resolveChatReturnDock } from "@/lib/workspace-canvas/canvas-chat-geometry"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -577,10 +577,26 @@ it.each(["answer", "clarify"] as const)("refuses to materialize a %s as a board 
 
 describe("chat Return docking", () => {
   const surface = { x: 800, y: 600 }
-  it("keeps a safe dock stationary as the offscreen chat moves", () => {
-    const dock = resolveChatReturnDock(null, { x: -80, y: 200 }, { x: -1000, y: 200 }, surface, [], true)!
-    for (const target of [{ x: 2000, y: -1000 }, { x: 2000, y: 2000 }, { x: -2000, y: 2000 }]) {
-      expect(resolveChatReturnDock(dock, target, target, surface, [], true)).toBe(dock)
+  it("tracks all four edges as chat moves, independent of its previous dock", () => {
+    let previous: { x: number; y: number } | null = null
+    for (const [target, expected] of [
+      [{ x: -1000, y: 300 }, { x: 54, y: 300 }],
+      [{ x: 400, y: -1000 }, { x: 400, y: 32 }],
+      [{ x: 2000, y: 300 }, { x: 746, y: 300 }],
+      [{ x: 400, y: 2000 }, { x: 400, y: 568 }],
+    ]) {
+      const dock = resolveChatReturnDock(previous, target, target, surface, [], true)!
+      expect(dock).toEqual(expected)
+      previous = dock
+    }
+  })
+  it("moves continuously around a corner", () => {
+    let previous: { x: number; y: number } | null = null
+    for (let angle = -0.9; angle <= -0.6; angle += 0.001) {
+      const target = { x: 400 + 2000 * Math.cos(angle), y: 300 + 2000 * Math.sin(angle) }
+      const dock = resolveChatReturnDock(previous, target, target, surface, [], true)!
+      if (previous) expect(Math.hypot(dock.x - previous.x, dock.y - previous.y)).toBeLessThan(1)
+      previous = dock
     }
   })
   it("reserves the expanded label when an arrow alone would fit", () => {
@@ -590,7 +606,6 @@ describe("chat Return docking", () => {
     const dock = resolveChatReturnDock(previous, previous, { x: -1000, y: 100 }, surface, obstacles, true)!
     expect(dock).not.toEqual(previous)
     expect(free(dock, surface, obstacles, 10, CHAT_RETURN_FOOTPRINT)).toBe(true)
-    expect(safeTransition({ x: 100, y: 100 }, { x: 400, y: 100 }, obstacles, CHAT_RETURN_FOOTPRINT)).toBe(false)
   })
   it("finds a new safe dock when resizing removes the current one", () => {
     const small = { x: 320, y: 240 }, previous = { x: 700, y: 550 }

@@ -3,11 +3,11 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { useReactFlow, useViewport } from "@xyflow/react"
-import { motion, useReducedMotion } from "motion/react"
+import { useReducedMotion } from "motion/react"
 import ArrowUpIcon from "lucide-react/dist/esm/icons/arrow-up"
 import { Button } from "@/components/ui/button"
 import { beginWorkspaceCameraIntent } from "@/lib/workspace-canvas/camera-intent"
-import { CHAT_RETURN_CONTROL, CHAT_RETURN_FOOTPRINT, GAP, free, isChatAway, resolveChatReturnDock, safeTransition, visibleFraction, type Point, type Rect } from "@/lib/workspace-canvas/canvas-chat-geometry"
+import { CHAT_RETURN_CONTROL, CHAT_RETURN_FOOTPRINT, GAP, free, isChatAway, resolveChatReturnDock, visibleFraction, type Point, type Rect } from "@/lib/workspace-canvas/canvas-chat-geometry"
 
 export const WorkspaceCanvasChatContext = createContext(false)
 
@@ -42,7 +42,7 @@ function AnchoredChat({ children }: { children: ReactNode }) {
   const [offscreen, setOffscreen] = useState(false)
   const [returning, setReturning] = useState(false)
   const [notice, setNotice] = useState("")
-  const [returnDock, setReturnDock] = useState<{ point: Point; previous: Point | null; perimeter: boolean } | null>(null)
+  const [returnDock, setReturnDock] = useState<{ point: Point; perimeter: boolean } | null>(null)
   const [returnHovered, setReturnHovered] = useState(false)
   const [returnFocused, setReturnFocused] = useState(false)
   const returnVersion = useRef(0)
@@ -143,12 +143,11 @@ function AnchoredChat({ children }: { children: ReactNode }) {
     }
     setReturnDock(current => {
       const perimeter = Boolean(current?.perimeter || offscreen || !free({ x: inline.x, y: inline.y }, size, obstacles, GAP, CHAT_RETURN_FOOTPRINT))
-      const held = current && (current.perimeter || returnHovered || returnFocused) ? current.point : null
-      const point = resolveChatReturnDock(held, { x: inline.x, y: inline.y }, { x: projected.x, y: projected.y }, size, obstacles, perimeter)
+      const point = resolveChatReturnDock(current?.point ?? null, { x: inline.x, y: inline.y }, { x: projected.x, y: projected.y }, size, obstacles, perimeter)
       if ((!point && !current) || (point && current && point.x === current.point.x && point.y === current.point.y && perimeter === current.perimeter)) return current
-      return point ? { point, previous: current?.point ?? null, perimeter } : null
+      return point ? { point, perimeter } : null
     })
-  }, [away, anchor, surface, inline.x, inline.y, projected.x, projected.y, size, obstacles, offscreen, returnHovered, returnFocused])
+  }, [away, anchor, surface, inline.x, inline.y, projected.x, projected.y, size, obstacles, offscreen])
 
   useEffect(() => {
     if (!surface || !returning) return
@@ -191,10 +190,10 @@ function AnchoredChat({ children }: { children: ReactNode }) {
   }
 
   const returnButton = away && anchor && returnDock && surface ? createPortal(
-    <motion.div data-canvas-chat-return="true" className="pointer-events-none absolute top-0 left-0 z-30"
-      style={{ width: CHAT_RETURN_FOOTPRINT.width, height: CHAT_RETURN_FOOTPRINT.height, "--return-compact": `${CHAT_RETURN_CONTROL.compact}px`, "--return-touch": `${CHAT_RETURN_CONTROL.touch}px` } as CSSProperties}
-      initial={false} animate={{ x: returnDock.point.x - CHAT_RETURN_FOOTPRINT.width / 2, y: returnDock.point.y - CHAT_RETURN_FOOTPRINT.height / 2 }}
-      transition={{ duration: returnDock.perimeter && !reduced && safeTransition(returnDock.previous, returnDock.point, obstacles, CHAT_RETURN_FOOTPRINT) ? .12 : 0 }}>
+    <div data-canvas-chat-return="true" className="pointer-events-none absolute top-0 left-0 z-30"
+      style={{ width: CHAT_RETURN_FOOTPRINT.width, height: CHAT_RETURN_FOOTPRINT.height,
+        transform: `translate(${returnDock.point.x - CHAT_RETURN_FOOTPRINT.width / 2}px, ${returnDock.point.y - CHAT_RETURN_FOOTPRINT.height / 2}px)`,
+        "--return-compact": `${CHAT_RETURN_CONTROL.compact}px`, "--return-touch": `${CHAT_RETURN_CONTROL.touch}px` } as CSSProperties}>
       <div data-canvas-chat-return-control data-expanded={expandedReturn}
         className="pointer-events-auto absolute top-1/2 h-[var(--return-size)] w-full -translate-y-1/2 [--return-size:var(--return-compact)] transition-[clip-path] duration-150 ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none motion-reduce:duration-0 [@media(any-pointer:coarse)]:[--return-size:var(--return-touch)]"
         style={{ clipPath: expandedReturn ? "inset(0px 0px 0px 0px round 999px)" : "inset(0px calc((100% - var(--return-size)) / 2) 0px calc((100% - var(--return-size)) / 2) round 999px)" }}
@@ -210,7 +209,7 @@ function AnchoredChat({ children }: { children: ReactNode }) {
           <span aria-hidden data-canvas-chat-return-label className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-150 motion-reduce:transition-none motion-reduce:duration-0 ${expandedReturn ? "opacity-100" : "opacity-0"}`}>return</span>
         </Button>
       </div>
-    </motion.div>, surface) : null
+    </div>, surface) : null
 
   // ChatKit lays out once in canvas coordinates. The canvas transform handles zoom.
   const panelScale = chatKit ? 1 : touch ? returnScale : Math.max(returnScale, renderedZoom)

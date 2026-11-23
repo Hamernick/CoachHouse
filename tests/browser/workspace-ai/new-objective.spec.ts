@@ -611,7 +611,7 @@ test("anchored chat pans and scales with the canvas, stays non-draggable, and re
 for (const touch of [false, true]) {
   test.describe(`Return control with ${touch ? "touch and reduced motion" : "desktop motion"}`, () => {
     test.use({ hasTouch: touch })
-    test("docks without chasing the canvas and morphs without moving its hit region", async ({ page }) => {
+    test("tracks the canvas edge while panning and keeps its hit region stable while morphing", async ({ page }) => {
       await page.emulateMedia({ reducedMotion: touch ? "reduce" : "no-preference" })
       expect(await page.evaluate(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches)).toBe(touch)
       await setup(page, false, false, undefined, true)
@@ -636,7 +636,7 @@ for (const touch of [false, true]) {
       await expect(button).toBeVisible()
       await expect(control).toHaveAttribute("data-expanded", "false")
       await expect(button).toHaveCSS("height", touch ? "44px" : "28px")
-      const position = (await dock.boundingBox())!
+      let position = (await dock.boundingBox())!
       const origin = await dock.evaluate(el => {
         const box = el.getBoundingClientRect(), surface = el.closest(".workspace-layout-surface")!.getBoundingClientRect()
         const transform = new DOMMatrixReadOnly(getComputedStyle(el).transform)
@@ -652,10 +652,14 @@ for (const touch of [false, true]) {
           return Math.max(Math.abs(current.x - position.x), Math.abs(current.y - position.y))
         }).toBeLessThan(1)
       }
-      await pan(780, 480)
-      await expectStationary()
-      await pan(850, 300)
-      await expectStationary()
+      for (const [x, y] of [[780, 480], [200, 780]]) {
+        await pan(x, y)
+        await expect.poll(async () => {
+          const current = (await dock.boundingBox())!
+          return Math.hypot(current.x - position.x, current.y - position.y)
+        }).toBeGreaterThan(2)
+        position = (await dock.boundingBox())!
+      }
       const hit = async (offset: number) => {
         const box = (await button.boundingBox())!
         return page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest('[aria-label="Return to chat"]')), { x: box.x + box.width / 2 + offset, y: box.y + box.height / 2 })
