@@ -3,8 +3,6 @@ import { test, expect } from "@playwright/test"
 const viewer = "99500000-0000-4000-8000-000000000003"
 
 test("first load and reload reserve sidebar rows until each authorized list settles", async ({ page }) => {
-  // This check gates history reads independently of the remote transcript iframe.
-  await page.route("https://cdn.platform.openai.com/**/chatkit.js", route => route.fulfill({ contentType: "application/javascript", body: "" }))
   let admit!: () => void, list!: () => void
   let admission = new Promise<void>(resolve => { admit = resolve })
   let history = new Promise<void>(resolve => { list = resolve })

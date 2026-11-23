@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test"
 import { embeddingDisclosureFixture } from "../../acceptance/fixtures/document-embedding-fixtures"
 import { scope } from "./fixture-data"
 
-for (const existing of [false, true]) test(`ChatKit opens document consent in the ${existing ? "selected" : "new"} conversation`, async ({ page }) => {
+for (const existing of [false, true]) test(`the managed composer opens document consent in the ${existing ? "selected" : "new"} conversation`, async ({ page }) => {
   const id = "00000000-0000-4000-8000-000000000975"
   const target = { mode: "new_objective", organizationId: scope.organizationId, canvasId: null, revision: 0 }
   const entry = { id, rootId: id, turn: 1, createdAt: "2026-11-19T12:00:00Z", status: "succeeded", responseKind: "answer", title: "Earlier conversation", target }
@@ -15,8 +15,15 @@ for (const existing of [false, true]) test(`ChatKit opens document consent in th
     return route.fulfill({ json: { target } })
   })
   await page.route("**/__fixture/quote", route => route.fulfill({ json: { maximumCredits: 10, tariffVersion: "fixture-v1", embedding: embeddingDisclosureFixture } }))
-  await page.route("**/api/workspace-ai/research", route => { sends.push(route.request().method()); return route.abort() })
+  for (const endpoint of ["chatkit", "research"]) {
+    await page.route(`**/api/workspace-ai/${endpoint}`, route => { sends.push(endpoint); return route.abort() })
+  }
   await page.goto("/?revisions&new-objective&staging-quote&chat=chatkit")
+  if (existing) await expect(page.getByText("Earlier answer", { exact: true })).toBeVisible()
+  const composer = page.getByRole("form", { name: "Chat composer" })
+  await composer.getByRole("textbox", { name: "Message" }).fill("Help with our documents")
+  const send = composer.getByRole("button", { name: "Send message" })
+  await expect(send).toBeDisabled()
   const reviewQuote = page.waitForResponse(response => response.url().endsWith("/__fixture/quote"))
   await page.getByRole("button", { name: "Review document processing agreement" }).click()
   await reviewQuote
@@ -26,30 +33,29 @@ for (const existing of [false, true]) test(`ChatKit opens document consent in th
   await expect(page.getByText(/Document search sends permitted document excerpts/)).toBeVisible()
   await approve.click()
   await expect(page.getByRole("button", { name: "Document processing approved" })).toBeDisabled()
+  await expect(send).toBeEnabled()
   expect(parents).toEqual(existing ? [id] : [])
   expect(sends).toEqual([])
 })
 
-test("canvas Return restores keyboard focus to the visible ChatKit control", async ({ page }) => {
+test("canvas Return restores keyboard focus to the managed composer through the old ChatKit URL", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" })
   await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
   await page.goto("/?revisions&chat=chatkit&visible-placement")
   const minimize = page.getByRole("button", { name: "Minimize chat" })
-  const editor = page.frameLocator("openai-chatkit iframe").getByRole("textbox")
+  const editor = page.getByRole("textbox", { name: "Message" })
+  const panel = page.getByRole("region", { name: "Chat conversation" })
   await expect(minimize).toBeInViewport({ ratio: 1 })
   await expect(editor).toBeVisible()
+  await expect(panel).toBeVisible()
   const view = page.viewportSize()!
-  const host = page.locator("openai-chatkit")
-  await expect(editor).toHaveAccessibleName("Plan anything…")
-  await expect(host).toHaveCSS("overflow", "hidden")
-  expect(await host.evaluate(el => parseFloat(getComputedStyle(el).borderTopLeftRadius))).toBeGreaterThan(0)
-  const height = await host.evaluate(el => el.clientHeight)
+  await expect(page.locator("openai-chatkit")).toHaveCount(0)
+  const host = page.locator("[data-workspace-chat-session]")
   const initialWidth = (await host.boundingBox())!.width
   expect(initialWidth).toBeLessThanOrEqual(768)
   await page.mouse.move(view.width * .75, view.height - 22)
   await page.mouse.wheel(0, -200)
   await expect.poll(async () => (await host.boundingBox())!.width).toBeGreaterThan(initialWidth)
-  expect(await host.evaluate(el => el.clientHeight)).toBe(height)
   async function returnWithKeyboard() {
     await page.mouse.move(view.width * .75, view.height - 22)
     await page.mouse.down()
@@ -61,15 +67,16 @@ test("canvas Return restores keyboard focus to the visible ChatKit control", asy
   await expect(editor).toBeFocused()
   await editor.fill("Keep this draft")
   await minimize.press("Enter")
-  // The canvas transform can round iframe bounds by a fraction of a pixel.
+  // The canvas transform can round the bounds by a fraction of a pixel.
   await expect(editor).toBeInViewport({ ratio: .99 })
-  await expect(page.frameLocator("openai-chatkit iframe").getByRole("button", { name: "Send message" })).toBeInViewport({ ratio: .99 })
-  expect(await host.evaluate(el => el.clientHeight)).toBeLessThan(height)
+  await expect(page.getByRole("button", { name: "Send message" })).toBeInViewport({ ratio: .99 })
+  await expect(panel).toBeHidden()
   await returnWithKeyboard()
   await expect(editor).toBeFocused()
-  await expect(editor).toHaveText("Keep this draft")
+  await expect(editor).toHaveValue("Keep this draft")
   await page.getByRole("button", { name: "Open chat" }).click()
-  expect(await host.evaluate(el => el.clientHeight)).toBe(height)
+  await expect(panel).toBeVisible()
+  await expect(editor).toHaveValue("Keep this draft")
 })
 
 test("history failure and automatic retry keep the new chat composer and its draft", async ({ page }) => {
@@ -77,17 +84,20 @@ test("history failure and automatic retry keep the new chat composer and its dra
   await page.route("**/__fixture/conversation", route => route.fulfill({ json: offline
     ? { error: "Chat could not be loaded. Retry." } : { entries: [] } }))
   await page.goto("/?revisions&chat=chatkit&visible-placement")
-  const editor = page.frameLocator("openai-chatkit iframe").getByRole("textbox")
+  const editor = page.getByRole("textbox", { name: "Message" })
   await editor.fill("Unsent")
+  const shell = page.locator("[data-managed-composer]")
+  const initialWidth = (await shell.boundingBox())!.width
   offline = true
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
   const unavailable = page.getByText("Chats temporarily unavailable.", { exact: true })
   await expect(unavailable).toBeVisible()
   await expect(page.locator("[data-workspace-chatkit]").getByRole("alert")).toHaveCount(0)
-  await expect(editor).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole("group", { name: "Chat composer unavailable" })).toBeInViewport({ ratio: .99 })
+  expect((await shell.boundingBox())!.width).toBeCloseTo(initialWidth, 0)
   offline = false
   await expect(unavailable).toHaveCount(0)
-  await expect(editor).toHaveText("Unsent")
+  await expect(editor).toHaveValue("Unsent")
 })
 
 test("history retries back off, pause in hidden tabs, and stop after three attempts", async ({ page }) => {
@@ -98,7 +108,7 @@ test("history retries back off, pause in hidden tabs, and stop after three attem
     reads++
     return route.fulfill({ json: unavailable ? { error: "Chat could not be loaded. Retry." } : { entries: [] } })
   })
-  await page.goto("/?revisions&new-objective")
+  await page.goto("/?revisions&new-objective&chat=managed")
   const status = page.getByText("Chats temporarily unavailable.", { exact: true })
   await expect(status).toBeVisible()
   const first = reads

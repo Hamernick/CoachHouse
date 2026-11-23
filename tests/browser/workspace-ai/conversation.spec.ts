@@ -182,26 +182,25 @@ for (const chat of ["workspace", "chatkit"]) test(`chat sidebar collapses, renam
   const entries = ["First chat", "Second chat", "Third chat"].map((title, index) => ({
     id: `00000000-0000-4000-8000-${String(index + 201).padStart(12, "0")}`,
     rootId: `00000000-0000-4000-8000-${String(index + 201).padStart(12, "0")}`,
-    turn: 1, createdAt: `2026-11-05T12:0${index}:00Z`, status: "failed", title, pinned: false, metadataRevision: 0, deleted: false,
+    turn: 1, createdAt: `2026-11-05T12:0${index}:00Z`, status: "succeeded", responseKind: "answer", title, pinned: false, metadataRevision: 0, deleted: false,
   }))
-  let providerCalls = 0
-  if (chat === "chatkit") await page.route("**/api/workspace-ai/chatkit", route => {
-    const { type, params } = route.request().postDataJSON()
-    if (!["threads.get_by_id", "items.list"].includes(type)) { providerCalls++; return route.abort() }
-    const entry = entries.find(row => row.rootId === params.thread_id && !row.deleted)
-    if (!entry) return route.fulfill({ status: 404 })
-    const items = { data: [{ type: "assistant_message", id: entry.id + ":assistant", thread_id: entry.rootId,
-      created_at: entry.createdAt, content: [{ type: "output_text", text: "Saved answer " + entry.id, annotations: [] }] }], has_more: false, after: null }
-    return route.fulfill({ json: type === "items.list" ? items : { id: entry.rootId, created_at: entry.createdAt,
-      title: entry.title, status: { type: "active" }, items } })
-  })
-  await page.route("**/api/workspace-ai/research", route => { providerCalls++; return route.abort() })
+  let transportCalls = 0
+  await page.route(/\/api\/workspace-ai\/(research|chatkit)$/, route => { transportCalls++; return route.abort() })
+  await page.route("https://cdn.platform.openai.com/**/chatkit.js", route => { transportCalls++; return route.abort() })
   await page.route("**/__fixture/conversation", route => {
-    const {rootId} = route.request().postDataJSON()
+    const { rootId } = route.request().postDataJSON()
     const current = entries.filter(entry => !entry.deleted && (!rootId || entry.rootId === rootId))
-    return route.fulfill({json:{entries:current, ...(rootId ? {turns:current.map(entry => ({...entry,prompt:"Earlier request",summary:null,applied:false,unavailable:false}))} : {})}})
+    return route.fulfill({ json: { entries: current, ...(rootId ? { turns: current.map(entry => ({ ...entry,
+      prompt: "Earlier request", summary: "Saved answer " + entry.id, applied: false, unavailable: false })) } : {}) } })
   })
-  await page.route("**/__fixture/revision-read", route => route.fulfill({json:{run:{version:1,id:route.request().postDataJSON().id,status:"failed",credits:0,result:null,resultRevision:null,applicability:"unavailable"}}}))
+  await page.route("**/__fixture/revision-read", route => {
+    const { id, target } = route.request().postDataJSON()
+    const entry = entries.find(row => row.id === id && !row.deleted)
+    if (!entry) return route.fulfill({ json: { error: "Chat unavailable." } })
+    return route.fulfill({ json: { run: { version: 1, id, status: "succeeded", credits: 0, resultRevision: 1,
+      applicability: "read_only", result: { runId: id, target, responseKind: "answer", title: entry.title,
+        summary: "Saved answer " + entry.id, questions: [], decisions: [], removeReferences: [], sources: [], items: [] } } } })
+  })
   await page.route("**/__fixture/conversation-update", route => {
     const {change} = route.request().postDataJSON()
     const entry = entries.find(entry => entry.rootId === change.rootId)!
@@ -217,8 +216,9 @@ for (const chat of ["workspace", "chatkit"]) test(`chat sidebar collapses, renam
   const recent = sidebar.getByRole("button",{name:"Recents",exact:true})
   const newChat = sidebar.getByRole("button",{name:"New chat",exact:true})
   await expect(newChat).toBeEnabled()
-  const transcript = page.frameLocator("openai-chatkit iframe")
-  if (chat === "chatkit") await expect(transcript.getByText("Saved answer " + entries[2].id)).toBeVisible()
+  const transcript = page.getByRole("region", { name: "Chat conversation" })
+  if (chat === "workspace") await sidebar.getByRole("button", { name: "Third chat", exact: true }).click()
+  await expect(transcript.getByText("Saved answer " + entries[2].id)).toBeVisible()
   const a=await recent.boundingBox(),b=await newChat.boundingBox()
   expect(Math.abs(a!.y+a!.height/2-b!.y-b!.height/2)).toBeLessThan(2)
   await page.mouse.move(800,800)
@@ -242,7 +242,8 @@ for (const chat of ["workspace", "chatkit"]) test(`chat sidebar collapses, renam
   await expect(sidebar.locator('[data-sidebar="menu-button"]').first()).toHaveText("Renamed chat")
   await sidebar.getByRole("button",{name:"Renamed chat",exact:true}).click()
   await expect(sidebar.getByRole("button",{name:"Renamed chat",exact:true})).toHaveAttribute("aria-current","page")
-  if (chat === "chatkit") await expect(transcript.getByText("Saved answer " + entries[0].id)).toBeVisible()
+  const selectedAnswer = transcript.getByText("Saved answer " + entries[0].id)
+  await expect(selectedAnswer).toBeVisible()
   await expect(newChat).toBeEnabled()
   await sidebar.getByRole("button",{name:"Options for Renamed chat",exact:true}).click()
   await page.getByRole("menuitem",{name:"Delete",exact:true}).click()
@@ -253,10 +254,10 @@ for (const chat of ["workspace", "chatkit"]) test(`chat sidebar collapses, renam
   await page.getByRole("menuitem",{name:"Delete",exact:true}).click()
   await page.getByRole("alertdialog").getByRole("button",{name:"Delete",exact:true}).click()
   await expect(sidebar.getByRole("button",{name:"Renamed chat",exact:true})).toHaveCount(0)
-  await expect(page.getByRole("region",{name:"Chat conversation"})).not.toBeVisible()
+  await expect(selectedAnswer).toHaveCount(0)
   await page.reload();await expect(newChat).toBeEnabled()
   await expect(sidebar.getByRole("button",{name:"Renamed chat",exact:true})).toHaveCount(0)
-  expect(providerCalls).toBe(0)
+  expect(transportCalls).toBe(0)
 })
 
 test("chat revalidation keeps verified history until a rejected read removes it", async ({ page }) => {
@@ -306,9 +307,6 @@ test("chat revalidation keeps verified history until a rejected read removes it"
 })
 
 for (const protocol of ["json", "stream", "board"] as const) test(`reopened chat revises its accepted plan without changing notes or dependencies (${protocol})`, async ({ page }) => {
-  // Board review is hosted by the workspace outside the transcript iframe.
-  await page.route("https://cdn.platform.openai.com/**/chatkit.js", route =>
-    route.fulfill({ contentType: "application/javascript", body: "" }))
   const turns: { request: ResearchRequest; result: ResearchResult }[] = []
   const graph = () => page.evaluate(() => JSON.parse(localStorage.getItem("revision-graph") ?? '{"particles":[]}'))
   const saved = async (id: string) => {
@@ -364,7 +362,7 @@ for (const protocol of ["json", "stream", "board"] as const) test(`reopened chat
       await route.fulfill({ status: 200, headers: Object.fromEntries(response.headers), body: await response.text() })
     }
   })
-  const openHandoff = async () => {
+  const openSavedReview = async () => {
     const unapplied = turns.length === 1 && !await saved(turns[0].request.id)
     await page.goto("/?revisions&new-objective&chat=chatkit" + (protocol === "board" ? "&visible-placement" : "&review-handoff"))
     if (unapplied) {
@@ -384,8 +382,7 @@ for (const protocol of ["json", "stream", "board"] as const) test(`reopened chat
       }
       await expect(review.getByRole("button", { name: "Add to board" })).toHaveCount(0)
     }
-    await page.getByRole("link", { name: "Continue to board review" }).click()
-    expect(new URL(page.url()).searchParams.get("thread")).toBe(turns[0].request.id)
+    await page.goto(`/?revisions&new-objective&chat=workspace&thread=${turns[0].request.id}`)
   }
   await page.goto("/?revisions&new-objective")
   const input = page.getByRole("textbox", { name: "Plan an objective or search Particles" })
@@ -393,7 +390,7 @@ for (const protocol of ["json", "stream", "board"] as const) test(`reopened chat
   await page.getByRole("button", { name: "Generate plan", exact: true }).click()
   if (protocol !== "stream") {
     await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeEnabled()
-    await openHandoff()
+    await openSavedReview()
   }
   if (protocol === "board") {
     await page.evaluate(() => {
@@ -433,7 +430,7 @@ for (const protocol of ["json", "stream", "board"] as const) test(`reopened chat
   expect(notes.map((p: {title: string}) => p.title).sort()).toEqual(["Prepare check-in", "Welcome volunteers"])
   expect(originalPlan.links).toEqual([{ source: notes.find((p: {title: string}) => p.title === "Welcome volunteers").id,
     target: notes.find((p: {title: string}) => p.title === "Prepare check-in").id }])
-  if (protocol === "json") await openHandoff()
+  if (protocol === "json") await page.goto(`/?revisions&new-objective&chat=workspace&thread=${turns[0].request.id}`)
   else { await page.reload(); await input.hover(); await page.getByRole("button", { name: "Open", exact: true }).click() }
   await expect(input).toHaveAttribute("contenteditable", "true")
   await input.fill("Rename this plan Revised garden pilot. Keep the same work."); await input.press("Enter")

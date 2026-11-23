@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react"
-import type { CommandsOption } from "@openai/chatkit-react"
+import type { ComposerCommands } from "@/lib/workspace/composer-commands"
 import { ComposerAddMenu } from "./composer-add-menu"
 import ArrowUp from "lucide-react/dist/esm/icons/arrow-up"
 import Square from "lucide-react/dist/esm/icons/square"
@@ -18,7 +18,7 @@ type Props = {
   placeholder: string
   field: RefObject<HTMLTextAreaElement | null>
   target: NewObjectiveTarget; root: string | null; draft: ManagedChatDraft; change: (next: Partial<ManagedChatDraft>) => void
-  commands?: CommandsOption; openDocument?: () => void; frozen: boolean; sendDisabled: boolean; running: boolean; stopping: boolean
+  commands?: ComposerCommands; openDocument?: () => void; frozen: boolean; sendDisabled: boolean; running: boolean; stopping: boolean
   sources: "native" | "all" | "none"; onSend: (sources: ComposerContextSelection[]) => void
   onStop: () => void; error: (text: string) => void
 }
@@ -89,10 +89,10 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
         options.push(...result.items.filter(item => item.available && (sources !== "native" || item.id.startsWith("document:")))
           .map(item => ({ id: item.id, label: item.title, choose: () => selectSource(item) })))
       } else {
-        const values = await live.current.commands?.onSearch?.(query) ?? []
+        const values = await live.current.commands?.onSearch(query) ?? []
         for (const value of values) options.push({ id: value.id, label: value.label, choose: () => {
           live.current.change({ text: removeQuery() })
-          void live.current.commands?.onSelect?.(value).catch(() => live.current.error("Command unavailable."))
+          void live.current.commands?.onSelect(value).catch(() => live.current.error("Command unavailable."))
         } })
         if (live.current.openDocument && "work on a document".includes(query.toLowerCase())) options.push({
           id: "work-on-document", label: "Work on a document…", choose: () => { live.current.change({ text: removeQuery() }); live.current.openDocument?.() },
@@ -188,7 +188,7 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
       <input ref={picker} type="file" hidden accept=".txt,.md,.csv" onChange={event => { void upload(event.target.files); event.target.value = "" }} />
       <ComposerAddMenu disabled={busy || locked} hasAttachment={Boolean(draft.attachment)}
         upload={() => picker.current?.click()} context={sources === "none" ? undefined : () => openPicker("@")}
-        commands={commands?.enabled ? () => openPicker("/") : undefined} document={openDocument} />
+        commands={commands ? () => openPicker("/") : undefined} document={openDocument} />
       {busy && <span role="status" className="text-xs text-muted-foreground">Uploading…</span>}
       {running ? <Button type="button" size="icon" className="size-9 rounded-full [@media(pointer:coarse)]:size-11" aria-label="Stop response" disabled={stopping} onClick={onStop}><Square aria-hidden /></Button>
         : <Button size="icon" type="submit" className="size-9 rounded-full [@media(pointer:coarse)]:size-11" aria-label="Send message"

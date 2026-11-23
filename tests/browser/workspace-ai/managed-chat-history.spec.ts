@@ -133,6 +133,34 @@ test("a fresh device can reopen a legacy chat and loses private history on revoc
   } finally { history.database.close() }
 })
 
+test("retired ChatKit URLs open saved chats in the custom composer without SDK requests", async ({ page }) => {
+  const archived = { ...savedChat("Archived chat", 1), legacy: true }
+  const history = await historyFixture([archived, savedChat("Recent chat", 2)])
+  try {
+    await history.connect(page)
+    const unexpectedRequests: string[] = []
+    await page.route(/^https:\/\/cdn\.platform\.openai\.com\/deployments\/chatkit\/|\/api\/workspace-ai\/(?:chatkit|research)(?:[/?]|$)/, route => {
+      unexpectedRequests.push(route.request().url())
+      return route.abort()
+    })
+
+    for (const alias of ["native", "chatkit"]) {
+      await page.goto(`/managed-chat-history.html?staff&chat=${alias}`)
+      const archivedChat = button(page, "Archived chat")
+      await archivedChat.click()
+      await expect(transcript(page).getByText("Archived chat answer 1", { exact: true })).toBeVisible()
+      await expect(page.getByRole("textbox", { name: "Message" })).toBeEditable()
+      await expect(page.locator("openai-chatkit")).toHaveCount(0)
+
+      await page.reload()
+      await expect(archivedChat).toHaveAttribute("aria-current", "page")
+      await expect(transcript(page).getByText("Archived chat answer 1", { exact: true })).toBeVisible()
+    }
+
+    expect(unexpectedRequests).toEqual([])
+  } finally { history.database.close() }
+})
+
 const pinnedTest = test.extend<{ history: Awaited<ReturnType<typeof historyFixture>> }>({
   history: [async ({}, runTest) => {
     const seeds = Array.from({ length: 12 }, (_, i) => savedChat("Pinned " + (i + 1), i + 1))

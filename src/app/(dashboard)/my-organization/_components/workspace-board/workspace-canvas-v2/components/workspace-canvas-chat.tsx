@@ -176,15 +176,10 @@ function AnchoredChat({ children }: { children: ReactNode }) {
       if (version !== returnVersion.current || !current()) return
       setNotice("Returned to chat")
       if (returnToChat && chat.current) {
-        const native = chat.current.querySelector<HTMLElement & { focusComposer?: () => Promise<void> }>("openai-chatkit")
         const toggle = chat.current.querySelector<HTMLButtonElement>("[data-chatkit-disclosure]")
-        if (native?.getClientRects().length && native.focusComposer) {
-          await native.focusComposer().catch(() => toggle?.focus({ preventScroll: true }))
-        } else {
-          const editor = Array.from(chat.current.querySelectorAll<HTMLElement>('[contenteditable="true"], textarea')).find(el => el.getClientRects().length)
-          const control = editor ?? toggle
-          control?.focus({ preventScroll: true })
-        }
+        const editor = Array.from(chat.current.querySelectorAll<HTMLElement>('[contenteditable="true"], textarea')).find(el => el.getClientRects().length)
+        const control = editor ?? toggle
+        control?.focus({ preventScroll: true })
       }
     } finally { if (version === returnVersion.current) setReturning(false) }
   }

@@ -5,7 +5,7 @@ import { chatRoleRequired } from "../lib/research-conversation"
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ComponentProps } from "react"
 import { z } from "zod"
 import styles from "./managed-chat-session.module.css"
-import type { CommandsOption } from "@openai/chatkit-react"
+import type { ComposerCommands } from "@/lib/workspace/composer-commands"
 import Minus from "lucide-react/dist/esm/icons/minus"
 import Maximize2 from "lucide-react/dist/esm/icons/maximize-2"
 import { Button } from "@/components/ui/button"
@@ -31,7 +31,7 @@ import { useResearchConversation } from "./use-research-conversation"
 import { WorkspaceChatKitReview } from "./workspace-chatkit-review"
 
 type Props = Omit<NewObjectiveTarget, "mode"> & {
-  userId: string; disabled: boolean; commands?: CommandsOption; openDocument?: () => void
+  userId: string; disabled: boolean; commands?: ComposerCommands; openDocument?: () => void
   onOpenPlan?: (id: string) => void; onProposal?: ComponentProps<typeof WorkspaceChatKitReview>["onProposal"]
 }
 type Quote = {

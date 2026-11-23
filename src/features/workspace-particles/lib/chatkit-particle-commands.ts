@@ -1,13 +1,12 @@
-import type { CommandsOption } from "@openai/chatkit-react"
+import type { ComposerCommands } from "@/lib/workspace/composer-commands"
 import { filterParticlePresets, PARTICLE_PRESETS } from "./particle-presets"
 
 const createKinds = ["objective", "activity", "resource"] as const
 export type ManualParticleKind = typeof createKinds[number]
 
-export function particleChatCommands(onBrowse: (query: string) => void, onCreate?: (kind: ManualParticleKind) => void): CommandsOption {
+export function particleChatCommands(onBrowse: (query: string) => void, onCreate?: (kind: ManualParticleKind) => void): ComposerCommands {
   const aliases = ["commands", "particles"]
   return {
-    enabled: true,
     async onSearch(query) {
       const term = query.trim().replace(/^\//, "").toLowerCase()
       return [
