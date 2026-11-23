@@ -23,7 +23,7 @@ import { useResearchConversation } from "./use-research-conversation"
 type Quote = { maximumCredits: number; tariffVersion: string; billingMode?: "staging_allowance"; nativeContext?: boolean }
 const endpoint = "/api/workspace-ai/chatkit"
 
-export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, disabled, commands, onOpenPlan, openDocument }: Omit<NewObjectiveTarget, "mode"> & { disabled: boolean; userId: string; commands?: CommandsOption; openDocument?: () => void; onOpenPlan?: (id: string) => void }) {
+export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, disabled, commands, onOpenPlan, openDocument, onProposal }: Omit<NewObjectiveTarget, "mode"> & { disabled: boolean; userId: string; commands?: CommandsOption; onProposal?: ComponentProps<typeof WorkspaceChatKitReview>["onProposal"]; openDocument?: () => void; onOpenPlan?: (id: string) => void }) {
   const target = useMemo(() => ({ mode: "new_objective" as const, organizationId, canvasId, revision }), [organizationId, canvasId, revision])
   const scope = useMemo(() => ({ userId, organizationId, canvasId }), [userId, organizationId, canvasId])
   const { search } = useComposerContextCache(target)
@@ -94,7 +94,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
   const reviewing = current && !current.applied && (awaitingResponse ||
     (current.status === "succeeded" && current.responseKind === "proposal"))
   const savedPlan = current?.savedPlan
-  const needsWorkspaceComposer = current?.status === "succeeded" && (savedPlan ? !onOpenPlan : current.responseKind === "proposal")
+  const needsWorkspaceComposer = current?.status === "succeeded" && (savedPlan ? !onOpenPlan : !onProposal && current.responseKind === "proposal")
   const reviewAgreement = requiresAgreement && !awaitingResponse
   const parent = current?.id ?? null
   const approved = approval !== null && approval.parent === parent && approval.tariffVersion === quote?.tariffVersion && approval.maximumCredits === quote?.maximumCredits
@@ -240,7 +240,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
 
         {!active && reviewing && !conversation.error && <WorkspaceChatKitReview key={current.id}
           runId={current.id} userId={userId} target={current.target ?? target} disabled={disabled}
-          onBusy={setReviewBusy} onStatus={(id, status) => {
+          onBusy={setReviewBusy} onProposal={onProposal} onStatus={(id, status) => {
             if (status === current.status) return
             void conversation.record(id, status)
             if (kit.ref.current?.fetchUpdates) void kit.fetchUpdates().catch(() => setFailure("Chat could not be refreshed."))

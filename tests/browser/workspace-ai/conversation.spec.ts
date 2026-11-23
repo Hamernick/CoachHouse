@@ -305,7 +305,10 @@ test("chat revalidation keeps verified history until a rejected read removes it"
   expect(providerCalls).toBe(0)
 })
 
-for (const protocol of ["json", "stream"] as const) test(`reopened chat revises its accepted plan without changing notes or dependencies (${protocol})`, async ({ page }) => {
+for (const protocol of ["json", "stream", "board"] as const) test(`reopened chat revises its accepted plan without changing notes or dependencies (${protocol})`, async ({ page }) => {
+  // Board review is hosted by the workspace outside the transcript iframe.
+  await page.route("https://cdn.platform.openai.com/**/chatkit.js", route =>
+    route.fulfill({ contentType: "application/javascript", body: "" }))
   const turns: { request: ResearchRequest; result: ResearchResult }[] = []
   const graph = () => page.evaluate(() => JSON.parse(localStorage.getItem("revision-graph") ?? '{"particles":[]}'))
   const saved = async (id: string) => {
@@ -347,7 +350,7 @@ for (const protocol of ["json", "stream"] as const) test(`reopened chat revises 
     await page.evaluate(result => localStorage.setItem(`revision-result:${result.runId}`, JSON.stringify(result)), result)
     expect(route.request().headers()["x-coach-house-chat"]).toBe("1")
     const run = { version: 1, id: request.id, resultRevision: 1, applicability: "review_required", credits: 1, status: "succeeded", result }
-    if (protocol === "json") await route.fulfill({ json: { run } })
+    if (protocol !== "stream") await route.fulfill({ json: { run } })
     else {
       const response = createUIMessageStreamResponse({ stream: createUIMessageStream({ execute: ({ writer }) => {
         writer.write({ type: "start", messageId: request.id })
@@ -362,8 +365,9 @@ for (const protocol of ["json", "stream"] as const) test(`reopened chat revises 
     }
   })
   const openHandoff = async () => {
-    await page.goto("/?revisions&new-objective&chat=chatkit")
-    if (turns.length === 1 && !await saved(turns[0].request.id)) {
+    const unapplied = turns.length === 1 && !await saved(turns[0].request.id)
+    await page.goto("/?revisions&new-objective&chat=chatkit" + (protocol === "board" ? "&visible-placement" : "&review-handoff"))
+    if (unapplied) {
       const review = page.getByRole("region", { name: "Planning review" })
       await review.getByRole("button", { name: "Edit preview" }).click()
       await review.getByText("Prerequisites (1)", { exact: true }).click()
@@ -374,6 +378,10 @@ for (const protocol of ["json", "stream"] as const) test(`reopened chat revises 
       await page.reload()
       await expect(summary).toHaveValue("Prepare the garden with our volunteers.")
       await review.getByRole("button", { name: "Review changes" }).click()
+      if (protocol === "board") {
+        await expect(review.getByRole("button", { name: "Add to board" })).toBeEnabled()
+        return
+      }
       await expect(review.getByRole("button", { name: "Add to board" })).toHaveCount(0)
     }
     await page.getByRole("link", { name: "Continue to board review" }).click()
@@ -383,11 +391,40 @@ for (const protocol of ["json", "stream"] as const) test(`reopened chat revises 
   const input = page.getByRole("textbox", { name: "Plan an objective or search Particles" })
   await input.fill("Plan a garden"); await input.press("Enter")
   await page.getByRole("button", { name: "Generate plan", exact: true }).click()
-  if (protocol === "json") {
+  if (protocol !== "stream") {
     await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeEnabled()
     await openHandoff()
   }
+  if (protocol === "board") {
+    await page.evaluate(() => {
+      document.addEventListener("animationstart", event => {
+        if (event.target instanceof HTMLElement && event.target.closest(".react-flow__node")) {
+          event.target.dataset.testEntrance = event.animationName
+        }
+      })
+    })
+  }
   await page.getByRole("button", { name: "Add to board", exact: true }).click()
+  if (protocol === "board") {
+    await expect.poll(async () => (await graph()).particles.length).toBe(3)
+    const added = (await graph()).particles
+    await expect(page.locator('.react-flow__node [data-test-entrance="enter"]').first()).toBeVisible()
+    const chat = page.locator('[data-workspace-canvas-chat="true"]')
+    for (const item of added) {
+      const node = page.locator(`[data-id="${item.id}"]`)
+      await expect(node).toBeVisible()
+      await expect.poll(async () => {
+        const box = await node.boundingBox(), dock = await chat.boundingBox()
+        return box && dock && (box.x + box.width <= dock.x || box.x >= dock.x + dock.width ||
+          box.y + box.height <= dock.y || box.y >= dock.y + dock.height)
+      }).toBe(true)
+    }
+    await page.reload()
+    expect((await graph()).particles).toEqual(added)
+    await expect(page.getByRole("button", { name: "Add to board" })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: "Open Garden pilot on board" })).toBeVisible()
+    return
+  }
   await page.getByRole("list", { name: "Objectives list" }).getByRole("button", { name: "Garden pilot Not started", exact: true }).click()
   await page.getByRole("button", { name: "Accept Garden pilot", exact: true }).click()
   const accepted = await graph(), objective = accepted.particles.find((p: {type: string}) => p.type === "objective")

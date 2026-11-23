@@ -4,7 +4,7 @@ import { createWorkspaceFormSourceAction } from "../../../../_lib/workspace-part
 
 import dynamic from "next/dynamic"
 import { useSearchParams } from "next/navigation"
-import type { ReactNode } from "react"
+import type { ComponentProps, ReactNode } from "react"
 import { WorkspaceAiComposer, WorkspaceNewPlan } from "@/features/workspace-ai/client"
 
 import {
@@ -72,12 +72,24 @@ export function WorkspaceParticleComposerSlot({ session,sourceScope,organization
     if (open) request?.({ tab: "tools", focusKey: "particles" })
   }
   const chatKit = params.get("chat") !== "workspace" && process.env.NEXT_PUBLIC_WORKSPACE_CHATKIT_PREVIEW === "true"
+  const applyProposal: NonNullable<ComponentProps<typeof WorkspaceNewPlan>["onProposal"]> = async (result, draft, placement) => {
+    if (result.target.mode !== "new_objective") return Boolean(await session.applyResearch(result.runId, result.target.objectiveId, draft))
+    const graph = session.getCurrentGraph()
+    if (!graph) return false
+    const previous = new Set(graph.particles.map(item => item.id))
+    const position = placement ?? planPlacement.prepare(graph, result, sourceScope.userId, draft)
+    const saved = await session.applyResearch(result.runId, result.target, draft, position)
+    const added = saved?.graph.particles.filter(item => !previous.has(item.id)).map(item => item.id) ?? []
+    if (saved && added.length && !position) await session.layout.queueAfterSave(saved.graph, added)
+    if (saved && added.length && position && !placement) await planPlacement.reveal(saved.graph, added)
+    return Boolean(saved)
+  }
   if (chatKit && process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true" && session.graph && session.canEdit) {
     const revision = session.graph.revision
     const disabled = !session.editable || session.pending || Boolean(session.error)
     return <ParticleChatManualCreation disabled={disabled} onBrowse={browseParticles}
       onCreate={(type, title) => session.create(type, title, undefined, { fromChat: true, inspect: false })}>
-      {commands => <WorkspaceChatKitDocuments commands={commands} {...sourceScope} organizationName={organizationName}
+      {commands => <WorkspaceChatKitDocuments onProposal={applyProposal} commands={commands} {...sourceScope} organizationName={organizationName}
         key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])} disabled={disabled}
         onOpenPlan={id => session.focusCanvas(id)} canvasId={workspaceCanvasId ?? null} revision={revision}>
         {assistant => <ParticleComposer assistant={assistant} disabled={!session.editable} pending={session.pending}
@@ -94,18 +106,7 @@ export function WorkspaceParticleComposerSlot({ session,sourceScope,organization
       onOpenPlan={id => { session.focusCanvas(id) }}
       enabled={process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true" && Boolean(session.graph) && session.canEdit}
       {...sourceScope} canvasId={workspaceCanvasId ?? null} revision={session.graph?.revision ?? 0}
-      disabled={!session.editable || session.pending || Boolean(session.error)} onProposal={async (result, draft, placement) => {
-        if (result.target.mode !== "new_objective") return Boolean(await session.applyResearch(result.runId, result.target.objectiveId, draft))
-        const graph = session.getCurrentGraph()
-        if (!graph) return false
-        const previous = new Set(graph.particles.map(item => item.id))
-        const position = placement ?? planPlacement.prepare(graph, result, sourceScope.userId, draft)
-        const saved = await session.applyResearch(result.runId, result.target, draft, position)
-        const added = saved?.graph.particles.filter(item => !previous.has(item.id)).map(item => item.id) ?? []
-        if (saved && added.length && !position) await session.layout.queueAfterSave(saved.graph, added)
-        if (saved && added.length && position && !placement) await planPlacement.reveal(saved.graph, added)
-        return Boolean(saved)
-      }}>{planner => <WorkspaceAiComposer sourceScope={sourceScope} organizationName={organizationName}>{assistant => <ParticleComposer
+      disabled={!session.editable || session.pending || Boolean(session.error)} onProposal={applyProposal}>{planner => <WorkspaceAiComposer sourceScope={sourceScope} organizationName={organizationName}>{assistant => <ParticleComposer
       assistant={assistant}
       planner={planner}
       disabled={!session.editable}

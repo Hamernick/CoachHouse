@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react"
 import { ThemeProvider } from "../../../src/components/providers/theme-provider"
 import { SidebarProvider } from "../../../src/components/ui/sidebar"
 import { WorkspaceChatNavigationProvider, WorkspaceChatSidebarSlot } from "../../../src/features/workspace-ai/components/chat-sidebar"
@@ -94,18 +95,26 @@ function RevisionSession() {
   const objective=graph.particles.find(particle=>particle.type==="objective")
   const params = new URLSearchParams(window.location.search)
   const newEntry = params.has("new-objective")
+  const applyProposal: NonNullable<ComponentProps<typeof WorkspaceNewPlan>["onProposal"]> = async (result, draft, placement)=>{
+    const before = current.current
+    const position = placement ?? (visiblePlacement ? placementControl.prepare(before, result, scope.userId, draft) : undefined)
+    const saved = await controls.applyResearch(result.runId,result.target.mode === "new_objective" ? result.target : result.target.objectiveId,draft,position)
+    if (saved && visiblePlacement && !placement) await placementControl.reveal(saved.graph, saved.graph.particles.filter(item => !before.particles.some(old => old.id === item.id)).map(item => item.id))
+    return Boolean(saved)
+  }
+  const canvas = <div ref={setDropCanvas} className={visiblePlacement ? "absolute inset-0" : "fixed left-0 top-0 h-[400px] w-[240px]"} data-testid="research-drop-canvas" data-workspace-canvas-flow-frame={visiblePlacement ? "true" : undefined}><ReactFlow nodeTypes={placementNodeTypes} nodes={visiblePlacement ? graph.particles.map(item => ({ id: item.id, type: "particle", position: item.position, data: { particle: item, editable: false, onOpen: () => {}, onEdit: () => {} }, style: { width: particlePlacementBounds(item, true).width, height: particlePlacementBounds(item, true).height } })) : []} defaultViewport={{x:40,y:30,zoom:0.5}} /></div>
   if (params.get("chat") === "chatkit") {
     const composer = <><PlanningComposerProvider><ParticleChatManualCreation disabled={false} onBrowse={query => setBrowse(query || "All Particles")}
     onCreate={(type,title) => create(type,title,undefined,{fromChat:true,inspect:false})}>
-    {commands => <WorkspaceChatKit {...scope} canvasId={null} revision={graph.revision} disabled={false} commands={commands} />}
+    {commands => <WorkspaceChatKit onOpenPlan={params.has("review-handoff") ? undefined : id => controls.focusCanvas(id)} onProposal={params.has("review-handoff") ? undefined : applyProposal} {...scope} canvasId={null} revision={graph.revision} disabled={false} commands={commands} />}
     </ParticleChatManualCreation></PlanningComposerProvider><output data-testid="composer-search">{browse}</output></>
     if (!visiblePlacement) return composer
     return <ThemeProvider><div className="workspace-layout-surface relative h-screen w-screen">
-      <div className="absolute inset-0"><ReactFlow nodes={[]} /></div>
+      {canvas}
       <WorkspaceCanvasChatContext.Provider value><WorkspaceCanvasChat>{composer}</WorkspaceCanvasChat></WorkspaceCanvasChatContext.Provider>
     </div></ThemeProvider>
   }
-  return <div className={visiblePlacement ? "workspace-layout-surface relative h-screen w-screen" : "w-full"}><ResearchBoardDropProvider canvas={dropCanvas} enabled><div ref={setDropCanvas} className={visiblePlacement ? "absolute inset-0" : "fixed left-0 top-0 h-[400px] w-[240px]"} data-testid="research-drop-canvas" data-workspace-canvas-flow-frame={visiblePlacement ? "true" : undefined}><ReactFlow nodeTypes={placementNodeTypes} nodes={visiblePlacement ? graph.particles.map(item => ({ id: item.id, type: "particle", position: item.position, data: { particle: item, editable: false, onOpen: () => {}, onEdit: () => {} }, style: { width: particlePlacementBounds(item, true).width, height: particlePlacementBounds(item, true).height } })) : []} defaultViewport={{x:40,y:30,zoom:0.5}} /></div><main className={`mx-auto max-w-xl space-y-3 bg-background p-4 text-foreground ${new URLSearchParams(window.location.search).has("stacked-menu") ? "relative z-10" : ""}`}>
+  return <div className={visiblePlacement ? "workspace-layout-surface relative h-screen w-screen" : "w-full"}><ResearchBoardDropProvider canvas={dropCanvas} enabled>{canvas}<main className={`mx-auto max-w-xl space-y-3 bg-background p-4 text-foreground ${new URLSearchParams(window.location.search).has("stacked-menu") ? "relative z-10" : ""}`}>
     <p>Fictional revision fixture. Simulated research and browser persistence; no live AI or production connection.</p>
     <div className="flex flex-wrap gap-2"><Button onClick={()=>setOwner(!owner)}>{owner?"Use member role":"Use owner role"}</Button><Button onClick={()=>{
       const latest=current.current.particles.find(particle=>particle.id===objective?.id)
@@ -113,13 +122,7 @@ function RevisionSession() {
       void commit([{kind:"put_particle",expectedRevision:latest.revision,particle:{...latest,data:{...latest.data,planning:{...latest.data.planning,plans:latest.data.planning.plans.map(plan=>plan.id===revisionIds.first?{...plan,summary:"Changed in the fixture"}:plan)}}}}])
     }}>Advance fixture plan revision</Button></div>
     {error&&<p role="alert">{error}</p>}
-    {newEntry && <WorkspaceCanvasChatContext.Provider value={visiblePlacement}><WorkspaceCanvasChat><div className={visiblePlacement ? "relative z-20" : "fixed inset-x-0 bottom-4 z-20 mx-auto max-w-xl"}><WorkspaceNewPlan initialThread={params.get("thread") ?? (params.get("chat") === "workspace" ? null : undefined)} reviewDocumentProcessing={params.get("review") === "document-processing"} {...scope} canvasId={null} revision={graph.revision} disabled={false} enabled={plannerEnabled} onProposal={async (result, draft, placement)=>{
-        const before = current.current
-        const position = placement ?? (visiblePlacement ? placementControl.prepare(before, result, scope.userId, draft) : undefined)
-        const saved = await controls.applyResearch(result.runId,result.target.mode === "new_objective" ? result.target : result.target.objectiveId,draft,position)
-        if (saved && visiblePlacement && !placement) await placementControl.reveal(saved.graph, saved.graph.particles.filter(item => !before.particles.some(old => old.id === item.id)).map(item => item.id))
-        return Boolean(saved)
-      }}>{planner => <ParticleComposer planner={planner} disabled={false} pending={false} error={error} saved={false}
+    {newEntry && <WorkspaceCanvasChatContext.Provider value={visiblePlacement}><WorkspaceCanvasChat><div className={visiblePlacement ? "relative z-20" : "fixed inset-x-0 bottom-4 z-20 mx-auto max-w-xl"}><WorkspaceNewPlan initialThread={params.get("thread") ?? (params.get("chat") === "workspace" ? null : undefined)} reviewDocumentProcessing={params.get("review") === "document-processing"} {...scope} canvasId={null} revision={graph.revision} disabled={false} enabled={plannerEnabled} onProposal={applyProposal}>{planner => <ParticleComposer planner={planner} disabled={false} pending={false} error={error} saved={false}
       onCreate={async (type, title) => visiblePlacement
         ? create(type, title, undefined, { fromChat: true, inspect: false })
         : commit([{ kind: "put_particle", expectedRevision: null, particle: createParticle(type, { id: crypto.randomUUID(), workspaceId: scope.organizationId, title, now: date }) }])}

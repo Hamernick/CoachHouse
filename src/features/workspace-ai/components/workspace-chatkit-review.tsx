@@ -1,19 +1,24 @@
 "use client"
 
-import { useLayoutEffect, type ReactNode } from "react"
+import { useLayoutEffect, type ComponentProps, type ReactNode } from "react"
 import { WorkspaceResearch } from "./workspace-research"
 import type { ResearchTarget } from "../research-types"
 
-export function WorkspaceChatKitReview({ runId, userId, target, disabled, onStatus, onBusy }: {
+export function WorkspaceChatKitReview({ runId, userId, target, disabled, onProposal, onStatus, onBusy }: {
   runId: string
   userId: string
   target: ResearchTarget
+  onProposal?: ComponentProps<typeof WorkspaceResearch>["onProposal"]
   disabled: boolean
   onStatus: (id: string, status: string) => void
   onBusy: (busy: boolean) => void
 }) {
   return <WorkspaceResearch restoreRunId={runId} target={target} userId={userId} stale={disabled}
-    onRunChange={onStatus} onClose={() => {}}>
+    onProposal={onProposal && (async (result, draft, placement) => {
+      const applied = await onProposal(result, draft, placement)
+      if (applied) onStatus(runId, "applied")
+      return applied
+    })} onRunChange={onStatus} onClose={() => {}}>
     {review => <ReviewPanel blocked={Boolean(review.navigationBlocked)} onBusy={onBusy}>{review.panel}</ReviewPanel>}
   </WorkspaceResearch>
 }
