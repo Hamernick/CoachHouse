@@ -80,10 +80,10 @@ for (const protocol of ["json", "stream"] as const) test(`private conversation r
   historyOffline = protocol === "json"
   await page.reload()
   if (historyOffline) {
-    const retry = page.getByRole("button", { name: "Retry loading chats" })
+    const retry = page.getByText("Chats temporarily unavailable.", { exact: true })
     await expect(retry).toBeVisible()
     historyOffline = false
-    await retry.click()
+    await expect(retry).toHaveCount(0)
   }
   await expect(page.getByRole("region", { name: "Chat conversation" })).not.toBeVisible()
   await input.hover()

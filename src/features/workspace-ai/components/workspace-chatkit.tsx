@@ -237,10 +237,6 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     <div id={panelId}>
       <div className={minimized ? "flex h-20 flex-col" : "flex h-[var(--workspace-chat-panel-height,min(34rem,70dvh))] flex-col"}>
         {!minimized && failure && <p role="alert" className="p-3 text-sm">{failure}</p>}
-        {!minimized && conversation.error && <div role="alert" className="flex items-center gap-1 px-3 text-sm">
-          {conversation.error.replace(/ Retry\.$/, "")}
-          <Button type="button" variant="link" size="sm" disabled={conversation.loading} onClick={() => void conversation.retry()}>Retry</Button>
-        </div>}
         {domainKey ? <ChatKit key={conversation.error && handoffThread ? "unavailable" : visibleThread ?? "new"} control={kit.control} className="block min-h-0 w-full flex-1 overflow-hidden rounded-2xl" />
           : <p role="status" className="p-3 text-sm">Chat domain is unavailable.</p>}
 

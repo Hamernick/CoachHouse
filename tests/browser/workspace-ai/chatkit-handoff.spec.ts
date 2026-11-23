@@ -72,7 +72,7 @@ test("canvas Return restores keyboard focus to the visible ChatKit control", asy
   expect(await host.evaluate(el => el.clientHeight)).toBe(height)
 })
 
-test("history failure and retry keep the new chat composer and its draft", async ({ page }) => {
+test("history failure and automatic retry keep the new chat composer and its draft", async ({ page }) => {
   let offline = false
   await page.route("**/__fixture/conversation", route => route.fulfill({ json: offline
     ? { error: "Chat could not be loaded. Retry." } : { entries: [] } }))
@@ -81,11 +81,48 @@ test("history failure and retry keep the new chat composer and its draft", async
   await editor.fill("Unsent")
   offline = true
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
-  const retry = page.getByRole("alert").getByRole("button", { name: "Retry", exact: true })
-  await expect(retry).toBeVisible()
+  const unavailable = page.getByText("Chats temporarily unavailable.", { exact: true })
+  await expect(unavailable).toBeVisible()
+  await expect(page.locator("[data-workspace-chatkit]").getByRole("alert")).toHaveCount(0)
   await expect(editor).toBeInViewport({ ratio: 1 })
   offline = false
-  await retry.click()
-  await expect(retry).toHaveCount(0)
+  await expect(unavailable).toHaveCount(0)
   await expect(editor).toHaveText("Unsent")
+})
+
+test("history retries back off, pause in hidden tabs, and stop after three attempts", async ({ page }) => {
+  await page.clock.install()
+  let reads = 0
+  let unavailable = true
+  await page.route("**/__fixture/conversation", route => {
+    reads++
+    return route.fulfill({ json: unavailable ? { error: "Chat could not be loaded. Retry." } : { entries: [] } })
+  })
+  await page.goto("/?revisions&new-objective")
+  const status = page.getByText("Chats temporarily unavailable.", { exact: true })
+  await expect(status).toBeVisible()
+  const first = reads
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+    document.dispatchEvent(new Event("visibilitychange"))
+  })
+  await page.clock.fastForward(60000)
+  expect(reads).toBe(first)
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+    document.dispatchEvent(new Event("visibilitychange"))
+  })
+  // Returning to the tab revalidates once, then uses the bounded retry schedule.
+  await page.clock.fastForward(150)
+  await expect.poll(() => reads).toBe(first + 1)
+  for (const [index, delay] of [1100, 2100, 4100].entries()) {
+    await page.clock.fastForward(delay)
+    await expect.poll(() => reads).toBe(first + index + 2)
+  }
+  await page.clock.fastForward(60000)
+  expect(reads).toBe(first + 4)
+  unavailable = false
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  await page.clock.fastForward(150)
+  await expect(status).toHaveCount(0)
 })

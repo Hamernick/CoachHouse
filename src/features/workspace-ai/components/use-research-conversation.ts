@@ -19,6 +19,7 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
   const recorded = useRef(new Map<string, string>())
   const epoch = useRef(0), alive = useRef(false), root = useRef<string | null>(null)
   const latestTarget = useRef(target); latestTarget.current = target
+  const retryAttempts = useRef(0)
   const initialRestorePending = useRef(true)
   const restore = useRef(onRestore); restore.current = onRestore
   async function refresh(options: { id?: string; rootId?: string; preferredRoot?: string; restore?: boolean; automatic?: boolean } = {}) {
@@ -58,6 +59,29 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
   }
   const retry = () => refresh(initialRestorePending.current ? { restore: true, automatic: true, preferredRoot: initialThread ?? undefined } : { restore: Boolean(error && root.current) })
   const reload = useEffectEvent(() => { if (!refreshing.current && !mutation.current) void retry() })
+  useEffect(() => {
+    if (!error) { retryAttempts.current = 0; return }
+    if (!enabled || loading || mutating || retryAttempts.current >= 3) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const schedule = () => {
+      clearTimeout(timer)
+      if (document.visibilityState !== "visible" || !navigator.onLine) return
+      timer = setTimeout(() => {
+        retryAttempts.current++
+        reload()
+      }, 1000 * 2 ** retryAttempts.current)
+    }
+    schedule()
+    document.addEventListener("visibilitychange", schedule)
+    window.addEventListener("online", schedule)
+    window.addEventListener("offline", schedule)
+    return () => {
+      clearTimeout(timer)
+      document.removeEventListener("visibilitychange", schedule)
+      window.removeEventListener("online", schedule)
+      window.removeEventListener("offline", schedule)
+    }
+  }, [error, enabled, loading, mutating])
   const initial = useEffectEvent(() => { void refresh({ restore: true, automatic: true, preferredRoot: initialThread ?? undefined }) })
   useEffect(() => {
     alive.current = true
@@ -67,14 +91,15 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
       clearTimeout(timer)
       // Focus and visibilitychange often arrive together. Revalidate in place;
       // only a rejected read or a different chat should remove verified turns.
-      if (enabled && document.visibilityState === "visible") {
+      if (enabled && document.visibilityState === "visible" && navigator.onLine) {
         const scheduledVersion = epoch.current
         timer = setTimeout(() => { if (scheduledVersion === epoch.current) reload() }, 100)
       }
     }
+    window.addEventListener("online", visibility)
     window.addEventListener("focus", visibility)
     document.addEventListener("visibilitychange", visibility)
-    return () => { clearTimeout(timer); alive.current = false; epoch.current += 1; window.removeEventListener("focus", visibility); document.removeEventListener("visibilitychange", visibility) }
+    return () => { clearTimeout(timer); alive.current = false; epoch.current += 1; window.removeEventListener("online", visibility); window.removeEventListener("focus", visibility); document.removeEventListener("visibilitychange", visibility) }
   }, [enabled])
   async function loadEarlier() {
     if (paging.current || loading || !beforeTurn || !root.current) return false

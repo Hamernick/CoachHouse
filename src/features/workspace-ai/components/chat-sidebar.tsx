@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { ChatSidebarRow } from "./chat-sidebar-row"
 import SquarePenIcon from "lucide-react/dist/esm/icons/square-pen"
-import { SidebarGroup, SidebarGroupContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar"
+import { SidebarGroup, SidebarGroupContent, SidebarMenu } from "@/components/ui/sidebar"
 import type { useResearchConversation } from "./use-research-conversation"
 
 type ChatSidebarProps = {
@@ -60,7 +60,7 @@ function ChatSidebarContents({ presentation }: { presentation: ChatSidebarProps 
         <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon" className="size-7 rounded-md text-muted-foreground" onClick={presentation?.onNew} disabled={blocked} aria-label="New chat"><SquarePenIcon aria-hidden className="size-3.5" /></Button></TooltipTrigger><TooltipContent>New chat</TooltipContent></Tooltip>
       </div>
       <CollapsibleContent><SidebarGroupContent>
-        {conversation?.error ? <SidebarMenu><SidebarMenuItem><SidebarMenuButton type="button" onClick={() => void conversation.retry()} disabled={blocked}>Retry loading chats</SidebarMenuButton></SidebarMenuItem></SidebarMenu>
+        {conversation?.error ? <p role="status" className="px-2 py-1 text-sm text-muted-foreground">Chats temporarily unavailable.</p>
           : <SidebarMenu>{conversation && entries.map(entry => <ChatSidebarRow key={entry.rootId} entry={entry} selected={conversation.rootId === entry.rootId} disabled={blocked}
             onOpen={() => void conversation.show(entry.rootId)} onUpdate={conversation.update} onDeleted={presentation?.onDeleted} />)}</SidebarMenu>}
         {!conversation && <div data-workspace-loading-only><WorkspaceSidebarLoadingRows label="Loading chats…" /></div>}
