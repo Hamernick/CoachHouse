@@ -9,7 +9,6 @@ import { WorkspaceAiComposer, WorkspaceNewPlan } from "@/features/workspace-ai/c
 
 import {
   ParticleComposer,
-  ParticleChatManualCreation,
   particlePlanOutcomeReferences,
   ParticleLayoutActions,
   ParticleHistoryActions,
@@ -87,16 +86,13 @@ export function WorkspaceParticleComposerSlot({ session,sourceScope,organization
   if (chatKit && process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true" && session.graph && session.canEdit) {
     const revision = session.graph.revision
     const disabled = !session.editable || session.pending || Boolean(session.error)
-    return <ParticleChatManualCreation disabled={disabled} onBrowse={browseParticles}
-      onCreate={(type, title) => session.create(type, title, undefined, { fromChat: true, inspect: false })}>
-      {commands => <WorkspaceChatKitDocuments onProposal={applyProposal} commands={commands} {...sourceScope} organizationName={organizationName}
-        key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])} disabled={disabled}
-        onOpenPlan={id => session.focusCanvas(id)} canvasId={workspaceCanvasId ?? null} revision={revision}>
-        {assistant => <ParticleComposer assistant={assistant} disabled={!session.editable} pending={session.pending}
-          error={session.error} saved={session.saved} onBrowse={browseParticles} onRetry={() => void session.retry()}
-          onCreate={(type, title) => session.create(type, title, undefined, { fromChat: true, inspect: false })} />}
-      </WorkspaceChatKitDocuments>}
-    </ParticleChatManualCreation>
+    return <WorkspaceChatKitDocuments onProposal={applyProposal} {...sourceScope} organizationName={organizationName}
+      key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])} disabled={disabled}
+      onOpenPlan={id => session.focusCanvas(id)} canvasId={workspaceCanvasId ?? null} revision={revision}>
+      {assistant => <ParticleComposer assistant={assistant} disabled={!session.editable} pending={session.pending}
+        error={session.error} saved={session.saved} onBrowse={browseParticles} onRetry={() => void session.retry()}
+        onCreate={(type, title) => session.create(type, title, undefined, { fromChat: true, inspect: false })} />}
+    </WorkspaceChatKitDocuments>
   }
   return (
     <>

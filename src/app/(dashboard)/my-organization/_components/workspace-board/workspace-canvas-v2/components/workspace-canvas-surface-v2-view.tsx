@@ -310,7 +310,6 @@ export function WorkspaceCanvasSurfaceV2View({
                 particles={particles.controls}
                 tools={library.tools}
                 tutorialActive={tutorialActive}
-                showPlanning={!presentationMode}
                 people={workspaceDataDrawerPeople}
                 placedPersonIds={placedWorkspacePersonIds}
                 viewerId={workspaceDataDrawerViewerId}
