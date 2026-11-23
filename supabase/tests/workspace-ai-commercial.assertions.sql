@@ -95,8 +95,15 @@ begin
  update public.workspace_ai_runs set provider_response_id='fixture-session-cancel',
    usage=jsonb_set(usage,'{managed,binding}',jsonb_build_object('rootTurnId','fixture-cancel')) where id=cancel_id;
  terminal:=jsonb_build_object('outcome','canceled','replyKind',null,'replyText',null,'providerSessionId','fixture-session-cancel',
-   'rootTurnId','fixture-cancel','observationSequence',1,'usage',null);
+   'rootTurnId','fixture-cancel','observationSequence',1,
+   'usage',jsonb_build_object('inputTokens',1000,'cachedInputTokens',0,'outputTokens',500));
  perform public.assert_ai(public.workspace_ai_managed_chat_record_locked(cancel_id,owner_id,owner_id,terminal)->>'memberBilling'='zero','canceled turn releases hold at zero');
+ perform public.workspace_ai_managed_chat_record_locked(cancel_id,owner_id,owner_id,terminal);
+ perform public.assert_ai((select settled_at is not null and charged_credits=0 and provider_microdollars=2000
+   and provider_cost_state='unconfirmed' from public.workspace_ai_runs where id=cancel_id)
+   and not exists(select 1 from public.ai_credit_entries where run_id=cancel_id)
+   and (select count(*)=1 from public.workspace_ai_result_receipts where run_id=cancel_id),
+   'cancellation replay keeps one receipt and no member debit while retaining provider exposure');
  perform public.assert_ai(pg_temp.commercial_admit('71000001-0000-4000-8000-000000000005',owner_id)->>'state'='reserved','funded but unclaimed turn');
  perform public.record_ai_credit_payment_restriction(order_id,'pi_commercial','test','refund','re_commercial','succeeded',1000,'usd','verified-refund-fixture',12);
  perform public.assert_ai(public.workspace_ai_managed_chat_claim_locked('71000001-0000-4000-8000-000000000005',owner_id,owner_id,

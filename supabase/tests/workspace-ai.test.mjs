@@ -168,12 +168,77 @@ async function verifyConcurrentAnnualInvoice(sql) {
       join public.ai_credit_lots l on l.id=g.lot_id where g.invoice_id='in_annual_race'), 'one annual receipt and installment under concurrent delivery');`)
 }
 
+async function verifyConcurrentManagedCreditCap(sql) {
+  // Reuse the paid annual workspace. The staff member has exactly one 10-credit run left.
+  const org = "00000000-0000-0000-0000-000000000001"
+  const actor = "00000000-0000-0000-0000-000000000002"
+  const member = { org, actor }
+  sql(`
+    insert into public.organization_memberships(org_id,member_id,role) values(:'org',:'actor','staff')
+      on conflict (org_id,member_id) do update set role='staff';
+    insert into public.ai_credit_wallets(org_id,enabled) values(:'org',true)
+      on conflict (org_id) do update set enabled=true;
+    insert into public.ai_credit_member_limits(org_id,member_id,monthly_credit_limit) values(:'org',:'actor',10)
+      on conflict (org_id,member_id) do update set monthly_credit_limit=10;
+    update public.ai_credit_policy set enabled=true,daily_provider_microdollars=1000000,org_daily_provider_microdollars=1000000,
+      managed_commercial_profile='{"mode":"test","configurationHash":"${"b".repeat(64)}","boundEvidence":"disposable race fixture",
+        "maximumProviderExposureMicrodollars":10000,"sessionSpendLimitCents":1,
+        "tariff":{"version":"race-fixture","model":"gpt-6.1-sol","inputMicrodollarsPerMillion":1000000,
+        "cachedMicrodollarsPerMillion":100000,"outputMicrodollarsPerMillion":2000000,"microdollarsPerCredit":1000}}' where id;
+  `, member)
+  const args = ["-h", socketDirectory, "-p", port, "-U", "postgres", "-d", "commercial_ai", "-XAtq", "-v", "ON_ERROR_STOP=1"]
+  const admit = runId => promisify(execFile)(join(postgresDirectory, "psql"), [
+    ...args, "-c", `begin; set local request.jwt.claim.role='service_role'; set local request.headers='{"x-coach-house-actor-id":"${actor}"}';`,
+    "-c", `select public.workspace_ai_managed_chat_admit_locked('${runId}','${org}','${actor}',
+      (managed_commercial_profile-'mode')||jsonb_build_object('generationEnabled',true,'memberBillingEnabled',true,
+        'maxCredits',10,'inputHash',repeat('a',64),'prompt','Concurrent member request',
+        'target',jsonb_build_object('runtime','managed_chat','kind','particle_research','mode','new_objective',
+          'userId','${actor}','organizationId','${org}','canvasId',null,'revision',0,
+          'conversation',jsonb_build_object('id','${runId}','parentId',null,'turn',1,'draftRevision',0))))
+      from public.ai_credit_policy where id;`,
+    "-c", "select pg_sleep(0.1);", "-c", "commit;",
+  ]).then(result => JSON.parse(result.stdout.trim()))
+  const attempts = ["71000002-0000-4000-8000-000000000001", "71000002-0000-4000-8000-000000000002"]
+  const results = await Promise.all(attempts.map(admit))
+  const reserved = results.filter(result => result.state === "reserved")
+  const denied = results.filter(result => result.state === "denied" && result.reason === "usage_limit")
+  if (reserved.length !== 1 || denied.length !== 1) throw new Error(`Managed cap race failed: ${JSON.stringify(results)}`)
+
+  const run = reserved[0].runId
+  if ((await admit(run)).state !== "existing") throw new Error("Managed admission replay created a second reservation")
+  sql(`
+    begin;
+    set local request.jwt.claim.role='service_role';
+    select set_config('request.headers',jsonb_build_object('x-coach-house-actor-id',:'actor')::text,true);
+    select public.assert_ai(public.workspace_ai_monthly_usage(:'org',:'actor')=10,'one full cap reservation');
+    select public.assert_ai((select sum(credits)=10 and count(*)=1 from public.ai_credit_reservations where run_id=:'run'),
+      'replay preserves the single reservation');
+    select public.assert_ai(public.workspace_ai_managed_chat_claim_locked(:'run',:'org',:'actor',
+      '{"kind":"start","providerSessionId":null,"inputHash":"${"a".repeat(64)}"}')->>'state'='claimed','one admitted dispatch');
+    update public.workspace_ai_runs set provider_response_id='session_failed_race',
+      usage=jsonb_set(usage,'{managed,binding}','{"rootTurnId":"turn_failed_race"}') where id=:'run';
+    select public.assert_ai(public.workspace_ai_managed_chat_record_locked(:'run',:'org',:'actor',
+      '{"outcome":"failed","replyKind":null,"replyText":null,"providerSessionId":"session_failed_race",
+        "rootTurnId":"turn_failed_race","observationSequence":1,"usage":{"inputTokens":1000,"cachedInputTokens":0,"outputTokens":500}}')
+        ->>'memberBilling'='zero','failed provider turn charges zero member credits');
+    select public.assert_ai((select settled_at is not null and charged_credits=0 and provider_microdollars=2000
+      and provider_cost_state='unconfirmed' from public.workspace_ai_runs where id=:'run'),
+      'failed run releases hold while retaining provider exposure');
+    select public.assert_ai(public.workspace_ai_monthly_usage(:'org',:'actor')=0
+      and not exists(select 1 from public.ai_credit_entries where run_id=:'run'),'no debit and the member cap is available again');
+    commit;
+  `, { ...member, run })
+  if ((await admit(denied[0].runId)).state !== "reserved") throw new Error("Failure did not reopen the member's cap")
+}
+
 async function verify() {
   const commercialSql = startCommercialDatabase()
   commercialSql(readFileSync(join(root, "supabase/tests/workspace-ai-commercial.assertions.sql"), "utf8"))
   console.log("[workspace-ai] Commercial eligibility, exhausted draft, verified refill replay, cap, reservation, settlement and cancellation passed.")
   commercialSql(readFileSync(join(root, "supabase/tests/workspace-ai-anniversaries.assertions.sql"), "utf8"))
   await verifyConcurrentAnnualInvoice(commercialSql)
+  await verifyConcurrentManagedCreditCap(commercialSql)
+  console.log("[workspace-ai] Concurrent managed member cap, replay and zero-charge failure passed.")
   console.log("[workspace-ai] Monthly and annual anniversaries, concurrent delivery, replay, paid-through cancellation and cap reset passed.")
   if (process.argv.includes("--commercial-only")) return
   runSql("supabase/tests/workspace-ai.assertions.sql")
