@@ -9,7 +9,15 @@ import { chromium, type Browser } from "@playwright/test"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 const mocks=vi.hoisted(()=>({create:vi.fn(),execute:vi.fn(),revalidate:vi.fn()}))
 vi.mock("openai",()=>({default:class {responses={create:mocks.create}}}))
-vi.mock("@/features/workspace-ai/server/knowledge-tools",()=>({createKnowledgeTools:()=>({execute:mocks.execute,revalidate:mocks.revalidate,dependencies:()=>undefined,evidence:()=>[]})}))
+vi.mock("@/features/workspace-ai/server/knowledge-tools", () => ({
+  createKnowledgeTools: () => ({
+    execute: mocks.execute,
+    revalidate: mocks.revalidate,
+    dependencies: () => ({ version: 1, contextFingerprint: "a".repeat(64), records: [] }),
+    evidence: () => [],
+    sources: new Map(),
+  }),
+}))
 import { researchPublicBriefSchema } from "@/features/workspace-ai/lib/research-public-brief"
 import { researchPublicRequest, publicResearchEvidence } from "@/features/workspace-ai/server/research-public-request"
 import { researchConfig } from "@/features/workspace-ai/server/research-config"

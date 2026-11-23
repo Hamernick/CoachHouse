@@ -1,14 +1,16 @@
 import { readFileSync } from "node:fs"
 import { recentChatPage } from "../../../src/features/workspace-ai/lib/recent-chat-page"
-import type { ChatMutation, ConversationListCursor, ResearchConversationEntry } from "../../../src/features/workspace-ai/lib/research-conversation"
+import type { ChatMutation, ConversationListCursor, ResearchConversationTurn } from "../../../src/features/workspace-ai/lib/research-conversation"
 import { creditOrg } from "./credit-actions"
 import { scope } from "./fixture-data"
 
 type Seed = { rootId: string; title: string; legacy?: boolean; turns: { id: string; turn: number; createdAt: string; prompt: string; summary: string }[] }
+type AttachmentFile = { name: string; content: string }
+type AttachmentReceipt = { name: string; reference: { id: string; revision: string } }
 
 // Provider replies and signed-in actor identity are fixtures. Both browsers read
 // their history through the same scoped PostgreSQL pages, rows and mutations.
-export async function startHistoryDatabase(initial: Seed[]) {
+export async function startHistoryDatabase(initial: Seed[], { privateAttachments = false } = {}) {
   const { installChatCanvasDependencies } = await import("../../../supabase/tests/workspace-ai-commercial-browser.mjs")
   const { startCommercialDatabase, closeCommercialDatabase } = await import("../../../supabase/tests/workspace-ai.test.mjs")
   const identity = { org: creditOrg, actor: scope.userId }
@@ -20,14 +22,15 @@ export async function startHistoryDatabase(initial: Seed[]) {
     for (const file of ["20261107200000_workspace_chat_canvas_authority", "20261123090000_workspace_recent_chat_pages"]) {
       sql(readFileSync(`supabase/migrations/${file}.sql`, "utf8"))
     }
+    if (privateAttachments) sql(readFileSync("supabase/migrations/20261123070000_private_chat_attachments.sql", "utf8"))
     sql(`insert into profiles(id) values(:'org'),(:'actor');
       insert into auth.users(id) values(:'org'),(:'actor');
       insert into organizations(user_id) values(:'org');
       insert into organization_memberships(org_id,member_id,role) values(:'org',:'actor','staff');
       insert into ai_credit_wallets(org_id,enabled) values(:'org',true) on conflict do nothing;`, identity)
 
-    function save(chat: Seed) {
-      const rows = chat.turns.map((turn, index) => ({ ...turn, parent: chat.turns[index - 1]?.id ?? null }))
+    function save(chat: Seed, previousRunId: string | null = null) {
+      const rows = chat.turns.map((turn, index) => ({ ...turn, parent: chat.turns[index - 1]?.id ?? previousRunId }))
       sql(`insert into workspace_ai_runs(id,org_id,actor_id,request_hash,task,target,prompt,tariff,max_credits,
           max_provider_microdollars,status,charged_credits,provider_microdollars,provider_cost_state,settled_at,proposal,created_at)
         select (t->>'id')::uuid,:'org',:'actor',repeat('a',64),'plan',
@@ -52,7 +55,7 @@ export async function startHistoryDatabase(initial: Seed[]) {
           select coalesce(jsonb_agg(item || jsonb_build_object('title',coalesce(item->>'customTitle',messages#>>'{1,parts,1,data,title}'),
             'prompt',messages#>>'{0,parts,0,text}','summary',messages#>>'{1,parts,0,text}','unavailable',false,'applied',false)
             order by n),'[]') from turns;`, { ...identity, root: rootId ?? "", turn: beforeTurn ?? "", pin: before?.pinned ?? "", date: before?.createdAt ?? "", id: before?.id ?? "" })
-        const entries: ResearchConversationEntry[] = JSON.parse(data)
+        const entries: ResearchConversationTurn[] = JSON.parse(data)
         if (!rootId) return recentChatPage(entries)
         return { entries, turns: entries, beforeTurn: entries.length === 12 && entries[0].turn > 1 ? entries[0].turn : null }
       } catch (error) {
@@ -64,16 +67,35 @@ export async function startHistoryDatabase(initial: Seed[]) {
       }
     }
 
+    function attachment(conversation: string, operation: { file: AttachmentFile }): AttachmentReceipt
+    function attachment(conversation: string, operation: { reference: AttachmentReceipt["reference"] }): AttachmentFile
+    function attachment(conversation: string, operation: { file: AttachmentFile } | { reference: AttachmentReceipt["reference"] }) {
+      const result = sql(claims + `select public.private_chat_attachment(:'org',:'actor',null,:'conversation',false,
+        nullif(:'file','')::jsonb,nullif(:'reference','')::jsonb);`, {
+        ...identity, conversation, file: "file" in operation ? JSON.stringify(operation.file) : "",
+        reference: "reference" in operation ? JSON.stringify(operation.reference) : "",
+      })
+      return JSON.parse(result)
+    }
+
     return {
       read,
+      attachment,
       mutate(change: ChatMutation) {
         sql(claims + `select public.manage_workspace_research_conversation(:'org',:'actor',null,:'root',:'action',:'revision',nullif(:'title',''),nullif(:'pinned','')::boolean)`,
           { ...identity, root: change.rootId, action: change.action, revision: change.revision,
             title: change.action === "rename" ? change.title : "", pinned: change.action === "pin" ? change.pinned : "" })
         return { ok: true }
       },
-      create(id: string, prompt: string, reply: string) {
-        save({ rootId: id, title: prompt, turns: [{ id, turn: 1, createdAt: new Date().toISOString(), prompt, summary: reply }] })
+      create(id: string, prompt: string, reply: string, rootId?: string) {
+        const history = rootId ? read(rootId) : null
+        const previous = history && "turns" in history ? history.turns?.at(-1) : undefined
+        if (rootId && !previous) throw new Error("The fixture conversation is unavailable.")
+        save({
+          rootId: rootId ?? id,
+          title: previous?.title ?? prompt,
+          turns: [{ id, turn: (previous?.turn ?? 0) + 1, createdAt: new Date().toISOString(), prompt, summary: reply }],
+        }, previous?.id)
       },
       revoke() { sql("delete from organization_memberships where member_id=:'actor' and org_id=:'org'", identity) },
       close: closeCommercialDatabase,

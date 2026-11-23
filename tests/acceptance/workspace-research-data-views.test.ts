@@ -8,7 +8,7 @@ import { createResearchOutputBindings, researchOutputBindingsSchema } from "@/fe
 import { prepareReviewedResearchSources } from "@/features/workspace-ai/lib/research-source-application"
 import { projectResearchPresentation } from "@/features/workspace-ai/lib/research-presentation"
 import { ResearchPlanPresentation } from "@/features/workspace-ai/components/research-presentation"
-import { providerResearchSchema, providerFormResearchSchema, providerDataViewResearchSchema, providerWorkingResearchSchema, type ResearchResult } from "@/features/workspace-ai/research-types"
+import { providerDataViewResearchSchema, type ResearchResult } from "@/features/workspace-ai/research-types"
 import { researchPlanOperations } from "@/features/workspace-particles/lib/research-plan"
 import { researchProviderOutputSchema, assertResearchOutputAvailability } from "@/features/workspace-ai/server/research-output-config"
 import { researchProviderRequest, researchRequestFits } from "@/features/workspace-ai/server/research-provider-request"
@@ -44,18 +44,42 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals() })
 
 describe("qualified project-view working output", () => {
   it("keeps both composition gates off by default and selects exactly the enabled provider capabilities", () => {
-    expect(researchProviderOutputSchema()).toBe(providerResearchSchema)
-    expect(providerResearchSchema.safeParse(generated()).success).toBe(false)
+    const output = generated()
+    const { dataView, ...base } = output.items[0]
+    const form = { questions: [{ id: ID(201), type: "text", label: "Your name", required: true }] }
+    function expectOutputs(forms: boolean, views: boolean) {
+      const schema = researchProviderOutputSchema()
+      const fields = { ...(forms ? { form: null } : {}), ...(views ? { dataView: null } : {}) }
+      const note = { ...output, items: [{ ...base, ...fields, kind: "note" }] }
+      const formItem = { ...base, ...fields, key: "signup", kind: "form", form }
+      const viewItem = { ...base, ...fields, dataView }
+      expect(schema.safeParse(note).success).toBe(true)
+      expect(schema.safeParse({ ...output, items: [formItem] }).success).toBe(forms)
+      const parsedView = schema.safeParse({ ...output, items: [viewItem] })
+      expect(parsedView.success ? parsedView.data.items[0] : null).toEqual(views ? viewItem : null)
+      expect(schema.safeParse({ ...output, items: [formItem, viewItem] }).success).toBe(forms && views)
+      expect(schema.safeParse({ ...output, items: [{ ...viewItem, dataView: { kind: "projects", rows: [] } }] }).success).toBe(false)
+      const reply = { ...note, responseKind: "proposal", answerEvidenceIds: [] }
+      expect(schema.safeParse(reply).success).toBe(false)
+      const conversational = researchProviderOutputSchema(true)
+      expect(conversational.safeParse(note).success).toBe(false)
+      expect(conversational.safeParse(reply).success).toBe(true)
+    }
+
+    expectOutputs(false, false)
     expect(() => assertResearchOutputAvailability(result().items)).toThrow(/not enabled/)
     vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "1")
-    expect(researchProviderOutputSchema()).toBe(providerResearchSchema)
-    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
-    expect(researchProviderOutputSchema()).toBe(providerDataViewResearchSchema)
-    expect(providerDataViewResearchSchema.parse(generated()).items[0].dataView).toEqual({ kind: "projects" })
     vi.stubEnv("WORKSPACE_AI_FORM_OUTPUTS", "1")
-    expect(researchProviderOutputSchema()).toBe(providerWorkingResearchSchema)
+    expectOutputs(false, false)
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    expectOutputs(true, true)
+    vi.stubEnv("WORKSPACE_AI_FORM_OUTPUTS", "")
+    expectOutputs(false, true)
+    vi.stubEnv("WORKSPACE_AI_FORM_OUTPUTS", "1")
     vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "")
-    expect(researchProviderOutputSchema()).toBe(providerFormResearchSchema)
+    expectOutputs(true, false)
+    vi.stubEnv("WORKSPACE_AI_FORM_OUTPUTS", "")
+    expectOutputs(false, false)
   })
   it.each([{ kind: "responses" }, { kind: "table", tableId: ID(5) }, { kind: "projects", rows: [] }, { kind: "projects", filter: "active" }, { kind: "projects", audienceConfirmed: true }])("rejects unsupported or authority-forging sources %j", dataView => {
     const value = generated(); Reflect.set(value.items[0], "dataView", dataView)
