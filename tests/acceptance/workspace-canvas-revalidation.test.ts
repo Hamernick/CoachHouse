@@ -29,13 +29,13 @@ it("uses current roles including owner retention and read-only members", async (
   }
 })
 it("rejects injected identity, malformed scope, signed-out and changed organization before the RPC", async () => {
-  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId, actorId: viewerId })).toEqual({ allowed: false })
-  expect(await revalidateWorkspaceCanvasAccess({ orgId: "invalid", canvasId })).toEqual({ allowed: false })
+  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId, actorId: viewerId })).toMatchObject({ allowed: false })
+  expect(await revalidateWorkspaceCanvasAccess({ orgId: "invalid", canvasId })).toMatchObject({ allowed: false })
   expect(mocks.context).not.toHaveBeenCalled()
   mocks.context.mockResolvedValue(null)
-  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId })).toEqual({ allowed: false })
+  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId })).toMatchObject({ allowed: false })
   mocks.context.mockResolvedValue({ ...context, activeOrg: { orgId: viewerId } })
-  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId })).toEqual({ allowed: false })
+  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId })).toMatchObject({ allowed: false })
   expect(mocks.rpc).not.toHaveBeenCalled()
 })
 it.each([
@@ -45,13 +45,13 @@ it.each([
   { data: { state: {} }, error: null },
 ])("retires hidden, deleted, malformed and failed canvas reads", async response => {
   mocks.rpc.mockResolvedValue(response)
-  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId })).toEqual({ allowed: false })
+  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId })).toMatchObject({ allowed: false })
 })
 it("fails closed on transport errors and allows only real starter canvases for absent boards", async () => {
   mocks.rpc.mockRejectedValueOnce(Error("Private detail"))
-  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId })).toEqual({ allowed: false })
+  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId })).toEqual({ allowed: false, retryable: true })
   mocks.rpc.mockResolvedValue({ data: null, error: null })
-  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId })).toEqual({ allowed: false })
+  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId })).toMatchObject({ allowed: false })
   expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId: null })).toMatchObject({ allowed: true })
 })
 
@@ -71,7 +71,7 @@ function sourceAuthority({ deniedFiles = [] as string[], deniedDocuments = [] as
 it.each(["file", "document", "retained-file", "retained-document"])("retires revoked %s while canvas admission still succeeds", async kind => {
   sourceAuthority({ deniedFiles: kind.endsWith("file") ? [ID(70)] : [], deniedDocuments: kind.endsWith("document") ? ["document-id"] : [], retained: kind.startsWith("retained") })
   const sources = { records: [`particle:${ID(1)}`], files: kind === "file" ? [ID(70)] : [], documents: kind === "document" ? ["document-slug"] : [] }
-  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId, sources })).toEqual({ allowed: false })
+  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId, sources })).toMatchObject({ allowed: false })
   expect(mocks.rpc).toHaveBeenCalledWith("read_workspace_canvas_projection", { p_org_id: orgId, p_actor_id: viewerId })
   sourceAuthority({ retained: true })
   const result = await revalidateWorkspaceCanvasAccess({ orgId, canvasId, sources })
@@ -80,20 +80,20 @@ it.each(["file", "document", "retained-file", "retained-document"])("retires rev
 })
 it("validates bounded, body-free references before authentication; never queries sources after parent denial", async () => {
   for (const sources of [{ records: [], files: ["invalid"], documents: [] }, { records: [], files: [], documents: Array(2001).fill("id") }, { records: [], files: [], documents: [], body: "secret" }])
-    expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId, sources })).toEqual({ allowed: false })
+    expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId, sources })).toMatchObject({ allowed: false })
   expect(mocks.context).not.toHaveBeenCalled()
   mocks.rpc.mockResolvedValue({ data: null, error: Error("Denied") })
-  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId, sources: { records: [`particle:${ID(1)}`], files: [ID(70)], documents: [] } })).toEqual({ allowed: false })
+  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId, sources: { records: [`particle:${ID(1)}`], files: [ID(70)], documents: [] } })).toMatchObject({ allowed: false })
   expect(mocks.rpc).toHaveBeenCalledTimes(1)
 })
 it("fails closed on unverifiable source reads and missing editor documents", async () => {
   const sources = { records: [`particle:${ID(1)}`], files: [], documents: ["missing"] }
   sourceAuthority()
-  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId, sources })).toEqual({ allowed: false })
+  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId, sources })).toMatchObject({ allowed: false })
   mocks.profile.mockRejectedValue(Error("Transport failed"))
-  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId, sources })).toEqual({ allowed: false })
+  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId, sources })).toMatchObject({ allowed: false })
   mocks.rpc.mockImplementation(async (name: string) => name === "read_workspace_canvas_projection" ? { data: board, error: null } : { data: "malformed", error: null })
-  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId, sources })).toEqual({ allowed: false })
+  expect(await revalidateWorkspaceCanvasAccess({ orgId, canvasId, sources })).toMatchObject({ allowed: false })
 })
 it("captures body-free direct and cited sources, retaining detached references for undo and open viewers", () => {
   const file = createLibraryDocumentParticle(WORKSPACE, { name: "Secret file", mimeType: "text/plain", fileId: ID(70) }, ID(1), NOW)

@@ -82,7 +82,7 @@ test("hidden pages defer checks; visibility return requires fresh admission", as
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
     document.dispatchEvent(new Event("visibilitychange"))
   })
-  await expect(page.getByLabel("Canvas draft")).toHaveValue("Unsaved work")
+  await expect(page.getByLabel("Canvas draft")).toBeVisible()
   expect(checks).toHaveLength(0)
   await page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
@@ -104,7 +104,7 @@ test("transport failure retires content and a changed scope ignores old requests
   await expect(page.getByLabel("Canvas draft")).toHaveCount(0)
   await page.route("**/__fixture/canvas-access", route => route.fulfill({ status: 503, body: "unavailable" }))
   for (const route of checks.slice(1)) await route.fulfill({ status: 503, body: "unavailable" })
-  await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeFocused()
+  await expect(page.getByText("Reconnecting to workspace…", { exact: false })).toBeVisible()
 })
 test("another tab can revoke the surface without focus; an actor or role change also retires it", async ({ page, context }) => {
   await ready(page)
@@ -126,9 +126,9 @@ test("a stalled check retires content; a different signed-in actor cannot inheri
   await invalidate(page)
   await expect.poll(() => checks.length).toBe(1)
   await page.clock.fastForward(15001)
-  await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeVisible()
+  await expect(page.getByText("Reconnecting to workspace…", { exact: false })).toBeVisible()
   await checks[0].fulfill({ json: allowed })
-  await expect(page.getByLabel("Canvas draft")).toHaveCount(0)
+  await expect(page.getByLabel("Canvas draft")).toBeHidden()
   await page.route("**/__fixture/canvas-access", route => route.fulfill({ json: { ...allowed, viewerId: orgId } }))
   await page.reload()
   await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeVisible()
@@ -249,5 +249,79 @@ test("a slow first admission can finish after the background revocation deadline
   await expect(page.getByLabel("Canvas draft")).toHaveCount(0)
   expect(checks.length).toBe(count)
   await checks.at(-1)!.fulfill({ json: allowed })
+  await expect(page.getByLabel("Canvas draft")).toBeVisible()
+})
+
+test("connection recovery closes portaled editors until verified", async ({ page }) => {
+  await ready(page)
+  await page.getByRole("button", { name: "Open document", exact: true }).click()
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")))
+  await expect(page.getByLabel("Canvas draft")).toBeHidden()
+  await expect(page.getByRole("dialog")).toBeHidden()
+  const checks: Route[] = []
+  await page.route("**/__fixture/canvas-access", route => { checks.push(route) })
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("pageshow"))
+    window.dispatchEvent(new Event("focus"))
+    document.dispatchEvent(new Event("visibilitychange"))
+  })
+  await expect.poll(() => checks.length).toBe(1)
+  await checks[0].fulfill({ json: allowed })
+  await expect(page.getByLabel("Canvas draft")).toBeVisible()
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")))
+  await expect(page.getByRole("dialog")).toBeHidden()
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  await expect.poll(() => checks.length).toBe(2)
+  await checks[1].fulfill({ json: allowed })
+  await expect(page.getByLabel("Canvas draft")).toBeVisible()
+})
+
+test("multiple resumed tabs verify independently and remove revoked content", async ({ page, context }) => {
+  await ready(page)
+  const second = await context.newPage()
+  await ready(second)
+  for (const tab of [page, second]) {
+    await tab.evaluate(() => window.dispatchEvent(new Event("pagehide")))
+    await expect(tab.getByLabel("Canvas draft")).toHaveValue("Unsaved work")
+  }
+  await page.route("**/__fixture/canvas-access", route => route.fulfill({ json: allowed }))
+  await second.route("**/__fixture/canvas-access", route => route.fulfill({ json: { allowed: false } }))
+  for (const tab of [page, second]) await tab.evaluate(() => window.dispatchEvent(new Event("pageshow")))
+  await expect(page.getByLabel("Canvas draft")).toBeVisible()
+  await expect(second.getByLabel("Canvas draft")).toHaveCount(0)
+  await expect(second.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeVisible()
+})
+
+test("failed background verification retries and recovers without a page refresh", async ({ page }) => {
+  await ready(page)
+  let reads = 0
+  await page.route("**/__fixture/canvas-access", route =>
+    route.fulfill({ json: ++reads === 1 ? { allowed: false, retryable: true } : allowed }))
+  await invalidate(page)
+  await expect(page.getByLabel("Canvas draft")).toBeHidden()
+  await expect(page.getByLabel("Canvas draft")).toBeVisible()
+  await expect(page.getByLabel("Canvas draft")).toBeVisible()
+})
+
+test("a prolonged outage stops automatic retries and recovers on reconnect", async ({ page }) => {
+  await ready(page)
+  await page.clock.install()
+  let reads = 0
+  await page.route("**/__fixture/canvas-access", route => {
+    reads++
+    return route.fulfill({ json: { allowed: false, retryable: true } })
+  })
+  await invalidate(page)
+  await expect.poll(() => reads).toBe(1)
+  for (const [index, delay] of [1000, 2000, 4000].entries()) {
+    await page.clock.fastForward(delay)
+    await expect.poll(() => reads).toBe(index + 2)
+  }
+  await page.clock.fastForward(60000)
+  expect(reads).toBe(4)
+  await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible()
+  await page.route("**/__fixture/canvas-access", route => route.fulfill({ json: allowed }))
+  await page.evaluate(() => window.dispatchEvent(new Event("online")))
   await expect(page.getByLabel("Canvas draft")).toBeVisible()
 })

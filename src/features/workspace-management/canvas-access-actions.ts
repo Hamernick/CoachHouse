@@ -38,7 +38,7 @@ export async function revalidateWorkspaceCanvasAccess(input: unknown) {
     return { allowed: true as const, viewerId: user.id, role: activeOrg.role,
       canEdit: profileAudience.isAdmin || canEditOrganization(activeOrg.role) }
   } catch {
-    // Loss of authority and an unverified response both retire the old surface.
-    return { allowed: false as const }
+    // A failed verification never grants access. The client can repeat the full check.
+    return { allowed: false as const, retryable: true as const }
   }
 }
