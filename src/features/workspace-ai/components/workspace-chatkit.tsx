@@ -106,6 +106,8 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     const message = await request.clone().json()
     if (["threads.create", "threads.add_user_message"].includes(message.type)) {
       if (disabled || signedOut) throw new Error("This workspace is unavailable for editing.")
+      setMinimized(false)
+      if (conversation.error) throw new Error(conversation.error)
       if (awaitingResponse) throw new Error("Finish the current turn before sending another message.")
       if (reviewBusy) throw new Error("Finish saving your changes before sending a message.")
       if (!quote) throw new Error("New messages are unavailable.")
@@ -132,7 +134,7 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
       return observeChatKitStream(response, request.signal, turn)
     }
     return fetch(request, { headers, credentials: "same-origin" })
-  }, [target, scope, quote, disabled, signedOut, reviewBusy, awaitingResponse, requiresAgreement, approved, approval, parent, conversation.loading, handoffThread])
+  }, [target, scope, quote, disabled, signedOut, reviewBusy, awaitingResponse, requiresAgreement, approved, approval, parent, conversation.error, conversation.loading, handoffThread])
 
   const finish = async (allowStop: boolean) => {
     if (!alive.current) return
@@ -149,8 +151,9 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
     if (alive.current) await conversation.record(run.id, "refresh")
   }
   const documentOnly = quote?.billingMode === "staging_allowance"
+  const visibleThread = conversation.error ? null : selected
   const kit = useChatKit({
-    initialThread: selected,
+    initialThread: visibleThread,
     api: { url: endpoint, domainKey, fetch: transport },
     theme: { colorScheme: resolvedTheme === "dark" ? "dark" : "light" },
     header: { enabled: false }, history: { enabled: false }, thread: { autoScroll: true },
@@ -231,30 +234,37 @@ export function WorkspaceChatKit({ userId, organizationId, canvasId, revision, d
         {minimized ? <Maximize2Icon aria-hidden /> : <MinusIcon aria-hidden />}
       </Button>
     </div>
-    <div id={panelId} hidden={minimized}>
-      {failure && <p role="alert" className="p-3 text-sm">{failure}</p>}
-      {conversation.error && <p role="alert" className="p-3 text-sm">{conversation.error}</p>}
-      <div className="flex h-[var(--workspace-chat-panel-height,min(34rem,70dvh))] flex-col">
-        {domainKey && !conversation.error ? <ChatKit key={selected ?? "new"} control={kit.control} className="block min-h-0 w-full flex-1 overflow-hidden rounded-2xl" />
-          : !failure && !conversation.error && <p role="status" className="p-3 text-sm">{domainKey ? "Loading chat…" : "Chat domain is unavailable."}</p>}
+    <div id={panelId}>
+      <div className={minimized ? "flex h-20 flex-col" : "flex h-[var(--workspace-chat-panel-height,min(34rem,70dvh))] flex-col"}>
+        {!minimized && failure && <p role="alert" className="p-3 text-sm">{failure}</p>}
+        {!minimized && conversation.error && <div role="alert" className="flex items-center gap-1 px-3 text-sm">
+          {conversation.error.replace(/ Retry\.$/, "")}
+          <Button type="button" variant="link" size="sm" disabled={conversation.loading} onClick={() => void conversation.retry()}>Retry</Button>
+        </div>}
+        {domainKey ? <ChatKit key={conversation.error && handoffThread ? "unavailable" : visibleThread ?? "new"} control={kit.control} className="block min-h-0 w-full flex-1 overflow-hidden rounded-2xl" />
+          : <p role="status" className="p-3 text-sm">Chat domain is unavailable.</p>}
 
-        {!active && reviewing && !conversation.error && <WorkspaceChatKitReview key={current.id}
-          runId={current.id} userId={userId} target={current.target ?? target} disabled={disabled}
-          onBusy={setReviewBusy} onProposal={onProposal} onStatus={(id, status) => {
-            if (status === current.status) return
-            void conversation.record(id, status)
-            if (kit.ref.current?.fetchUpdates) void kit.fetchUpdates().catch(() => setFailure("Chat could not be refreshed."))
-          }} />}
+        <div hidden={minimized} className={minimized ? undefined : "contents"}>
+          {!active && reviewing && !conversation.error && <WorkspaceChatKitReview key={current.id}
+            runId={current.id} userId={userId} target={current.target ?? target} disabled={disabled}
+            onBusy={setReviewBusy} onProposal={onProposal} onStatus={(id, status) => {
+              if (status === current.status) return
+              void conversation.record(id, status)
+              if (kit.ref.current?.fetchUpdates) void kit.fetchUpdates().catch(() => setFailure("Chat could not be refreshed."))
+            }} />}
+        </div>
       </div>
-      {savedPlan && onOpenPlan && <Button type="button" variant="ghost" aria-label={`Open ${savedPlan.title} on board`} onClick={() => onOpenPlan(savedPlan.id)}>
-        {savedPlan.title}
-      </Button>}
-      {!active && !conversation.loading && !conversation.error && reviewAgreement && <ChatKitDocumentConsent
-        key={JSON.stringify([parent, handoffThread, revision, quote?.tariffVersion])} target={target} parent={parent}
-        approved={approved} onApprove={setApproval} />}
-      {!active && !conversation.loading && !conversation.error && needsWorkspaceComposer && <a href={handoffHref} className="inline-block px-3 py-1 text-sm text-muted-foreground underline">
-        Continue to board review
-      </a>}
+      <div hidden={minimized}>
+        {savedPlan && onOpenPlan && <Button type="button" variant="ghost" aria-label={`Open ${savedPlan.title} on board`} onClick={() => onOpenPlan(savedPlan.id)}>
+          {savedPlan.title}
+        </Button>}
+        {!active && !conversation.loading && !conversation.error && reviewAgreement && <ChatKitDocumentConsent
+          key={JSON.stringify([parent, handoffThread, revision, quote?.tariffVersion])} target={target} parent={parent}
+          approved={approved} onApprove={setApproval} />}
+        {!active && !conversation.loading && !conversation.error && needsWorkspaceComposer && <a href={handoffHref} className="inline-block px-3 py-1 text-sm text-muted-foreground underline">
+          Continue to board review
+        </a>}
+      </div>
     </div>
   </div>
 }

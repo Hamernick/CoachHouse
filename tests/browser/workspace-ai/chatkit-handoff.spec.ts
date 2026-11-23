@@ -59,7 +59,33 @@ test("canvas Return restores keyboard focus to the visible ChatKit control", asy
   }
   await returnWithKeyboard()
   await expect(editor).toBeFocused()
+  await editor.fill("Keep this draft")
   await minimize.press("Enter")
+  // The canvas transform can round iframe bounds by a fraction of a pixel.
+  await expect(editor).toBeInViewport({ ratio: .99 })
+  await expect(page.frameLocator("openai-chatkit iframe").getByRole("button", { name: "Send message" })).toBeInViewport({ ratio: .99 })
+  expect(await host.evaluate(el => el.clientHeight)).toBeLessThan(height)
   await returnWithKeyboard()
-  await expect(page.getByRole("button", { name: "Open chat" })).toBeFocused()
+  await expect(editor).toBeFocused()
+  await expect(editor).toHaveText("Keep this draft")
+  await page.getByRole("button", { name: "Open chat" }).click()
+  expect(await host.evaluate(el => el.clientHeight)).toBe(height)
+})
+
+test("history failure and retry keep the new chat composer and its draft", async ({ page }) => {
+  let offline = false
+  await page.route("**/__fixture/conversation", route => route.fulfill({ json: offline
+    ? { error: "Chat could not be loaded. Retry." } : { entries: [] } }))
+  await page.goto("/?revisions&chat=chatkit&visible-placement")
+  const editor = page.frameLocator("openai-chatkit iframe").getByRole("textbox")
+  await editor.fill("Unsent")
+  offline = true
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  const retry = page.getByRole("alert").getByRole("button", { name: "Retry", exact: true })
+  await expect(retry).toBeVisible()
+  await expect(editor).toBeInViewport({ ratio: 1 })
+  offline = false
+  await retry.click()
+  await expect(retry).toHaveCount(0)
+  await expect(editor).toHaveText("Unsent")
 })
