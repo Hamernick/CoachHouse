@@ -7,6 +7,7 @@ import type {
   ModuleCard,
   ModuleGroup,
 } from "@/lib/accelerator/progress"
+import { timelineModuleDetails } from "@/lib/modules/detail-rows"
 import { getClassModulesForUser, type ModuleRecord } from "@/lib/modules"
 import type { createSupabaseServerClient } from "@/lib/supabase"
 import {
@@ -54,11 +55,14 @@ async function loadModuleContextById({
   supabase,
   userId,
   classSlugs,
+  moduleIds,
 }: {
   supabase: SupabaseServerClient
   userId: string
+  moduleIds: string[]
   classSlugs: string[]
 }) {
+  const timelineDetails = timelineModuleDetails(supabase, userId, moduleIds)
   const classContexts = await Promise.all(
     classSlugs.map(async (classSlug) => {
       try {
@@ -67,6 +71,7 @@ async function loadModuleContextById({
           userId,
           forceAdmin: false,
           includeProgress: false,
+          timelineDetails,
           supabase,
         })
         return { classSlug, context }
@@ -336,6 +341,7 @@ export async function buildAcceleratorTimelineModules({
         supabase,
         userId,
         classSlugs: timelineClassSlugs,
+        moduleIds: timelineModuleIds,
       }),
       loadTimelineModuleRows({ supabase, moduleIds: timelineModuleIds }),
     ])

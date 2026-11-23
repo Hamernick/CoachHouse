@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
+import { timelineModuleDetails } from "@/lib/modules/detail-rows"
 import { getClassModulesForUser } from "@/lib/modules/service"
 
 const mocks = vi.hoisted(() => ({ layout: vi.fn(), content: vi.fn() }))
@@ -17,6 +18,28 @@ describe("workspace loading", () => {
     expect(mocks.content).toHaveBeenCalledOnce()
     release({ userPresent: true, isAdmin: true })
     expect(await page).toBe("workspace content")
+  })
+
+  it("shares three lesson-detail queries across classes and isolates the signed-in user's submissions", async () => {
+    const from = vi.fn((table: string) => {
+      const query = {
+        select: () => query,
+        eq: (field: string, value: string) => {
+          expect([table, field, value]).toEqual(["assignment_submissions", "user_id", "viewer"])
+          return query
+        },
+        in: (field: string, ids: string[]) => {
+          expect(field).toBe("module_id")
+          return { returns: async () => ({ data: ids.map(module_id => ({ module_id })), error: null }) }
+        },
+      }
+      return query
+    })
+    const read = timelineModuleDetails({ from } as never, "viewer", ["first", "second"])
+    const [first, second] = await Promise.all([read(["first"]), read(["second"])])
+    expect(from).toHaveBeenCalledTimes(3)
+    for (const result of first) expect(result.data).toEqual([{ module_id: "first" }])
+    for (const result of second) expect(result.data).toEqual([{ module_id: "second" }])
   })
 
   it("skips unused progress queries while preserving published lesson content", async () => {

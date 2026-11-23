@@ -1,3 +1,4 @@
+import { loadModuleDetailRows, type timelineModuleDetails } from "./detail-rows"
 import { notFound } from "next/navigation"
 
 import type { SupabaseClient } from "@supabase/supabase-js"
@@ -33,11 +34,13 @@ export async function getClassModulesForUser({
   userId,
   forceAdmin = false,
   includeProgress = true,
+  timelineDetails,
   supabase: supabaseOverride,
 }: {
   classSlug: string
   userId: string
   forceAdmin?: boolean
+  timelineDetails?: ReturnType<typeof timelineModuleDetails>
   includeProgress?: boolean
   supabase?: SupabaseClient<Database, "public">
 }): Promise<ClassModuleResult> {
@@ -125,24 +128,9 @@ export async function getClassModulesForUser({
   const assignmentByModuleId = new Map<string, ModuleAssignment>()
   const submissionByModuleId = new Map<string, ModuleAssignmentSubmission>()
 
-  const [contentResult, assignmentResult, submissionResult] = await Promise.all([
-    primary
-      .from("module_content" satisfies keyof Database["public"]["Tables"])
-      .select("module_id, video_url, resources, homework")
-      .in("module_id", moduleIds)
-      .returns<Array<{ module_id: string; video_url: string | null; resources: unknown; homework: unknown }>>(),
-    primary
-      .from("module_assignments" satisfies keyof Database["public"]["Tables"])
-      .select("module_id, schema, complete_on_submit")
-      .in("module_id", moduleIds)
-      .returns<Array<{ module_id: string; schema: unknown; complete_on_submit: boolean | null }>>(),
-    supabase
-      .from("assignment_submissions" satisfies keyof Database["public"]["Tables"])
-      .select("module_id, answers, status, updated_at")
-      .eq("user_id", userId)
-      .in("module_id", moduleIds)
-      .returns<Array<{ module_id: string; answers: unknown; status: string | null; updated_at: string | null }>>(),
-  ])
+  const [contentResult, assignmentResult, submissionResult] = timelineDetails
+    ? await timelineDetails(moduleIds)
+    : await loadModuleDetailRows(primary, supabase, userId, moduleIds)
 
   const { data: contentRows, error: contentError } = contentResult
   if (contentError) {
