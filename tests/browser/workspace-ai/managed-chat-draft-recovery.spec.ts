@@ -1,0 +1,80 @@
+import { expect, test, type Page } from "@playwright/test"
+
+const primary = "00000000-0000-4000-8000-000000000021"
+const secondary = "00000000-0000-4000-8000-000000000022"
+const url = (organizationId: string) => `/?revisions&new-objective&staging-quote&chat=managed&staff&ledger-owner=${organizationId}`
+
+async function serveChats(page: Page) {
+  const threads = ["Garden", "Campaign"].map((title, index) => {
+    const id = `00000000-0000-4000-8000-00000000040${index}`
+    return { id, rootId: id, title, createdAt: "2026-11-23T12:00:00Z", turn: 1,
+      status: "succeeded", responseKind: "answer", prompt: title, summary: "Saved reply", unavailable: false }
+  })
+  let sends = 0
+  let gardenVisible = true
+  await page.route("**/api/workspace-ai/chatkit", route => { sends++; return route.abort() })
+  await page.route("**/__fixture/quote", route => route.fulfill({ json: { maximumCredits: 10, tariffVersion: "fixture-v1" } }))
+  await page.route("**/__fixture/conversation", route => {
+    const { target, rootId } = route.request().postDataJSON()
+    const entries = target.organizationId === primary ? threads.filter(thread => gardenVisible || thread.title !== "Garden") : []
+    const turns = entries.filter(thread => thread.rootId === rootId)
+    return route.fulfill({ json: rootId ? { entries: turns, turns } : { entries } })
+  })
+
+  return { revokeGarden: () => { gardenVisible = false }, sends: () => sends }
+}
+
+test("unsent drafts follow the workspace and chat across navigation and reload", async ({ page }) => {
+  const history = await serveChats(page)
+  const editor = page.getByRole("textbox", { name: "Message" })
+  const chat = (name: string) => page.getByRole("button", { name, exact: true })
+  await page.goto(url(primary))
+  await chat("Garden").click()
+  await editor.fill("Garden follow-up")
+  await chat("Campaign").click()
+  await expect(editor).toHaveValue("")
+  await editor.fill("Campaign follow-up")
+  await chat("New chat").click()
+  await expect(editor).toHaveValue("")
+  await editor.fill("New primary draft")
+  await page.reload()
+  await expect(editor).toHaveValue("New primary draft")
+  await chat("Garden").click()
+  await expect(editor).toHaveValue("Garden follow-up")
+
+  await page.goto(url(secondary))
+  await expect(editor).toHaveValue("")
+  await expect(chat("Garden")).toHaveCount(0)
+  await editor.fill("New secondary draft")
+  await page.goBack()
+  await expect(editor).toHaveValue("Garden follow-up")
+  await page.reload()
+  await expect(editor).toHaveValue("Garden follow-up")
+  await chat("Campaign").click()
+  await expect(editor).toHaveValue("Campaign follow-up")
+  await chat("New chat").click()
+  await expect(editor).toHaveValue("New primary draft")
+  await page.goto(url(secondary))
+  await expect(editor).toHaveValue("New secondary draft")
+
+  expect(history.sends()).toBe(0)
+})
+
+test("draft recovery isolates actors and skips a revoked chat on reload", async ({ page }) => {
+  const history = await serveChats(page)
+  const editor = page.getByRole("textbox", { name: "Message" })
+  const chat = (name: string) => page.getByRole("button", { name, exact: true })
+  await page.goto(url(secondary))
+  await editor.fill("Private secondary draft")
+  await page.goto(url(secondary).replace("&staff", ""))
+  await expect(editor).toHaveValue("")
+  await page.goto(url(primary))
+  await chat("Garden").click()
+  await editor.fill("Private garden draft")
+  history.revokeGarden()
+  await page.reload()
+  await expect(chat("Garden")).toHaveCount(0)
+  await expect(chat("Campaign")).toHaveAttribute("aria-current", "page")
+  await expect(editor).toHaveValue("")
+  expect(history.sends()).toBe(0)
+})
