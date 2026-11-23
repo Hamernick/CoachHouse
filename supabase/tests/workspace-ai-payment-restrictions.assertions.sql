@@ -4,6 +4,7 @@ select public.settle_workspace_ai_run(id,'failed',0,0,null,'{}',null) from publi
 do $$
 declare org uuid:='00000000-0000-0000-0000-000000000004'; first_order uuid:='71000000-0000-4000-8000-000000000001';
   second_order uuid:='71000000-0000-4000-8000-000000000002'; third_order uuid:='73000000-0000-4000-8000-000000000003'; lot uuid; charged integer;
+  org_exposure bigint; platform_exposure bigint;
 begin
   perform public.record_ai_credit_payment_restriction(first_order,'pi_fixture','test','refund','re_partial','pending',250,'usd','refund-pending',10);
   perform public.record_ai_credit_payment_restriction(first_order,'pi_fixture','test','refund','re_partial','pending',250,'usd','refund-pending',10);
@@ -12,7 +13,11 @@ begin
   perform public.assert_ai(public.ai_credit_lot_restricted(lot),'pending refund freezes affected lot');
   perform public.assert_ai(public.ai_credit_purchase_payment_issue(first_order)='refund_pending','pending is not described as refunded');
   perform public.assert_ai((public.read_workspace_ai_account(org,org)->>'paymentReview')='true','payment review is visible independently of remaining balance');
+  org_exposure := public.workspace_ai_provider_exposure(org);
+  platform_exposure := public.workspace_ai_provider_exposure(null);
   perform public.record_ai_credit_payment_restriction(first_order,'pi_fixture','test','refund','re_partial','succeeded',250,'usd','refund-confirmed',20);
+  perform public.assert_ai(public.workspace_ai_provider_exposure(org)=org_exposure
+    and public.workspace_ai_provider_exposure(null)=platform_exposure,'confirmed refund does not replenish either provider spending window');
   perform public.record_ai_credit_payment_restriction(first_order,'pi_fixture','test','refund','re_partial','failed',250,'usd','late-refund-failed',5);
   perform public.assert_ai(public.ai_credit_purchase_payment_issue(first_order)='partially_refunded','partial refund remains held for review');
   perform public.assert_ai((select not applied from public.ai_credit_payment_adjustments where operation_key='late-refund-failed'),'stale failed event cannot undo confirmed refund');
@@ -41,7 +46,12 @@ begin
   perform public.assert_ai(not exists(select 1 from public.ai_credit_reservations where run_id='73000000-0000-4000-8000-000000000004' and public.ai_credit_lot_restricted(lot_id)),'admission excludes restricted lots');
   perform public.record_ai_credit_payment_restriction(second_order,'pi_race','test','dispute','du_lost','lost',1000,'usd','dispute-lost',30);
   perform public.settle_workspace_ai_run('73000000-0000-4000-8000-000000000004','succeeded',12000,100,'<p>Already admitted</p>','{}','restricted-result');
+  org_exposure := public.workspace_ai_provider_exposure(org);
+  platform_exposure := public.workspace_ai_provider_exposure(null);
+  perform public.assert_ai(org_exposure>=12000,'settled provider expense is included before reversal update');
   perform public.record_ai_credit_payment_restriction(second_order,'pi_race','test','dispute','du_lost','lost',1000,'usd','dispute-review',31);
+  perform public.assert_ai(public.workspace_ai_provider_exposure(org)=org_exposure
+    and public.workspace_ai_provider_exposure(null)=platform_exposure,'lost dispute does not erase settled provider expense');
   perform public.assert_ai((select consumed_credits_for_review>0 from public.ai_credit_payment_adjustments where operation_key='dispute-review'),'consumed disputed credits recorded for review without creating debt');
   select sum(credits) into charged from public.ai_credit_entries where run_id='73000000-0000-4000-8000-000000000004';
   perform public.assert_ai(charged=100,'in-flight settlement keeps original allocation and charge');
