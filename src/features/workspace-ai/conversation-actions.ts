@@ -4,7 +4,7 @@ import { nextConversationTarget } from "./server/conversation-target"
 import { newObjectiveTargetSchema } from "./research-types"
 import { loadResearchContext } from "./server/research-context"
 import { conversationEntries, readConversationTurn, recentConversationPage } from "./server/research-conversation"
-import { chatMutationSchema, type ConversationListCursor } from "./lib/research-conversation"
+import { chatRoleRequired, chatMutationSchema, type ConversationListCursor } from "./lib/research-conversation"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import type { ResearchConversationTurn } from "./lib/research-conversation"
 import { readConversationHistoryTurn } from "./server/conversation-history"
@@ -37,7 +37,10 @@ export async function getWorkspaceConversation(target: unknown, rootId: string |
     await assertResearchCanvasAccess(context)
     const visibleEntries = entries.map((entry, index) => turns[index].unavailable ? { ...entry, customTitle: null, title: null } : entry)
     return { entries: visibleEntries, turns, beforeTurn: entries.length === 12 && entries[0].turn > 1 ? entries[0].turn : null }
-  } catch { return { error: "Chat could not be loaded. Retry." } }
+  } catch (error) {
+    if (error instanceof Error && error.message === chatRoleRequired) return { error: chatRoleRequired }
+    return { error: "Chat could not be loaded. Retry." }
+  }
 }
 
 export async function updateWorkspaceConversation(target: unknown, input: unknown): Promise<{ ok: true } | { error: string }> {

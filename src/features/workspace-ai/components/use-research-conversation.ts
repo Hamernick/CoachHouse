@@ -2,7 +2,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { getWorkspaceConversation, updateWorkspaceConversation } from "../conversation-actions"
 import type { NewObjectiveTarget, ResearchTarget } from "../research-types"
-import type { ChatMutation, ResearchConversationTurn } from "../lib/research-conversation"
+import { chatRoleRequired, type ChatMutation, type ResearchConversationTurn } from "../lib/research-conversation"
 import { useConversationList } from "./use-conversation-list"
 
 export function useResearchConversation(target: NewObjectiveTarget, enabled: boolean, onRestore: (id: string, automatic: boolean, target?: ResearchTarget, threadId?: string) => void, initialThread?: string | null, rememberedThread?: () => string | undefined, onMissingThread?: () => void) {
@@ -72,14 +72,21 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
       setError(null)
       root.current = selected; setRootId(selected); setTurns(restored); setBeforeTurn(cursor)
       if (options.restore && reply.entries.at(-1)) restore.current(reply.entries.at(-1)!.id, Boolean(options.automatic), reply.turns.at(-1)?.target, selected)
-    } catch { if (options.id) recorded.current.delete(options.id); if (alive.current && version === epoch.current) { setTurns([]); setBeforeTurn(null); setError("Chat could not be loaded. Retry.") } }
+    } catch (cause) {
+      if (options.id) recorded.current.delete(options.id)
+      if (alive.current && version === epoch.current) {
+        setTurns([])
+        setBeforeTurn(null)
+        setError(cause instanceof Error && cause.message === chatRoleRequired ? chatRoleRequired : "Chat could not be loaded. Retry.")
+      }
+    }
     finally { if (alive.current && version === epoch.current) { refreshing.current = false; setLoading(false) } }
   }
   const retry = () => refresh(initialRestorePending.current ? { restore: true, automatic: true, preferredRoot: initialThread ?? undefined } : { restore: Boolean(error && root.current) })
   const reload = useEffectEvent(() => { if (!refreshing.current && !mutation.current) void retry() })
   useEffect(() => {
     if (!error) { retryAttempts.current = 0; return }
-    if (!enabled || loading || mutating || retryAttempts.current >= 3) return
+    if (error === chatRoleRequired || !enabled || loading || mutating || retryAttempts.current >= 3) return
     let timer: ReturnType<typeof setTimeout> | undefined
     const schedule = () => {
       clearTimeout(timer)

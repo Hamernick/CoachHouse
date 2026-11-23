@@ -260,6 +260,22 @@ it("recovers from a missing private root while retaining canvas and transport er
   }
 })
 
+it("uses the scoped first-page reader only when the paging function is missing", async () => {
+  mocks.rpc.mockResolvedValueOnce({ error: { code: "PGRST202" } }).mockResolvedValueOnce({ data: [] })
+  expect(await getWorkspaceConversation(target)).toEqual({ entries: [], nextChat: null })
+  expect(mocks.rpc).toHaveBeenLastCalledWith("list_workspace_research_conversation", {
+    p_org_id: WORKSPACE, p_actor_id: ID(90), p_canvas_id: null, p_root_id: null,
+  })
+  for (const [code, cursor] of [
+    ["42501", undefined],
+    ["PGRST202", { pinned: false, createdAt: "2026-11-23T12:00:00Z", id: ID(1) }],
+  ] as const) {
+    mocks.rpc.mockClear().mockResolvedValueOnce({ error: { code } })
+    expect(await getWorkspaceConversation(target, null, undefined, cursor)).toHaveProperty("error")
+    expect(mocks.rpc).toHaveBeenCalledTimes(1)
+  }
+})
+
 it("returns the last visible chat as the private page cursor and never hydrates the lookahead", async () => {
   const rows = Array.from({ length: 13 }, (_, i) => ({
     id: ID(30 - i), rootId: ID(30 - i), turn: 1, createdAt: "2026-11-23T12:00:00.123456+00:00",

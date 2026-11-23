@@ -1,5 +1,7 @@
 "use client"
 
+import { chatRoleRequired } from "../lib/research-conversation"
+
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ComponentProps } from "react"
 import { z } from "zod"
 import styles from "./managed-chat-session.module.css"
@@ -91,7 +93,8 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
       if ("error" in result || !("maximumCredits" in result)) {
         setQuote(null)
         const why = "failure" in result ? result.failure?.code ?? null : null
-        setReason(why); if (!limitReason(why)) setError(result.error || "Chat is unavailable.")
+        setReason(why)
+        if (!limitReason(why)) setError(why === "ai_disabled" ? "Sending messages is disabled." : result.error || "Chat is unavailable.")
         quoteUnavailable.current = true
         return
       }
@@ -243,7 +246,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
   }
   if (signedOut) return null
   return <div data-workspace-chatkit data-workspace-chat-session="true" className={`${styles.session} nodrag nopan nowheel flex w-full min-w-0 flex-col gap-2`}>
-    <WorkspaceChatSidebar conversation={conversation} disabled={disabled || sending || reviewBusy}
+    <WorkspaceChatSidebar conversation={conversation} disabled={disabled || sending || reviewBusy || conversation.error === chatRoleRequired}
       onNew={() => { conversation.clear(); select(null) }} onDeleted={() => { removeManagedChatDraft(scope, selection); conversation.clear(); select(null) }} />
     <Button type="button" variant="ghost" size="icon" className="size-7 self-end rounded-full [@media(pointer:coarse)]:size-11" data-chatkit-disclosure
       aria-label={minimized ? "Open chat" : "Minimize chat"} aria-controls={panelId} aria-expanded={!minimized} onClick={() => minimize(value => !value)}>
@@ -261,11 +264,12 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
           disabled={disabled} onBusy={setReviewBusy} onProposal={onProposal} onStatus={(id, status) => { if (status !== usable.status) void conversation.record(id, status) }} />}
       </div>
     </div>
-    {conversation.error && <Button variant="link" type="button" onClick={() => void conversation.retry()}>Retry chat history</Button>}
+    {conversation.error === chatRoleRequired && <p role="status" className="px-2 text-sm">{chatRoleRequired}</p>}
+    {conversation.error && conversation.error !== chatRoleRequired && <Button variant="link" type="button" onClick={() => void conversation.retry()}>Retry chat history</Button>}
     {draft?.attempt && !sending && !financialReason && <p className="px-2 text-sm" role="status">
       This message has no confirmed receipt yet. <Button type="button" variant="link" onClick={() => void conversation.retry()}>Check saved chat</Button>
     </p>}
-    {(financialReason || error) && <p role="status" className="px-2 text-sm">{financialReason || error}</p>}
+    {conversation.error !== chatRoleRequired && (financialReason || error) && <p role="status" className="px-2 text-sm">{financialReason || error}</p>}
     {(!quote?.billingMode && (quote || financialReason)) && <ManagedChatCreditStatus organizationId={organizationId} maximum={quote?.maximumCredits ?? 0} reason={reason} onRefresh={() => void refreshQuote()} />}
     {quote?.embedding && !sending && !awaiting && <ChatKitDocumentConsent key={JSON.stringify([parent, revision, quote.tariffVersion])} target={target} parent={parent} approved={approved} onApprove={setApproval} />}
     {verified && draft && <ManagedChatComposer key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}

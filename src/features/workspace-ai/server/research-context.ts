@@ -1,3 +1,4 @@
+import { chatRoleRequired } from "../lib/research-conversation"
 import { readWorkspaceBoardForProjection } from "@/lib/organization/particle-board-read"
 import "server-only"
 import { withResearchEditableForms } from "./research-form-edit-context"
@@ -28,7 +29,8 @@ export async function loadResearchContext(target: ResearchContextTarget, require
   const formTarget = researchFormTargetSchema.safeParse(target)
   if (!formTarget.success) researchTargetSchema.parse(target)
   const actor = await resolveAuthenticatedAppContext()
-  if (actor.activeOrg.orgId !== target.organizationId || !canEditOrganization(actor.activeOrg.role)) throw new Error("Open an editable workspace in your current organization.")
+  if (actor.activeOrg.orgId !== target.organizationId) throw new Error("Open an editable workspace in your current organization.")
+  if (!canEditOrganization(actor.activeOrg.role)) throw new Error(chatRoleRequired)
   const { data, error } = await readWorkspaceBoardForProjection(actor.supabase, target.organizationId, actor.user.id, AbortSignal.timeout(10000))
   if (error) throw new Error("Workspace could not be loaded.")
   const canvases = allWorkspaceStates(data?.state)

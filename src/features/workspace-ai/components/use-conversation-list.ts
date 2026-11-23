@@ -25,7 +25,7 @@ export function useConversationList() {
     do {
       const reply = await getWorkspaceConversation(target, null, undefined, next ?? undefined)
       if (!current()) return null
-      if ("error" in reply) throw new Error("Chat list unavailable")
+      if ("error" in reply) throw new Error(reply.error)
       recent = prependOlder(reply.entries, recent)
       next = reply.nextChat ?? null
       count++

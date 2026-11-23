@@ -18,10 +18,16 @@ import type { prepareComposerContext } from "./composer-context"
 
 export async function recentConversationPage(context: ResearchContext, before?: ConversationListCursor) {
   const cursor = conversationListCursorSchema.optional().parse(before)
-  const { data, error } = await createSupabaseAdminClient({ actorId: context.user.id, requestTimeoutMs: 10000 }).rpc("page_workspace_recent_chats", {
-    p_org_id: context.target.organizationId, p_actor_id: context.user.id, p_canvas_id: context.canvasId,
-    p_before_pinned: cursor?.pinned ?? null, p_before_created_at: cursor?.createdAt ?? null, p_before_id: cursor?.id ?? null,
+  const client = createSupabaseAdminClient({ actorId: context.user.id, requestTimeoutMs: 10000 })
+  const scope = { p_org_id: context.target.organizationId, p_actor_id: context.user.id, p_canvas_id: context.canvasId }
+  const { data, error } = await client.rpc("page_workspace_recent_chats", {
+    ...scope, p_before_pinned: cursor?.pinned ?? null, p_before_created_at: cursor?.createdAt ?? null, p_before_id: cursor?.id ?? null,
   })
+  if (!cursor && error?.code === "PGRST202") {
+    const legacy = await client.rpc("list_workspace_research_conversation", { ...scope, p_root_id: null })
+    if (legacy.error) throw new ResearchRecoveryError("verification_unavailable")
+    return { entries: z.array(researchConversationEntrySchema).max(12).parse(legacy.data), nextChat: null }
+  }
   if (error) throw new ResearchRecoveryError("verification_unavailable")
   const ranked = z.array(researchConversationEntrySchema).max(13).parse(data)
   return recentChatPage(ranked)

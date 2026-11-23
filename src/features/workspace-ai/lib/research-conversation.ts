@@ -3,6 +3,8 @@ import { mergeResearchGoogleMailDependencies } from "./research-google-mail-cont
 import { researchTargetSchema, researchDependenciesSchema, type ResearchDependencies, type ResearchResult } from "../research-types"
 import type { ConversationMessage } from "./conversation-messages"
 
+export const chatRoleRequired = "Chat requires an owner, admin, or staff role in this organization."
+
 export const researchConversationLinkSchema = z.strictObject({
   id: z.uuid(), parentId: z.uuid().nullable(), turn: z.number().int().min(1).max(2147483647),
   draftRevision: z.number().int().nonnegative(),

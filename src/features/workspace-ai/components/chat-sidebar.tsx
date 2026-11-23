@@ -1,5 +1,7 @@
 "use client"
 
+import { chatRoleRequired } from "../lib/research-conversation"
+
 import { createContext, useContext, useLayoutEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from "react"
 import { usePathname } from "next/navigation"
 import { WorkspaceSidebarLoadingRows } from "@/components/workspace/workspace-page-loading"
@@ -60,7 +62,7 @@ function ChatSidebarContents({ presentation }: { presentation: ChatSidebarProps 
         <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon" className="size-7 rounded-md text-muted-foreground" onClick={presentation?.onNew} disabled={blocked} aria-label="New chat"><SquarePenIcon aria-hidden className="size-3.5" /></Button></TooltipTrigger><TooltipContent>New chat</TooltipContent></Tooltip>
       </div>
       <CollapsibleContent><SidebarGroupContent>
-        {conversation?.error ? <p role="status" className="px-2 py-1 text-sm text-muted-foreground">Chats temporarily unavailable.</p>
+        {conversation?.error ? <p role="status" className="px-2 py-1 text-sm text-muted-foreground">{conversation.error === chatRoleRequired ? "Chat access required." : "Chats temporarily unavailable."}</p>
           : <SidebarMenu>{conversation && entries.map(entry => <ChatSidebarRow key={entry.rootId} entry={entry} selected={conversation.rootId === entry.rootId} disabled={blocked}
             onOpen={() => void conversation.show(entry.rootId)} onUpdate={conversation.update} onDeleted={presentation?.onDeleted} />)}</SidebarMenu>}
         {conversation?.hasOlderChats && !conversation.error && <Button type="button" variant="ghost" size="sm"
