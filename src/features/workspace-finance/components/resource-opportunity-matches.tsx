@@ -8,12 +8,11 @@ import { Field, FieldLabel } from "@/components/ui/field"
 import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toast } from "@/lib/toast"
 import { findResourceOpportunityMatches, getResourceOpportunityMatches, updateResourceOpportunityMatch, reviewResourceOpportunityMatch, prepareResourceOpportunityApplication } from "../matching-actions"
 import type { FundingReviewInput, FundingNeed, ResourceMatchTarget, ResourceOpportunityMatch } from "../matching-types"
-import { opportunityPreparationDecision, opportunityValueLabel } from "../lib/opportunity-matching"
-import { calculatePreparationCost, formatOpportunityCost } from "../lib/opportunity-costs"
+import { opportunityValueLabel } from "../lib/opportunity-matching"
+import { SavedOpportunityComparison } from "./saved-opportunity-comparison"
 import type { WorkspaceFinanceOpportunityInput } from "../types"
 
 import { ResourceMatchReview } from "./resource-match-review"
@@ -133,20 +132,7 @@ function MatchSession({target,title,canEdit,onSaved}:Props) {
       {canEdit&&saved.length>1&&<details className="min-w-0 rounded-xl border border-border/60 bg-card p-3 text-xs">
         <summary className="min-h-11 cursor-pointer py-3 font-medium">Compare saved opportunities ({saved.length})</summary>
         <p className="py-2 text-muted-foreground">Compare the published terms with your saved estimates. Blank inputs stay unknown. Different currencies are shown separately; no conversion, win probability or expected return is assumed.</p>
-        <Table aria-label="Saved opportunity comparison" tabIndex={0} className="min-w-[38rem] table-fixed text-xs tabular-nums focus-visible:outline-2 focus-visible:outline-ring">
-          <TableCaption className="text-left text-xs">Saved inputs only. Unsaved edits appear here after Save review. Lower preparation cost does not establish eligibility or priority.</TableCaption>
-          <TableHeader><TableRow><TableHead scope="col" className="w-1/3 whitespace-normal">Opportunity and next decision</TableHead><TableHead scope="col" className="w-1/3 whitespace-normal">Your estimated effort and cost</TableHead><TableHead scope="col" className="w-1/3 whitespace-normal">Published terms</TableHead></TableRow></TableHeader>
-          <TableBody>{saved.map(match=>{
-            const estimate=match.need.preparationEstimate
-            const cost=estimate?calculatePreparationCost(estimate):null
-            const amount=(cents:number|null|undefined)=>cents==null?"Unknown":`${formatOpportunityCost(cents,match.need.currency)} ${match.need.currency}`
-            return <TableRow key={match.id}>
-              <TableHead scope="row" className="space-y-2 whitespace-normal break-words align-top py-2 font-normal"><a className="inline-flex min-h-11 items-center font-medium underline" href={match.notice.originalUrl} target="_blank" rel="noreferrer">{match.notice.title}</a><p>{opportunityPreparationDecision(match)}</p><p className="text-muted-foreground">Checked {new Date(match.notice.verifiedAt).toLocaleString()}. Review all criteria in “Why this match” below.</p></TableHead>
-              <TableCell className="space-y-1 whitespace-normal break-words align-top"><p>Staff hours: {estimate?.staffHoursHundredths==null?"Unknown":new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(estimate.staffHoursHundredths/100)}</p><p>Staff cost: {amount(cost?.laborCents)}</p><p>Cash match assumption: {amount(estimate?.cashMatchCents)}</p><p>Other cost: {amount(estimate?.otherCostCents)}</p><p className="font-medium">Total estimated cost: {amount(cost?.totalCents)}</p><p className="whitespace-pre-wrap">Obligations and assumptions: {estimate?.obligations||"Unknown"}</p></TableCell>
-              <TableCell className="space-y-1 whitespace-normal break-words align-top"><p>{opportunityValueLabel(match.notice)} ({match.notice.currency})</p><p>Deadline: {match.notice.deadlineDate??"Unknown"}. {match.notice.deadlineTimezone?`Time zone: ${match.notice.deadlineTimezone}. Confirm the exact cutoff.`:"Confirm the exact cutoff and time zone."}</p><p>Cost share: {match.notice.costSharing===null?"Unknown":match.notice.costSharing?"Required; confirm the amount and basis in the official notice.":"Not required according to the listing; verify the official instructions."}</p><p className="text-muted-foreground">Award terms are not secured funding. Confirm current availability, eligibility, restrictions and reporting obligations in the official instructions.</p>{match.notice.applicationSourceUrl&&<a className="inline-flex min-h-11 items-center underline" href={match.notice.applicationSourceUrl} target="_blank" rel="noreferrer">Funder instructions</a>}</TableCell>
-            </TableRow>
-          })}</TableBody>
-        </Table>
+        <SavedOpportunityComparison matches={saved}/>
       </details>}
       <ul aria-label="Resource opportunity matches" aria-busy={loading||pending} className="space-y-3">{visible.map(match=><li key={match.id} className="rounded-xl border border-border/60 bg-card p-3">
         <div className="flex items-start justify-between gap-2"><h4 className="min-w-0 break-words text-sm font-medium">{match.notice.title}</h4>{canEdit&&<div className="flex shrink-0 gap-1">

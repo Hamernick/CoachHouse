@@ -25,15 +25,29 @@ export const officialOpportunityNoticeSchema = z.strictObject({
   if (value.inKind?.valuationCents !== null && value.inKind?.valuationCents !== undefined && (!value.inKind.method || !value.inKind.sourceUrl || !value.inKind.valuedAt))
     ctx.addIssue({ code: "custom", message: "In-kind valuation requires a method, date and source.", path: ["inKind"] })
 })
+const fingerprint = z.string().regex(/^[a-f0-9]{64}$/)
+export const fundingDecisionChoiceSchema = z.enum(["pursue", "pass"])
+const fundingDecisionSchema = z.strictObject({
+  choice: fundingDecisionChoiceSchema,
+  actorId: z.uuid(),
+  decidedAt: instant,
+  noticeFingerprint: fingerprint,
+  needFingerprint: fingerprint,
+  resourceRevision: z.number().int().nonnegative(),
+  basedOnUpdatedAt: z.iso.datetime({ offset: true }),
+})
+export type FundingDecision = z.infer<typeof fundingDecisionSchema>
+
 export const fundingNeedSchema = z.strictObject({
   resourceId: z.uuid(), resourceRevision: z.number().int().nonnegative(), requestedCents: cents.nullable(), currency: z.string().regex(/^[A-Z]{3}$/), period: periodSchema.nullable(),
   eligibleUnfundedCost: knownAmountSchema, matchingFunds: knownAmountSchema,
   eligibilityReview: z.enum(["confirmed", "not_met", "unknown"]).default("unknown"),
   restrictedCosts: z.enum(["confirmed", "excluded", "unknown"]), overlap: z.enum(["clear", "overlapping", "unknown"]), applicantTypeCode: z.string().min(1).max(80).nullable(),
   preparationEstimate: preparationEstimateSchema.optional(),
-  review: z.strictObject({ actorId: z.uuid(), reviewedAt: instant, noticeFingerprint: z.string().regex(/^[a-f0-9]{64}$/) }).optional(),
+  review: z.strictObject({ actorId: z.uuid(), reviewedAt: instant, noticeFingerprint: fingerprint }).optional(),
+  decision: fundingDecisionSchema.optional(),
 })
-export const fundingReviewInputSchema = fundingNeedSchema.omit({ review: true })
+export const fundingReviewInputSchema = fundingNeedSchema.omit({ review: true, decision: true })
 export type FundingReviewInput = z.infer<typeof fundingReviewInputSchema>
 export const opportunityMatchSnapshotSchema = z.strictObject({
   provider: z.literal("grants_gov"), externalId: z.string().min(1).max(200), resourceId: z.uuid(), resourceRevision: z.number().int().nonnegative(), noticeRevision: z.string().max(500).nullable(),
@@ -49,4 +63,4 @@ export type FundingNeed = z.infer<typeof fundingNeedSchema>
 export type OpportunityMatchSnapshot = z.infer<typeof opportunityMatchSnapshotSchema>
 export const resourceMatchTargetSchema = z.strictObject({ organizationId:z.uuid(), resourceId:z.uuid(), resourceRevision:z.number().int().nonnegative() })
 export type ResourceMatchTarget = z.infer<typeof resourceMatchTargetSchema>
-export type ResourceOpportunityMatch = { id:string; updatedAt:string; notice:OfficialOpportunityNotice; need:FundingNeed; assessment:OpportunityMatchSnapshot; status:"new"|"saved"|"dismissed"; stale:boolean; opportunityId:string|null }
+export type ResourceOpportunityMatch = { id:string; updatedAt:string; notice:OfficialOpportunityNotice; need:FundingNeed; assessment:OpportunityMatchSnapshot; status:"new"|"saved"|"dismissed"; stale:boolean; opportunityId:string|null; decisionNeedsReview?: boolean }

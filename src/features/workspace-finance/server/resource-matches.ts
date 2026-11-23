@@ -14,7 +14,7 @@ import { matchOpportunity, opportunityValueLabel } from "../lib/opportunity-matc
 import { discoverOfficialOpportunities, fetchOfficialOpportunity } from "./opportunity-discovery"
 import { mapOrganizationFinanceOpportunity } from "./opportunities"
 import { opportunityReportSchema } from "../lib/opportunity-report"
-import { clearMatchReview, needForNotice, noticeFingerprint } from "./match-review"
+import { canRecordFundingDecision, clearMatchReview, matchesFundingDecisionBasis, needForNotice, noticeFingerprint } from "./match-review"
 
 const rowSchema = z.object({ id:z.uuid(),updated_at:z.string().datetime({offset:true}),resource_revision:z.number().int(),notice:officialOpportunityNoticeSchema,need:fundingNeedSchema,assessment:opportunityMatchSnapshotSchema,status:z.enum(["new","saved","dismissed"]),opportunity_id:z.uuid().nullable() })
 export async function resourceMatchContext(input:unknown, writing:boolean) {
@@ -41,7 +41,14 @@ export async function resourceMatchRpc(ctx:Awaited<ReturnType<typeof resourceMat
   const parsed=z.object({matches:z.array(rowSchema).max(50),opportunity:z.unknown().nullable()}).parse(data)
   const matches:ResourceOpportunityMatch[]=parsed.matches.map(row=>{
     const need=needForNotice(row.need,row.notice)
-    return {id:row.id,updatedAt:row.updated_at,notice:row.notice,need,assessment:matchOpportunity(row.notice,need),status:row.status,stale:row.resource_revision!==ctx.resource.revision,opportunityId:row.opportunity_id}
+    const assessment = matchOpportunity(row.notice, need)
+    const stale = row.resource_revision !== ctx.resource.revision
+    const decisionNeedsReview = need.decision
+      ? stale || !canRecordFundingDecision(assessment, need.decision.choice)
+        || !matchesFundingDecisionBasis(need.decision, row.notice, need, ctx.resource.revision)
+      : undefined
+    return { id: row.id, updatedAt: row.updated_at, notice: row.notice, need, assessment, status: row.status, stale,
+      opportunityId: row.opportunity_id, ...(decisionNeedsReview === undefined ? {} : { decisionNeedsReview }) }
   })
   return {matches,opportunity:parsed.opportunity?mapOrganizationFinanceOpportunity(parsed.opportunity as Database["public"]["Tables"]["organization_finance_opportunities"]["Row"]):null}
 }
@@ -56,7 +63,9 @@ export async function searchResourceMatches(input:unknown) {
   const existing=await resourceMatchRpc(ctx,"list",{externalIds:found.notices.map(notice=>notice.externalId)})
   const rows=found.notices.map(notice=>{
     const previous=existing.matches.find(match=>match.notice.externalId===notice.externalId)
-    const need=previous&&!previous.stale?needForNotice(previous.need,notice):clearMatchReview(request.need)
+    const decision = previous?.need.decision
+    const need = previous && !previous.stale ? needForNotice(previous.need, notice)
+      : { ...clearMatchReview(request.need), ...(decision ? { decision } : {}) }
     return {notice,need,assessment:matchOpportunity(notice,need,found.observedAt),...(previous?{expectedUpdatedAt:previous.updatedAt}:{insertOnly:true})}
   })
   const saved=await resourceMatchRpc(ctx,"put",rows as unknown as Json)
@@ -99,6 +108,7 @@ export async function reviewResourceMatch(input:unknown) {
     return {...await resourceMatchRpc(ctx,"put",[{notice,need,assessment,expectedUpdatedAt:match.updatedAt}] as unknown as Json),reviewRequired:true}
   }
   if(!matchOpportunity(notice,request.need).active)throw new Error("This notice is no longer current. Your review was not applied.")
-  const need={...request.need,review:{actorId:ctx.user.id,reviewedAt:new Date().toISOString(),noticeFingerprint:noticeFingerprint(notice)}}
+  const need = { ...request.need, ...(match.need.decision ? { decision: match.need.decision } : {}),
+    review: { actorId: ctx.user.id, reviewedAt: new Date().toISOString(), noticeFingerprint: noticeFingerprint(notice) } }
   return {...await resourceMatchRpc(ctx,"put",[{notice,need,assessment:matchOpportunity(notice,need),expectedUpdatedAt:match.updatedAt}] as unknown as Json),reviewRequired:false}
 }

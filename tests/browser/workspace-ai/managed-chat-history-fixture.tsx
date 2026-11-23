@@ -7,6 +7,11 @@ import { creditOrg } from "./credit-actions"
 import { scope } from "./fixture-data"
 import "../../../src/app/globals.css"
 
+const fundingResources = [
+  { id: "00000000-0000-4000-8000-000000000002", title: "Workshop", revision: 3 },
+  { id: "00000000-0000-4000-8000-000000000003", title: "Other resource", revision: 1 },
+]
+
 function subscribe(listener: () => void) {
   window.addEventListener("popstate", listener)
   return () => window.removeEventListener("popstate", listener)
@@ -35,7 +40,7 @@ function ChatFixture() {
         <button onClick={() => switchTo(organizationId, false)}>Switch account</button>
       </nav>
       <WorkspaceChatKit userId={staff ? scope.userId : organizationId} organizationId={organizationId}
-        revision={0} canvasId={null} disabled={false} />
+        revision={0} canvasId={null} disabled={false} fundingResources={params.has("funding") ? fundingResources : undefined} />
     </main>
   </WorkspaceChatNavigationProvider></SidebarProvider>
 }

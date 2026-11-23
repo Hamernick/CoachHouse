@@ -53,6 +53,17 @@ begin
  item := result->'matches'->0;
  result := public.match_call('restore','00000000-0000-0000-0000-000000000001',jsonb_build_object('id',item->'id','updatedAt',item->'updated_at'));
  perform public.assert_match(result->'matches'->0->>'status'='saved','Undo restores saved association');
+ -- Pursue/Pass belongs to the scoped match, separately from its saved status.
+ item := result->'matches'->0;
+ result := public.match_call('put','00000000-0000-0000-0000-000000000001',jsonb_build_array(jsonb_build_object(
+   'notice',item->'notice','need',jsonb_set(item->'need','{decision}',jsonb_build_object('choice','pursue',
+     'actorId','00000000-0000-0000-0000-000000000001','resourceRevision',3,'basedOnUpdatedAt',item->'updated_at',
+     'decidedAt',clock_timestamp(),'noticeFingerprint',repeat('a',64),'needFingerprint',repeat('b',64))),
+   'assessment',item->'assessment','expectedUpdatedAt',item->'updated_at')));
+ perform public.assert_match(result->'matches'->0->>'status'='saved' and (result->'matches'->0->>'opportunity_id')::uuid=opportunity,'Recording a decision preserves the saved opportunity');
+ perform public.assert_match(public.match_call('list','00000000-0000-0000-0000-000000000001')#>'{matches,0,need,decision}'=result#>'{matches,0,need,decision}','A separate read reopens the exact decision receipt');
+ perform public.assert_match(result#>>'{matches,0,need,decision,choice}'='pursue','Pursue persists on the match');
+ perform public.assert_match((select count(*)=before_count from public.organization_finance_records),'Recording a decision never creates a finance record');
  begin
   perform public.match_call('put','00000000-0000-0000-0000-000000000001',jsonb_build_array(jsonb_build_object('notice',item->'notice','need',item->'need','assessment',item->'assessment','expectedUpdatedAt',item->'updated_at')));
   raise exception 'Refresh overwrote a concurrent decision';

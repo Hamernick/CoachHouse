@@ -15,7 +15,8 @@ vi.mock("@/lib/organization/document-storage-access",()=>({requireOrganizationDo
 vi.mock("@/features/workspace-finance/server/application-instructions",()=>({fetchApplicationInstructions:mock.instructions}))
 import { prepareResourceApplication } from "@/features/workspace-finance/server/opportunity-application"
 import { opportunityApplicationSeed, applicationSectionId } from "@/features/workspace-finance/lib/opportunity-application"
-import { noticeFingerprint } from "@/features/workspace-finance/server/match-review"
+import { fundingDecisionBasis, noticeFingerprint } from "@/features/workspace-finance/server/match-review"
+import { decideChatFundingMatch } from "@/features/workspace-finance/server/chat-funding-decision"
 const target={organizationId:WORKSPACE,resourceId:ID(1),resourceRevision:0}
 const timestamp="2026-10-25T12:00:00.123456+00:00"
 afterEach(()=>vi.useRealTimers())
@@ -220,6 +221,106 @@ describe("resource match server boundary",()=>{
   await expect(changeResourceMatch({target,id:ID(10),updatedAt:timestamp,action:"save"})).rejects.toThrow(/unavailable/)
   expect(mock.rpc.mock.calls.some(([,args])=>args.p_action==="save")).toBe(false)
   await expect(changeResourceMatch({target,id:ID(10),updatedAt:now,action:"dismiss"})).rejects.toThrow(/Match changed/)
+ })
+})
+
+describe("explicit decisions on saved funding matches", () => {
+ const original = { target, canvasId: null, id: ID(10), updatedAt: timestamp, choice: "pursue" as const }
+ const persistedAt = "2026-10-25T12:00:01.123456+00:00"
+ function withDecision() {
+  const saved = { ...row(), status: "saved", opportunity_id: ID(20) }
+  saved.need.decision = {
+   ...fundingDecisionBasis(saved.notice, { ...saved.need, eligibilityReview: "unknown", restrictedCosts: "unknown", overlap: "unknown" }, 0),
+   actorId: WORKSPACE, choice: "pursue", decidedAt: now, basedOnUpdatedAt: timestamp,
+  }
+  return { ...saved, updated_at: persistedAt }
+ }
+
+ it("records the user's choice without changing saved status and reopens the same receipt",async()=>{
+  let saved = { ...row(), status: "saved", opportunity_id: ID(20) }
+  mock.rpc.mockImplementation(async (_name, args) => {
+   if (args.p_action === "put") {
+    expect(args.p_payload).toMatchObject([{ expectedUpdatedAt: saved.updated_at, notice: saved.notice }])
+    const input = args.p_payload[0]
+    saved = { ...saved, need: input.need, assessment: input.assessment, updated_at: persistedAt }
+   }
+   return { data: { matches: [saved,
+    { ...row(), id: ID(30), status: "dismissed" }, { ...row(), id: ID(31), status: "new" },
+   ], opportunity: null }, error: null }
+  })
+  const first = await decideChatFundingMatch(original)
+  expect(first.matches.map(match => match.id)).toEqual([original.id])
+  const reopened = await loadResourceMatches(target)
+  expect(reopened.matches[0]).toMatchObject({
+   status: "saved", opportunityId: ID(20), updatedAt: persistedAt, decisionNeedsReview: false,
+   need: { decision: { choice: "pursue", actorId: WORKSPACE, decidedAt: now, basedOnUpdatedAt: timestamp,
+    noticeFingerprint: noticeFingerprint(saved.notice), resourceRevision: 0 } },
+  })
+  expect(first.matches[0].need.decision).toEqual(reopened.matches[0].need.decision)
+  const replay = await decideChatFundingMatch(original)
+  expect(replay.matches).toEqual(first.matches)
+  expect(mock.rpc.mock.calls.filter(([,args]) => args.p_action === "put")).toHaveLength(1)
+  await expect(decideChatFundingMatch({ ...original, choice: "pass" })).rejects.toThrow(/changed/)
+  expect(mock.detail).not.toHaveBeenCalled()
+  expect(mock.rpc.mock.calls.map(([,args]) => args.p_action)).toEqual(["list", "put", "list", "list", "list"])
+ })
+
+ it("requires a saved, current-scoped match and denies stale evidence, revoked rights and untrusted receipt fields",async()=>{
+  await expect(decideChatFundingMatch({ ...original, actorId: ID(80) })).rejects.toThrow()
+  mock.manage.mockResolvedValueOnce(false)
+  await expect(decideChatFundingMatch(original)).rejects.toThrow(/Finance access/)
+  await expect(decideChatFundingMatch({ ...original, canvasId: ID(90) })).rejects.toThrow(/Workspace changed/)
+  await expect(decideChatFundingMatch(original)).rejects.toThrow(/saved opportunity changed/)
+  const saved = withDecision()
+  mock.rpc.mockResolvedValue({ data:{matches:[{ ...saved, resource_revision: 1 }], opportunity:null}, error:null })
+  await expect(decideChatFundingMatch({ ...original, updatedAt: persistedAt })).rejects.toThrow(/saved opportunity changed/)
+  mock.rpc.mockResolvedValue({ data:{matches:[{ ...saved, notice:{ ...saved.notice, status:"closed" } }], opportunity:null}, error:null })
+  await expect(decideChatFundingMatch({ ...original, updatedAt: persistedAt })).rejects.toThrow(/Refresh the official notice/)
+  expect(mock.rpc.mock.calls.every(([,args])=>args.p_action==="list")).toBe(true)
+  mock.rpc.mockResolvedValueOnce({ data:{matches:[saved],opportunity:null},error:null })
+   .mockResolvedValueOnce({ data:null,error:{code:"42501"} })
+  await expect(decideChatFundingMatch({ ...original, choice:"pass",updatedAt:persistedAt })).rejects.toThrow(/could not be saved/)
+  expect(mock.rpc.mock.calls.at(-1)?.[1].p_payload[0].need.decision.choice).toBe("pass")
+ })
+
+ it("can reopen a fresh Pass on a closed notice and refuses to record a decision on stale evidence",async()=>{
+  const initial = withDecision()
+  let saved = { ...initial, notice:{ ...initial.notice, status:"closed" as const } }
+  mock.rpc.mockImplementation(async (_name, args) => {
+   if (args.p_action === "put") saved = { ...saved, need:args.p_payload[0].need, updated_at:"2026-10-25T12:00:02.123456+00:00" }
+   return {data:{matches:[saved],opportunity:null},error:null}
+  })
+  const pass = { ...original, updatedAt:persistedAt, choice:"pass" as const }
+  await expect(decideChatFundingMatch({...pass, choice:"pursue"})).rejects.toThrow(/Refresh the official notice/)
+  await decideChatFundingMatch(pass)
+  expect((await loadResourceMatches(target)).matches[0]).toMatchObject({decisionNeedsReview:false,need:{decision:{choice:"pass"}}})
+  expect((await decideChatFundingMatch(pass)).matches[0].decisionNeedsReview).toBe(false)
+  expect(mock.rpc.mock.calls.filter(([,args])=>args.p_action==="put")).toHaveLength(1)
+  vi.setSystemTime(new Date("2026-11-02T12:00:00.000Z"))
+  await expect(decideChatFundingMatch({...pass,updatedAt:saved.updated_at})).rejects.toThrow(/Refresh the official notice/)
+  expect((await loadResourceMatches(target)).matches[0]).toMatchObject({decisionNeedsReview:true,need:{decision:{choice:"pass"}}})
+ })
+
+ it("retains the previous decision when notice terms, resourcing or review inputs change",async()=>{
+  const saved = withDecision()
+  const amended = { ...saved.notice, eligibilityText:"New official rule" }
+  for (const stale of [
+   { ...saved, notice: amended },
+   { ...saved, resource_revision: 1 },
+   { ...saved, need:{ ...saved.need, requestedCents: 99000 } },
+   { ...saved, notice:{ ...saved.notice, verifiedAt:"2026-10-16T12:00:00.000Z" } },
+  ]) {
+   mock.rpc.mockResolvedValueOnce({data:{matches:[stale],opportunity:null},error:null})
+   const result = await loadResourceMatches(target)
+   expect(result.matches[0]).toMatchObject({decisionNeedsReview:true,need:{decision:saved.need.decision}})
+  }
+  mock.rpc.mockResolvedValue({data:{matches:[saved],opportunity:null},error:null})
+  mock.discover.mockResolvedValue({notices:[amended],observedAt:now,checked:1,unavailable:0})
+  await searchResourceMatches({target,keyword:"community",need:row().need})
+  expect(mock.rpc.mock.calls.at(-1)?.[1].p_payload[0].need).toMatchObject({decision:saved.need.decision,eligibilityReview:"unknown"})
+  await reviewResourceMatch({target,id:ID(10),updatedAt:persistedAt,need:{...row().need,requestedCents:99000}})
+  expect(mock.rpc.mock.calls.at(-1)?.[1].p_payload[0].need).toMatchObject({decision:saved.need.decision,requestedCents:99000})
+  await expect(reviewResourceMatch({target,id:ID(10),updatedAt:persistedAt,need:saved.need})).rejects.toThrow()
  })
 })
 

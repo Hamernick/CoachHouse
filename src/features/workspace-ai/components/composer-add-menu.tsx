@@ -5,6 +5,7 @@ import Paperclip from "lucide-react/dist/esm/icons/paperclip"
 import Folder from "lucide-react/dist/esm/icons/folder"
 import Shapes from "lucide-react/dist/esm/icons/shapes"
 import FileText from "lucide-react/dist/esm/icons/file-text"
+import Columns2 from "lucide-react/dist/esm/icons/columns-2"
 import { useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -16,15 +17,17 @@ type Props = {
   context?: () => void
   commands?: () => void
   document?: () => void
+  compareFunding?: () => void
 }
 
-export function ComposerAddMenu({ disabled, hasAttachment, upload, context, commands, document }: Props) {
+export function ComposerAddMenu({ disabled, hasAttachment, upload, context, commands, document, compareFunding }: Props) {
   const afterClose = useRef<(() => void) | null>(null)
   const actions = [
     { label: "Attach a file", detail: "Upload TXT, Markdown or CSV", icon: Paperclip, select: upload, disabled: hasAttachment },
     { label: "Add from workspace", detail: "Browse available sources", icon: Folder, select: context },
     { label: "Workspace commands", detail: "Create or browse particles", icon: Shapes, select: commands },
     { label: "Work on a document", detail: "Choose a document", icon: FileText, select: document },
+    { label: "Compare funding", detail: "Review saved opportunities", icon: Columns2, select: compareFunding },
   ]
   return <DropdownMenu modal={false} onOpenChange={open => { if (open) afterClose.current = null }}>
     <DropdownMenuTrigger asChild>

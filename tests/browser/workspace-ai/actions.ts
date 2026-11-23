@@ -20,6 +20,9 @@ export const readFixture = () => request("state")
 export const readManagedDocument = (scope: unknown) => request("managed-document-read", scope)
 export const saveManagedDocument = (scope: unknown) => request("managed-document-save", scope)
 export const exportManagedDocument = (scope: unknown) => request("managed-document-export", scope)
+export const readChatFundingComparison = (scope: unknown) => request("chat-funding-read", scope)
+export const refreshChatFundingComparison = (scope: unknown) => request("chat-funding-refresh", scope)
+export const saveChatFundingDecision = (scope: unknown) => request("chat-funding-decision", scope)
 
 // Next navigation and uploads are intentionally unavailable in this isolated runtime.
 export const usePathname = () => "/workspace"

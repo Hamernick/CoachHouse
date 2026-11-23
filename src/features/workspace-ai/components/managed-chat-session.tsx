@@ -2,7 +2,7 @@
 
 import { chatRoleRequired } from "../lib/research-conversation"
 
-import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ComponentProps } from "react"
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ComponentProps } from "react"
 import { z } from "zod"
 import styles from "./managed-chat-session.module.css"
 import type { ComposerCommands } from "@/lib/workspace/composer-commands"
@@ -32,8 +32,13 @@ import { ResearchConversationView } from "./research-conversation-view"
 import { useResearchConversation } from "./use-research-conversation"
 import { WorkspaceChatKitReview } from "./workspace-chatkit-review"
 
+const ChatFundingComparison = lazy(() => import("@/features/workspace-finance/client")
+  .then(module => ({ default: module.ChatFundingComparison })))
+
 type Props = Omit<NewObjectiveTarget, "mode"> & {
   userId: string; disabled: boolean; commands?: ComposerCommands; openDocument?: () => void
+  fundingResources?: readonly { id: string; title: string; revision: number }[]
+  fundingResourceId?: string
   onOpenPlan?: (id: string) => void; onProposal?: ComponentProps<typeof WorkspaceChatKitReview>["onProposal"]
 }
 type Quote = {
@@ -71,11 +76,12 @@ function renderPrompt(prompt: string) {
   } catch { return prompt }
 }
 
-export function ManagedChatSession({ userId, organizationId, canvasId, revision, disabled, commands, openDocument, onOpenPlan, onProposal }: Props) {
+export function ManagedChatSession({ userId, organizationId, canvasId, revision, disabled, commands, openDocument, fundingResources, fundingResourceId, onOpenPlan, onProposal }: Props) {
   const scope = useMemo(() => ({ userId, organizationId, canvasId }), [userId, organizationId, canvasId])
   const target = useMemo(() => ({ mode: "new_objective" as const, organizationId, canvasId, revision }), [organizationId, canvasId, revision])
   const panelId = useId()
   const [checkingAccess, setCheckingAccess] = useState(false)
+  const [fundingOpen, setFundingOpen] = useState(false)
   const accessVersion = useRef(0)
   const [signedOut, setSignedOut] = useState(false), [minimized, minimize] = useState(false)
   const [quote, setQuote] = useState<Quote | null>(null), [reason, setReason] = useState<string | null>(null)
@@ -128,7 +134,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
   }, undefined, () => readConversationSelection(scope), () => { if (!submitLock.current) select(null) })
   const revalidateAccess = useEffectEvent(async () => {
     const version = ++accessVersion.current
-    setCheckingAccess(true); setPartial(""); setActivity(""); setApproval(null)
+    setFundingOpen(false); setCheckingAccess(true); setPartial(""); setActivity(""); setApproval(null)
     run.current?.controller.abort()
     await Promise.all([conversation.retry(), refreshQuote()])
     if (alive.current && version === accessVersion.current) setCheckingAccess(false)
@@ -304,9 +310,18 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     {quote?.embedding && !sending && !awaiting && <ChatKitDocumentConsent key={JSON.stringify([parent, revision, quote.tariffVersion])} target={target} parent={parent} approved={approved} onApprove={setApproval} />}
     <PlanningComposerSlot disabled={disabled || sending || reviewBusy}>
     {verified && draft ? <ManagedChatComposer placeholder={minimized && empty ? invitation : "Plan anything…"} field={composerField} key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
-      commands={commands} openDocument={openDocument} frozen={disabled || sending || reviewBusy || !verified}
+      commands={commands} openDocument={openDocument}
+      compareFunding={fundingResources?.length ? () => setFundingOpen(true) : undefined}
+      frozen={disabled || sending || reviewBusy || !verified}
       sources={quote?.billingMode ? (quote.nativeContext ? "native" : "none") : "all"} sendDisabled={!quote || !approved || Boolean(financialReason) || Boolean(awaiting)}
       running={sending} stopping={stopping} onStop={() => void stop()} onSend={refs => void send(refs)} error={setError} /> : <ChatComposerPlaceholder unavailable={Boolean(historyError)} />}
     </PlanningComposerSlot>
+    {fundingOpen && fundingResources?.length ? <Suspense fallback={null}>
+      <ChatFundingComparison open={fundingOpen} onOpenChange={setFundingOpen} organizationId={organizationId} canvasId={canvasId}
+        resources={fundingResources} initialResourceId={fundingResourceId} onCloseAutoFocus={event => {
+          event.preventDefault()
+          composerField.current?.focus({ preventScroll: true })
+        }} />
+    </Suspense> : null}
   </div>
 }

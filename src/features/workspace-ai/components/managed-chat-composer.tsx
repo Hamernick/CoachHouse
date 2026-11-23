@@ -18,13 +18,13 @@ type Props = {
   placeholder: string
   field: RefObject<HTMLTextAreaElement | null>
   target: NewObjectiveTarget; root: string | null; draft: ManagedChatDraft; change: (next: Partial<ManagedChatDraft>) => void
-  commands?: ComposerCommands; openDocument?: () => void; frozen: boolean; sendDisabled: boolean; running: boolean; stopping: boolean
+  commands?: ComposerCommands; openDocument?: () => void; compareFunding?: () => void; frozen: boolean; sendDisabled: boolean; running: boolean; stopping: boolean
   sources: "native" | "all" | "none"; onSend: (sources: ComposerContextSelection[]) => void
   onStop: () => void; error: (text: string) => void
 }
 type MenuItem = { id: string; label: string; choose: () => void }
 
-export function ManagedChatComposer({ placeholder, field, target, root, draft, change, commands, openDocument, sources, frozen, sendDisabled, running, stopping, onSend, onStop, error }: Props) {
+export function ManagedChatComposer({ placeholder, field, target, root, draft, change, commands, openDocument, compareFunding, sources, frozen, sendDisabled, running, stopping, onSend, onStop, error }: Props) {
   const picker = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [restoreVersion, retryRestore] = useState(0), [restoreError, setRestoreError] = useState(false)
@@ -188,7 +188,7 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
       <input ref={picker} type="file" hidden accept=".txt,.md,.csv" onChange={event => { void upload(event.target.files); event.target.value = "" }} />
       <ComposerAddMenu disabled={busy || locked} hasAttachment={Boolean(draft.attachment)}
         upload={() => picker.current?.click()} context={sources === "none" ? undefined : () => openPicker("@")}
-        commands={commands ? () => openPicker("/") : undefined} document={openDocument} />
+        commands={commands ? () => openPicker("/") : undefined} document={openDocument} compareFunding={compareFunding} />
       {busy && <span role="status" className="text-xs text-muted-foreground">Uploading…</span>}
       {running ? <Button type="button" size="icon" className="size-9 rounded-full [@media(pointer:coarse)]:size-11" aria-label="Stop response" disabled={stopping} onClick={onStop}><Square aria-hidden /></Button>
         : <Button size="icon" type="submit" className="size-9 rounded-full [@media(pointer:coarse)]:size-11" aria-label="Send message"
