@@ -94,7 +94,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
         setQuote(null)
         const why = "failure" in result ? result.failure?.code ?? null : null
         setReason(why)
-        if (!limitReason(why)) setError(why === "ai_disabled" ? "Sending messages is disabled." : result.error || "Chat is unavailable.")
+        if (!limitReason(why)) setError(why === "ai_disabled" ? "" : result.error || "Chat is unavailable.")
         quoteUnavailable.current = true
         return
       }
