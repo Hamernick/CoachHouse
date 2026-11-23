@@ -120,10 +120,7 @@ function CanvasAccessSession({ children, orgId, canvasId, viewerId, role, canEdi
     <p ref={recovery} role="status" tabIndex={-1} className="text-sm text-muted-foreground">Workspace unavailable. Refresh to check access again.</p>
   </div>
   return <>
-    {state === "checking" && <WorkspacePageLoading embedded />}
-    {state === "recovering" && <div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
-      Reconnecting to workspace…
-    </div>}
+    {(state === "checking" || state === "recovering") && <WorkspacePageLoading embedded reconnecting={state === "recovering"} />}
     {state === "ready" && <CanvasSourceContext.Provider value={register}>{children}</CanvasSourceContext.Provider>}
   </>
 }

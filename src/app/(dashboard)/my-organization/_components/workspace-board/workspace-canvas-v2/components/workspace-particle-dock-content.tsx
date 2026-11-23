@@ -3,6 +3,7 @@
 import { createWorkspaceFormSourceAction } from "../../../../_lib/workspace-particle-actions"
 
 import dynamic from "next/dynamic"
+import { WorkspaceChatLoading } from "@/components/workspace/workspace-chat-loading"
 import { useSearchParams } from "next/navigation"
 import type { ComponentProps, ReactNode } from "react"
 import { WorkspaceAiComposer, WorkspaceNewPlan } from "@/features/workspace-ai/client"
@@ -22,7 +23,7 @@ import {
 } from "@/features/workspace-particles/client"
 import { useWorkspaceCanvasOverlayDrawerRequest } from "./workspace-canvas-overlay-drawer-container"
 type Props = { session: ReturnType<typeof useParticleFlow>["controls"] }
-const WorkspaceChatKitDocuments = dynamic(() => import("@/features/workspace-ai/client").then(module => module.WorkspaceChatKitDocuments), { ssr: false, loading: () => <span hidden data-workspace-chat-loading /> })
+const WorkspaceChatKitDocuments = dynamic(() => import("@/features/workspace-ai/client").then(module => module.WorkspaceChatKitDocuments), { ssr: false, loading: WorkspaceChatLoading })
 const SharePanel = dynamic(() => import("@/features/workspace-sharing/client").then((module) => module.WorkspaceSharePanel), {
   ssr: false, loading: () => <div className="p-3 text-sm" role="status">Loading Share…</div>,
 })
@@ -83,6 +84,7 @@ export function WorkspaceParticleComposerSlot({ session,sourceScope,organization
     if (saved && added.length && position && !placement) await planPlacement.reveal(saved.graph, added)
     return Boolean(saved)
   }
+  if (chatKit && process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true" && !session.graph && !session.error) return <WorkspaceChatLoading />
   if (chatKit && process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true" && session.graph && session.canEdit) {
     const revision = session.graph.revision
     const disabled = !session.editable || session.pending || Boolean(session.error)

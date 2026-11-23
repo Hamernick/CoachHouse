@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 import { ParticleTextarea } from "@/components/ui/particle-ui"
 import { usePlanningComposer } from "@/components/workspace/planning-composer-context"
 
-export const chatComposerClass = "nodrag nopan nowheel relative flex min-w-0 flex-col gap-1 rounded-2xl border border-border bg-background p-2 shadow-none"
+import { chatComposerClass } from "@/components/workspace/workspace-chat-loading"
 
 export function PlanningComposerSlot({ children, disabled }: { children: ReactNode; disabled: boolean }) {
   const planning = usePlanningComposer()

@@ -15,6 +15,7 @@ import {
 } from "react"
 
 import { WorkspaceChatPlanning } from "./workspace-chat-planning"
+import { WorkspaceChatDockLoading } from "@/components/workspace/workspace-chat-loading"
 import { WorkspaceDockHost } from "./workspace-dock-host"
 import { cn } from "@/lib/utils"
 
@@ -245,7 +246,9 @@ export const WorkspaceCanvasOverlayDrawer = memo(
         : null
 
     // Restore preferences before mounting the retained content tree.
-    if (!preferencesReady || canvasHeight <= 0 || canvasWidth <= 0) return null
+    if (!preferencesReady || !canvasContainer || canvasHeight <= 0 || canvasWidth <= 0) {
+      return particleComposer ? <WorkspaceChatDockLoading /> : null
+    }
 
     return (
       <WorkspaceDockHost

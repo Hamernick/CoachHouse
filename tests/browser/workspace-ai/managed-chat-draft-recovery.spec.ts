@@ -80,3 +80,36 @@ test("draft recovery isolates actors and skips a revoked chat on reload", async 
   await expect(editor).toHaveValue("")
   expect(history.sends()).toBe(0)
 })
+
+test("loading retains the composer footprint and empty chats invite input in both sizes", async ({ page }) => {
+  await serveChats(page)
+  const invitation = "What should we work on?"
+  let release!: () => void
+  let gate = new Promise<void>(resolve => { release = resolve })
+  await page.route("**/__fixture/conversation", async route => {
+    await gate
+    await route.fallback()
+  })
+  await page.goto(url(primary))
+  const shell = page.getByRole("group", { name: "Loading chat composer" })
+  const editor = page.getByRole("textbox", { name: "Message" })
+  await expect(shell).toBeVisible()
+  await expect(page.getByText(invitation)).toBeHidden()
+  const loadingBounds = await shell.boundingBox()
+  release()
+  await expect(editor).toBeEditable()
+  const readyBounds = await page.getByRole("form", { name: "Chat composer" }).boundingBox()
+  expect(readyBounds!.height).toBeCloseTo(loadingBounds!.height, 0)
+  await page.getByRole("button", { name: "New chat", exact: true }).click()
+  await expect(page.getByText(invitation, { exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "Minimize chat" }).click()
+  await expect(editor).toHaveAttribute("placeholder", invitation)
+  await editor.fill("Draft from the primary workspace")
+  gate = new Promise<void>(resolve => { release = resolve })
+  await page.getByRole("button", { name: "Secondary workspace" }).click()
+  await expect(shell).toBeVisible()
+  await expect(editor).toHaveCount(0)
+  release()
+  await expect(editor).toHaveValue("")
+  await expect(page.getByText(invitation, { exact: true })).toBeVisible()
+})

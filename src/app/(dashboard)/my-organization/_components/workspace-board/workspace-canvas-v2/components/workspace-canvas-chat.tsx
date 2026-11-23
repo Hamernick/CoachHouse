@@ -221,7 +221,7 @@ function AnchoredChat({ children }: { children: ReactNode }) {
     <div ref={chat} draggable={false} data-workspace-canvas-chat="true" data-workspace-canvas-occluder data-chat-state={offscreen ? "offscreen" : away ? "away" : "home"}
       className="group/canvas-chat nodrag nopan nowheel absolute z-[2] pointer-events-auto"
       style={{ "--workspace-chat-editor-zoom": Math.min(2, Math.max(1, 1 / renderedZoom)), "--workspace-chat-touch-target": `${44 / renderedZoom}px`, "--workspace-chat-input-size": `${16 / renderedZoom}px`,
-        "--workspace-chat-panel-height": `${panelHeight}px`, width, maxWidth: "calc(100% - 32px)", left: projected.x, top: projected.y, transform: `translate(-50%, calc(-100% + 36px)) scale(${renderedZoom})`, transformOrigin: "50% calc(100% - 36px)", visibility: anchor ? "visible" : "hidden" } as CSSProperties}
+        "--workspace-chat-panel-height": size.y ? `${panelHeight}px` : undefined, width, maxWidth: "calc(100% - 32px)", left: projected.x, top: projected.y, transform: `translate(-50%, calc(-100% + 36px)) scale(${renderedZoom})`, transformOrigin: "50% calc(100% - 36px)", ...(!anchor && { width: "min(48rem, calc(100% - 32px))", left: "50%", top: "auto", bottom: 64, transform: "translateX(-50%)" }) } as CSSProperties}
       onSubmitCapture={() => { if (intro) void recenter(false) }}
       onKeyDownCapture={event => {
         if (intro && event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && (event.target as HTMLElement).closest('[contenteditable="true"], textarea')) void recenter(false)

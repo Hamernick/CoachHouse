@@ -16,13 +16,16 @@
     max-height: calc(round(down, 25dvh - 2px, 1lh) + 2px);
   }
 
-  .session [data-composer-toolbar] > button {
+  .session [data-composer-toolbar] > button,
+  .session [data-chat-placeholder] [data-composer-toolbar] > span {
     width: 28px;
     height: 28px;
   }
 }
 
 @media (pointer: coarse) {
+  .session [data-chat-placeholder] [data-composer-toolbar] > span,
+  .session [data-chat-placeholder] > div:first-child,
   .session button,
   .session textarea {
     min-height: max(44px, var(--workspace-chat-touch-target, 44px));

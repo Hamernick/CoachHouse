@@ -1,12 +1,13 @@
 import LoaderCircleIcon from "lucide-react/dist/esm/icons/loader-circle"
+import { WorkspaceChatDockLoading } from "./workspace-chat-loading"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
 
-export function WorkspaceLoadingIndicator() {
+export function WorkspaceLoadingIndicator({ reconnecting = false }: { reconnecting?: boolean } = {}) {
   return (
-    <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-sm text-muted-foreground" role="status" aria-label="Loading canvas">
+    <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-2 text-sm text-muted-foreground" role="status" aria-label="Loading canvas">
       <LoaderCircleIcon className="size-4 motion-safe:animate-spin" aria-hidden />
-      <span>Opening your workspace…</span>
+      <span>{reconnecting ? "Reconnecting to workspace…" : "Opening your workspace…"}</span>
     </div>
   )
 }
@@ -30,7 +31,7 @@ export function WorkspacePanelLoading() {
   )
 }
 
-export function WorkspacePageLoading({ embedded = false }: { embedded?: boolean }) {
+export function WorkspacePageLoading({ embedded = false, reconnecting = false }: { embedded?: boolean; reconnecting?: boolean }) {
   return (
     <div
       data-workspace-loading="true"
@@ -44,12 +45,9 @@ export function WorkspacePageLoading({ embedded = false }: { embedded?: boolean 
             <Skeleton className="h-8 w-32 rounded-full motion-reduce:animate-none" />
           </div>
           <Skeleton className="absolute left-1/2 top-3 hidden h-8 w-40 -translate-x-1/2 rounded-full motion-reduce:animate-none sm:block" />
-          <div className="absolute bottom-6 left-1/2 flex w-[min(28rem,calc(100%-2rem))] -translate-x-1/2 flex-col items-center gap-3">
-            <Skeleton className="h-9 w-52 rounded-full motion-reduce:animate-none" />
-            <Skeleton className="h-12 w-full rounded-full motion-reduce:animate-none" />
-          </div>
+          <WorkspaceChatDockLoading />
         </div>
-        <WorkspaceLoadingIndicator />
+        <WorkspaceLoadingIndicator reconnecting={reconnecting} />
       </div>
     </div>
   )

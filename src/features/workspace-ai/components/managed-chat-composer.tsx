@@ -11,10 +11,11 @@ import type { ComposerContextItem, ComposerContextSelection } from "@/lib/worksp
 import type { NewObjectiveTarget } from "../research-types"
 import { draftSegments, privateAttachment, sourceParts, type ManagedChatDraft } from "../lib/managed-chat-draft"
 import { restoreWorkspaceComposerSources } from "../context-actions"
-import { chatComposerClass } from "./planning-composer-slot"
+import { chatComposerClass } from "@/components/workspace/workspace-chat-loading"
 import { useComposerContext } from "./use-composer-context"
 
 type Props = {
+  placeholder: string
   field: RefObject<HTMLTextAreaElement | null>
   target: NewObjectiveTarget; root: string | null; draft: ManagedChatDraft; change: (next: Partial<ManagedChatDraft>) => void
   commands?: CommandsOption; openDocument?: () => void; frozen: boolean; sendDisabled: boolean; running: boolean; stopping: boolean
@@ -23,7 +24,7 @@ type Props = {
 }
 type MenuItem = { id: string; label: string; choose: () => void }
 
-export function ManagedChatComposer({ field, target, root, draft, change, commands, openDocument, sources, frozen, sendDisabled, running, stopping, onSend, onStop, error }: Props) {
+export function ManagedChatComposer({ placeholder, field, target, root, draft, change, commands, openDocument, sources, frozen, sendDisabled, running, stopping, onSend, onStop, error }: Props) {
   const picker = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [restoreVersion, retryRestore] = useState(0), [restoreError, setRestoreError] = useState(false)
@@ -178,7 +179,7 @@ export function ManagedChatComposer({ field, target, root, draft, change, comman
       aria-label={`Remove ${draft.fileName || "attached file"}`} onClick={() => { change({ attachment: null, fileName: null }) }}>
       <span className="truncate">{draft.fileName || "Attached file"}</span><span aria-hidden>×</span>
     </Button>}
-    <ParticleTextarea ref={field} rows={1} autoResize maxRows={7} maxLength={2000} placeholder="Plan anything…" aria-label="Message"
+    <ParticleTextarea ref={field} rows={1} autoResize maxRows={7} maxLength={2000} placeholder={placeholder} aria-label="Message"
       aria-controls={items.length ? menuId : undefined} aria-activedescendant={items.length ? menuId + index : undefined}
       className="min-w-0 border-0 bg-transparent shadow-none" value={draft.text} readOnly={locked}
       onChange={event => { const value = event.target.value; setPickerKind(null); context.retain(value); change({ text: value, refs: draft.refs.filter(ref => value.includes(ref.token)) }); setDismissed(null) }}
