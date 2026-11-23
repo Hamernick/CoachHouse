@@ -78,11 +78,17 @@ begin
  perform public.assert_ai(public.workspace_ai_managed_chat_record_locked(resumed_id,owner_id,owner_id,terminal)->>'memberBilling'='pending_usage',
    'missing usage retains hold');
  perform public.assert_ai((select settled_at is null and charged_credits is null from public.workspace_ai_runs where id=resumed_id),'unknown usage never releases hold');
+ -- A policy update applies to later requests. This run still uses its saved tariff.
+ update public.ai_credit_policy set managed_commercial_profile=jsonb_set(managed_commercial_profile,'{tariff}',
+   rates||jsonb_build_object('version','fixture-v2','outputMicrodollarsPerMillion',10000000)) where id;
  terminal:=terminal||jsonb_build_object('operation','usage','observationSequence',2,'usage',jsonb_build_object('inputTokens',1500,'cachedInputTokens',0,'outputTokens',500));
  perform public.assert_ai(public.workspace_ai_managed_chat_record_locked(resumed_id,owner_id,owner_id,terminal)->>'memberBilling'='settled','completed usage settles from held lots');
  perform public.workspace_ai_managed_chat_record_locked(resumed_id,owner_id,owner_id,terminal);
  perform public.assert_ai((select charged_credits=3 and provider_cost_state='unconfirmed' from public.workspace_ai_runs where id=resumed_id),'tariff rounds once; estimated provider cost stays unconfirmed');
  perform public.assert_ai((select count(*)=1 and sum(e.credits)=3 from public.ai_credit_entries e where e.run_id=resumed_id::uuid),'duplicate settlement cannot duplicate debit');
+ perform public.assert_ai((select tariff=rates and provider_microdollars=2500 and settled_at is not null
+   from public.workspace_ai_runs where id=resumed_id),'settlement uses the original rate and releases the unused hold');
+ update public.ai_credit_policy set managed_commercial_profile=jsonb_set(managed_commercial_profile,'{tariff}',rates) where id;
  perform public.assert_ai(pg_temp.commercial_admit(cancel_id,owner_id)->>'state'='reserved','second draft admitted');
  perform public.assert_ai(public.workspace_ai_managed_chat_claim_locked(cancel_id,owner_id,owner_id,
    jsonb_build_object('kind','start','providerSessionId',null,'inputHash',repeat('a',64)))->>'state'='claimed','reserved input receives one dispatch claim');
@@ -111,6 +117,7 @@ declare
   ended_at timestamptz := now();
   purchased_order uuid := gen_random_uuid();
   post_cancel_run uuid := gen_random_uuid();
+  overrun_id uuid := gen_random_uuid();
   legitimate_lot uuid;
   adjustment_lot uuid;
   terminal jsonb;
@@ -156,6 +163,27 @@ begin
   perform public.assert_ai(pg_temp.commercial_admit(gen_random_uuid(),org,org)->>'reason'='ai_disabled',
     'a test-mode purchase cannot fund live managed spend');
   update public.ai_credit_policy set managed_commercial_profile=managed_commercial_profile||'{"mode":"test"}' where id;
+  perform public.assert_ai(pg_temp.commercial_admit(overrun_id,org,org)->>'state'='reserved','fund an overrun fixture');
+  perform public.assert_ai(public.workspace_ai_managed_chat_claim_locked(overrun_id,org,org,
+    jsonb_build_object('kind','start','providerSessionId',null,'inputHash',repeat('a',64)))->>'state'='claimed',
+    'overrun fixture claims the reserved dispatch');
+  update public.workspace_ai_runs set provider_response_id='session_overrun',proposal='Saved result',
+    usage=jsonb_set(usage,'{managed,binding}','{"rootTurnId":"turn_overrun"}') where id=overrun_id;
+  terminal := jsonb_build_object('outcome','succeeded','replyKind','answer','replyText','Saved result','providerSessionId','session_overrun',
+    'rootTurnId','turn_overrun','observationSequence',1,'usage',jsonb_build_object('inputTokens',10000,'cachedInputTokens',0,'outputTokens',1000));
+  perform public.assert_ai(public.workspace_ai_managed_chat_record_locked(overrun_id,org,org,terminal)->>'memberBilling'='pending_usage',
+    'an estimate above the funded bound remains pending');
+  perform public.assert_ai((select provider_microdollars=12000 and provider_cost_state='unconfirmed'
+    and charged_credits is null and settled_at is null from public.workspace_ai_runs where id=overrun_id),
+    'overrun preserves the outstanding provider estimate and member hold');
+  perform public.assert_ai(not exists(select 1 from public.ai_credit_entries where run_id=overrun_id)
+    and (select sum(credits)=10 from public.ai_credit_reservations where run_id=overrun_id),
+    'overrun retains the reservation without a member debit');
+  perform public.assert_ai((select not enabled from public.ai_credit_policy where id)
+    and pg_temp.commercial_admit(gen_random_uuid(),org,org)->>'reason'='ai_disabled',
+    'overrun closes further funded admission');
+  -- Restore policy in this fixture so the refund denial exercises the lot restriction.
+  update public.ai_credit_policy set enabled=true where id;
   perform public.record_ai_credit_payment_restriction(purchased_order,'pi_earlier','test','refund','re_earlier','succeeded',1000,'usd','refund-fixture',12);
   perform public.assert_ai(pg_temp.commercial_admit(gen_random_uuid(),org,org)->>'reason'='ai_disabled',
     'restricted purchase cannot fund post-cancel requests');
