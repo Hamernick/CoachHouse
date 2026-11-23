@@ -31,8 +31,7 @@ function Fixture() {
   return <div data-work-chat-host style={{ position: "relative", margin: "80px auto", width: "50vw" }}>
     <button data-chatkit-disclosure aria-expanded={open} onClick={() => setOpen(!open)}>Toggle chat</button>
     {open && <div style={{ height: 280 }}>Chat</div>}
-    <button onClick={() => setRecords([workshop, invite, report])}>Add objective</button>
-    <WorkSidebar particles={records} viewerId={viewerId} onOpenNode={setNode} />
+    <WorkSidebar particles={records} onCreate={async title => { setRecords(items => [...items, { ...report, title }]); return true }} onOpenNode={setNode} />
     <output data-testid="opened-node">{node}</output>
   </div>
 }

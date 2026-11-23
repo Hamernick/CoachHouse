@@ -66,7 +66,8 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
               <WorkSidebar
                 key={JSON.stringify([props.viewerId, props.uiPreferencesScope.orgId, props.uiPreferencesScope.workspaceCanvasId])}
                 particles={particles.graph.particles}
-                viewerId={props.viewerId}
+                pending={particles.pending}
+                onCreate={particles.canEdit && particles.editable ? title => particles.create("objective", title, undefined, { fromChat: true, inspect: false }) : undefined}
                 onOpenNode={id => particles.select(id)}
               />
             )}

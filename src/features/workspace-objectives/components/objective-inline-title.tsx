@@ -6,7 +6,8 @@ import { useId, useState } from "react"
 import { Check, X } from "lucide-react"
 
 
-export function ObjectiveInlineTitle({ initial, pending, onSave, onCancel }: {
+export function ObjectiveInlineTitle({ initial, pending, onSave, onCancel, label = "Plan title", compact = false }: {
+  label?: string; compact?: boolean
   initial: string; pending: boolean; onSave: (title: string) => Promise<boolean>; onCancel: () => void
 }) {
   const errorId = useId()
@@ -25,11 +26,11 @@ export function ObjectiveInlineTitle({ initial, pending, onSave, onCancel }: {
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (!busy) onCancel() }
   }}>
     <div className="flex min-w-0 items-center gap-1">
-      <ParticleInput autoFocus autoSelect aria-label="Plan title" placeholder="Name" value={title} required maxLength={240}
-        size="2xl" disabled={busy} invalid={Boolean(error)} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} onChange={event => setTitle(event.target.value)} className="min-w-0 flex-1" />
-      <ParticleButton type="submit" color="secondary" variant="ghost" size="2xl" uniform pill={false}
+      <ParticleInput autoFocus autoSelect aria-label={label} placeholder="Name" value={title} required maxLength={240}
+        size={compact ? "sm" : "2xl"} disabled={busy} invalid={Boolean(error)} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} onChange={event => setTitle(event.target.value)} className="min-w-0 flex-1" />
+      <ParticleButton type="submit" color="secondary" variant="ghost" size={compact ? "sm" : "2xl"} uniform pill={false}
         disabled={busy || !title.trim()} loading={saving} aria-label="Save title"><Check aria-hidden /></ParticleButton>
-      <ParticleButton type="button" color="secondary" variant="ghost" size="2xl" uniform pill={false}
+      <ParticleButton type="button" color="secondary" variant="ghost" size={compact ? "sm" : "2xl"} uniform pill={false}
         disabled={busy} onClick={onCancel} aria-label="Cancel title edit"><X aria-hidden /></ParticleButton>
     </div>
     {error && <p id={errorId} role="alert" className="text-xs text-destructive">{error}</p>}

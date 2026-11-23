@@ -2,33 +2,29 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react"
 import ChevronRight from "lucide-react/dist/esm/icons/chevron-right"
-import ListFilter from "lucide-react/dist/esm/icons/list-filter"
+import Plus from "lucide-react/dist/esm/icons/plus"
+import { SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from "@/components/ui/sidebar/layout-primitives"
+import { ObjectiveInlineTitle } from "./objective-inline-title"
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup,
-  DropdownMenuRadioItem, DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import type { Particle, ParticleResponsibility } from "@/features/workspace-particles/client"
+import type { Particle } from "@/features/workspace-particles/client"
 import { orderedObjectives } from "../lib/particle-objective-order"
 import { WorkPlanPreview } from "./work-plan-preview"
 import styles from "./work-sidebar.module.css"
 
 type Props = {
   particles: readonly Particle[]
-  viewerId: string
+  onCreate?: (title: string) => Promise<boolean>
+  pending?: boolean
   onOpenNode: (id: string) => void
 }
 
-function assignedTo(value: ParticleResponsibility | undefined, viewerId: string) {
-  return value?.ownerId === viewerId || value?.contributorIds.includes(viewerId)
-}
-
-export function WorkSidebar({ particles, viewerId, onOpenNode }: Props) {
+export function WorkSidebar({ particles, onCreate, pending = false, onOpenNode }: Props) {
   const listId = useId()
   const toggle = useRef<HTMLButtonElement>(null)
   const [expanded, setExpanded] = useState(true)
-  const [filter, setFilter] = useState("all")
+  const [adding, setAdding] = useState(false)
+  const addButton = useRef<HTMLButtonElement>(null)
   const [preview, setPreview] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -40,15 +36,6 @@ export function WorkSidebar({ particles, viewerId, onOpenNode }: Props) {
   useEffect(() => () => clearTimeout(hoverTimer.current), [])
   const byId = useMemo(() => new Map(particles.map(item => [item.id, item])), [particles])
   const objectives = useMemo(() => orderedObjectives(particles).filter(item => item.status !== "done"), [particles])
-  const rows = objectives.filter(objective => {
-    if (filter === "all" || assignedTo(objective.responsibility, viewerId)) return true
-    return objective.data.planning?.plans.some(plan => plan.particleIds.some(id => {
-      const step = byId.get(id)
-      if (!step || step.status === "done") return false
-      const assignment = plan.assignments?.find(member => member.particleId === id)
-      return assignedTo(assignment?.responsibility ?? step.responsibility, viewerId)
-    }))
-  })
   const active = objectives.find(item => item.id === (preview ?? selected))
   function closePlan() {
     setSelected(null)
@@ -56,7 +43,7 @@ export function WorkSidebar({ particles, viewerId, onOpenNode }: Props) {
     toggle.current?.focus()
   }
   return (
-    <Popover open={Boolean(expanded && active)}>
+    <Popover open={Boolean(expanded && active && !adding)}>
     <PopoverAnchor asChild><aside aria-label="Work" className={styles.sidebar} data-work-sidebar data-expanded={expanded}
       onPointerEnter={cancelHoverExit} onPointerLeave={leavePreview}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setPreview(null) }}
@@ -71,30 +58,31 @@ export function WorkSidebar({ particles, viewerId, onOpenNode }: Props) {
           aria-expanded={expanded} aria-controls={listId} onClick={() => { setExpanded(!expanded); setPreview(null) }}>
           Work <ChevronRight aria-hidden className={expanded ? "rotate-90" : undefined} />
         </Button>
-        {expanded && <DropdownMenu>
-          <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className={styles.filter}
-            data-active={filter === "mine"} aria-label={filter === "mine" ? "Filter work, Mine selected" : "Filter work"}>
-            <ListFilter aria-hidden />
-          </Button></DropdownMenuTrigger>
-          <DropdownMenuContent align="end"><DropdownMenuRadioGroup value={filter} onValueChange={setFilter}>
-            <DropdownMenuRadioItem value="all">All workspace work</DropdownMenuRadioItem>
-            <DropdownMenuRadioItem value="mine">Mine</DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup></DropdownMenuContent>
-        </DropdownMenu>}
+        {onCreate && <Button ref={addButton} variant="ghost" size="icon" className={styles.add} disabled={pending}
+          aria-label="Add work item" title="Add work item" onClick={() => {
+            setExpanded(true); setPreview(null); setAdding(true)
+            if (adding) document.getElementById(listId)?.querySelector("input")?.focus()
+          }}><Plus aria-hidden /></Button>}
       </div>
       <div id={listId} hidden={!expanded} className={styles.list}>
-        {rows.map(objective => (
-          <Button key={objective.id} variant="ghost" size="sm" className={styles.row} aria-pressed={selected === objective.id}
+        {(objectives.length > 0 || adding) && <SidebarMenuSub>
+        {adding && onCreate && <SidebarMenuSubItem>
+          <ObjectiveInlineTitle initial="" label="Work item name" compact pending={pending} onSave={onCreate}
+            onCancel={() => { setAdding(false); addButton.current?.focus() }} />
+        </SidebarMenuSubItem>}
+        {objectives.map(objective => (
+          <SidebarMenuSubItem key={objective.id}><SidebarMenuSubButton asChild isActive={selected === objective.id}>
+          <Button variant="ghost" size="sm" className="justify-start font-normal" aria-pressed={selected === objective.id}
             onPointerEnter={event => { if (event.pointerType === "mouse") setPreview(objective.id) }}
             onFocus={() => setPreview(objective.id)}
             onClick={() => { setSelected(objective.id); setPreview(null) }}>
             <span>{objective.title}</span>
-          </Button>
+          </Button></SidebarMenuSubButton></SidebarMenuSubItem>
         ))}
-        {!rows.length && filter === "mine" && <p className={styles.empty}>No work assigned to you.</p>}
+        </SidebarMenuSub>}
       </div>
     </aside></PopoverAnchor>
-    {expanded && active && <PopoverContent side="right" align="start" sideOffset={4} collisionPadding={8}
+    {expanded && active && !adding && <PopoverContent side="right" align="start" sideOffset={4} collisionPadding={8}
       className={styles.preview} onPointerEnter={cancelHoverExit} onPointerLeave={leavePreview}
       onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}
       onEscapeKeyDown={event => { event.preventDefault(); closePlan() }}>
