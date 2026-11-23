@@ -9,3 +9,5 @@ export { guardObjectivePlanInteractions } from "./lib/plan-flow-guards"
 export { useObjectivePlanningAccess } from "./hooks/use-objective-planning-access"
 
 export { PlanningSidebarSurface } from "./components/planning-sidebar-surface"
+
+export { WorkSidebar } from "./components/work-sidebar"

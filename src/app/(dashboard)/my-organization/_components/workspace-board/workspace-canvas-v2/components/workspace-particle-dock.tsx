@@ -1,12 +1,14 @@
 "use client"
 
-import { memo } from "react"
+import { memo, useContext } from "react"
 import {
   ParticleDiscardDialog,
   particleInspectorMaxWidth,
   type ParticleLibraryTool,
   type useParticleFlow,
 } from "@/features/workspace-particles/client"
+import { WorkSidebar } from "@/features/workspace-objectives/client"
+import { WorkspaceCanvasChatContext } from "./workspace-canvas-chat"
 import { WorkspaceCanvasOverlayDrawer } from "./workspace-canvas-overlay-drawer"
 import type { WorkspaceOverlayDrawerProps } from "./workspace-overlay-drawer-props"
 import {
@@ -28,6 +30,7 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
   tutorialActive,
   ...props
 }: Props) {
+  const anchored = useContext(WorkspaceCanvasChatContext)
   return (
     <>
     <ParticleDiscardDialog guard={particles.closeGuard} />
@@ -57,7 +60,17 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
       )}
       particleComposer={
         !tutorialActive ? (
-          <WorkspaceParticleComposerSlot workspaceCanvasId={props.uiPreferencesScope.workspaceCanvasId} session={particles} sourceScope={{userId:props.viewerId,organizationId:props.uiPreferencesScope.orgId}} organizationName={props.organizationEditorData.initialProfile.name ?? undefined} />
+          <div data-work-chat-host className="relative">
+            <WorkspaceParticleComposerSlot workspaceCanvasId={props.uiPreferencesScope.workspaceCanvasId} session={particles} sourceScope={{userId:props.viewerId,organizationId:props.uiPreferencesScope.orgId}} organizationName={props.organizationEditorData.initialProfile.name ?? undefined} />
+            {anchored && particles.graph && !particles.error && (
+              <WorkSidebar
+                key={JSON.stringify([props.viewerId, props.uiPreferencesScope.orgId, props.uiPreferencesScope.workspaceCanvasId])}
+                particles={particles.graph.particles}
+                viewerId={props.viewerId}
+                onOpenNode={id => particles.select(id)}
+              />
+            )}
+          </div>
         ) : null
       }
     />
