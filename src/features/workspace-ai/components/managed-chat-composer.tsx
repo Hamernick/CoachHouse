@@ -1,8 +1,8 @@
 "use client"
 
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react"
 import type { CommandsOption } from "@openai/chatkit-react"
-import Paperclip from "lucide-react/dist/esm/icons/paperclip"
+import { ComposerAddMenu } from "./composer-add-menu"
 import ArrowUp from "lucide-react/dist/esm/icons/arrow-up"
 import Square from "lucide-react/dist/esm/icons/square"
 import { Button } from "@/components/ui/button"
@@ -38,7 +38,11 @@ export function ManagedChatComposer({ target, root, draft, change, commands, ope
     }
   })
   const match = /(?:^|\s)([@/])([^@/\n{}]*)$/.exec(draft.text)
-  const symbol = match?.[1], query = match?.[2] ?? ""
+  const [pickerKind, setPickerKind] = useState<"@" | "/" | null>(null)
+  const [pickerQuery, setPickerQuery] = useState("")
+  const filter = useRef<HTMLInputElement>(null)
+  const symbol = pickerKind ?? match?.[1], query = pickerKind ? pickerQuery : match?.[2] ?? ""
+  useEffect(() => { if (pickerKind) filter.current?.focus({ preventScroll: true }) }, [pickerKind])
   const text = draft.text
   const live = useRef({ context, change, commands, openDocument, error, text, frozen })
   live.current = { context, change, commands, openDocument, error, text, frozen }
@@ -66,12 +70,13 @@ export function ManagedChatComposer({ target, root, draft, change, commands, ope
   useEffect(() => {
     let current = true
     setItems([]); setIndex(0)
-    if (dismissed === text || frozen || !symbol || (symbol === "@" && sources === "none")) return
-    function removeQuery() { return text.slice(0, -(query.length + 1)) }
+    if ((!pickerKind && dismissed === text) || frozen || !symbol || (symbol === "@" && sources === "none")) return
+    function removeQuery() { return pickerKind ? text : text.slice(0, -(query.length + 1)) }
     function selectSource(item: ComposerContextItem) {
       try {
         const selected = live.current.context.control.select(item)
-        live.current.change({ text: removeQuery() + selected.token + " ", refs: [...draft.refs.filter(ref => ref.id !== selected.id), selected] })
+        const prefix = removeQuery()
+        live.current.change({ text: prefix + (prefix && !/\s$/.test(prefix) ? " " : "") + selected.token + " ", refs: [...draft.refs.filter(ref => ref.id !== selected.id), selected] })
         field.current?.focus()
       } catch { live.current.error("Context changed. Select the source again.") }
     }
@@ -95,7 +100,7 @@ export function ManagedChatComposer({ target, root, draft, change, commands, ope
     }
     void load().catch(() => { if (current) live.current.error("Suggestions could not be loaded.") })
     return () => { current = false }
-  }, [text, symbol, query, dismissed, sources, search, frozen, draft.refs])
+  }, [text, symbol, query, pickerKind, dismissed, sources, search, frozen, draft.refs])
   useEffect(() => () => { uploading.current?.abort() }, [])
   async function upload(files: FileList | null) {
     if (!files?.length || frozen || draft.attempt || uploading.current) return
@@ -127,14 +132,42 @@ export function ManagedChatComposer({ target, root, draft, change, commands, ope
     const selected = context.control.selected.filter(item => draft.text.includes(item.token) && context.control.access?.allows(item))
     onSend(selected)
   }
-  return <form aria-label="Chat composer" className={chatComposerClass}
+  function choose(item: MenuItem) {
+    setPickerKind(null)
+    setDismissed(text)
+    field.current?.focus({ preventScroll: true })
+    item.choose()
+  }
+  function openPicker(kind: "@" | "/") {
+    setDismissed(null)
+    setPickerQuery("")
+    setPickerKind(kind)
+  }
+  function onFieldKeyDown(event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    if (event.key === "Escape" && (items.length || pickerKind)) { event.preventDefault(); event.stopPropagation(); setPickerKind(null); setDismissed(text); field.current?.focus({ preventScroll: true }); return }
+    if (items.length && ["ArrowDown", "ArrowUp"].includes(event.key)) {
+      event.preventDefault(); setIndex(i => (i + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length); return
+    }
+    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (items.length) choose(items[index]); else if (!pickerKind) submit() }
+  }
+  return <form onBlur={event => {
+    if (pickerKind && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setPickerKind(null)
+  }} aria-label="Chat composer" className={chatComposerClass}
     onSubmit={event => { event.preventDefault(); submit() }}
     onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation() } }}
     onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void upload(event.dataTransfer.files) } }}
     onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); void upload(event.clipboardData.files) } }}>
-    {items.length > 0 && <div id={menuId} role="listbox" aria-label={symbol === "@" ? "Context" : "Commands"} className="absolute inset-x-0 bottom-full z-20 max-h-52 overflow-auto rounded-lg border bg-popover p-1 text-popover-foreground">
+    {(items.length > 0 || pickerKind) && <div className="absolute inset-x-0 bottom-full z-20 max-h-52 overflow-auto rounded-lg border bg-popover p-1 text-popover-foreground">
+      {pickerKind && <input ref={filter} type="search" aria-label={pickerKind === "@" ? "Search workspace sources" : "Search commands"}
+        placeholder={pickerKind === "@" ? "Search workspace sources…" : "Search commands…"} value={pickerQuery}
+        role="combobox" aria-expanded aria-controls={menuId} aria-activedescendant={items.length ? menuId + index : undefined}
+        onChange={event => setPickerQuery(event.target.value)} onKeyDown={onFieldKeyDown}
+        className="w-full rounded-md bg-transparent px-3 py-2 text-sm" />}
+      <div id={menuId} role="listbox" aria-label={symbol === "@" ? "Context" : "Commands"}>
       {items.map((item, i) => <Button key={item.id} id={menuId + i} role="option" type="button" variant="ghost" aria-selected={i === index}
-        className="flex min-h-10 w-full justify-start truncate aria-selected:bg-muted" onClick={item.choose}>{item.label}</Button>)}
+        className="flex min-h-10 w-full justify-start truncate aria-selected:bg-muted" onMouseDown={event => event.preventDefault()} onClick={() => choose(item)}>{item.label}</Button>)}
+      </div>
     </div>}
     {draft.parts && <div className="text-xs" role="status">{restoreError ? <>Selected context could not be verified.
       <Button variant="link" type="button" onClick={() => retryRestore(v => v + 1)}>Retry context</Button>
@@ -147,19 +180,13 @@ export function ManagedChatComposer({ target, root, draft, change, commands, ope
     <ParticleTextarea ref={field} rows={1} autoResize maxRows={7} maxLength={2000} placeholder="Plan anything…" aria-label="Message"
       aria-controls={items.length ? menuId : undefined} aria-activedescendant={items.length ? menuId + index : undefined}
       className="min-w-0 border-0 bg-transparent shadow-none" value={draft.text} readOnly={locked}
-      onChange={event => { const value = event.target.value; context.retain(value); change({ text: value, refs: draft.refs.filter(ref => value.includes(ref.token)) }); setDismissed(null) }}
-      onKeyDown={event => {
-        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
-        if (event.key === "Escape" && items.length) { event.preventDefault(); event.stopPropagation(); setDismissed(text); return }
-        if (items.length && ["ArrowDown", "ArrowUp"].includes(event.key)) {
-          event.preventDefault(); setIndex(i => (i + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length); return
-        }
-        if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (items.length) items[index].choose(); else submit() }
-      }} />
+      onChange={event => { const value = event.target.value; setPickerKind(null); context.retain(value); change({ text: value, refs: draft.refs.filter(ref => value.includes(ref.token)) }); setDismissed(null) }}
+      onKeyDown={onFieldKeyDown} />
     <div className="flex items-center justify-between">
       <input ref={picker} type="file" hidden accept=".txt,.md,.csv" onChange={event => { void upload(event.target.files); event.target.value = "" }} />
-      <Button aria-label="Attach a private file" type="button" variant="ghost" size="icon" className="size-9 rounded-full [@media(pointer:coarse)]:size-11"
-        disabled={busy || locked || Boolean(draft.attachment)} onClick={() => picker.current?.click()}><Paperclip aria-hidden /></Button>
+      <ComposerAddMenu disabled={busy || locked} hasAttachment={Boolean(draft.attachment)}
+        upload={() => picker.current?.click()} context={sources === "none" ? undefined : () => openPicker("@")}
+        commands={commands?.enabled ? () => openPicker("/") : undefined} document={openDocument} />
       {busy && <span role="status" className="text-xs text-muted-foreground">Uploading…</span>}
       {running ? <Button type="button" size="icon" className="size-9 rounded-full [@media(pointer:coarse)]:size-11" aria-label="Stop response" disabled={stopping} onClick={onStop}><Square aria-hidden /></Button>
         : <Button size="icon" type="submit" className="size-9 rounded-full [@media(pointer:coarse)]:size-11" aria-label="Send message"
