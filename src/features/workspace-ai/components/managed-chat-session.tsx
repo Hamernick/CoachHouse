@@ -20,6 +20,7 @@ import { parseManagedPlanFormPreview } from "../lib/managed-plan-form-preview"
 import type { NewObjectiveTarget } from "../research-types"
 import { ChatKitDocumentConsent, type DocumentProcessingApproval } from "./chatkit-document-consent"
 import { WorkspaceChatSidebar } from "./chat-sidebar"
+import { PlanningComposerSlot } from "./planning-composer-slot"
 import { ManagedChatComposer } from "./managed-chat-composer"
 import { ManagedChatCreditStatus } from "./managed-chat-credit-status"
 import { ManagedPlanFormPreview } from "./managed-plan-form-preview"
@@ -272,9 +273,11 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     {conversation.error !== chatRoleRequired && (financialReason || error) && <p role="status" className="rounded-xl border bg-card px-3 py-2 text-sm text-card-foreground">{financialReason || error}</p>}
     {(!quote?.billingMode && (quote || financialReason)) && <ManagedChatCreditStatus organizationId={organizationId} maximum={quote?.maximumCredits ?? 0} reason={reason} onRefresh={() => void refreshQuote()} />}
     {quote?.embedding && !sending && !awaiting && <ChatKitDocumentConsent key={JSON.stringify([parent, revision, quote.tariffVersion])} target={target} parent={parent} approved={approved} onApprove={setApproval} />}
+    <PlanningComposerSlot disabled={disabled || sending || reviewBusy}>
     {verified && draft && <ManagedChatComposer key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
       commands={commands} openDocument={openDocument} frozen={disabled || sending || reviewBusy || !verified}
       sources={quote?.billingMode ? (quote.nativeContext ? "native" : "none") : "all"} sendDisabled={!quote || !approved || Boolean(financialReason) || Boolean(awaiting)}
       running={sending} stopping={stopping} onStop={() => void stop()} onSend={refs => void send(refs)} error={setError} />}
+    </PlanningComposerSlot>
   </div>
 }

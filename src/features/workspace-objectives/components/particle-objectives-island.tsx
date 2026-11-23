@@ -91,7 +91,7 @@ export function ParticleObjectivesIsland({
       <PlanningFeedSection label="Objectives" count={objectives.length} open={open} onOpenChange={openObjectives}
         action={controls.canEdit && !controls.error && <Button color="secondary" uniform variant="ghost" size="lg" className={styles.addButton}
           aria-label="Create objective" disabled={controls.pending || composer?.pending} onClick={() => {
-            if (composer) { openObjectives(true); composer.choose({ kind: "objective", maxLength: 240, submit: actions.createObjective }); return }
+            if (composer) { composer.choose({ kind: "objective", maxLength: 240, submit: actions.createObjective }); return }
             openObjectives(true)
             requestAnimationFrame(() => objectiveForm.current?.querySelector("input")?.focus({ preventScroll: true }))
           }}><Plus aria-hidden /></Button>}>

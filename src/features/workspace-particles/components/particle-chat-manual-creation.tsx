@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react"
 import ArrowUp from "lucide-react/dist/esm/icons/arrow-up"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { useSearchParams } from "next/navigation"
 import { usePlanningComposer } from "@/components/workspace/planning-composer-context"
 import { particleChatCommands, type ManualParticleKind } from "../lib/chatkit-particle-commands"
 import { composerMenuIcon } from "./particle-composer-menu-icons"
@@ -15,6 +16,8 @@ export function ParticleChatManualCreation({ onBrowse, onCreate, disabled, child
   disabled: boolean
   children: (commands: CommandsOption) => ReactNode
 }) {
+  const mode = useSearchParams().get("chat")
+  const native = mode === "native" || mode === "chatkit"
   const planning = usePlanningComposer()
   const field = useRef<HTMLInputElement>(null)
   const [failed, setFailed] = useState(false)
@@ -27,6 +30,7 @@ export function ParticleChatManualCreation({ onBrowse, onCreate, disabled, child
     kind, maxLength: 240, submit: title => onCreate(kind === "resource" ? "activity" : kind, title),
   })
   const { Icon, color } = composerMenuIcon(intent?.kind === "opportunity" ? "finance" : intent?.kind === "resource" ? "activity" : intent?.kind ?? "")
+  if (!native) return children(particleChatCommands(onBrowse, planning ? choose : undefined))
   return <>
     <div hidden={Boolean(intent)}>{children(particleChatCommands(onBrowse, planning ? choose : undefined))}</div>
     {planning && intent && <form aria-label={`Create ${intent.kind}`} className="nodrag nopan nowheel flex flex-wrap items-center gap-2 rounded-2xl border bg-background p-2"

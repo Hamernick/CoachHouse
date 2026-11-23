@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { useComposerContextCache } from "./use-composer-context-cache"
 import { toast } from "sonner"
 import Script from "next/script"
+import { usePlanningComposer } from "@/components/workspace/planning-composer-context"
 import { useSearchParams } from "next/navigation"
 import { useTheme } from "next-themes"
 import { ChatKit, useChatKit, type CommandsOption } from "@openai/chatkit-react"
@@ -278,8 +279,9 @@ export function WorkspaceChatKitDocuments({ children, organizationName, ...chat 
   children: (assistant: ComposerAssistance) => ReactNode
   organizationName?: string
 }) {
+  const intent = usePlanningComposer()?.intent
   return <WorkspaceAiComposer sourceScope={chat} organizationName={organizationName}>{assistant => <>
-    <div hidden={assistant.active}><WorkspaceChatKit {...chat} openDocument={assistant.openDocument} /></div>
-    {assistant.active ? children(assistant) : assistant.panel}
+    <div hidden={assistant.active && !intent}><WorkspaceChatKit {...chat} openDocument={assistant.openDocument} /></div>
+    {!intent && (assistant.active ? children(assistant) : assistant.panel)}
   </>}</WorkspaceAiComposer>
 }

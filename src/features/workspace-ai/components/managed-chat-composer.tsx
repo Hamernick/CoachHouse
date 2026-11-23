@@ -11,6 +11,7 @@ import type { ComposerContextItem, ComposerContextSelection } from "@/lib/worksp
 import type { NewObjectiveTarget } from "../research-types"
 import { draftSegments, privateAttachment, sourceParts, type ManagedChatDraft } from "../lib/managed-chat-draft"
 import { restoreWorkspaceComposerSources } from "../context-actions"
+import { chatComposerClass } from "./planning-composer-slot"
 import { useComposerContext } from "./use-composer-context"
 
 type Props = {
@@ -126,7 +127,7 @@ export function ManagedChatComposer({ target, root, draft, change, commands, ope
     const selected = context.control.selected.filter(item => draft.text.includes(item.token) && context.control.access?.allows(item))
     onSend(selected)
   }
-  return <form aria-label="Chat composer" className="nodrag nopan nowheel relative flex min-w-0 flex-col gap-1 rounded-2xl border border-border bg-background p-2 shadow-none"
+  return <form aria-label="Chat composer" className={chatComposerClass}
     onSubmit={event => { event.preventDefault(); submit() }}
     onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation() } }}
     onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void upload(event.dataTransfer.files) } }}
