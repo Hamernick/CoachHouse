@@ -40,7 +40,9 @@ export function useParticleCardActions(input: Input) {
       )
         return false
       const particle = graph?.particles.find((item) => item.id === id)
-      if (!particle || (particle.canvasHidden && action !== "delete")) return false
+      if (!particle) return false
+      const duplicateObjective = action === "duplicate" && particle.type === "objective"
+      if (particle.canvasHidden && action !== "delete" && !duplicateObjective) return false
       const operation = particleCardOperation(
         particle,
         action,

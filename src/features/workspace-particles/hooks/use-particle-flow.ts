@@ -140,6 +140,10 @@ export function useParticleFlow({
     dirty,
     blocked: layout.busy || history.busy,
   })
+  const prepareObjectiveEdit = useCallback(async () => {
+    if (dirty.current) throw new Error("Save or discard the open edits first.")
+    return editable && await flushBeforeLayout() && !dirty.current
+  }, [dirty, editable, flushBeforeLayout])
   const deleteObjective = useCallback((id: string) => {
     if (!getCurrentGraph()?.particles.some(item => item.id === id && item.type === "objective")) return Promise.resolve(false)
     return cardAction(id, "delete")
@@ -308,6 +312,8 @@ export function useParticleFlow({
       walkthrough,
       canvasSelectedId,
       expandedId, expand, collapse,
+      cardAction,
+      prepareObjectiveEdit,
       deleteObjective,
       select,
       setDirty,
@@ -336,6 +342,8 @@ export function useParticleFlow({
       walkthrough,
       canvasSelectedId,
       expandedId, expand, collapse,
+      cardAction,
+      prepareObjectiveEdit,
       deleteObjective,
       select,
       setDirty,

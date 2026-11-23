@@ -670,6 +670,7 @@
       "tests/acceptance/sign-up-page.test.ts",
       "tests/acceptance/stripe-webhook-route.test.ts",
       "tests/acceptance/supabase-management-api-auth.test.ts",
+      "tests/acceptance/work-objective-move.test.ts",
       "tests/acceptance/workspace-accelerator-card-checklist.test.ts",
       "tests/acceptance/workspace-accelerator-card-panel.test.ts",
       "tests/acceptance/workspace-accelerator-header-picker.test.ts",

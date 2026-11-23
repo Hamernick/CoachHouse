@@ -1,5 +1,7 @@
 "use client"
 
+import { moveWorkObjective } from "../../../../_lib/move-work-objective"
+import { useWorkspaceManagement } from "@/features/workspace-management/client"
 import { memo, useContext } from "react"
 import {
   createParticle, ParticleDiscardDialog,
@@ -33,6 +35,7 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
   ...props
 }: Props) {
   const anchored = useContext(WorkspaceCanvasChatContext)
+  const management = useWorkspaceManagement()
   function workAnchor(id: string, row?: HTMLElement) {
     const flow = particles.flow.current
     const sidebar = row?.closest("[data-work-sidebar]") ?? document.querySelector("[data-work-sidebar]")
@@ -83,7 +86,21 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
               <WorkSidebar
                 key={JSON.stringify([props.viewerId, props.uiPreferencesScope.orgId, props.uiPreferencesScope.workspaceCanvasId])}
                 particles={particles.graph.particles}
-                pending={particles.pending}
+                pending={!particles.editable || particles.pending}
+                itemActions={particles.canEdit ? item => ({
+                  rename: async title => await particles.prepareObjectiveEdit() && particles.edit({ ...item, title }),
+                  duplicate: () => particles.cardAction(item.id, "duplicate"),
+                  destinations: management?.pending || management?.scope?.orgId !== props.uiPreferencesScope.orgId ? [] :
+                    management.scope.workspaces.filter(workspace => workspace.id !== (props.uiPreferencesScope.workspaceCanvasId ?? null)),
+                  move: async to => {
+                    if (!await particles.prepareObjectiveEdit()) return false
+                    const result = await moveWorkObjective({ org: props.uiPreferencesScope.orgId, from: props.uiPreferencesScope.workspaceCanvasId ?? null, to, id: item.id, revision: item.revision })
+                    if ("error" in result) throw new Error(result.error)
+                    await particles.refresh()
+                    return true
+                  },
+                  remove: () => particles.deleteObjective(item.id),
+                }) : undefined}
                 onCreate={particles.canEdit && particles.editable ? async title => {
                   const graph = particles.getCurrentGraph()
                   if (!graph) return false

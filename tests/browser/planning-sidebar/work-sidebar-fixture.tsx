@@ -40,6 +40,13 @@ function Fixture() {
     <button data-chatkit-disclosure aria-expanded={open} onClick={() => setOpen(!open)}>Toggle chat</button>
     {open && <div style={{ height: 280 }}>Chat</div>}
     <WorkSidebar particles={records} openIds={view.open.map(item => item.id)} onPreview={id => setView(v => ({ ...v, hover: id ? { id, position: { x: 0, y: 0 } } : null }))}
+      itemActions={item => ({
+        rename: async title => { setRecords(items => items.map(value => value.id === item.id ? { ...item, title } : value)); return true },
+        duplicate: async () => { setRecords(items => [...items, { ...item, id: report.id, title: item.title + " (copy)" }]); return true },
+        remove: async () => { setRecords(items => items.filter(value => value.id !== item.id)); return true },
+        destinations: [{ id: null, name: "Starting workspace" }],
+        move: async () => { setRecords(items => items.filter(value => value.id !== item.id)); return true },
+      })}
       onToggle={id => setView(v => toggleWork(v, { id, position: { x: 0, y: 0 } }))}
       onMove={(id, target) => setRecords(items => { const next = [...items]; const from = next.findIndex(item => item.id === id); const to = next.findIndex(item => item.id === target); next.splice(to, 0, ...next.splice(from, 1)); return next })}
       onCreate={async title => { setRecords(items => [...items, { ...report, title }]); setView(v => toggleWork(v, { id: report.id, position: { x: 0, y: 0 } })); return true }} />
