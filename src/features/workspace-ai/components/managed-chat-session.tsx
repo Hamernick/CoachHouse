@@ -252,7 +252,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
       aria-label={minimized ? "Open chat" : "Minimize chat"} aria-controls={panelId} aria-expanded={!minimized} onClick={() => minimize(value => !value)}>
       {minimized ? <Maximize2 aria-hidden /> : <Minus aria-hidden />}
     </Button>
-    <div id={panelId} hidden={minimized || checkingAccess || Boolean(conversation.error)}>
+    <div id={panelId} className="rounded-2xl border bg-card text-card-foreground" hidden={minimized || checkingAccess || Boolean(conversation.error)}>
       <div className="flex h-[var(--workspace-chat-panel-height,min(34rem,60dvh))] min-w-0 flex-col">
         <ResearchConversationView conversation={conversation} currentPrompt={draft?.text ?? ""} pending={sending} onOpenPlan={onOpenPlan} renderPrompt={renderPrompt}
           renderReply={turn => turn.summary && parseManagedPlanFormPreview(turn.summary) ?
@@ -264,12 +264,12 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
           disabled={disabled} onBusy={setReviewBusy} onProposal={onProposal} onStatus={(id, status) => { if (status !== usable.status) void conversation.record(id, status) }} />}
       </div>
     </div>
-    {conversation.error === chatRoleRequired && <p role="status" className="px-2 text-sm">{chatRoleRequired}</p>}
+    {conversation.error === chatRoleRequired && <p role="status" className="rounded-xl border bg-card px-3 py-2 text-sm text-card-foreground">{chatRoleRequired}</p>}
     {conversation.error && conversation.error !== chatRoleRequired && <Button variant="link" type="button" onClick={() => void conversation.retry()}>Retry chat history</Button>}
-    {draft?.attempt && !sending && !financialReason && <p className="px-2 text-sm" role="status">
+    {draft?.attempt && !sending && !financialReason && <p className="rounded-xl border bg-card px-3 py-2 text-sm text-card-foreground" role="status">
       This message has no confirmed receipt yet. <Button type="button" variant="link" onClick={() => void conversation.retry()}>Check saved chat</Button>
     </p>}
-    {conversation.error !== chatRoleRequired && (financialReason || error) && <p role="status" className="px-2 text-sm">{financialReason || error}</p>}
+    {conversation.error !== chatRoleRequired && (financialReason || error) && <p role="status" className="rounded-xl border bg-card px-3 py-2 text-sm text-card-foreground">{financialReason || error}</p>}
     {(!quote?.billingMode && (quote || financialReason)) && <ManagedChatCreditStatus organizationId={organizationId} maximum={quote?.maximumCredits ?? 0} reason={reason} onRefresh={() => void refreshQuote()} />}
     {quote?.embedding && !sending && !awaiting && <ChatKitDocumentConsent key={JSON.stringify([parent, revision, quote.tariffVersion])} target={target} parent={parent} approved={approved} onApprove={setApproval} />}
     {verified && draft && <ManagedChatComposer key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
