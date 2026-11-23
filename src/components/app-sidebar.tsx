@@ -7,6 +7,7 @@ import { CoachSchedulingCard } from "@/components/coaching/coach-scheduling-card
 import { CoachSchedulingSidebarItem } from "@/components/coaching/coach-scheduling-sidebar-item"
 import { NavDocuments } from "@/components/nav-documents"
 import { NavMain } from "@/components/nav-main"
+import { AiUsageSidebar } from "@/features/ai-credits/client"
 import { NavUser } from "@/components/nav-user"
 import type { SidebarClass } from "@/lib/academy"
 import type { PlatformAccessLevel } from "@/features/platform-access"
@@ -229,6 +230,7 @@ export function SidebarBody({
             <NavDocuments items={RESOURCE_NAV} label="Resources" />
           </div>
         )}
+        {hasUser && !onboardingLocked && <AiUsageSidebar />}
         {hasUser ? (
           <NavUser
             accountMenuContent={accountMenuContent}

@@ -22,15 +22,19 @@ export function AiUsageSidebar() {
   const staging = usage.quote?.billingMode === "staging_allowance" ? usage.quote.stagingAllowance : undefined
   const quote = staging ? usage.quote : usage.quote?.organizationId === usage.data?.organizationId ? usage.quote : null
   const label = staging ? "Staging trial · no member charge" : usage.error ? "Usage unavailable" : summary ? summary.percent === null ? `${summary.available.toLocaleString()} credits available` : `Included · ${summary.percent}% left` : "Loading usage…"
-  return <div className={`absolute right-full top-1/2 z-10 -translate-y-1/2 pr-2 transition-opacity motion-reduce:transition-none ${open ? "opacity-100" : "pointer-events-none opacity-0 group-hover/conversation:pointer-events-auto group-hover/conversation:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100"}`} data-ai-usage-sidebar>
+  const amount = staging ? `${staging.remainingSubmissions} of ${staging.maximumSubmissions} trial turns left` : summary && !usage.error
+    ? `${summary.available.toLocaleString()} credits left` : label
+  return <div data-ai-usage-sidebar>
     <Popover open={open} onOpenChange={next => { setOpen(next); if (next) usage.refresh() }}>
       <Tooltip delayDuration={150}><TooltipTrigger asChild><PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label={`AI usage: ${label}`} className="size-10 rounded-xl bg-muted/50 shadow-none hover:bg-muted motion-reduce:transition-none">
+        <Button variant="ghost" aria-label={`AI usage: ${amount}`} className="h-10 w-full min-w-0 justify-start gap-2 rounded-lg px-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
           <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true" className="size-7 shrink-0 text-foreground/75">
             <circle cx="14" cy="14" r="11" fill="none" stroke="currentColor" strokeOpacity=".2" strokeWidth="2" />
             <circle cx="14" cy="14" r="11" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray={`${(staging ? staging.remainingSubmissions / staging.maximumSubmissions * 100 : summary?.percent ?? (summary?.available ? 100 : 0)) * .69115} 69.115`} transform="rotate(-90 14 14)" />
             <rect x="10.5" y="10.5" width="7" height="7" rx="1.5" fill="currentColor" opacity=".55" transform="rotate(45 14 14)" />
           </svg>
+          <span className="truncate text-sm font-normal group-data-[collapsible=icon]:hidden">AI usage</span>
+          <span className="ml-auto truncate text-xs tabular-nums text-muted-foreground group-data-[collapsible=icon]:hidden">{amount}</span>
         </Button>
       </PopoverTrigger></TooltipTrigger>{!open && <TooltipContent side="top" sideOffset={8} showArrow={false} className="rounded-full border bg-popover px-3 py-2 text-sm font-normal text-popover-foreground shadow-none">{label}</TooltipContent>}</Tooltip>
       <PopoverContent ref={content} onOpenAutoFocus={event => { event.preventDefault(); content.current?.focus() }} aria-label="AI usage" side="top" align="start" sideOffset={8} className="w-72 max-w-[calc(100vw-24px)] rounded-2xl p-2 text-left shadow-none">

@@ -3,7 +3,6 @@
 import { usePlanningComposer } from "@/components/workspace/planning-composer-context"
 import { Button as CommandButton } from "@/components/ui/button"
 import { composerMenuIcon } from "./particle-composer-menu-icons"
-import { AiUsageSidebar } from "@/features/ai-credits/client"
 import { cn } from "@/lib/utils"
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
 
@@ -122,7 +121,6 @@ export function ParticleComposer({
     <div className="nodrag nopan nowheel relative shrink-0 px-2.5 pt-2 pb-2">
       <ParticleComposerConversation active={Boolean(planner?.request)} panel={panel} openVersion={planner?.focusVersion} hasInput={Boolean(input.trim())}>
       <div ref={picker.root} className="relative">
-      <AiUsageSidebar />
       {picker.menu}
       {((!planner?.request && panel) || error || hint) && <div className="absolute inset-x-0 bottom-full z-10 mb-1 flex max-h-[min(60dvh,32rem)] min-w-0 flex-col overflow-y-auto overscroll-contain rounded-2xl border canvas-glass text-left shadow-none">
         {!planner?.request && panel}
