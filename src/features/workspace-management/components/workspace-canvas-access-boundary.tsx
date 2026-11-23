@@ -1,7 +1,6 @@
 "use client"
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { Button } from "@/components/ui/button"
 import { WorkspacePageLoading } from "@/components/workspace/workspace-page-loading"
 import { subscribeWorkspaceAccessChanged } from "@/lib/workspace/access-events"
 import { revalidateWorkspaceCanvasAccess } from "../canvas-access-actions"
@@ -31,13 +30,14 @@ function CanvasAccessSession({ children, orgId, canvasId, viewerId, role, canEdi
     sources.current = merged
     recheck.current?.()
   }, [])
-  const recovery = useRef<HTMLButtonElement>(null)
+  const recovery = useRef<HTMLParagraphElement>(null)
   useLayoutEffect(() => {
     beginScope?.(orgId, canvasId, viewerId)
     setAccessRequest?.(null)
   }, [orgId, canvasId, viewerId, beginScope, setAccessRequest])
   useEffect(() => {
     let active = true, retired = false, inFlight = false, epoch = 0
+    let admitted = false, retriedAdmission = false
     let timeout: ReturnType<typeof setTimeout> | undefined
     const check = (supersede = false) => {
       if (!active || retired || (inFlight && !supersede)) return
@@ -45,19 +45,26 @@ function CanvasAccessSession({ children, orgId, canvasId, viewerId, role, canEdi
       clearTimeout(timeout)
       if (document.visibilityState === "hidden") { inFlight = false; return }
       inFlight = true
-      const finish = (result: Awaited<ReturnType<typeof revalidateWorkspaceCanvasAccess>>) => {
+      const finish = (result: Awaited<ReturnType<typeof revalidateWorkspaceCanvasAccess>>, transportFailed = false) => {
         if (!active || version !== epoch || retired) return
         clearTimeout(timeout)
         inFlight = false
+        epoch++ // A timed-out response cannot settle this check again.
+        if (transportFailed && !admitted && !retriedAdmission) {
+          retriedAdmission = true
+          timeout = setTimeout(() => check(), 750)
+          return
+        }
         if (!result.allowed || result.viewerId !== viewerId || result.role !== role || result.canEdit !== canEdit) {
           retired = true
           setScope?.(null)
           setAccessRequest?.(null)
           setState("retired")
-        } else setState("ready")
+        } else { admitted = true; setState("ready") }
       }
-      timeout = setTimeout(() => finish({ allowed: false }), 15000)
-      void revalidateWorkspaceCanvasAccess({ orgId, canvasId, sources: sources.current }).then(finish, () => finish({ allowed: false }))
+      // Initial admission has no exposed canvas. Keep the shorter deadline for revocation.
+      timeout = setTimeout(() => finish({ allowed: false }, true), admitted || retriedAdmission ? 15000 : 45000)
+      void revalidateWorkspaceCanvasAccess({ orgId, canvasId, sources: sources.current }).then(finish, () => finish({ allowed: false }, true))
     }
     const focus = () => check()
     const invalidate = () => check(true)
@@ -82,8 +89,7 @@ function CanvasAccessSession({ children, orgId, canvasId, viewerId, role, canEdi
   }, [orgId, canvasId, viewerId, role, canEdit, setScope, setAccessRequest])
   useEffect(() => { if (state === "retired") recovery.current?.focus() }, [state])
   if (state === "retired") return <div className="flex flex-1 items-center justify-center">
-    <Button ref={recovery} variant="outline" onClick={() => window.location.assign("/workspace")}>Open workspaces</Button>
-    <span role="status" className="sr-only">Workspace access needs refreshing.</span>
+    <p ref={recovery} role="status" tabIndex={-1} className="text-sm text-muted-foreground">Workspace unavailable. Refresh to check access again.</p>
   </div>
   // Keep the admitted tree intact during background checks. Hiding only its
   // DOM would miss portaled editors; remounting would discard authorized drafts.

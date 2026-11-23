@@ -47,7 +47,7 @@ test("denial unmounts open documents and cannot be undone by a later successful 
   await page.getByRole("button", { name: "Open document", exact: true }).click()
   await page.route("**/__fixture/canvas-access", route => route.fulfill({ json: { allowed: false } }))
   await invalidate(page)
-  await expect(page.getByRole("button", { name: "Open workspaces" })).toBeFocused()
+  await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeFocused()
   await expect(page.getByLabel("Canvas draft")).toHaveCount(0)
   await expect(page.getByLabel("Document draft")).toHaveCount(0)
   await expect(page.getByLabel("Sidebar catalog")).toBeEmpty()
@@ -55,7 +55,7 @@ test("denial unmounts open documents and cannot be undone by a later successful 
   let requests = 0
   await page.route("**/__fixture/canvas-access", route => { requests++; return route.fulfill({ json: allowed }) })
   await page.evaluate(() => { window.dispatchEvent(new Event("focus")); window.dispatchEvent(new Event("online")) })
-  await expect(page.getByRole("button", { name: "Open workspaces" })).toBeVisible()
+  await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeVisible()
   expect(requests).toBe(0)
 })
 test("newer denial wins over an older success; foreign organization hints are ignored", async ({ page }) => {
@@ -70,7 +70,7 @@ test("newer denial wins over an older success; foreign organization hints are ig
   await invalidate(page)
   await expect.poll(() => checks.length).toBe(2)
   await checks[1].fulfill({ json: { allowed: false } })
-  await expect(page.getByRole("button", { name: "Open workspaces" })).toBeVisible()
+  await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeVisible()
   await checks[0].fulfill({ json: allowed })
   await expect(page.getByLabel("Canvas draft")).toHaveCount(0)
 })
@@ -102,8 +102,9 @@ test("transport failure retires content and a changed scope ignores old requests
   await expect.poll(() => checks.some(route => route.request().postDataJSON().canvasId !== null)).toBe(true)
   await checks[0].fulfill({ json: allowed })
   await expect(page.getByLabel("Canvas draft")).toHaveCount(0)
+  await page.route("**/__fixture/canvas-access", route => route.fulfill({ status: 503, body: "unavailable" }))
   for (const route of checks.slice(1)) await route.fulfill({ status: 503, body: "unavailable" })
-  await expect(page.getByRole("button", { name: "Open workspaces" })).toBeFocused()
+  await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeFocused()
 })
 test("another tab can revoke the surface without focus; an actor or role change also retires it", async ({ page, context }) => {
   await ready(page)
@@ -114,7 +115,7 @@ test("another tab can revoke the surface without focus; an actor or role change 
     const channel = new BroadcastChannel("coach-house:workspace-access-changed")
     channel.postMessage({ version: 1, orgId, source: "other-tab" }); channel.close()
   }, orgId)
-  await expect(page.getByRole("button", { name: "Open workspaces" })).toBeVisible()
+  await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeVisible()
   await expect(page.getByLabel("Canvas draft")).toHaveCount(0)
 })
 test("a stalled check retires content; a different signed-in actor cannot inherit the old surface", async ({ page }) => {
@@ -125,12 +126,12 @@ test("a stalled check retires content; a different signed-in actor cannot inheri
   await invalidate(page)
   await expect.poll(() => checks.length).toBe(1)
   await page.clock.fastForward(15001)
-  await expect(page.getByRole("button", { name: "Open workspaces" })).toBeVisible()
+  await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeVisible()
   await checks[0].fulfill({ json: allowed })
   await expect(page.getByLabel("Canvas draft")).toHaveCount(0)
   await page.route("**/__fixture/canvas-access", route => route.fulfill({ json: { ...allowed, viewerId: orgId } }))
   await page.reload()
-  await expect(page.getByRole("button", { name: "Open workspaces" })).toBeVisible()
+  await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeVisible()
   await expect(page.getByLabel("Canvas draft")).toHaveCount(0)
 })
 
@@ -145,7 +146,7 @@ test("retains detached sources and revokes open content while workspace admissio
     return route.fulfill({ json: checked?.sources?.files.includes("10000000-0000-4000-8000-000000000070") ? { allowed: false } : allowed })
   })
   await invalidate(page)
-  await expect(page.getByRole("button", { name: "Open workspaces" })).toBeFocused()
+  await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeFocused()
   expect(checked?.sources?.files).toEqual(["10000000-0000-4000-8000-000000000070"])
   await expect(page.getByRole("dialog")).toHaveCount(0)
   await expect(page.getByLabel("Canvas draft")).toHaveCount(0)
@@ -163,7 +164,7 @@ test("newly observed sources trigger a check; an older source snapshot cannot re
   ])
   await checks[1].fulfill({ json: { allowed: false } })
   await checks[0].fulfill({ json: allowed })
-  await expect(page.getByRole("button", { name: "Open workspaces" })).toBeVisible()
+  await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeVisible()
   await expect(page.getByLabel("Canvas draft")).toHaveCount(0)
 })
 test("source registration does not poll or recheck on text edits and detachment", async ({ page }) => {
@@ -200,7 +201,7 @@ test("native library preview binds its canonical file and closes on revocation d
   await page.getByRole("button", { name: "Open library preview" }).click()
   await expect.poll(() => checks.length).toBeGreaterThan(0)
   for (const request of checks.splice(0)) await request.fulfill({ json: { allowed: false } })
-  await expect(page.getByRole("button", { name: "Open workspaces" })).toBeFocused()
+  await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeFocused()
   await expect(page.getByRole("dialog")).toHaveCount(0)
   await expect(page.getByRole("img", { name: "Library image" })).toHaveCount(0)
 })
@@ -225,5 +226,28 @@ test("editor source preserves drafts through successful checks and retains canon
   await expect.poll(() => checks.length).toBe(1)
   expect(checks[0].request().postDataJSON().sources.documents).toEqual(["core-document-id"])
   await checks.shift()!.fulfill({ json: { allowed: false } })
-  await expect(page.getByRole("button", { name: "Open workspaces" })).toBeVisible()
+  await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeVisible()
+})
+
+test("a temporary admission failure recovers without reloading the workspace", async ({ page }) => {
+  let reads = 0
+  await page.route("**/__fixture/canvas-access", route =>
+    ++reads === 1 ? route.abort() : route.fulfill({ json: allowed }))
+  await page.goto("/canvas-access.html")
+  await expect(page.getByLabel("Canvas draft")).toBeVisible()
+  expect(reads).toBeGreaterThan(1)
+})
+
+test("a slow first admission can finish after the background revocation deadline", async ({ page }) => {
+  await page.clock.install()
+  const checks: Route[] = []
+  await page.route("**/__fixture/canvas-access", route => { checks.push(route) })
+  await page.goto("/canvas-access.html")
+  await expect.poll(() => checks.length).toBeGreaterThan(0)
+  const count = checks.length
+  await page.clock.fastForward(38000)
+  await expect(page.getByLabel("Canvas draft")).toHaveCount(0)
+  expect(checks.length).toBe(count)
+  await checks.at(-1)!.fulfill({ json: allowed })
+  await expect(page.getByLabel("Canvas draft")).toBeVisible()
 })

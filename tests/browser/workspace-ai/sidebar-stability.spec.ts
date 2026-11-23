@@ -94,7 +94,7 @@ for (const change of ["organization", "account"] as const) test(`pending ${chang
   await expect(page.getByRole("button", { name: "New chat", exact: true })).toBeDisabled()
   await expect.poll(() => Boolean(release)).toBe(true)
   await release!()
-  await expect(page.getByRole("button", { name: "Open workspaces", exact: true })).toBeVisible()
+  await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeVisible()
   await expect(page.getByRole("link", { name: "Planning", exact: true })).toHaveCount(0)
 })
 
