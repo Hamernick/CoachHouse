@@ -31,7 +31,7 @@ export function useParticleCreate({ add, dirty, getCurrentGraph, flow }: {
       positionMode: placement?.position ? "manual" : "managed",
       inspect: placement?.inspect ?? (!prepared || !isImagePlaceholder(prepared)),
     })
-    if (saved && !placement?.position) {
+    if (saved && !placement?.position && !placement?.fromWork) {
       const persisted = getCurrentGraph()?.particles.find(item => item.id === particle.id)
       if (persisted) reveal(persisted)
     }

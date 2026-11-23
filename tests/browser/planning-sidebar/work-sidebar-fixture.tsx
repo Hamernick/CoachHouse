@@ -1,10 +1,11 @@
 import "@/app/globals.css"
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { createRoot } from "react-dom/client"
 import type { Particle } from "@/features/workspace-particles/client"
 import { ReactFlow } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
-import { closedWorkView, projectWorkParticles } from "@/features/workspace-objectives/lib/work-particle-view"
+import { useWorkParticleMotion } from "@/features/workspace-objectives/hooks/use-work-particle-motion"
+import { closedWorkView, projectWorkParticles, toggleWork } from "@/features/workspace-objectives/lib/work-particle-view"
 import { WorkSidebar } from "@/features/workspace-objectives/components/work-sidebar"
 
 const viewerId = "00000000-0000-4000-8000-000000000001"
@@ -31,16 +32,18 @@ function Fixture() {
   const [open, setOpen] = useState(true)
   const [view, setView] = useState(closedWorkView)
   const [records, setRecords] = useState([workshop, invite])
+  const targets = useMemo(() => projectWorkParticles(records.map((item, index) => ({
+      id: item.id, position: { x: 9000 + index * 180, y: 12000 }, data: { label: item.title },
+    })), records, view), [records, view])
+  const nodes = useWorkParticleMotion(targets, "fixture")
   return <div data-work-chat-host style={{ position: "relative", margin: "80px auto", width: "50vw" }}>
     <button data-chatkit-disclosure aria-expanded={open} onClick={() => setOpen(!open)}>Toggle chat</button>
     {open && <div style={{ height: 280 }}>Chat</div>}
-    <WorkSidebar particles={records} openId={view.open} onPreview={id => setView(v => ({ ...v, hover: id ? { id, position: { x: 0, y: 0 } } : null }))}
-      onToggle={id => setView(v => ({ open: v.open === id ? null : id, hover: null }))}
+    <WorkSidebar particles={records} openIds={view.open.map(item => item.id)} onPreview={id => setView(v => ({ ...v, hover: id ? { id, position: { x: 0, y: 0 } } : null }))}
+      onToggle={id => setView(v => toggleWork(v, { id, position: { x: 0, y: 0 } }))}
       onMove={(id, target) => setRecords(items => { const next = [...items]; const from = next.findIndex(item => item.id === id); const to = next.findIndex(item => item.id === target); next.splice(to, 0, ...next.splice(from, 1)); return next })}
-      onCreate={async title => { setRecords(items => [...items, { ...report, title }]); setView({ open: report.id, hover: null }); return true }} />
-    <div style={{ width: 600, height: 320 }}><ReactFlow nodes={projectWorkParticles(records.map((item, index) => ({
-      id: item.id, position: { x: index * 180, y: 12 }, data: { label: item.title },
-    })), records, view)} edges={[{ id: "branch", source: workshop.id, target: invite.id }]} /></div>
+      onCreate={async title => { setRecords(items => [...items, { ...report, title }]); setView(v => toggleWork(v, { id: report.id, position: { x: 0, y: 0 } })); return true }} />
+    <div style={{ width: 600, height: 320 }}><ReactFlow nodes={nodes} edges={[{ id: "branch", source: workshop.id, target: invite.id }]} /></div>
   </div>
 }
 createRoot(document.getElementById("root")!).render(<Fixture />)

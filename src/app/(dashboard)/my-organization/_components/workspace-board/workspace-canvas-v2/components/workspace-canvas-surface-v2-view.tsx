@@ -37,7 +37,7 @@ import { useWorkspaceCanvasSurfaceGestureGuards } from "./workspace-canvas-surfa
 import { useWorkspaceParticleFlow, WorkspaceParticleCanvasProviders } from "./workspace-particle-canvas-providers"
 import { ObjectivePlanNode, ObjectivePlanViewport, useObjectiveCanvas, guardObjectivePlanInteractions } from "@/features/workspace-objectives/client"
 import { WorkspaceCanvasChatContext } from "./workspace-canvas-chat"
-import { closedWorkView, projectWorkParticles } from "@/features/workspace-objectives/client"
+import { useWorkCanvas } from "./use-work-canvas"
 import { WorkspaceParticleDock } from "./workspace-particle-dock"
 import { WorkspaceCanvasSurfaceV2MobileShortcutOverlay } from "./workspace-canvas-surface-v2-mobile-shortcut-overlay"
 import {
@@ -261,11 +261,7 @@ export function WorkspaceCanvasSurfaceV2View({
   )
   const objectiveCanvas = useObjectiveCanvas(`${workspaceDataDrawerViewerId}:${uiPreferencesScope.orgId}`, !tutorialActive && !presentationMode, [...library.nodes, ...particles.nodes])
   const workScope = JSON.stringify([workspaceDataDrawerViewerId, uiPreferencesScope.orgId, uiPreferencesScope.workspaceCanvasId])
-  const [work, setWork] = useState({ scope: workScope, view: closedWorkView })
-  const workView = work.scope === workScope ? work.view : closedWorkView
-  const workNodes = useMemo(() => tutorialActive || presentationMode ? particles.nodes :
-    projectWorkParticles(particles.nodes, particles.graph?.particles ?? [], workView),
-    [tutorialActive, presentationMode, particles.nodes, particles.graph, workView])
+  const { workNodes, workView, onWorkView, dragHandlers } = useWorkCanvas(workScope, particles, library, !tutorialActive && !presentationMode, flowFrameContainer)
   const flowNodes = useMemo(
     () => [...library.nodes, ...workNodes, ...objectiveCanvas.nodes],
     [library.nodes, workNodes, objectiveCanvas.nodes]
@@ -314,11 +310,7 @@ export function WorkspaceCanvasSurfaceV2View({
             items={shortcutItems}
             dataAction={
               <WorkspaceParticleDock
-                workView={workView} onWorkView={update => setWork(current => {
-                  const previous = current.scope === workScope ? current.view : closedWorkView
-                  const view = typeof update === "function" ? update(previous) : update
-                  return current.scope === workScope && previous === view ? current : { scope: workScope, view }
-                })}
+                workView={workView} onWorkView={onWorkView}
                 particles={particles.controls}
                 tools={library.tools}
                 tutorialActive={tutorialActive}
@@ -374,10 +366,12 @@ export function WorkspaceCanvasSurfaceV2View({
                     panActivationKeyCode="Space"
                     selectNodesOnDrag={selectNodesOnDrag}
                     {...flowHandlers}
+
                     onInit={handleCanvasInit}
                     onMoveStart={onMoveStart}
                     onMoveEnd={onMoveEnd}
                     {...guardObjectivePlanInteractions({ ...flowHandlers, onNodeDoubleClick, ...particleConnections.handlers })}
+                    {...dragHandlers(flowHandlers)}
                     onDragOver={handleCanvasDragOver}
                     onDrop={handleCanvasDrop}
                     onPaste={library.paste}

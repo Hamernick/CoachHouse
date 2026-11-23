@@ -50,7 +50,10 @@ test("attached Work sidebar creates a named item inline and stays open across ch
   await row.hover()
   await expect(child).toBeVisible()
   await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(work.getByRole("button", { name: "Annual report" })).toHaveAttribute("aria-pressed", "true")
   await row.click()
+  await expect(row).toHaveAttribute("aria-pressed", "true")
+  await expect(work.getByRole("button", { name: "Annual report" })).toHaveAttribute("aria-pressed", "true")
   await page.getByRole("button", { name: "Toggle chat" }).click()
   await expect(child).toBeVisible()
   await row.click()
@@ -79,4 +82,17 @@ test("compact Work sidebar opens and closes the native branch from the keyboard"
   await row.press("Escape")
   await expect(child).toBeHidden()
   await expect(work.getByRole("button", { name: "Work", exact: true })).toBeFocused()
+})
+
+test("pin keeps the exact hover position when saved board coordinates are offscreen", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  const row = page.getByRole("button", { name: "Community workshop", exact: true })
+  const root = page.locator('.react-flow__node[data-id="00000000-0000-4000-8000-000000000100"]')
+  const child = page.locator('.react-flow__node[data-id="00000000-0000-4000-8000-000000000004"]')
+  await row.hover()
+  await expect(root).toBeInViewport()
+  const before = [await root.boundingBox(), await child.boundingBox()]
+  await row.click()
+  await expect(row).toHaveAttribute("aria-pressed", "true")
+  expect([await root.boundingBox(), await child.boundingBox()]).toEqual(before)
 })

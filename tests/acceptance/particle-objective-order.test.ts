@@ -1,3 +1,5 @@
+import type { Particle } from "@/features/workspace-particles/client"
+import { closedWorkView, projectWorkParticles, toggleWork } from "@/features/workspace-objectives/lib/work-particle-view"
 import { describe, expect, it } from "vitest"
 import { orderedObjectives, reorderObjectiveOperations } from "@/features/workspace-objectives/lib/particle-objective-order"
 import { applyParticleBatch } from "@/features/workspace-particles/lib/graph-operations"
@@ -49,4 +51,26 @@ describe("objective list ordering", () => {
     expect(result).toMatchObject({ ok: false, code: "conflict" })
     expect(orderedObjectives(original.particles).map(item => item.id)).toEqual([ID(1), ID(3), ID(4)])
   })
+})
+
+it("pin preserves preview geometry and independently opened branches reserve measured space", () => {
+  const particles = ["A","B"].map(id => ({ id, type: "objective", data: { planning: {
+    plans: [{ particleIds: ["shared", id + "-step"], links: [{ source: "shared", target: id + "-step" }] }],
+  } } })) as unknown as Particle[]
+  const nodes = ["A","B","shared","A-step","B-step","other"].map(id => ({
+    id, position: { x: 9000, y: 12000 }, data: {}, measured: { width: 330, height: 210 }, hidden: false,
+  }))
+  nodes[5].position = { x: 0, y: 0 }
+  const anchor = (id: string) => ({ id, position: { x: 0, y: 0 } })
+  const project = (view: typeof closedWorkView) => projectWorkParticles(nodes, particles, view).filter(n => !n.hidden)
+  const hover = { open: [], hover: anchor("A") }
+  const one = toggleWork(hover, anchor("A"))
+  expect(project(one).map(n => n.position)).toEqual(project(hover).map(n => n.position))
+  const both = toggleWork(one, anchor("B"))
+  const visible = project(both)
+  for (const n of project(one)) expect(visible.find(v => v.id === n.id)?.position).toEqual(n.position)
+  for (const [i,a] of visible.entries()) for (const b of visible.slice(i+1)) {
+    expect(Math.abs(a.position.x-b.position.x) >= 330 || Math.abs(a.position.y-b.position.y) >= 210).toBe(true)
+  }
+  expect(project(toggleWork(both, anchor("A"))).map(n => n.id)).toEqual(["B","shared","B-step","other"])
 })

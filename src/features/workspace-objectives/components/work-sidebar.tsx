@@ -17,8 +17,8 @@ type Props = {
   particles: readonly Particle[]
   onCreate?: (title: string) => Promise<boolean>
   pending?: boolean
-  openId: string | null
-  onToggle: (id: string) => void
+  openIds: string[]
+  onToggle: (id: string, row?: HTMLElement) => void
   onPreview: (id: string | null, row?: HTMLElement) => void
   onMove?: (id: string, target: string) => void
 }
@@ -38,10 +38,10 @@ function WorkRow({ id, title, active, disabled, onPreview, onToggle, onStep }: {
       }}
       onPointerEnter={e => { if (e.pointerType === "mouse") onPreview(id, e.currentTarget) }}
       onPointerLeave={() => onPreview(null)} onFocus={e => onPreview(id, e.currentTarget)} onBlur={() => onPreview(null)}
-      onClick={() => { if (!sortable.isDragging) onToggle(id) }}><span>{title}</span></Button></SidebarMenuSubButton>
+      onClick={event => { if (!sortable.isDragging) onToggle(id, event.currentTarget) }}><span>{title}</span></Button></SidebarMenuSubButton>
   </SidebarMenuSubItem>
 }
-export function WorkSidebar({ particles, onCreate, pending = false, openId, onToggle, onPreview, onMove }: Props) {
+export function WorkSidebar({ particles, onCreate, pending = false, openIds, onToggle, onPreview, onMove }: Props) {
   const listId = useId()
   const toggle = useRef<HTMLButtonElement>(null)
   const [expanded, setExpanded] = useState(true)
@@ -53,7 +53,7 @@ export function WorkSidebar({ particles, onCreate, pending = false, openId, onTo
   const objectives = useMemo(() => orderedObjectives(particles).filter(item => item.status !== "done"), [particles])
   return (
     <aside aria-label="Work" className={styles.sidebar} data-work-sidebar data-expanded={expanded}
-      onKeyDown={event => { if (event.key === "Escape") { onPreview(null); if (openId) onToggle(openId); toggle.current?.focus() } }}>
+      onKeyDown={event => { if (event.key === "Escape") { onPreview(null); const last = openIds.at(-1); if (last) onToggle(last); toggle.current?.focus() } }}>
       <div className={styles.header}>
         <Button ref={toggle} variant="ghost" size="sm" className={styles.heading}
           aria-expanded={expanded} aria-controls={listId} onClick={() => { setExpanded(!expanded); onPreview(null) }}>
@@ -73,7 +73,7 @@ export function WorkSidebar({ particles, onCreate, pending = false, openId, onTo
           <ObjectiveInlineTitle initial="" label="Work item name" placeholder="Add" compact pending={pending} onSave={onCreate}
             onCancel={() => { setAdding(false); addButton.current?.focus() }} />
         </SidebarMenuSubItem>}
-        {objectives.map((item, index) => <WorkRow key={item.id} id={item.id} title={item.title} active={openId === item.id}
+        {objectives.map((item, index) => <WorkRow key={item.id} id={item.id} title={item.title} active={openIds.includes(item.id)}
           onStep={offset => { const target = objectives[index + offset]; if (target) onMove?.(item.id, target.id) }}
           disabled={!onMove || pending} onToggle={onToggle} onPreview={onPreview} />)}
         </SidebarMenuSub></SortableContext></DndContext>}
