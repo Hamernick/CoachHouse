@@ -65,9 +65,10 @@ test("narrow touch composer supports IME, multiline, command dismissal and minim
 })
 
 test.describe("desktop composer", () => {
-  test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false, reducedMotion: "reduce" })
+  test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false })
 
   test("keeps text and actions readable at Return zoom and caps multiline growth", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" })
     await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
     await page.route("**/__fixture/quote", route => route.fulfill({ json: { maximumCredits: 10, availableCredits: 30, tariffVersion: "fixture-v1" } }))
     await page.goto("/?revisions&new-objective&staging-quote&chat=managed&visible-placement")
