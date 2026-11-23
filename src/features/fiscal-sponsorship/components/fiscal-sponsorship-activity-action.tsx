@@ -70,7 +70,7 @@ export function FiscalSponsorshipActivityAction({
         side="bottom"
         align="end"
         sideOffset={8}
-        className="w-[17rem] max-w-[calc(100vw-2rem)] rounded-xl p-2 text-xs whitespace-normal shadow-lg"
+        className="w-[17rem] max-w-[calc(100vw-2rem)] rounded-xl bg-popover p-2 text-xs text-popover-foreground whitespace-normal shadow-lg [&_[data-slot=tooltip-arrow]]:bg-popover [&_[data-slot=tooltip-arrow]]:fill-popover"
       >
         <div className="space-y-2">
           <div className="flex min-w-0 items-center justify-between gap-2">
@@ -79,7 +79,7 @@ export function FiscalSponsorshipActivityAction({
                 state={markState}
                 className="size-4 rounded-[0.35rem] text-[7px]"
               />
-              <p className="text-foreground min-w-0 truncate font-medium">
+              <p className="min-w-0 truncate font-medium">
                 Fiscal sponsorship
               </p>
             </div>
@@ -108,7 +108,7 @@ export function FiscalSponsorshipActivityAction({
                     )}
                     aria-hidden
                   />
-                  <span className="text-foreground min-w-0 flex-1 truncate">
+                  <span className="min-w-0 flex-1 truncate">
                     {criterion.label}
                   </span>
                   {criterion.met ? (
