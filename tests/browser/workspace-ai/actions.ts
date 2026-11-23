@@ -17,6 +17,9 @@ export const readDocumentAssistance: typeof Read = (id, target) => request("read
 export const stopDocumentAssistance = (id: string) => request("stop", { id })
 export const saveRoadmapSectionAction: typeof Save = input => request("save", input)
 export const readFixture = () => request("state")
+export const readManagedDocument = (scope: unknown) => request("managed-document-read", scope)
+export const saveManagedDocument = (scope: unknown) => request("managed-document-save", scope)
+export const exportManagedDocument = (scope: unknown) => request("managed-document-export", scope)
 
 // Next navigation and uploads are intentionally unavailable in this isolated runtime.
 export const usePathname = () => "/workspace"

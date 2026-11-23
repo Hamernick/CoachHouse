@@ -674,6 +674,46 @@ describe("bounded commercial managed chat", () => {
 })
 
 describe("production normal-message adapter with controlled ports", () => {
+  it("uses the Managed Agents JSON Schema format for a private document draft", async () => {
+    const baseline = managedNormalChatConfigurationHash("proj_normal_fixture")
+    vi.stubEnv("WORKSPACE_AI_DOCUMENT_OUTPUTS", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    try {
+      const f = normalChatFixture()
+      expect(f.input.configuration.configurationHash).not.toBe(baseline)
+      const draft = { kind: "document_draft", title: "Volunteer briefing", body: "Bring gloves." }
+      f.reply(JSON.stringify({ result: draft }))
+      const onAnswerDelta = vi.fn()
+      expect(await runManagedNormalChatTurn({ ...f.input, onAnswerDelta })).toMatchObject({
+        state: "recorded", snapshot: { result: { summary: JSON.stringify(draft) } },
+      })
+      expect(f.http[0].body).toMatchObject({ agent: { text: { format: {
+        type: "json_schema", schema: { type: "object", required: ["result"], additionalProperties: false,
+          properties: { result: { anyOf: [expect.any(Object), expect.any(Object)] } } },
+      } } } })
+      expect(onAnswerDelta).not.toHaveBeenCalled()
+
+      const ordinary = normalChatFixture()
+      ordinary.reply(JSON.stringify({ result: { kind: "message", text: "A plain reply" } }))
+      expect(await runManagedNormalChatTurn(ordinary.input)).toMatchObject({
+        state: "recorded", snapshot: { result: { summary: "A plain reply" } },
+      })
+      const invalid = normalChatFixture()
+      invalid.reply(JSON.stringify({ result: { ...draft, publish: true } }))
+      expect(await runManagedNormalChatTurn(invalid.input)).toMatchObject({
+        state: "recorded", snapshot: { status: "failed", result: null },
+      })
+
+      vi.stubEnv("WORKSPACE_AI_FORM_OUTPUTS", "1")
+      const form = { kind: "plan_form", title: "Attendance", question: "Can you attend?", options: ["Yes", "No"] }
+      const both = normalChatFixture()
+      both.reply(JSON.stringify({ result: form }))
+      expect(await runManagedNormalChatTurn(both.input)).toMatchObject({
+        state: "recorded", snapshot: { result: { summary: JSON.stringify(form) } },
+      })
+    } finally { vi.unstubAllEnvs() }
+  })
+
   it("binds form guidance into the profile and settles only validated form output", async () => {
     const priorHash = managedNormalChatConfigurationHash("proj_normal_fixture")
     vi.stubEnv("WORKSPACE_AI_FORM_OUTPUTS", "1")

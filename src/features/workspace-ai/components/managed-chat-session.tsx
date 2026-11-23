@@ -16,6 +16,7 @@ import { quoteWorkspaceResearch, stopWorkspaceResearch } from "../research-actio
 import { COMPOSER_SIGNED_OUT_EVENT, readConversationSelection, writeConversationSelection } from "../lib/conversation-composer-draft"
 import { loadManagedChatDraft, removeManagedChatDraft, saveManagedChatDraft, type ManagedChatDraft } from "../lib/managed-chat-draft"
 import { readManagedChatStream } from "../lib/managed-chat-stream"
+import { parseManagedDocumentDraft } from "../lib/managed-document-draft"
 import { parseManagedPlanFormPreview } from "../lib/managed-plan-form-preview"
 import type { NewObjectiveTarget } from "../research-types"
 import { ChatKitDocumentConsent, type DocumentProcessingApproval } from "./chatkit-document-consent"
@@ -24,6 +25,7 @@ import { ChatComposerPlaceholder, chatPanelClass } from "@/components/workspace/
 import { PlanningComposerSlot } from "./planning-composer-slot"
 import { ManagedChatComposer } from "./managed-chat-composer"
 import { ManagedChatCreditStatus } from "./managed-chat-credit-status"
+import { ManagedDocumentCard } from "./managed-document-card"
 import { ManagedPlanFormPreview } from "./managed-plan-form-preview"
 import { ResearchChatReply } from "./research-chat-response"
 import { ResearchConversationView } from "./research-conversation-view"
@@ -278,9 +280,15 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
             {historyError || <span role="status" className="text-sm text-muted-foreground">Loading chat…</span>}
           </div> : (
         <ResearchConversationView conversation={conversation} currentPrompt={draft?.text ?? ""} pending={sending} onOpenPlan={onOpenPlan} renderPrompt={renderPrompt}
-          renderReply={turn => turn.summary && parseManagedPlanFormPreview(turn.summary) ?
-            <ManagedPlanFormPreview runId={turn.id} organizationId={organizationId} canvasId={canvasId} summary={turn.summary} />
-            : <ResearchChatReply text={turn.summary ?? ""} sources={turn.sources} />}
+          renderReply={turn => {
+            const summary = turn.summary ?? ""
+            const documentDraft = parseManagedDocumentDraft(summary)
+            if (documentDraft) return <ManagedDocumentCard key={turn.id} runId={turn.id} organizationId={organizationId}
+              canvasId={canvasId} draft={documentDraft} disabled={disabled || sending} />
+            if (parseManagedPlanFormPreview(summary))
+              return <ManagedPlanFormPreview runId={turn.id} organizationId={organizationId} canvasId={canvasId} summary={summary} />
+            return <ResearchChatReply text={summary} sources={turn.sources} />
+          }}
           panel={sending && <>{activity && <p role="status" className="text-xs text-muted-foreground">{activity}</p>}
             {partial && !partial.trimStart().startsWith("{") && <ResearchChatReply text={partial} />}</>} />)}
         {verified && !sending && usable && (awaiting || reviewed) && <WorkspaceChatKitReview key={usable.id} userId={userId} runId={usable.id} target={usable.target ?? target}

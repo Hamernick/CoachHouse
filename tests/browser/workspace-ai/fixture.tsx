@@ -81,6 +81,7 @@ function Fixture() {
   const [sourceScope, setSourceScope] = useState(scope)
   async function reopen() {
     const state = await readFixture()
+    if (state.sourceScope) setSourceScope(state.sourceScope)
     setSection(state.section); setGeneration(value => value + 1); setReady(true)
   }
   useEffect(() => { void reopen() }, [])
