@@ -54,8 +54,8 @@ export function ShellMainContent({
           orientation="vertical"
           role="main"
           className={cn(
-            "flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overscroll-y-contain [scrollbar-gutter:auto] md:[scrollbar-gutter:stable]",
-            useFullBleedContent ? "overflow-hidden" : "overflow-y-auto",
+            "flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overscroll-y-contain [scrollbar-gutter:auto]",
+            useFullBleedContent ? "overflow-hidden" : "overflow-y-auto md:[scrollbar-gutter:stable]",
             useMobileSingleGutterContent &&
               "[--mask-height:2rem] [--scroll-buffer:1.5rem]"
           )}

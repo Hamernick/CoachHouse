@@ -198,6 +198,7 @@ export function AppShellInner({
     pathname === "/coaching" || Boolean(pathname?.startsWith("/coaching/"))
   const useMobileSingleGutterContent = isMobile && isCoachingRoute
   const useFullBleedContent =
+    isWorkspaceHomeRoute ||
     contentPresentation === "full-bleed" ||
     (isOrganizationRoute && hasOrganizationEditorParams)
   const useDesktopResizableRightRail =

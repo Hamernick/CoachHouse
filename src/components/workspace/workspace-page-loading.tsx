@@ -34,7 +34,7 @@ export function WorkspacePageLoading({ embedded = false }: { embedded?: boolean 
   return (
     <div
       data-workspace-loading="true"
-      className={cn("flex min-h-0 min-w-0 flex-1 flex-col", !embedded && "-m-[var(--shell-content-pad)] min-h-[calc(100%_+_var(--shell-content-pad)_+_var(--shell-content-pad))]")}
+      className={cn("flex min-h-0 min-w-0 flex-1 flex-col", !embedded && "[[data-shell-mode=full-bleed]_&]:m-0 [[data-shell-mode=full-bleed]_&]:min-h-0 -m-[var(--shell-content-pad)] min-h-[calc(100%_+_var(--shell-content-pad)_+_var(--shell-content-pad))]")}
       aria-busy="true"
     >
       <div className="workspace-loading-surface relative min-h-[min(820px,calc(100svh-9.5rem))] flex-1 overflow-hidden bg-zinc-50 dark:bg-zinc-800">

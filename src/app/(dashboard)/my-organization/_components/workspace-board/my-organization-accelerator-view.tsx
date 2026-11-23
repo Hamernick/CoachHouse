@@ -87,7 +87,7 @@ export function MyOrganizationAcceleratorView({
     [initialLessonGroupKey, router],
   )
   return (
-    <div className="-m-[var(--shell-content-pad)] flex min-h-[calc(100%_+_var(--shell-content-pad)_+_var(--shell-content-pad))] flex-1 flex-col">
+    <div className="[[data-shell-mode=full-bleed]_&]:m-0 [[data-shell-mode=full-bleed]_&]:min-h-0 -m-[var(--shell-content-pad)] flex min-h-[calc(100%_+_var(--shell-content-pad)_+_var(--shell-content-pad))] flex-1 flex-col">
       <section className="flex min-h-0 flex-1 flex-col overflow-hidden text-foreground bg-[var(--shell-bg)]">
         <div className="nodrag nopan flex h-full min-h-0 flex-1 flex-col overflow-hidden">
           <WorkspaceAcceleratorCardPanel
