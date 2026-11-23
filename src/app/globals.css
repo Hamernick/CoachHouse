@@ -1152,3 +1152,8 @@ html:has([data-public-home-flat-surfaces]) body *::after {
 body:not(:has([data-workspace-loading], [data-workspace-chat-loading])) [data-workspace-loading-only] {
   display: none;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .react-flow__node.work-particle-open { animation: work-particle-appear 160ms ease-out; }
+  @keyframes work-particle-appear { from { opacity: 0; } to { opacity: 1; } }
+}

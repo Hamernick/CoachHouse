@@ -23,7 +23,7 @@ export function readAnchoredChatBounds(flow: Pick<ParticlePlacementViewport, "ge
   if (!frame || !chat || chat.closest('[hidden], [inert], [aria-hidden="true"]') || getComputedStyle(chat).visibility === "hidden") return
   const box = frame.getBoundingClientRect(), view = flow.getViewport()
   const planning = chat.querySelector("[data-workspace-chat-planning]")
-  const rectangles = [chat, planning].flatMap(element => {
+  const rectangles = [chat, planning, chat.querySelector("[data-work-sidebar]")].flatMap(element => {
     const rect = element?.getBoundingClientRect()
     if (!rect || rect.width <= 0 || rect.height <= 0) return []
     return [{ x: (rect.left - box.left - view.x) / view.zoom, y: (rect.top - box.top - view.y) / view.zoom, width: rect.width / view.zoom, height: rect.height / view.zoom }]
@@ -38,7 +38,7 @@ function isVisible(target: Rect, viewport: Viewport, space: NonNullable<ReturnTy
     space.obstacles.every(obstacle => !overlaps(box, obstacle, padding))
 }
 
-export function placeParticleBesideChat(flow: ParticlePlacementViewport | null, graph: ParticleGraph, particle: Particle): ParticlePosition {
+export function placeParticleBesideChat(flow: ParticlePlacementViewport | null, graph: ParticleGraph, particle: Particle, fromWork = false): ParticlePosition {
   const measurements = particlePlacementMeasurements(flow)
   const chat = flow && readAnchoredChatBounds(flow)
   if (!flow || !chat) return particleCreationPosition(graph, particle, undefined, measurements)
@@ -47,12 +47,16 @@ export function placeParticleBesideChat(flow: ParticlePlacementViewport | null, 
   const gap = PARTICLE_PLACEMENT_GAP
   const centerX = chat.x + (chat.width - width) / 2, centerY = chat.y + (chat.height - height) / 2
   const reserved = [...measurements, { id: "workspace-chat", ...chat }]
+  if (fromWork) {
+    return particleCreationPosition(graph, particle, undefined, reserved, { x: chat.x + chat.width + gap, y: chat.y })
+  }
   const candidates = [
     { x: centerX, y: chat.y - height - gap },
     { x: chat.x + chat.width + gap, y: centerY },
     { x: chat.x - width - gap, y: centerY },
     { x: centerX, y: chat.y + chat.height + gap },
   ].map(origin => particleCreationPosition(graph, particle, undefined, reserved, origin))
+
   const space = readWorkspaceCanvasSpace(true), viewport = flow.getViewport()
   const distance = (point: ParticlePosition) => Math.hypot(point.x - centerX, point.y - centerY)
   const nearby = candidates.filter(position => space && isVisible({ ...position, width, height }, viewport, space))

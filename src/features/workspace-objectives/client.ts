@@ -11,3 +11,5 @@ export { useObjectivePlanningAccess } from "./hooks/use-objective-planning-acces
 export { PlanningSidebarSurface } from "./components/planning-sidebar-surface"
 
 export { WorkSidebar } from "./components/work-sidebar"
+export { closedWorkView, projectWorkParticles, type WorkParticleView } from "./lib/work-particle-view"
+export { reorderObjectiveOperations } from "./lib/particle-objective-order"

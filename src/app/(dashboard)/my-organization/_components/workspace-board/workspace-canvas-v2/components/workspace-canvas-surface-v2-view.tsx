@@ -37,6 +37,7 @@ import { useWorkspaceCanvasSurfaceGestureGuards } from "./workspace-canvas-surfa
 import { useWorkspaceParticleFlow, WorkspaceParticleCanvasProviders } from "./workspace-particle-canvas-providers"
 import { ObjectivePlanNode, ObjectivePlanViewport, useObjectiveCanvas, guardObjectivePlanInteractions } from "@/features/workspace-objectives/client"
 import { WorkspaceCanvasChatContext } from "./workspace-canvas-chat"
+import { closedWorkView, projectWorkParticles } from "@/features/workspace-objectives/client"
 import { WorkspaceParticleDock } from "./workspace-particle-dock"
 import { WorkspaceCanvasSurfaceV2MobileShortcutOverlay } from "./workspace-canvas-surface-v2-mobile-shortcut-overlay"
 import {
@@ -259,9 +260,15 @@ export function WorkspaceCanvasSurfaceV2View({
     [handleAddWorkspacePeopleToCanvas, onRemoveWorkspacePersonFromCanvas]
   )
   const objectiveCanvas = useObjectiveCanvas(`${workspaceDataDrawerViewerId}:${uiPreferencesScope.orgId}`, !tutorialActive && !presentationMode, [...library.nodes, ...particles.nodes])
+  const workScope = JSON.stringify([workspaceDataDrawerViewerId, uiPreferencesScope.orgId, uiPreferencesScope.workspaceCanvasId])
+  const [work, setWork] = useState({ scope: workScope, view: closedWorkView })
+  const workView = work.scope === workScope ? work.view : closedWorkView
+  const workNodes = useMemo(() => tutorialActive || presentationMode ? particles.nodes :
+    projectWorkParticles(particles.nodes, particles.graph?.particles ?? [], workView),
+    [tutorialActive, presentationMode, particles.nodes, particles.graph, workView])
   const flowNodes = useMemo(
-    () => [...library.nodes, ...particles.nodes, ...objectiveCanvas.nodes],
-    [library.nodes, particles.nodes, objectiveCanvas.nodes]
+    () => [...library.nodes, ...workNodes, ...objectiveCanvas.nodes],
+    [library.nodes, workNodes, objectiveCanvas.nodes]
   )
   const flowEdges = useMemo(
     () => [...edges, ...particles.edges, ...objectiveCanvas.edges].map(edge => ({ ...edge, ariaLabel: edge.ariaLabel ?? (typeof edge.label === "string" ? edge.label : undefined), label: undefined })),
@@ -307,6 +314,11 @@ export function WorkspaceCanvasSurfaceV2View({
             items={shortcutItems}
             dataAction={
               <WorkspaceParticleDock
+                workView={workView} onWorkView={update => setWork(current => {
+                  const previous = current.scope === workScope ? current.view : closedWorkView
+                  const view = typeof update === "function" ? update(previous) : update
+                  return current.scope === workScope && previous === view ? current : { scope: workScope, view }
+                })}
                 particles={particles.controls}
                 tools={library.tools}
                 tutorialActive={tutorialActive}

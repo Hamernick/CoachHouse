@@ -103,3 +103,5 @@ export { NotesRichEditor } from "./components/notes-rich-editor"
 export { ParticleTeamProvider } from "./components/particle-team-provider"
 
 export { proposalFormEditOperations } from "./lib/particle-plan-form-edits"
+
+export { revealChatPlacement } from "./lib/particle-placement-viewport"

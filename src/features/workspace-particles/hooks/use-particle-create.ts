@@ -17,14 +17,14 @@ export function useParticleCreate({ add, dirty, getCurrentGraph, flow }: {
   const latest = useRef({ add, dirty, getCurrentGraph, flow })
   latest.current = { add, dirty, getCurrentGraph, flow }
   return useCallback(async (type: ParticleType, title: string, prepared?: Particle,
-    placement?: { position?: ParticlePosition; inspect?: boolean; fromChat?: boolean }) => {
+    placement?: { position?: ParticlePosition; inspect?: boolean; fromChat?: boolean; fromWork?: boolean }) => {
     const { add, dirty, getCurrentGraph, flow } = latest.current
     if (dirty.current && !window.confirm("Discard unsaved Particle changes?")) return Promise.resolve(false)
     const graph = getCurrentGraph()
     if (!graph) return Promise.resolve(false)
     const particle = prepared ?? createParticle(type, { id: crypto.randomUUID(), workspaceId: graph.workspaceId, title, now: new Date().toISOString() })
     const position = placement?.position ?? (placement?.fromChat
-      ? placeParticleBesideChat(flow.current, graph, particle)
+      ? placeParticleBesideChat(flow.current, graph, particle, placement.fromWork)
       : particleCreationPosition(graph, particle, undefined, particlePlacementMeasurements(flow.current)))
     const reveal = prepareParticlePlacementReveal(flow, placement?.fromChat)
     const saved = await add(type, title, position, particle, {
