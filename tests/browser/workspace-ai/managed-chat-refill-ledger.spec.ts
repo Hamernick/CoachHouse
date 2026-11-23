@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test"
 import { aiCreditBalance } from "../../../src/features/ai-credits/lib"
+import type { AiCreditAccount } from "../../../src/features/ai-credits/types"
 
 test.use({ locale: "en-US" })
 
@@ -83,7 +84,7 @@ test("verified checkout funds the held draft and its saved reply survives browse
     await expect(popup.getByText("Fixture payment confirmed.")).toBeVisible()
     await ledger.confirmPurchase(paidOrders[0])
     await ledger.confirmPurchase(paidOrders[0], "checkout.session.async_payment_succeeded")
-    const fundedAccount = await ledger.readAccount()
+    const fundedAccount: AiCreditAccount = await ledger.readAccount()
     expect(fundedAccount.lots.filter(lot => lot.kind === "purchased")).toEqual([
       expect.objectContaining({ credits: 1000, spent: 0, reserved: 0 }),
     ])
