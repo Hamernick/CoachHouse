@@ -1,7 +1,6 @@
 "use client"
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { Button } from "@/components/ui/button"
 import { WorkspacePageLoading } from "@/components/workspace/workspace-page-loading"
 import { subscribeWorkspaceAccessChanged } from "@/lib/workspace/access-events"
 import { revalidateWorkspaceCanvasAccess } from "../canvas-access-actions"
@@ -31,7 +30,6 @@ function CanvasAccessSession({ children, orgId, canvasId, viewerId, role, canEdi
     sources.current = merged
     recheck.current?.()
   }, [])
-  const retry = useRef<(() => void) | null>(null)
   const recovery = useRef<HTMLParagraphElement>(null)
   useLayoutEffect(() => {
     beginScope?.(orgId, canvasId, viewerId)
@@ -61,9 +59,9 @@ function CanvasAccessSession({ children, orgId, canvasId, viewerId, role, canEdi
         epoch++
         if (transportFailed || (!result.allowed && "retryable" in result && result.retryable)) {
           suspend()
-          failures++
-          // Bound automatic retries. Focus, reconnect and Retry can resume later.
-          if (failures <= 3) retryTimer = setTimeout(() => check(), 1000 * 2 ** (failures - 1))
+          failures = Math.min(failures + 1, 6)
+          // Back off to one check every 30 seconds while the tab is visible and online.
+          retryTimer = setTimeout(() => check(), Math.min(30000, 1000 * 2 ** (failures - 1)))
           return
         }
         if (!result.allowed || result.viewerId !== viewerId || result.role !== role || result.canEdit !== canEdit) {
@@ -94,7 +92,6 @@ function CanvasAccessSession({ children, orgId, canvasId, viewerId, role, canEdi
       else check()
     }
     recheck.current = invalidate
-    retry.current = () => { failures = 0; check() }
     const unsubscribe = subscribeWorkspaceAccessChanged(orgId, invalidate)
     window.addEventListener("focus", focus)
     window.addEventListener("online", focus)
@@ -105,7 +102,6 @@ function CanvasAccessSession({ children, orgId, canvasId, viewerId, role, canEdi
     check()
     return () => {
       recheck.current = null
-      retry.current = null
       active = false
       epoch++
       clearTimeout(timeout)
@@ -127,7 +123,6 @@ function CanvasAccessSession({ children, orgId, canvasId, viewerId, role, canEdi
     {state === "checking" && <WorkspacePageLoading embedded />}
     {state === "recovering" && <div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
       Reconnecting to workspace…
-      <Button variant="link" size="sm" onClick={() => retry.current?.()}>Retry</Button>
     </div>}
     {state === "ready" && <CanvasSourceContext.Provider value={register}>{children}</CanvasSourceContext.Provider>}
   </>

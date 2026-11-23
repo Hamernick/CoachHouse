@@ -304,7 +304,7 @@ test("failed background verification retries and recovers without a page refresh
   await expect(page.getByLabel("Canvas draft")).toBeVisible()
 })
 
-test("a prolonged outage stops automatic retries and recovers on reconnect", async ({ page }) => {
+test("a prolonged outage backs off, pauses while hidden, and recovers automatically", async ({ page }) => {
   await ready(page)
   await page.clock.install()
   let reads = 0
@@ -314,14 +314,21 @@ test("a prolonged outage stops automatic retries and recovers on reconnect", asy
   })
   await invalidate(page)
   await expect.poll(() => reads).toBe(1)
-  for (const [index, delay] of [1000, 2000, 4000].entries()) {
+  for (const [index, delay] of [1000, 2000, 4000, 8000, 16000, 30000, 30000].entries()) {
     await page.clock.fastForward(delay)
     await expect.poll(() => reads).toBe(index + 2)
   }
+  await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0)
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
+    document.dispatchEvent(new Event("visibilitychange"))
+  })
   await page.clock.fastForward(60000)
-  expect(reads).toBe(4)
-  await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible()
+  expect(reads).toBe(8)
   await page.route("**/__fixture/canvas-access", route => route.fulfill({ json: allowed }))
-  await page.evaluate(() => window.dispatchEvent(new Event("online")))
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
+    document.dispatchEvent(new Event("visibilitychange"))
+  })
   await expect(page.getByLabel("Canvas draft")).toBeVisible()
 })
