@@ -8,6 +8,7 @@ import { Progress } from "@/components/ui/progress"
 export function AiUsageOverview({ account }: { account: AiCreditAccount }) {
   const summary = creditSummary(account)
   return <div className="space-y-6">
+    <p>Workspace balance: <strong className="tabular-nums">{summary.available.toLocaleString()} credits</strong></p>
     <section className="space-y-3" aria-label="Included AI credits">
       <h3 className="text-sm font-medium">Included allowance</h3>
       <div className="space-y-3 rounded-2xl border bg-muted/30 p-4">

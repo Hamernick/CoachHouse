@@ -94,7 +94,7 @@ test("late save acknowledgment cannot overwrite the next organization's budget",
   await page.route("**/fixture/*", async route => {
     const body = route.request().postDataJSON()
     if (route.request().url().endsWith("/save")) { saveStarted(); await held; await route.fulfill({ json: fixture() }); return }
-    const data = fixture(); if (body.organizationId !== org) { data.canManage = false; data.members = [{ ...data.members[0], used: 7, limit: 10 }] }
+    const data = fixture(); if (body.organizationId !== org) { data.resetsAt = "2026-12-17T14:35:00Z"; data.canManage = false; data.members = [{ ...data.members[0], used: 7, limit: 10 }] }
     await route.fulfill({ json: data })
   })
   await page.goto("/"); await page.getByRole("button", { name: "Spending limits", exact: true }).click()
@@ -110,11 +110,13 @@ test("late save acknowledgment cannot overwrite the next organization's budget",
 })
 
 test("members see their own settled and reserved usage without management controls", async ({ page }) => {
-  const data = fixture(); data.canManage = false; data.members = [data.members[0]]; delete data.default
+  const data = fixture(); data.resetsAt = "2026-12-17T14:35:00Z"; data.canManage = false; data.members = [data.members[0]]; delete data.default
   await page.route("**/fixture/read", route => route.fulfill({ json: data }))
   await page.goto("/")
   await expect(page.getByText("20 used / 50 · 5 in flight", { exact: true })).toBeVisible()
-  await expect(page.getByText(/Ask your organization owner/)).toBeVisible()
+  await expect(page.getByText("Your remaining limit: 25 credits")).toBeVisible()
+  await expect(page.getByText("Workspace balance: 125 credits")).toBeVisible()
+  await expect(page.getByText(/Dec 17.*14:35 UTC.*Ask your organization owner/)).toBeVisible()
   await expect(page.getByRole("button", { name: "Spending limits", exact: true })).toHaveCount(0)
   await expect(page.getByRole("list", { name: "Team credit budgets" })).toHaveCount(0)
 })

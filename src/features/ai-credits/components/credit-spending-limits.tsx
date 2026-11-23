@@ -57,7 +57,7 @@ function CreditSpendingLimitsForOrganization({ organizationId }: { organizationI
   if (!limits) return error ? <div className="text-xs text-muted-foreground"><p role="status">{error}</p><Button variant="link" onClick={() => void reload()} disabled={pending}>Retry limits</Button></div> : null
   const own = limits.members[0]
   const summary = limits.canManage ? limits.organization : own
-  const reset = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(limits.resetsAt))
+  const reset = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC" }).format(new Date(limits.resetsAt))
   return <Collapsible className="flex flex-col gap-2 border-t border-border/60 pt-3">
     <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
       <span>{summary?.used.toLocaleString() ?? 0}{summary?.limit != null ? ` / ${summary.limit.toLocaleString()}` : ""} credits this month</span>
@@ -80,10 +80,10 @@ function CreditSpendingLimitsForOrganization({ organizationId }: { organizationI
         <Button type="submit" variant="secondary" className="min-h-11 shrink-0 rounded-full shadow-none" disabled={pending || !selected || (value === (selected.limit?.toString() ?? "") && !(subject === "default" && selected.revision === null))}>{pending ? "Saving…" : "Save limit"}</Button>
       </form>
       {subject === "default" ? <p className="text-xs text-muted-foreground">Applies when new members gain AI access. Existing member limits stay unchanged.</p> : null}
-      <p id={`credit-limit-help-${organizationId}`} className="text-xs text-muted-foreground">Limits permit spending from shared funds; they do not reserve credits. Blank: no added cap · 0: pause. Resets {reset}, 00:00 UTC.</p>
+      <p id={`credit-limit-help-${organizationId}`} className="text-xs text-muted-foreground">Limits permit spending from shared funds; they do not reserve credits. Blank: no added cap · 0: pause. Resets {reset} UTC.</p>
       {error ? <p role="alert" className="text-xs text-destructive">{error}{error.includes("Reload") ? <Button variant="link" size="sm" className="h-auto px-1 py-0 text-xs" onClick={() => void reload()} disabled={pending}>Reload limits</Button> : null}</p> : null}
       {saved ? <p role="status" className="text-xs text-muted-foreground">Limit saved. {subject === "default" ? "Existing members stay unchanged." : "Current requests can finish."}</p> : null}
-    </CollapsibleContent> : <div className="space-y-2">{own ? <MemberUsage limit={own} /> : null}<p className="text-xs text-muted-foreground">Resets {reset}, 00:00 UTC. Ask your organization owner to change limits.</p></div>}
+    </CollapsibleContent> : <div className="space-y-2">{own?.limit != null && <p>Your remaining limit: {Math.max(0, own.limit - own.used).toLocaleString()} credits</p>}{own ? <MemberUsage limit={own} /> : null}<p className="text-xs text-muted-foreground">Resets {reset} UTC. Ask your organization owner to change limits.</p></div>}
   </Collapsible>
 }
 
