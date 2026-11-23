@@ -8,6 +8,11 @@ export const researchConversationLinkSchema = z.strictObject({
   draftRevision: z.number().int().nonnegative(),
 })
 export type ResearchConversationLink = z.infer<typeof researchConversationLinkSchema>
+export const conversationListCursorSchema = z.strictObject({
+  pinned: z.boolean(), createdAt: z.iso.datetime({ offset: true }), id: z.uuid(),
+})
+export type ConversationListCursor = z.infer<typeof conversationListCursorSchema>
+
 export const researchConversationEntrySchema = z.strictObject({
   responseKind: z.enum(["proposal", "answer", "clarify"]).optional(),
   target: researchTargetSchema.optional(),
@@ -16,6 +21,8 @@ export const researchConversationEntrySchema = z.strictObject({
   createdAt: z.string(), status: z.string(), title: z.string().nullable().optional(),
 })
 export type ResearchConversationEntry = z.infer<typeof researchConversationEntrySchema>
+export { recentChatPage } from "./recent-chat-page"
+
 export type ResearchConversationTurn = ResearchConversationEntry & {
   messages?: ConversationMessage[]
   sources?: ResearchResult["sources"]

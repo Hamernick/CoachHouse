@@ -13,7 +13,7 @@ const profile = { configurationHash: "b".repeat(64), boundEvidence: "browser fix
 const claims = `set request.jwt.claim.role='service_role'; set request.headers='{"x-coach-house-actor-id":"${ownerId}"}'; set role service_role;`
 const read = path => readFileSync(path, "utf8")
 
-function installConversation(sql) {
+export function installChatCanvasDependencies(sql) {
   const definition = (path, pattern) => {
     const match = read("supabase/migrations/" + path).match(pattern)
     if (!match) throw new Error("Missing native fixture dependency in " + path)
@@ -27,7 +27,6 @@ function installConversation(sql) {
   sql("alter table public.workspace_source_audiences add column canvas_private boolean not null default false")
   sql(definition("20261106130000_workspace_particle_origin_readers.sql", /create function public\.can_read_workspace_particle_origins\([\s\S]*?\$\$;/))
   sql(definition("20261107180000_workspace_canvas_isolation.sql", /create function public\.workspace_canvas_actor_can\([\s\S]*?\$\$;/))
-  sql(read("supabase/migrations/20261115180000_workspace_ai_managed_conversation.sql"))
 }
 
 function seedExhaustedWallet(sql) {
@@ -60,7 +59,8 @@ export async function startCommercialBrowserFixture() {
   let vite
   try {
     const sql = startCommercialDatabase()
-    installConversation(sql)
+    installChatCanvasDependencies(sql)
+    sql(read("supabase/migrations/20261115180000_workspace_ai_managed_conversation.sql"))
     seedExhaustedWallet(sql)
     const allowed = new Set(["read_workspace_ai_account", "read_ai_credit_purchases", "prepare_ai_credit_purchase", "bind_ai_credit_checkout",
       "read_ai_credit_purchase_order", "fulfill_ai_credit_purchase", "record_ai_credit_payment_restriction", "manage_workspace_ai_conversation"])

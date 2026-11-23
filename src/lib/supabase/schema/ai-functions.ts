@@ -55,6 +55,10 @@ export type AiCreditFunctions = {
     Args: { p_org_id: string; p_actor_id: string; p_canvas_id: string | null; p_root_id: string; p_before_turn?: number | null; p_for_context?: boolean }
     Returns: Json
   }
+  page_workspace_recent_chats: {
+    Args: { p_org_id: string; p_actor_id: string; p_canvas_id: string | null; p_before_pinned: boolean | null; p_before_created_at: string | null; p_before_id: string | null }
+    Returns: Json
+  }
   list_workspace_research_conversation: { Args: { p_org_id: string; p_actor_id: string; p_canvas_id: string | null; p_root_id: string | null }; Returns: Json }
   save_chatkit_interrupted_reply: { Args: { p_id: string; p_org: string; p_actor: string; p_canvas: string | null; p_text: string }; Returns: boolean }
   read_workspace_ai_run: { Args: { p_id: string; p_org_id: string; p_actor_id: string }; Returns: Json }

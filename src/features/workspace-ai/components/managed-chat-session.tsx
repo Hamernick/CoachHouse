@@ -116,7 +116,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
   useEffect(() => { setQuote(null); setApproval(null); void refreshQuote() }, [refreshQuote])
   const conversation = useResearchConversation(target, !signedOut, (_id, _automatic, _target, thread) => {
     if (thread && !submitLock.current) select(thread)
-  }, undefined, () => readConversationSelection(scope))
+  }, undefined, () => readConversationSelection(scope), () => { if (!submitLock.current) select(null) })
   const revalidateAccess = useEffectEvent(async () => {
     const version = ++accessVersion.current
     setCheckingAccess(true); setPartial(""); setActivity(""); setApproval(null)
@@ -221,7 +221,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
           }
           if (alive.current && run.current === active && persisted) {
             removeManagedChatDraft(scope, selection)
-            select(selection ?? id); await conversation.record(id, "refresh")
+            select(selection ?? id); await conversation.record(id, "refresh", selection ?? id)
             if (alive.current && run.current === active) { const fresh = loadManagedChatDraft(scope, selection ?? id); setDraft(fresh); draftRef.current = fresh; void refreshQuote() }
           }
         }

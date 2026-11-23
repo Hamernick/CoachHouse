@@ -50,7 +50,7 @@ function ChatSidebarContents({ presentation }: { presentation: ChatSidebarProps 
   const [open, setOpen] = useState(true)
   const conversation = presentation?.conversation
   const blocked = !presentation || presentation.disabled || Boolean(conversation?.mutating)
-  const entries = [...(conversation?.entries ?? [])].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.createdAt.localeCompare(a.createdAt) || b.rootId.localeCompare(a.rootId))
+  const entries = [...(conversation?.entries ?? [])].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
   return <SidebarGroup aria-label="Chats">
     <Collapsible open={open} onOpenChange={setOpen}>
       <div className="flex h-8 items-center justify-between px-2">
@@ -63,6 +63,10 @@ function ChatSidebarContents({ presentation }: { presentation: ChatSidebarProps 
         {conversation?.error ? <p role="status" className="px-2 py-1 text-sm text-muted-foreground">Chats temporarily unavailable.</p>
           : <SidebarMenu>{conversation && entries.map(entry => <ChatSidebarRow key={entry.rootId} entry={entry} selected={conversation.rootId === entry.rootId} disabled={blocked}
             onOpen={() => void conversation.show(entry.rootId)} onUpdate={conversation.update} onDeleted={presentation?.onDeleted} />)}</SidebarMenu>}
+        {conversation?.hasOlderChats && !conversation.error && <Button type="button" variant="ghost" size="sm"
+          disabled={blocked || conversation.loading || conversation.loadingOlderChats} onClick={() => void conversation.loadOlderChats()}>
+          Load older chats
+        </Button>}
         {!conversation && <div data-workspace-loading-only><WorkspaceSidebarLoadingRows label="Loading chats…" /></div>}
         {conversation && !conversation.error && entries.length === 0 && (conversation.entriesLoaded
           ? <p role="status" className="px-2 py-1 text-sm text-muted-foreground">No chats</p>

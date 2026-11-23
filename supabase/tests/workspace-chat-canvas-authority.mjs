@@ -36,6 +36,7 @@ export async function verifyWorkspaceChatCanvasAuthority({ postgresDirectory, po
   sql(`revoke all on function read_workspace_ai_run(uuid,uuid,uuid),list_workspace_research_conversation(uuid,uuid,text,uuid) from public,anon,authenticated;
     grant execute on function read_workspace_ai_run(uuid,uuid,uuid),list_workspace_research_conversation(uuid,uuid,text,uuid) to service_role;`)
   sql(file('20261107200000_workspace_chat_canvas_authority'))
+  sql(file('20261123090000_workspace_recent_chat_pages'))
   sql(`insert into profiles values('${owner}','member'),('${editor}','member'),('${outsider}','member');
     insert into organizations(user_id) values('${owner}');
     insert into organization_memberships(org_id,member_id,role) values('${owner}','${editor}','staff'),('${owner}','${outsider}','admin');
@@ -68,6 +69,32 @@ export async function verifyWorkspaceChatCanvasAuthority({ postgresDirectory, po
   assert.equal(parsed(readRun(editor)).prompt,'Private prompt')
   assert.equal(parsed(list(editor,null))[0].id,defaultRoot)
   assert.equal(parsed(manage(owner,'read',0,'',false,other)).revision,0)
+  const recents = (actor, cursor) => {
+    const before = cursor ? `${cursor.pinned},'${cursor.createdAt}','${cursor.id}'` : 'null,null,null'
+    return `${context(actor)}select page_workspace_recent_chats('${owner}','${actor}','${canvas}',${before});`
+  }
+  const extraRoots = Array.from({ length: 15 }, (_, i) => id(100 + i))
+  for (const chatId of extraRoots) insert(chatId, editor)
+  // Equal timestamps must paginate deterministically by run UUID. The older
+  // pinned chat stays first and the deleted root never consumes a page slot.
+  sql(`update workspace_ai_runs set created_at='2026-11-23T15:00:00.123456Z' where id in (${extraRoots.map(chatId => `'${chatId}'`).join(',')});`)
+  sql(manage(editor, 'delete', 0, '', false, extraRoots[0]))
+  const first = parsed(recents(editor))
+  assert.equal(first.length, 13, '12 visible entries plus a lookahead')
+  assert.equal(first[0].id, child)
+  assert.equal(first[0].customTitle, 'Renamed')
+  const visible = first.slice(0, 12)
+  const older = parsed(recents(editor, visible.at(-1)))
+  assert.deepEqual([...visible, ...older].map(entry => entry.id), [child, ...extraRoots.slice(1).reverse()])
+  assert.deepEqual(parsed(recents(editor, older.at(-1))), [])
+  assert.deepEqual(parsed(recents(owner)).map(entry => entry.id), [other])
+  assert.deepEqual(parsed(recents(owner, visible.at(-1))).filter(entry => entry.id !== other), [])
+  denied(recents(outsider))
+  denied(`set role authenticated;select page_workspace_recent_chats('${owner}','${editor}','${canvas}',null,null,null);`)
+  denied(`${context(outsider)}select page_workspace_recent_chats('${owner}','${editor}','${canvas}',null,null,null);`)
+  denied(`${context(editor)}select page_workspace_recent_chats('${owner}','${editor}','${canvas}',true,null,null);`, /Invalid chat cursor/)
+  for (const chatId of extraRoots.slice(1)) sql(manage(editor, 'delete', 0, '', false, chatId))
+  console.log('[workspace-recent-chats] Pinned/latest order, microsecond cursor ties, complete private pages, renamed and deleted roots, verified actor and canvas denials passed.')
   // This fixture supplies an open organization. The canvas, conversation,
   // authenticated actor and RPC privilege checks are the production functions.
   sql(`insert into auth.users(id) values('${owner}') on conflict do nothing;`)
@@ -103,7 +130,7 @@ export async function verifyWorkspaceChatCanvasAuthority({ postgresDirectory, po
   for(const query of [list(outsider),history(outsider),page(outsider),manage(outsider)])denied(query)
   assert.equal(sql('select calls from fixture_chat_recovery'),recoveryBefore,'Denied readers do not trigger recovery')
   sql(audience(1,[]))
-  for(const query of [manage(editor),manage(editor,'rename',2),manage(editor,'pin',2),manage(editor,'delete',2),list(editor),page(editor),history(editor),readRun(editor)])denied(query)
+  for(const query of [recents(editor, visible.at(-1)),manage(editor),manage(editor,'rename',2),manage(editor,'pin',2),manage(editor,'delete',2),list(editor),page(editor),history(editor),readRun(editor)])denied(query)
   assert.equal(sql(`select revision from workspace_research_chats where root_id='${root}'`),'2')
   assert.equal(sql('select calls from fixture_chat_recovery'),recoveryBefore)
   // Missing/deleted canvases keep retained private authority; no inherited reset.
@@ -133,6 +160,10 @@ export async function verifyWorkspaceChatCanvasAuthority({ postgresDirectory, po
   assert.equal(parsed(manage(editor,'delete',2)).deleted,true)
   assert.deepEqual(parsed(list(editor)),[])
   denied(page(editor),/Chat deleted/)
+  assert.match(run(page(editor)).stderr, /DETAIL: +workspace_chat_root_unavailable/)
+  const missingRootPage = page(editor).replace(root, id(999))
+  assert.match(run(missingRootPage).stderr, /DETAIL: +workspace_chat_root_unavailable/)
+  assert.doesNotMatch(run(page(outsider)).stderr, /workspace_chat_root_unavailable/)
   assert.equal(sql(`select count(*) from workspace_ai_runs where id in ('${root}','${child}')`),'2','Metadata delete preserves accounting runs')
   console.log('[workspace-chat-canvas-authority] Personal ownership, View-only metadata, revisions, rename/pin/delete, history, verified actors, revocation, deleted canvas, rejoin, running/deleted lifecycle and revoke-before-rename passed. Minimal run schema; ledger/release proof remains separate.')
 }

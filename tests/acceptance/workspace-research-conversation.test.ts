@@ -250,6 +250,39 @@ it("retains the last complete proposal across a succession of successful answers
   expect(JSON.stringify(prepared.prepared.records)).toContain("Prepare garden")
   expect(JSON.stringify(prepared.prepared.records)).toContain('"includedTurns":[1,5,6,7,8]')
 })
+it("recovers from a missing private root while retaining canvas and transport errors", async () => {
+  mocks.rpc.mockResolvedValue({ data: null, error: { code: "42501", details: "workspace_chat_root_unavailable" } })
+  expect(await getWorkspaceConversation(target, ID(1))).toMatchObject({ entries: [], turns: [], beforeTurn: null })
+  expect(mocks.canvas).toHaveBeenCalledTimes(1)
+  for (const error of [{ code: "42501" }, { code: "57014" }]) {
+    mocks.rpc.mockResolvedValue({ data: null, error })
+    expect(await getWorkspaceConversation(target, ID(1))).toHaveProperty("error")
+  }
+})
+
+it("returns the last visible chat as the private page cursor and never hydrates the lookahead", async () => {
+  const rows = Array.from({ length: 13 }, (_, i) => ({
+    id: ID(30 - i), rootId: ID(30 - i), turn: 1, createdAt: "2026-11-23T12:00:00.123456+00:00",
+    pinned: i === 0, status: "succeeded",
+  }))
+  mocks.rpc.mockResolvedValue({ data: rows })
+  const result = await getWorkspaceConversation(target)
+  const last = rows[11]
+  expect(result.nextChat).toEqual({ pinned: false, createdAt: last.createdAt, id: last.id })
+  expect(result.entries?.map(entry => entry.id)).toEqual(rows.slice(0, 12).reverse().map(entry => entry.id))
+  expect(mocks.read).toHaveBeenCalledTimes(12)
+  expect(mocks.read).not.toHaveBeenCalledWith(rows[12].id, WORKSPACE, ID(90))
+
+  mocks.rpc.mockResolvedValue({ data: [rows[12]] })
+  const older = await getWorkspaceConversation(target, null, undefined, result.nextChat!)
+  expect(mocks.rpc).toHaveBeenCalledWith("page_workspace_recent_chats", {
+    p_org_id: WORKSPACE, p_actor_id: ID(90), p_canvas_id: null,
+    p_before_pinned: false, p_before_created_at: last.createdAt, p_before_id: last.id,
+  })
+  expect(older.nextChat).toBeNull()
+  expect(older.entries?.map(entry => entry.id)).toEqual([rows[12].id])
+})
+
 it("reads persisted replies as messages without inventing a saved-plan reference", async () => {
   const raw = await mocks.read()
   raw.proposal = JSON.stringify({ ...result, responseKind: "answer", items: [], summary: "Start small." })

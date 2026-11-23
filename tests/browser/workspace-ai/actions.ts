@@ -43,7 +43,8 @@ export const objectivePlanningAccessAction = async () => ({isOrganizationOwner:t
 
 export const accessWorkspaceResearchDraft = (id: string, target: unknown, input?: unknown) => request("research-draft", {id,target,input})
 
-export const getWorkspaceConversation = (target: unknown, rootId: string | null, beforeTurn?: number) => request("conversation", {target,rootId,beforeTurn})
+export const getWorkspaceConversation = (target: unknown, rootId: string | null, beforeTurn?: number, beforeChat?: unknown) =>
+  request("conversation", { target, rootId, beforeTurn, beforeChat })
 
 export const updateWorkspaceConversation = (target: unknown, change: unknown) => request("conversation-update", {target,change})
 

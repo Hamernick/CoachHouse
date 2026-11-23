@@ -4,7 +4,7 @@ import { z } from "zod"
 import { savedConversationPlan, storedConversationTarget, nextConversationTarget } from "./conversation-target"
 import { readAiRun } from "@/features/ai-credits"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
-import { mergeConversationDependencies, researchConversationEntrySchema, type ResearchConversationLink } from "../lib/research-conversation"
+import { conversationListCursorSchema, type ConversationListCursor, recentChatPage, mergeConversationDependencies, researchConversationEntrySchema, type ResearchConversationLink } from "../lib/research-conversation"
 import { applyResearchDraft } from "../lib/research-draft"
 import { rebaseResearchFormDraft } from "../lib/research-form-edits"
 import { researchResultSchema, type ResearchRequest, type ResearchResult } from "../research-types"
@@ -16,13 +16,25 @@ import { retainKnowledgeEvidence } from "./knowledge-evidence"
 import { ResearchRecoveryError } from "./research-recovery"
 import type { prepareComposerContext } from "./composer-context"
 
-export async function conversationEntries(context: ResearchContext, rootId: string | null, beforeTurn?: number, forContext = false) {
-  if (rootId) z.uuid().parse(rootId)
-  if (beforeTurn !== undefined) z.number().int().positive().max(2147483647).parse(beforeTurn)
-  const { data, error } = await createSupabaseAdminClient({ actorId: context.user.id, requestTimeoutMs: 10000 }).rpc(rootId ? "page_workspace_research_conversation" : "list_workspace_research_conversation", {
-    p_org_id: context.target.organizationId, p_actor_id: context.user.id, p_canvas_id: context.canvasId, p_root_id: rootId,
-    ...(rootId ? { p_before_turn: beforeTurn ?? null, p_for_context: forContext } : {}),
+export async function recentConversationPage(context: ResearchContext, before?: ConversationListCursor) {
+  const cursor = conversationListCursorSchema.optional().parse(before)
+  const { data, error } = await createSupabaseAdminClient({ actorId: context.user.id, requestTimeoutMs: 10000 }).rpc("page_workspace_recent_chats", {
+    p_org_id: context.target.organizationId, p_actor_id: context.user.id, p_canvas_id: context.canvasId,
+    p_before_pinned: cursor?.pinned ?? null, p_before_created_at: cursor?.createdAt ?? null, p_before_id: cursor?.id ?? null,
   })
+  if (error) throw new ResearchRecoveryError("verification_unavailable")
+  const ranked = z.array(researchConversationEntrySchema).max(13).parse(data)
+  return recentChatPage(ranked)
+}
+
+export async function conversationEntries(context: ResearchContext, rootId: string, beforeTurn?: number, forContext = false) {
+  z.uuid().parse(rootId)
+  if (beforeTurn !== undefined) z.number().int().positive().max(2147483647).parse(beforeTurn)
+  const { data, error } = await createSupabaseAdminClient({ actorId: context.user.id, requestTimeoutMs: 10000 }).rpc("page_workspace_research_conversation", {
+    p_org_id: context.target.organizationId, p_actor_id: context.user.id, p_canvas_id: context.canvasId, p_root_id: rootId,
+    p_before_turn: beforeTurn ?? null, p_for_context: forContext,
+  })
+  if (!forContext && error?.code === "42501" && error.details === "workspace_chat_root_unavailable") return []
   if (error) throw new ResearchRecoveryError("verification_unavailable")
   return z.array(researchConversationEntrySchema).max(12).parse(data)
 }

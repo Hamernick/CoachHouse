@@ -2,11 +2,12 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { getWorkspaceConversation, updateWorkspaceConversation } from "../conversation-actions"
 import type { NewObjectiveTarget, ResearchTarget } from "../research-types"
-import type { ChatMutation, ResearchConversationEntry, ResearchConversationTurn } from "../lib/research-conversation"
+import type { ChatMutation, ResearchConversationTurn } from "../lib/research-conversation"
+import { useConversationList } from "./use-conversation-list"
 
-export function useResearchConversation(target: NewObjectiveTarget, enabled: boolean, onRestore: (id: string, automatic: boolean, target?: ResearchTarget, threadId?: string) => void, initialThread?: string | null, rememberedThread?: () => string | undefined) {
-  const [listedEntries, setEntries] = useState<ResearchConversationEntry[] | null>(null)
-  const entries = listedEntries ?? []
+export function useResearchConversation(target: NewObjectiveTarget, enabled: boolean, onRestore: (id: string, automatic: boolean, target?: ResearchTarget, threadId?: string) => void, initialThread?: string | null, rememberedThread?: () => string | undefined, onMissingThread?: () => void) {
+  const chats = useConversationList()
+  const entries = chats.entries ?? []
   const [turns, setTurns] = useState<ResearchConversationTurn[]>([])
   const [rootId, setRootId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -29,18 +30,35 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
     setLoading(true)
     if (options.rootId && options.rootId !== root.current) { root.current = options.rootId; setRootId(options.rootId); setTurns([]); setBeforeTurn(null); loadedPages.current = 1 }
     try {
-      const list = options.rootId ? { entries } : await getWorkspaceConversation(latestTarget.current)
-      if (!alive.current || version !== epoch.current) return
-      if ("error" in list) throw new Error(list.error)
-      setEntries(list.entries)
+      const current = () => alive.current && version === epoch.current
+      const list = options.rootId ? { entries, hasMore: Boolean(chats.cursor) } : await chats.refresh(latestTarget.current, current)
+      if (!list || !current()) return
       const remembered = options.automatic ? rememberedThread?.() : undefined
       if (remembered === "" && !options.preferredRoot) { initialRestorePending.current = false; setError(null); return }
-      const accessibleThread = remembered && list.entries.find(entry => entry.rootId === remembered)?.rootId
-      const selected = options.rootId ?? options.preferredRoot ?? (options.id ? list.entries.find(entry => entry.id === options.id)?.rootId : root.current)
+      const accessibleThread = remembered && (list.hasMore || list.entries.some(entry => entry.rootId === remembered)) ? remembered : undefined
+      let selected = options.rootId ?? options.preferredRoot ?? (options.id ? list.entries.find(entry => entry.id === options.id)?.rootId : root.current)
         ?? accessibleThread ?? (options.restore ? list.entries.at(-1)?.rootId : undefined)
       if (!selected) { initialRestorePending.current = false; setError(null); return }
-      const reply = await getWorkspaceConversation(latestTarget.current, selected)
-      if (!alive.current || version !== epoch.current) return
+      let reply = await getWorkspaceConversation(latestTarget.current, selected)
+      if (!current()) return
+      // A remembered thread can be beyond the first page, or deleted on another device.
+      // Use the authorized thread read before restoring its draft or selecting a fallback.
+      if (reply.turns?.length === 0) {
+        loadedPages.current = 1
+        const fallback = options.automatic && list.entries.at(-1)?.rootId
+        if (fallback && fallback !== selected) {
+          selected = fallback
+          reply = await getWorkspaceConversation(latestTarget.current, selected)
+          if (!current()) return
+        }
+        if (reply.turns?.length === 0) {
+          if (!onMissingThread) throw new Error("Chat unavailable")
+          root.current = null; setRootId(null); setTurns([]); setBeforeTurn(null); setError(null)
+          onMissingThread()
+          initialRestorePending.current = false
+          return
+        }
+      }
       if ("error" in reply || !reply.turns) throw new Error("Chat unavailable")
       let restored = reply.turns, cursor = reply.beforeTurn ?? null
       // Focus revalidation covers every displayed page, not just the latest page.
@@ -128,32 +146,39 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
       if (change.action === "delete" && root.current === change.rootId) {
         root.current = null; setRootId(null); setTurns([]); setBeforeTurn(null); loadedPages.current = 1
       }
-      const list = await getWorkspaceConversation(latestTarget.current)
-      if (alive.current) {
-        if ("error" in list) setError("Chat list could not be refreshed. Retry.")
-        else { setEntries(list.entries); setError(null) }
-      }
+      const version = epoch.current
+      try {
+        const list = await chats.refresh(latestTarget.current, () => alive.current && version === epoch.current)
+        if (list) setError(null)
+      } catch { if (alive.current && version === epoch.current) setError("Chat list could not be refreshed. Retry.") }
       return null
     } catch { return "Chat could not be updated. Reload and retry." }
     finally { mutation.current = false; if (alive.current) setMutating(false) }
   }
-  return { entries, entriesLoaded: listedEntries !== null, turns, rootId, error, loading, mutating, update, beforeTurn, loadingEarlier, loadEarlier,
+  async function loadOlderChats() {
+    if (refreshing.current || mutation.current) return
+    const version = epoch.current
+    const current = () => alive.current && version === epoch.current
+    try { await chats.loadMore(latestTarget.current, current) }
+    catch { if (current()) setError("Chat list could not be loaded. Retry.") }
+  }
+  return { hasOlderChats: Boolean(chats.cursor), loadingOlderChats: chats.loadingMore, loadOlderChats, entries, entriesLoaded: chats.entries !== null, turns, rootId, error, loading, mutating, update, beforeTurn, loadingEarlier, loadEarlier,
     show: (id: string) => {
       const entry = entries.find(entry => entry.rootId === id)
       if (entry) restore.current(entry.id, false, entry.target, entry.rootId)
       if (root.current === id && refreshing.current) return Promise.resolve()
       return refresh({ rootId: id, restore: !entry })
     },
-    record: (id: string, status: string) => {
+    record: (id: string, status: string, threadId?: string) => {
       // Restoring a turn already read by history must not clear/re-fetch it.
       if (recorded.current.get(id) === status || entries.some(entry => entry.id === id && entry.status === status)) return Promise.resolve()
       recorded.current.set(id, status)
-      return refresh({ id }).then(() => {
+      return refresh({ id, preferredRoot: threadId }).then(() => {
         // A failed read must remain retryable; repeated receipts are otherwise inert.
         if (!alive.current) recorded.current.delete(id)
       })
     },
     retry,
-    clear: () => { initialRestorePending.current = false; epoch.current += 1; refreshing.current = false; root.current = null; setRootId(null); setTurns([]); setBeforeTurn(null); loadedPages.current = 1; setLoading(false); setError(null); if (enabled && listedEntries === null) void refresh() },
+    clear: () => { initialRestorePending.current = false; epoch.current += 1; refreshing.current = false; root.current = null; setRootId(null); setTurns([]); setBeforeTurn(null); loadedPages.current = 1; setLoading(false); setError(null); if (enabled && chats.entries === null) void refresh() },
   }
 }

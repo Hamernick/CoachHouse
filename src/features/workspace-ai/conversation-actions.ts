@@ -3,17 +3,17 @@ import { assertResearchCanvasAccess } from "./server/research-canvas-access"
 import { nextConversationTarget } from "./server/conversation-target"
 import { newObjectiveTargetSchema } from "./research-types"
 import { loadResearchContext } from "./server/research-context"
-import { conversationEntries, readConversationTurn } from "./server/research-conversation"
-import { chatMutationSchema } from "./lib/research-conversation"
+import { conversationEntries, readConversationTurn, recentConversationPage } from "./server/research-conversation"
+import { chatMutationSchema, type ConversationListCursor } from "./lib/research-conversation"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import type { ResearchConversationTurn } from "./lib/research-conversation"
 import { readConversationHistoryTurn } from "./server/conversation-history"
 
-export async function getWorkspaceConversation(target: unknown, rootId: string | null = null, beforeTurn?: number) {
+export async function getWorkspaceConversation(target: unknown, rootId: string | null = null, beforeTurn?: number, beforeChat?: ConversationListCursor) {
   try {
     const context = await loadResearchContext(newObjectiveTargetSchema.parse(target), false)
-    const entries = await conversationEntries(context, rootId, beforeTurn)
-    if (!rootId) {
+    if (rootId === null) {
+      const { entries, nextChat } = await recentConversationPage(context, beforeChat)
       const recent = await Promise.all(entries.map(async entry => {
         try {
           const turn = await readConversationHistoryTurn(context, entry)
@@ -21,8 +21,9 @@ export async function getWorkspaceConversation(target: unknown, rootId: string |
         } catch { return { ...entry, customTitle: null, title: null } }
       }))
       await assertResearchCanvasAccess(context)
-      return { entries: recent }
+      return { entries: recent, nextChat }
     }
+    const entries = await conversationEntries(context, rootId, beforeTurn)
     const turns: ResearchConversationTurn[] = []
     for (const entry of entries) {
       try {

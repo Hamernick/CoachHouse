@@ -1,0 +1,81 @@
+import { readFileSync } from "node:fs"
+import { recentChatPage } from "../../../src/features/workspace-ai/lib/recent-chat-page"
+import type { ChatMutation, ConversationListCursor, ResearchConversationEntry } from "../../../src/features/workspace-ai/lib/research-conversation"
+import { creditOrg } from "./credit-actions"
+import { scope } from "./fixture-data"
+
+type Seed = { rootId: string; title: string; turns: { id: string; turn: number; createdAt: string; prompt: string; summary: string }[] }
+
+// Provider replies and signed-in actor identity are fixtures. Both browsers read
+// their history through the same scoped PostgreSQL pages, rows and mutations.
+export async function startHistoryDatabase(initial: Seed[]) {
+  const { installChatCanvasDependencies } = await import("../../../supabase/tests/workspace-ai-commercial-browser.mjs")
+  const { startCommercialDatabase, closeCommercialDatabase } = await import("../../../supabase/tests/workspace-ai.test.mjs")
+  const identity = { org: creditOrg, actor: scope.userId }
+  const claims = `set role service_role; set request.jwt.claim.role='service_role';
+    set request.headers='{"x-coach-house-actor-id":"${scope.userId}"}';`
+  try {
+    const sql = startCommercialDatabase()
+    installChatCanvasDependencies(sql)
+    for (const file of ["20261107200000_workspace_chat_canvas_authority", "20261123090000_workspace_recent_chat_pages"]) {
+      sql(readFileSync(`supabase/migrations/${file}.sql`, "utf8"))
+    }
+    sql(`insert into profiles(id) values(:'org'),(:'actor');
+      insert into auth.users(id) values(:'org'),(:'actor');
+      insert into organizations(user_id) values(:'org');
+      insert into organization_memberships(org_id,member_id,role) values(:'org',:'actor','staff');
+      insert into ai_credit_wallets(org_id,enabled) values(:'org',true) on conflict do nothing;`, identity)
+
+    function save(chat: Seed) {
+      const rows = chat.turns.map((turn, index) => ({ ...turn, parent: chat.turns[index - 1]?.id ?? null }))
+      sql(`insert into workspace_ai_runs(id,org_id,actor_id,request_hash,task,target,prompt,tariff,max_credits,
+          max_provider_microdollars,status,charged_credits,provider_microdollars,provider_cost_state,settled_at,proposal,created_at)
+        select (t->>'id')::uuid,:'org',:'actor',repeat('a',64),'plan',
+          jsonb_build_object('runtime','managed_chat','kind','particle_research','mode','new_objective','revision',0,
+            'userId',:'actor'::text,'organizationId',:'org'::text,'canvasId',null,
+            'conversation',jsonb_build_object('id',:'root'::text,'parentId',t->'parent','turn',t->'turn','draftRevision',0)),
+          t->>'prompt','{}',1,1,'succeeded',0,0,'measured',now(),
+          jsonb_build_object('title',:'title'::text,'summary',t->>'summary','responseKind','answer')::text,
+          (t->>'createdAt')::timestamptz from jsonb_array_elements(:'rows'::jsonb) t order by (t->>'turn')::int;`,
+        { ...identity, root: chat.rootId, title: chat.title, rows: JSON.stringify(rows) })
+    }
+    for (const chat of initial) save(chat)
+
+    function read(rootId?: string | null, beforeTurn?: number, before?: ConversationListCursor) {
+      const call = rootId
+        ? "public.page_workspace_research_conversation(:'org',:'actor',null,:'root',nullif(:'turn','')::int)"
+        : "public.page_workspace_recent_chats(:'org',:'actor',null,nullif(:'pin','')::boolean,nullif(:'date','')::timestamptz,nullif(:'id','')::uuid)"
+      try {
+        const data = sql(claims + `with visible as materialized (select item, n from jsonb_array_elements(${call}) with ordinality v(item,n)),
+          turns as materialized (select item,n,public.read_workspace_ai_run((item->>'id')::uuid,:'org',:'actor')->'conversation_messages' as messages from visible)
+          select coalesce(jsonb_agg(item || jsonb_build_object('title',coalesce(item->>'customTitle',messages#>>'{1,parts,1,data,title}'),
+            'prompt',messages#>>'{0,parts,0,text}','summary',messages#>>'{1,parts,0,text}','unavailable',false,'applied',false)
+            order by n),'[]') from turns;`, { ...identity, root: rootId ?? "", turn: beforeTurn ?? "", pin: before?.pinned ?? "", date: before?.createdAt ?? "", id: before?.id ?? "" })
+        const entries: ResearchConversationEntry[] = JSON.parse(data)
+        if (!rootId) return recentChatPage(entries)
+        return { entries, turns: entries, beforeTurn: entries.length === 12 && entries[0].turn > 1 ? entries[0].turn : null }
+      } catch (error) {
+        if (rootId && error instanceof Error && error.message.includes("DETAIL:  workspace_chat_root_unavailable"))
+          return { entries: [], turns: [], beforeTurn: null }
+        if (error instanceof Error && /Chat unavailable|Verified chat actor required/.test(error.message))
+          return { error: "Chat unavailable" }
+        throw error
+      }
+    }
+
+    return {
+      read,
+      mutate(change: ChatMutation) {
+        sql(claims + `select public.manage_workspace_research_conversation(:'org',:'actor',null,:'root',:'action',:'revision',nullif(:'title',''),nullif(:'pinned','')::boolean)`,
+          { ...identity, root: change.rootId, action: change.action, revision: change.revision,
+            title: change.action === "rename" ? change.title : "", pinned: change.action === "pin" ? change.pinned : "" })
+        return { ok: true }
+      },
+      create(id: string, prompt: string, reply: string) {
+        save({ rootId: id, title: prompt, turns: [{ id, turn: 1, createdAt: new Date().toISOString(), prompt, summary: reply }] })
+      },
+      revoke() { sql("delete from organization_memberships where member_id=:'actor' and org_id=:'org'", identity) },
+      close: closeCommercialDatabase,
+    }
+  } catch (error) { closeCommercialDatabase(); throw error }
+}

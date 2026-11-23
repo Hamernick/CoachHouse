@@ -1,8 +1,10 @@
 import { expect, test, type Page } from "@playwright/test"
 
-const primary = "00000000-0000-4000-8000-000000000021"
-const secondary = "00000000-0000-4000-8000-000000000022"
-const url = (organizationId: string) => `/?revisions&new-objective&staging-quote&chat=managed&staff&ledger-owner=${organizationId}`
+import { creditOrg as secondary } from "./credit-actions"
+import { scope } from "./fixture-data"
+
+const primary = scope.organizationId
+const url = (organizationId: string) => `/managed-chat-history.html?staging-quote&chat=managed&staff&workspace=${organizationId}`
 
 async function serveChats(page: Page) {
   const threads = ["Garden", "Campaign"].map((title, index) => {
@@ -42,7 +44,7 @@ test("unsent drafts follow the workspace and chat across navigation and reload",
   await chat("Garden").click()
   await expect(editor).toHaveValue("Garden follow-up")
 
-  await page.goto(url(secondary))
+  await chat("Secondary workspace").click()
   await expect(editor).toHaveValue("")
   await expect(chat("Garden")).toHaveCount(0)
   await editor.fill("New secondary draft")
@@ -54,7 +56,7 @@ test("unsent drafts follow the workspace and chat across navigation and reload",
   await expect(editor).toHaveValue("Campaign follow-up")
   await chat("New chat").click()
   await expect(editor).toHaveValue("New primary draft")
-  await page.goto(url(secondary))
+  await chat("Secondary workspace").click()
   await expect(editor).toHaveValue("New secondary draft")
 
   expect(history.sends()).toBe(0)
@@ -66,9 +68,9 @@ test("draft recovery isolates actors and skips a revoked chat on reload", async 
   const chat = (name: string) => page.getByRole("button", { name, exact: true })
   await page.goto(url(secondary))
   await editor.fill("Private secondary draft")
-  await page.goto(url(secondary).replace("&staff", ""))
+  await chat("Switch account").click()
   await expect(editor).toHaveValue("")
-  await page.goto(url(primary))
+  await chat("Primary workspace").click()
   await chat("Garden").click()
   await editor.fill("Private garden draft")
   history.revokeGarden()
