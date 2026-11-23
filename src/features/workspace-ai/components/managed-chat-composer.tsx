@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react"
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react"
 import type { CommandsOption } from "@openai/chatkit-react"
 import { ComposerAddMenu } from "./composer-add-menu"
 import ArrowUp from "lucide-react/dist/esm/icons/arrow-up"
@@ -15,6 +15,7 @@ import { chatComposerClass } from "./planning-composer-slot"
 import { useComposerContext } from "./use-composer-context"
 
 type Props = {
+  field: RefObject<HTMLTextAreaElement | null>
   target: NewObjectiveTarget; root: string | null; draft: ManagedChatDraft; change: (next: Partial<ManagedChatDraft>) => void
   commands?: CommandsOption; openDocument?: () => void; frozen: boolean; sendDisabled: boolean; running: boolean; stopping: boolean
   sources: "native" | "all" | "none"; onSend: (sources: ComposerContextSelection[]) => void
@@ -22,8 +23,8 @@ type Props = {
 }
 type MenuItem = { id: string; label: string; choose: () => void }
 
-export function ManagedChatComposer({ target, root, draft, change, commands, openDocument, sources, frozen, sendDisabled, running, stopping, onSend, onStop, error }: Props) {
-  const field = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null)
+export function ManagedChatComposer({ field, target, root, draft, change, commands, openDocument, sources, frozen, sendDisabled, running, stopping, onSend, onStop, error }: Props) {
+  const picker = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [restoreVersion, retryRestore] = useState(0), [restoreError, setRestoreError] = useState(false)
   const uploading = useRef<AbortController | null>(null)
@@ -100,7 +101,7 @@ export function ManagedChatComposer({ target, root, draft, change, commands, ope
     }
     void load().catch(() => { if (current) live.current.error("Suggestions could not be loaded.") })
     return () => { current = false }
-  }, [text, symbol, query, pickerKind, dismissed, sources, search, frozen, draft.refs])
+  }, [text, symbol, query, pickerKind, dismissed, sources, search, frozen, draft.refs, field])
   useEffect(() => () => { uploading.current?.abort() }, [])
   async function upload(files: FileList | null) {
     if (!files?.length || frozen || draft.attempt || uploading.current) return
@@ -153,7 +154,7 @@ export function ManagedChatComposer({ target, root, draft, change, commands, ope
   }
   return <form onBlur={event => {
     if (pickerKind && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setPickerKind(null)
-  }} aria-label="Chat composer" className={chatComposerClass}
+  }} data-managed-composer aria-label="Chat composer" className={chatComposerClass}
     onSubmit={event => { event.preventDefault(); submit() }}
     onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation() } }}
     onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void upload(event.dataTransfer.files) } }}
@@ -182,7 +183,7 @@ export function ManagedChatComposer({ target, root, draft, change, commands, ope
       className="min-w-0 border-0 bg-transparent shadow-none" value={draft.text} readOnly={locked}
       onChange={event => { const value = event.target.value; setPickerKind(null); context.retain(value); change({ text: value, refs: draft.refs.filter(ref => value.includes(ref.token)) }); setDismissed(null) }}
       onKeyDown={onFieldKeyDown} />
-    <div className="flex items-center justify-between">
+    <div data-composer-toolbar className="flex items-center justify-between">
       <input ref={picker} type="file" hidden accept=".txt,.md,.csv" onChange={event => { void upload(event.target.files); event.target.value = "" }} />
       <ComposerAddMenu disabled={busy || locked} hasAttachment={Boolean(draft.attachment)}
         upload={() => picker.current?.click()} context={sources === "none" ? undefined : () => openPicker("@")}

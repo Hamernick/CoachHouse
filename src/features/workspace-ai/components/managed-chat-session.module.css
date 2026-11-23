@@ -1,3 +1,27 @@
+/* Keep desktop editing legible as the anchored transcript follows the canvas camera. */
+@media (pointer: fine) {
+  .session [data-managed-composer] {
+    zoom: var(--workspace-chat-editor-zoom, 1);
+    padding-block: 6px;
+    gap: 0;
+  }
+
+  .session [data-managed-composer] textarea {
+    font-size: 13px;
+    line-height: 20px;
+    min-height: 44px;
+    --textarea-gutter-x: 4px;
+    --textarea-gutter-y: 1px;
+    max-height: 25dvh;
+    max-height: calc(round(down, 25dvh - 2px, 1lh) + 2px);
+  }
+
+  .session [data-composer-toolbar] > button {
+    width: 28px;
+    height: 28px;
+  }
+}
+
 @media (pointer: coarse) {
   .session button,
   .session textarea {

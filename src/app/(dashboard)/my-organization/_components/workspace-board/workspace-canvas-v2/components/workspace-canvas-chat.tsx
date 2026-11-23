@@ -220,7 +220,7 @@ function AnchoredChat({ children }: { children: ReactNode }) {
   return <>
     <div ref={chat} draggable={false} data-workspace-canvas-chat="true" data-workspace-canvas-occluder data-chat-state={offscreen ? "offscreen" : away ? "away" : "home"}
       className="group/canvas-chat nodrag nopan nowheel absolute z-[2] pointer-events-auto"
-      style={{ "--workspace-chat-touch-target": `${44 / renderedZoom}px`, "--workspace-chat-input-size": `${16 / renderedZoom}px`,
+      style={{ "--workspace-chat-editor-zoom": Math.min(2, Math.max(1, 1 / renderedZoom)), "--workspace-chat-touch-target": `${44 / renderedZoom}px`, "--workspace-chat-input-size": `${16 / renderedZoom}px`,
         "--workspace-chat-panel-height": `${panelHeight}px`, width, maxWidth: "calc(100% - 32px)", left: projected.x, top: projected.y, transform: `translate(-50%, calc(-100% + 36px)) scale(${renderedZoom})`, transformOrigin: "50% calc(100% - 36px)", visibility: anchor ? "visible" : "hidden" } as CSSProperties}
       onSubmitCapture={() => { if (intro) void recenter(false) }}
       onKeyDownCapture={event => {

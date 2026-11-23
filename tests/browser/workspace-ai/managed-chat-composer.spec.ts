@@ -63,3 +63,33 @@ test("narrow touch composer supports IME, multiline, command dismissal and minim
   await mkdir(destination, { recursive: true })
   await page.screenshot({ path: resolve(destination, "chat-narrow-refill.png") })
 })
+
+test.describe("desktop composer", () => {
+  test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false, reducedMotion: "reduce" })
+
+  test("keeps text and actions readable at Return zoom and caps multiline growth", async ({ page }) => {
+    await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
+    await page.route("**/__fixture/quote", route => route.fulfill({ json: { maximumCredits: 10, availableCredits: 30, tariffVersion: "fixture-v1" } }))
+    await page.goto("/?revisions&new-objective&staging-quote&chat=managed&visible-placement")
+    const field = page.getByRole("textbox", { name: "Message" })
+    await expect(field).toBeVisible()
+    await page.mouse.move(1080, 878)
+    await page.mouse.down()
+    await page.mouse.move(504, 878, { steps: 10 })
+    await page.mouse.up()
+    await page.getByRole("button", { name: "Return to chat" }).press("Enter")
+    await expect(field).toBeFocused()
+
+    const height = () => field.evaluate(el => el.getBoundingClientRect().height)
+    await expect.poll(height).toBeCloseTo(44, 0)
+    const send = page.getByRole("button", { name: "Send message" })
+    expect((await send.boundingBox())?.height).toBeCloseTo(28, 0)
+    await field.fill("First\nSecond\nThird\nFourth")
+    const fourLines = await height()
+    expect(fourLines).toBeGreaterThanOrEqual(80)
+    await field.fill(Array(20).fill("Long draft").join("\n"))
+    expect(await height()).toBeGreaterThan(fourLines)
+    expect(await height()).toBeLessThanOrEqual(225.5)
+    expect(await field.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+  })
+})

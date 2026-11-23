@@ -84,6 +84,8 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
   const [partial, setPartial] = useState(""), [activity, setActivity] = useState("")
   const run = useRef<{ id: string; controller: AbortController; text: string; proof?: string } | null>(null)
   const alive = useRef(true), submitLock = useRef(false), quoteVersion = useRef(0)
+  const composerField = useRef<HTMLTextAreaElement>(null)
+  const restoreFocusAfterStop = useRef(false)
   const draftRef = useRef(draft)
   const quoteUnavailable = useRef(false)
   const refreshQuote = useCallback(async () => {
@@ -233,9 +235,17 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
       }
     }
   }
+  useEffect(() => {
+    if (sending || !restoreFocusAfterStop.current) return
+    restoreFocusAfterStop.current = false
+    // A saved first turn remounts the composer under its new thread ID.
+    if (document.activeElement === document.body && document.hasFocus()) composerField.current?.focus({ preventScroll: true })
+  }, [sending])
   async function stop() {
     const active = run.current
     if (!active || stopping) return
+    composerField.current?.focus({ preventScroll: true })
+    restoreFocusAfterStop.current = document.activeElement === composerField.current
     setStopping(true)
     try {
       const result = await stopWorkspaceResearch(active.id, target, active.text.trim() && active.proof ? { text: active.text, proof: active.proof } : undefined)
@@ -274,7 +284,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     {(!quote?.billingMode && (quote || financialReason)) && <ManagedChatCreditStatus organizationId={organizationId} maximum={quote?.maximumCredits ?? 0} reason={reason} onRefresh={() => void refreshQuote()} />}
     {quote?.embedding && !sending && !awaiting && <ChatKitDocumentConsent key={JSON.stringify([parent, revision, quote.tariffVersion])} target={target} parent={parent} approved={approved} onApprove={setApproval} />}
     <PlanningComposerSlot disabled={disabled || sending || reviewBusy}>
-    {verified && draft && <ManagedChatComposer key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
+    {verified && draft && <ManagedChatComposer field={composerField} key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
       commands={commands} openDocument={openDocument} frozen={disabled || sending || reviewBusy || !verified}
       sources={quote?.billingMode ? (quote.nativeContext ? "native" : "none") : "all"} sendDisabled={!quote || !approved || Boolean(financialReason) || Boolean(awaiting)}
       running={sending} stopping={stopping} onStop={() => void stop()} onSend={refs => void send(refs)} error={setError} />}
