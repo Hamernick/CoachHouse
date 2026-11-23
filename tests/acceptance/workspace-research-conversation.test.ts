@@ -10,6 +10,7 @@ vi.mock("@/features/workspace-ai/server/research-run", () => ({ readResearchRun:
 vi.mock("@/features/workspace-ai/server/research-output-draft", () => ({ readResearchOutputDraft: mocks.draft }))
 vi.mock("@/features/workspace-ai/server/research-result-access", () => ({ assertResearchSourcesAccessible: mocks.access, assertResearchProvenance: vi.fn() }))
 vi.mock("@/features/workspace-ai/server/research-context", () => ({ loadResearchContext: mocks.context }))
+import { readChatThread } from "@/features/workspace-ai/server/chatkit-history"
 import { prepareResearchConversation } from "@/features/workspace-ai/server/research-conversation"
 import { getWorkspaceConversation, updateWorkspaceConversation, prepareWorkspaceConversationTurn } from "@/features/workspace-ai/conversation-actions"
 import { createResearchDraft } from "@/features/workspace-ai/lib/research-draft"
@@ -343,11 +344,21 @@ it("does not restore a custom title through a source-denied recent/page fallback
     expect(JSON.stringify(response)).not.toContain(entry.customTitle)
   }
 })
-it("restores authorized history on a fresh request without changing the saved transcript", async () => {
+it("projects the same saved legacy turn into either composer and rechecks access", async () => {
+  const origin = "https://workspace.test"
   mocks.canvas.mockResolvedValue({ data: { state: hiddenCanvas } })
   expect(await getWorkspaceConversation(target, ID(1))).toHaveProperty("error")
+  await expect(readChatThread(target, ID(1), origin, 20)).rejects.toThrow("Chat could not be loaded")
+
   mocks.canvas.mockResolvedValue({ data: { state: {} } })
-  expect((await getWorkspaceConversation(target, ID(1))).turns?.[0]).toMatchObject({ prompt: "Plan a garden", summary: result.summary, unavailable: false })
+  const history = await getWorkspaceConversation(target, ID(1))
+  expect(history.turns?.[0]).toMatchObject({ id: ID(1), rootId: ID(1), prompt: "Plan a garden", summary: result.summary, unavailable: false })
+  const thread = await readChatThread(target, ID(1), origin, 20)
+  expect(thread.id).toBe(history.turns?.[0].rootId)
+  expect(thread.items.data.map(item => ({ id: item.id, text: item.content[0].text }))).toEqual([
+    { id: `${ID(1)}:user`, text: "Plan a garden" },
+    { id: `${ID(1)}:assistant`, text: result.summary },
+  ])
   expect(mocks.rpc.mock.calls.every(([name]) => name === "page_workspace_research_conversation" || name === "manage_workspace_research_conversation")).toBe(true)
 })
 

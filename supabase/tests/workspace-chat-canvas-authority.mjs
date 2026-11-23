@@ -36,7 +36,6 @@ export async function verifyWorkspaceChatCanvasAuthority({ postgresDirectory, po
   sql(`revoke all on function read_workspace_ai_run(uuid,uuid,uuid),list_workspace_research_conversation(uuid,uuid,text,uuid) from public,anon,authenticated;
     grant execute on function read_workspace_ai_run(uuid,uuid,uuid),list_workspace_research_conversation(uuid,uuid,text,uuid) to service_role;`)
   sql(file('20261107200000_workspace_chat_canvas_authority'))
-  sql(file('20261123090000_workspace_recent_chat_pages'))
   sql(`insert into profiles values('${owner}','member'),('${editor}','member'),('${outsider}','member');
     insert into organizations(user_id) values('${owner}');
     insert into organization_memberships(org_id,member_id,role) values('${owner}','${editor}','staff'),('${owner}','${outsider}','admin');
@@ -73,6 +72,30 @@ export async function verifyWorkspaceChatCanvasAuthority({ postgresDirectory, po
     const before = cursor ? `${cursor.pinned},'${cursor.createdAt}','${cursor.id}'` : 'null,null,null'
     return `${context(actor)}select page_workspace_recent_chats('${owner}','${actor}','${canvas}',${before});`
   }
+  sql(`update workspace_ai_runs set conversation_messages=jsonb_build_array(
+    jsonb_build_object('id',id::text||':user','role','user',
+      'parts',jsonb_build_array(jsonb_build_object('type','text','text',prompt)))) where id='${root}';`)
+  const storedHistory = () => parsed(`select jsonb_build_object(
+    'runs',(select jsonb_agg(to_jsonb(r) order by id) from workspace_ai_runs r),
+    'chats',(select jsonb_agg(to_jsonb(c) order by root_id) from workspace_research_chats c));`)
+  // Use the new reader's UTC format for an exact comparison, including microseconds.
+  const beforeMigration = {
+    history: storedHistory(), recent: parsed(`set timezone='UTC';${list(editor)}`),
+    turns: parsed(page(editor)), run: parsed(readRun(editor)),
+  }
+  assert.equal(beforeMigration.run.conversation_messages[0].id, `${root}:user`)
+  denied(list(outsider))
+  denied(manage(owner))
+
+  sql(file('20261123090000_workspace_recent_chat_pages'))
+  assert.deepEqual(storedHistory(), beforeMigration.history, 'Paging migration preserves existing run and chat rows')
+  assert.deepEqual(parsed(recents(editor)), beforeMigration.recent)
+  assert.deepEqual(parsed(page(editor)), beforeMigration.turns)
+  assert.deepEqual(parsed(readRun(editor)), beforeMigration.run)
+  denied(recents(outsider))
+  denied(manage(owner))
+  console.log('[workspace-recent-chats] Migrating existing chats preserved their rows, IDs, transcript and private access.')
+
   const extraRoots = Array.from({ length: 15 }, (_, i) => id(100 + i))
   for (const chatId of extraRoots) insert(chatId, editor)
   // Equal timestamps must paginate deterministically by run UUID. The older

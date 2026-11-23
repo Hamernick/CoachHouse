@@ -4,7 +4,7 @@ import type { ChatMutation, ConversationListCursor, ResearchConversationEntry } 
 import { creditOrg } from "./credit-actions"
 import { scope } from "./fixture-data"
 
-type Seed = { rootId: string; title: string; turns: { id: string; turn: number; createdAt: string; prompt: string; summary: string }[] }
+type Seed = { rootId: string; title: string; legacy?: boolean; turns: { id: string; turn: number; createdAt: string; prompt: string; summary: string }[] }
 
 // Provider replies and signed-in actor identity are fixtures. Both browsers read
 // their history through the same scoped PostgreSQL pages, rows and mutations.
@@ -31,13 +31,14 @@ export async function startHistoryDatabase(initial: Seed[]) {
       sql(`insert into workspace_ai_runs(id,org_id,actor_id,request_hash,task,target,prompt,tariff,max_credits,
           max_provider_microdollars,status,charged_credits,provider_microdollars,provider_cost_state,settled_at,proposal,created_at)
         select (t->>'id')::uuid,:'org',:'actor',repeat('a',64),'plan',
-          jsonb_build_object('runtime','managed_chat','kind','particle_research','mode','new_objective','revision',0,
+          (case when :'legacy'::boolean then '{}'::jsonb else '{"runtime":"managed_chat"}'::jsonb end)
+          || jsonb_build_object('kind','particle_research','mode','new_objective','revision',0,
             'userId',:'actor'::text,'organizationId',:'org'::text,'canvasId',null,
             'conversation',jsonb_build_object('id',:'root'::text,'parentId',t->'parent','turn',t->'turn','draftRevision',0)),
           t->>'prompt','{}',1,1,'succeeded',0,0,'measured',now(),
           jsonb_build_object('title',:'title'::text,'summary',t->>'summary','responseKind','answer')::text,
           (t->>'createdAt')::timestamptz from jsonb_array_elements(:'rows'::jsonb) t order by (t->>'turn')::int;`,
-        { ...identity, root: chat.rootId, title: chat.title, rows: JSON.stringify(rows) })
+        { ...identity, root: chat.rootId, title: chat.title, legacy: String(chat.legacy ?? false), rows: JSON.stringify(rows) })
     }
     for (const chat of initial) save(chat)
 

@@ -19,7 +19,7 @@ function savedChat(title: string, day: number, count = 1) {
 
 // Device contexts share only the disposable database. Browser storage and
 // selected chat are independent. Provider output is deterministic and offline.
-async function historyFixture(initial: ReturnType<typeof savedChat>[]) {
+async function historyFixture(initial: Parameters<typeof startHistoryDatabase>[0]) {
   const database = await startHistoryDatabase(initial)
   const sends: string[] = []
   const listCursors: string[] = []
@@ -101,8 +101,8 @@ test("a private chat can be created on one device, renamed on another, and delet
   }
 })
 
-test("a fresh device can page older chats and turns and loses private history on revocation", async ({ page }) => {
-  const archived = savedChat("Archived chat", 1, 13)
+test("a fresh device can reopen a legacy chat and loses private history on revocation", async ({ page }) => {
+  const archived = { ...savedChat("Archived chat", 1, 13), legacy: true }
   const history = await historyFixture([archived, ...Array.from({ length: 12 }, (_, i) => savedChat("Project " + (i + 1), i + 2))])
   try {
     await history.connect(page)
@@ -116,11 +116,14 @@ test("a fresh device can page older chats and turns and loses private history on
     const viewport = page.getByRole("region", { name: "Messages" })
     await viewport.press("Home")
     await expect(transcript(page).getByRole("listitem")).toHaveCount(13)
+    await expect(transcript(page).getByText("Archived chat question 1", { exact: true })).toBeVisible()
     await expect(transcript(page).getByText("Archived chat answer 1", { exact: true })).toBeVisible()
     expect(history.turnCursors).toContain(2)
     expect(history.listCursors).toHaveLength(1)
     await page.reload()
     await expect(transcript(page).getByText("Archived chat answer 13", { exact: true })).toBeVisible()
+    await button(page, "Load older chats").click()
+    await expect(button(page, "Archived chat")).toHaveAttribute("aria-current", "page")
     history.database.revoke()
     await page.evaluate(orgId => window.dispatchEvent(new CustomEvent("coach-house:workspace-access-changed", { detail: { orgId } })), creditOrg)
     await expect(page.getByText("Chats temporarily unavailable.")).toBeVisible()
