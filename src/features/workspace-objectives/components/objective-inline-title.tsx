@@ -6,8 +6,8 @@ import { useId, useState } from "react"
 import { Check, X } from "lucide-react"
 
 
-export function ObjectiveInlineTitle({ initial, pending, onSave, onCancel, label = "Plan title", compact = false }: {
-  label?: string; compact?: boolean
+export function ObjectiveInlineTitle({ initial, pending, onSave, onCancel, label = "Plan title", placeholder = "Name", compact = false }: {
+  label?: string; placeholder?: string; compact?: boolean
   initial: string; pending: boolean; onSave: (title: string) => Promise<boolean>; onCancel: () => void
 }) {
   const errorId = useId()
@@ -26,7 +26,7 @@ export function ObjectiveInlineTitle({ initial, pending, onSave, onCancel, label
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (!busy) onCancel() }
   }}>
     <div className="flex min-w-0 items-center gap-1">
-      <ParticleInput autoFocus autoSelect aria-label={label} placeholder="Name" value={title} required maxLength={240}
+      <ParticleInput autoFocus autoSelect aria-label={label} placeholder={placeholder} value={title} required maxLength={240}
         size={compact ? "sm" : "2xl"} disabled={busy} invalid={Boolean(error)} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined} onChange={event => setTitle(event.target.value)} className="min-w-0 flex-1" />
       <ParticleButton type="submit" color="secondary" variant="ghost" size={compact ? "sm" : "2xl"} uniform pill={false}
         disabled={busy || !title.trim()} loading={saving} aria-label="Save title"><Check aria-hidden /></ParticleButton>

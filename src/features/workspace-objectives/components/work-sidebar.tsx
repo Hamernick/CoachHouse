@@ -67,7 +67,7 @@ export function WorkSidebar({ particles, onCreate, pending = false, onOpenNode }
       <div id={listId} hidden={!expanded} className={styles.list}>
         {(objectives.length > 0 || adding) && <SidebarMenuSub>
         {adding && onCreate && <SidebarMenuSubItem>
-          <ObjectiveInlineTitle initial="" label="Work item name" compact pending={pending} onSave={onCreate}
+          <ObjectiveInlineTitle initial="" label="Work item name" placeholder="Add" compact pending={pending} onSave={onCreate}
             onCancel={() => { setAdding(false); addButton.current?.focus() }} />
         </SidebarMenuSubItem>}
         {objectives.map(objective => (
