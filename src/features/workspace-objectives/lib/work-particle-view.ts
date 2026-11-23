@@ -1,5 +1,6 @@
 import type { Node, Rect, XYPosition } from "@xyflow/react"
 import type { Particle } from "@/features/workspace-particles/client"
+import { isWorkItem } from "./particle-objective-order"
 
 export type WorkAnchor = { id: string; position: XYPosition; frame?: Rect; obstacles?: Rect[] }
 export type WorkParticleView = { open: WorkAnchor[]; hover: WorkAnchor | null }
@@ -45,16 +46,16 @@ function place(box: Rect, occupied: Rect[], frame?: Rect) {
 
 export function projectWorkParticles<N extends Node>(nodes: N[], particles: readonly Particle[], view: WorkParticleView,
   extra: readonly Node[] = [], dragged: ReadonlySet<string> = new Set()) {
-  const objectives = particles.filter(p => p.type === "objective" && p.status !== "done")
-  const managed = new Set(objectives.flatMap(p => [p.id, ...(p.type === "objective" ? p.data.planning?.plans ?? [] : []).flatMap(plan => plan.particleIds)]))
+  const work = particles.filter(isWorkItem).filter(particle => particle.type === "activity" || particle.status !== "done")
+  const managed = new Set(work.flatMap(p => [p.id, ...(p.type === "objective" ? p.data.planning?.plans ?? [] : []).flatMap(plan => plan.particleIds)]))
   const byId = new Map(nodes.filter(n => !n.hidden).map(n => [n.id,n]))
   const positioned = new Map<string, Rect>()
   const pinned = new Set<string>()
   const occupied = [...nodes.filter(n => !managed.has(n.id) || dragged.has(n.id)), ...extra].filter(n => !n.hidden).map(bounds)
   for (const anchor of [...view.open, ...(view.hover ? [view.hover] : [])]) {
-    const root = objectives.find(p => p.id === anchor.id)
-    if (root?.type !== "objective" || !byId.has(root.id)) continue
-    const plans = root.data.planning?.plans ?? []
+    const root = work.find(p => p.id === anchor.id && p.status !== "done")
+    if (!root || !byId.has(root.id)) continue
+    const plans = root.type === "objective" ? root.data.planning?.plans ?? [] : []
     const ids = new Set([root.id, ...plans.flatMap(plan => plan.particleIds)].filter(id => byId.has(id)))
     const links = plans.flatMap(plan => plan.links ?? [])
     const blockers = [...occupied, ...(anchor.obstacles ?? [])]

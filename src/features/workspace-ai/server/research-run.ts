@@ -40,6 +40,8 @@ import type { ResearchFormDraftCheckpoint } from "../lib/research-draft-checkpoi
 import { runFormSource } from "@/features/organization-forms/server"
 import type { FormSource } from "@/features/organization-forms"
 import type { ResearchContext } from "./research-context"
+import { assertManagedFundingReplyAccess, runManagedFundingOperation, type AddChatFundingToWork } from "./managed-funding-operation"
+import { parseManagedFundingReply } from "../lib/managed-funding-reply"
 
 const runIdentity = { kind:z.literal("particle_research"), userId:z.uuid().optional(), conversation:researchConversationLinkSchema.optional() }
 export const researchRunSchema=z.object({id:z.uuid(),status:researchSnapshotSchema.shape.status,target:z.union([
@@ -138,6 +140,7 @@ export async function readResearchRun(id:string,target:ResearchTarget, options?:
   if (result) {
     assertResearchProvenance(result, run.id, run.target)
     await assertResearchSourcesAccessible(context, result, isResearchReply(result) ? "history" : "apply")
+    await assertManagedFundingReplyAccess(context, result.summary)
   }
   await assertResearchCanvasAccess(context)
   let pendingQuestion: import("../managed-conversation-types").ManagedQuestionProjection | undefined
@@ -153,11 +156,12 @@ export async function readResearchRun(id:string,target:ResearchTarget, options?:
   return researchSnapshotSchema.parse({version:1,id:run.id,status:run.status,credits:run.charged_credits,...processing,result,
     ...(pendingQuestion ? { pendingQuestion } : {}), resultRevision:result?1:null,applicability:result?(isResearchReply(result)?"read_only":"review_required"):"unavailable"})
 }
-async function managedChatResponse(result: ManagedNormalChatResult, id: string, target: ResearchTarget) {
+async function managedChatResponse(result: ManagedNormalChatResult, id: string, target: ResearchTarget, context?: ResearchContext) {
   const headers = { "Cache-Control": "no-store" }
   if (result.state === "recorded") {
     const snapshot = researchSnapshotSchema.parse(result.snapshot)
     if (snapshot.id !== id || (snapshot.result && JSON.stringify(snapshot.result.target) !== JSON.stringify(target))) throw new Error("Managed result changed")
+    if (context && snapshot.result) await assertManagedFundingReplyAccess(context, snapshot.result.summary)
     return Response.json({ run: snapshot }, { headers })
   }
   if (result.state === "waiting" || result.state === "existing") {
@@ -173,9 +177,9 @@ async function managedChatResponse(result: ManagedNormalChatResult, id: string, 
  * Selecting managed chat never falls back to the legacy generation path. */
 async function handleManagedWorkspaceChat(request: Request, input: import("../research-types").ResearchRequest,
   deployment: ReturnType<typeof managedNormalChatDeployment>, reportPhase?: (phase: ResearchPhase) => void,
-  onAnswerDelta?: (delta: string) => void) {
+  onAnswerDelta?: (delta: string) => void, addFundingToWork?: AddChatFundingToWork) {
   const headers = { "Cache-Control": "no-store" }
-  if (!deployment.configuration.generationEnabled) return Response.json({ error: "Chat is unavailable.", failure: { code: "ai_disabled" }, reserved: false }, { status: 409, headers })
+  if (!deployment.configuration.generationEnabled || (deployment.fundingEnabled && !addFundingToWork)) return Response.json({ error: "Chat is unavailable.", failure: { code: "ai_disabled" }, reserved: false }, { status: 409, headers })
   if ((deployment.stagingRequested && !deployment.configuration.staging)
     || Boolean(deployment.configuration.staging) !== (input.billingMode === "staging_allowance"))
     return Response.json({ error: "Chat is unavailable.", failure: { code: "staging_not_authorized" }, reserved: false }, { status: 409, headers })
@@ -189,6 +193,21 @@ async function handleManagedWorkspaceChat(request: Request, input: import("../re
   let native: ManagedNativeContextPrepared | undefined
   try {
     const context = await loadResearchContext(input.target, false)
+    const funding = deployment.fundingEnabled && addFundingToWork ? async (
+      args: import("../managed-types").ManagedFundingToolArguments, signal: AbortSignal,
+    ) => {
+      let previous
+      if (input.parentRunId) {
+        const parent = researchRunSchema.parse(await readAiRun(input.parentRunId, input.target.organizationId, context.user.id))
+        if (parent.status === "succeeded" && parent.target.mode === "new_objective" && parent.target.runtime === "managed_chat"
+          && parent.target.userId === context.user.id && parent.target.canvasId === context.canvasId && parent.proposal) {
+          const reply = researchResultSchema.parse(JSON.parse(parent.proposal))
+          await assertManagedFundingReplyAccess(context, reply.summary)
+          previous = parseManagedFundingReply(reply.summary)
+        }
+      }
+      return runManagedFundingOperation({ context, prompt: input.prompt, args, previous, addToWork: addFundingToWork, signal })
+    } : undefined
     if (deployment.nativeContextEnabled) {
       const prepared = await prepareManagedNativeComposerContext({ context, runId: input.id, configuration: deployment.configuration, references: input.context })
       if (prepared.state === "denied" || prepared.state === "unknown")
@@ -217,8 +236,8 @@ async function handleManagedWorkspaceChat(request: Request, input: import("../re
       try {
       const result = await runManagedNormalChatTurn({ port: admittedPort, onAnswerDelta, configuration: deployment.configuration, providerProjectId: deployment.providerProjectId,
         loadClient: () => loadManagedNormalChatClient(deployment.providerProjectId), questionsEnabled: deployment.questionsEnabled, localSurface: deployment.localSurface,
-        ...(native ? { nativeDisclosure: native.disclosure } : {}) })
-      return await managedChatResponse(result, input.id, input.target)
+        ...(native ? { nativeDisclosure: native.disclosure } : {}), ...(funding ? { funding } : {}) })
+        return await managedChatResponse(result, input.id, input.target, context)
       } catch {
         return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("run_interrupted")), reserved: true }, { status: 409, headers })
       }
@@ -287,12 +306,12 @@ async function handleManagedQuestionResponse(request: Request, input: ManagedQue
   } catch { return unavailable("run_interrupted") }
 }
 
-export function handleWorkspaceResearch(request: Request) {
-  return executeWorkspaceResearch(request)
+export function handleWorkspaceResearch(request: Request, addFundingToWork?: AddChatFundingToWork) {
+  return executeWorkspaceResearch(request, undefined, undefined, addFundingToWork)
 }
 
 export async function executeWorkspaceResearch(request: Request, reportPhase?: (phase: ResearchPhase) => void,
-  onAnswerDelta?: (delta: string) => void) {
+  onAnswerDelta?: (delta: string) => void, addFundingToWork?: AddChatFundingToWork) {
   const headers={"Cache-Control":"no-store"}
   if(request.headers.get("origin")!==new URL(request.url).origin) return Response.json({error:"Request origin not allowed."},{status:403,headers})
   let reserved:string|null=null, reservationAttempt:string|null=null, responseId:string|null=null
@@ -312,7 +331,7 @@ export async function executeWorkspaceResearch(request: Request, reportPhase?: (
       try { return researchRequestSchema.parse(body) }
       catch { throw new ResearchRecoveryError("invalid_request") }
     })()
-    if (managed.selected) return handleManagedWorkspaceChat(request, input, managed, reportPhase, onAnswerDelta)
+    if (managed.selected) return handleManagedWorkspaceChat(request, input, managed, reportPhase, onAnswerDelta, addFundingToWork)
     if (input.billingMode === "staging_allowance") return Response.json({ error: "Chat is unavailable.", failure: { code: "staging_not_authorized" }, reserved: false }, { status: 409, headers })
     const context=await loadResearchContext(input.target), {config,documentEmbedding}=resolveDocumentEmbeddingConfig(researchConfig(input.publicResearch),configuredDocumentEmbedding())
     if(input.tariffVersion!==config.tariff.version || input.maximumCredits!==config.maxCredits

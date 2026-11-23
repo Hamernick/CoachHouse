@@ -5,6 +5,7 @@ import { getWorkspaceConversation, prepareWorkspaceConversationTurn } from "../c
 import { newObjectiveTargetSchema } from "../research-types"
 import { researchSnapshotSchema } from "../lib/research-snapshot"
 import { loadResearchContext } from "./research-context"
+import type { AddChatFundingToWork } from "./managed-funding-operation"
 import { executeWorkspaceResearch } from "./research-run"
 import { chatAnnotations } from "./chatkit-history"
 import { researchPhaseLabels } from "../lib/research-phase"
@@ -17,7 +18,7 @@ export const chatQuote = z.object({ maximumCredits: z.number().int().nonnegative
 const execution = z.object({ actor: z.uuid(), scope: newObjectiveTargetSchema, root: z.uuid().nullable(), run: z.uuid(),
   managedOnly: z.literal(true).optional(), prompt: z.string().trim().min(1).max(2000), quote: chatQuote, context: composerContextReferencesSchema.optional() })
 
-export async function executeChatKitTurn(request: Request) {
+export async function executeChatKitTurn(request: Request, addFundingToWork?: AddChatFundingToWork) {
   try {
     const raw = await readAiRequestBody(request, true)
     if (!await verifyBridge(request, raw)) return new Response(null, { status: 403 })
@@ -42,7 +43,7 @@ export async function executeChatKitTurn(request: Request) {
       async start(controller) {
         const emit = (event: object) => { if (connected) controller.enqueue(encoder.encode(JSON.stringify(event) + "\n")) }
         try {
-          const response = await executeWorkspaceResearch(research, phase => emit({ activity: researchPhaseLabels[phase] }), delta => emit({ delta }))
+          const response = await executeWorkspaceResearch(research, phase => emit({ activity: researchPhaseLabels[phase] }), delta => emit({ delta }), addFundingToWork)
           const result = await response.json()
           if (!response.ok && result.reserved === false && ["credits_unavailable", "usage_limit"].includes(result.failure?.code)) {
             emit({ admissionDenied: result.failure.code })

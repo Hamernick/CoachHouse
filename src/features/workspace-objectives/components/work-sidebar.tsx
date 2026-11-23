@@ -11,7 +11,7 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalList
 import { CSS } from "@dnd-kit/utilities"
 import { Button } from "@/components/ui/button"
 import type { Particle } from "@/features/workspace-particles/client"
-import { orderedObjectives } from "../lib/particle-objective-order"
+import { orderedWorkItems } from "../lib/particle-objective-order"
 import styles from "./work-sidebar.module.css"
 
 type Props = {
@@ -25,14 +25,15 @@ type Props = {
   onMove?: (id: string, target: string) => void
 }
 
-function WorkRow({ id, title, active, disabled, onPreview, onToggle, onStep, actions }: {
+function WorkRow({ id, title, kind, active, disabled, onPreview, onToggle, onStep, actions }: {
   actions?: WorkItemActions
   onStep: (offset: number) => void
   id: string; title: string; active: boolean; disabled: boolean
+  kind: "objective" | "opportunity"
 } & Pick<Props, "onPreview" | "onToggle">) {
   const [rename, setRename] = useState<WorkItemActions["rename"] | null>(null)
   const sortable = useSortable({ id, disabled: disabled || Boolean(rename) })
-  return <SidebarMenuSubItem className="flex min-w-0 items-center" ref={sortable.setNodeRef} style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition }}>
+  return <SidebarMenuSubItem data-work-item-kind={kind} className="flex min-w-0 items-center" ref={sortable.setNodeRef} style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition }}>
     {rename ? <ObjectiveInlineTitle initial={title} label="Work item name" compact pending={disabled}
       onSave={rename} onCancel={() => setRename(null)} /> : <>
     <SidebarMenuSubButton asChild isActive={active}><Button variant="ghost" size="sm" className="min-w-0 flex-1 justify-start font-normal"
@@ -58,7 +59,7 @@ export function WorkSidebar({ particles, itemActions, onCreate, pending = false,
   const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates, keyboardCodes: { start: ["Space"], end: ["Space"], cancel: ["Escape"] } }))
-  const objectives = useMemo(() => orderedObjectives(particles).filter(item => item.status !== "done"), [particles])
+  const workItems = useMemo(() => orderedWorkItems(particles).filter(item => item.status !== "done"), [particles])
   return (
     <aside aria-label="Work" className={styles.sidebar} data-work-sidebar data-expanded={expanded}
       onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented && event.currentTarget.contains(event.target as Node)) { onPreview(null); const last = openIds.at(-1); if (last) onToggle(last); toggle.current?.focus() } }}>
@@ -74,15 +75,16 @@ export function WorkSidebar({ particles, itemActions, onCreate, pending = false,
           }}><Plus aria-hidden /></Button>}
       </div>
       <div id={listId} hidden={!expanded} className={styles.list}>
-        {(objectives.length > 0 || adding) && <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={() => onPreview(null)}
+        {(workItems.length > 0 || adding) && <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={() => onPreview(null)}
           onDragEnd={({ active, over }) => { if (over && over.id !== active.id) onMove?.(String(active.id), String(over.id)) }}>
-        <SortableContext items={objectives.map(item => item.id)} strategy={verticalListSortingStrategy}><SidebarMenuSub>
+        <SortableContext items={workItems.map(item => item.id)} strategy={verticalListSortingStrategy}><SidebarMenuSub>
         {adding && onCreate && <SidebarMenuSubItem>
           <ObjectiveInlineTitle initial="" label="Work item name" placeholder="Add" compact pending={pending} onSave={onCreate}
             onCancel={() => { setAdding(false); addButton.current?.focus() }} />
         </SidebarMenuSubItem>}
-        {objectives.map((item, index) => <WorkRow key={item.id} id={item.id} title={item.title} actions={itemActions?.(item)} active={openIds.includes(item.id)}
-          onStep={offset => { const target = objectives[index + offset]; if (target) onMove?.(item.id, target.id) }}
+        {workItems.map((item, index) => <WorkRow key={item.id} id={item.id} title={item.title} kind={item.type === "objective" ? "objective" : "opportunity"}
+          actions={item.type === "objective" ? itemActions?.(item) : undefined} active={openIds.includes(item.id)}
+          onStep={offset => { const target = workItems[index + offset]; if (target) onMove?.(item.id, target.id) }}
           disabled={!onMove || pending} onToggle={onToggle} onPreview={onPreview} />)}
         </SidebarMenuSub></SortableContext></DndContext>}
       </div>

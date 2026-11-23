@@ -5,7 +5,7 @@ import { createWorkspaceFormSourceAction } from "../../../../_lib/workspace-part
 import dynamic from "next/dynamic"
 import { WorkspaceChatLoading } from "@/components/workspace/workspace-chat-loading"
 import { useSearchParams } from "next/navigation"
-import { useMemo, type ComponentProps, type ReactNode } from "react"
+import type { ComponentProps, ReactNode } from "react"
 import { WorkspaceAiComposer, WorkspaceNewPlan } from "@/features/workspace-ai/client"
 
 import {
@@ -66,11 +66,6 @@ export function WorkspaceParticleInspectorSlot({ session, workspaceCanvasId }: P
 export function WorkspaceParticleComposerSlot({ session,sourceScope,organizationName,workspaceCanvasId }: Props & {workspaceCanvasId?:string;sourceScope:{userId:string;organizationId:string};organizationName?:string}) {
   const request = useWorkspaceCanvasOverlayDrawerRequest()
   const planPlacement = useResearchPlacement()
-  const particles = session.graph?.particles
-  const fundingResources = useMemo(() => particles?.flatMap(particle =>
-    particle.type === "activity" && !particle.canvasHidden
-      ? [{ id: particle.id, title: particle.title, revision: particle.revision }]
-      : []) ?? [], [particles])
   const params = useSearchParams()
   function browseParticles(query: string, open = true) {
     session.setLibraryQuery(query)
@@ -94,9 +89,8 @@ export function WorkspaceParticleComposerSlot({ session,sourceScope,organization
     const revision = session.graph.revision
     const disabled = !session.editable || session.pending || Boolean(session.error)
     return <WorkspaceChatKitDocuments onProposal={applyProposal} {...sourceScope} organizationName={organizationName}
-      fundingResources={fundingResources} fundingResourceId={session.selectedId ?? undefined}
       key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])} disabled={disabled}
-      onOpenPlan={id => session.focusCanvas(id)} canvasId={workspaceCanvasId ?? null} revision={revision}>
+      onOpenPlan={id => session.focusCanvas(id)} onWorkAdded={session.refresh} canvasId={workspaceCanvasId ?? null} revision={revision}>
       {assistant => <ParticleComposer assistant={assistant} disabled={!session.editable} pending={session.pending}
         error={session.error} saved={session.saved} onBrowse={browseParticles} onRetry={() => void session.retry()}
         onCreate={(type, title) => session.create(type, title, undefined, { fromChat: true, inspect: false })} />}

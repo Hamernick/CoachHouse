@@ -41,7 +41,9 @@ export const particleDocumentSourceSchema = z.discriminatedUnion("kind", [
 
 export const particleWidgetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("data_view"), viewId: z.uuid() }),
-  z.strictObject({ kind: z.literal("opportunity"), organizationId: z.uuid(), opportunityId: z.uuid() }),
+  z.strictObject({ kind: z.literal("opportunity"), organizationId: z.uuid(), opportunityId: z.uuid(),
+    work: z.strictObject({ listOrder: z.number().int().min(0).max(10_000).optional() }).optional(),
+  }),
   z.strictObject({
     kind: z.literal("form"), definition: formDefinitionSchema,
     // Authorized read projection only. Placement identity/revision remain on

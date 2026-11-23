@@ -1,16 +1,13 @@
-import { useSyncExternalStore } from "react"
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react"
 import { createRoot } from "react-dom/client"
 import { SidebarProvider } from "../../../src/components/ui/sidebar"
 import { WorkspaceChatNavigationProvider, WorkspaceChatSidebarSlot } from "../../../src/features/workspace-ai/components/chat-sidebar"
 import { WorkspaceChatKit } from "../../../src/features/workspace-ai/components/workspace-chatkit"
+import { WorkSidebar } from "../../../src/features/workspace-objectives/components/work-sidebar"
+import type { Particle } from "../../../src/features/workspace-particles"
 import { creditOrg } from "./credit-actions"
 import { scope } from "./fixture-data"
 import "../../../src/app/globals.css"
-
-const fundingResources = [
-  { id: "00000000-0000-4000-8000-000000000002", title: "Workshop", revision: 3 },
-  { id: "00000000-0000-4000-8000-000000000003", title: "Other resource", revision: 1 },
-]
 
 function subscribe(listener: () => void) {
   window.addEventListener("popstate", listener)
@@ -22,6 +19,13 @@ function ChatFixture() {
   const params = new URLSearchParams(search)
   const organizationId = params.get("workspace") ?? creditOrg
   const staff = params.has("staff")
+  const fundingWork = params.has("funding-work")
+  const [work, setWork] = useState<Particle[]>([])
+  const refreshWork = useCallback(async () => {
+    const response = await fetch("/__fixture/funding-work")
+    if (response.ok) setWork(await response.json())
+  }, [])
+  useEffect(() => { if (fundingWork) void refreshWork() }, [fundingWork, refreshWork])
 
   function switchTo(org: string, asStaff: boolean) {
     const next = new URL(location.href)
@@ -40,7 +44,8 @@ function ChatFixture() {
         <button onClick={() => switchTo(organizationId, false)}>Switch account</button>
       </nav>
       <WorkspaceChatKit userId={staff ? scope.userId : organizationId} organizationId={organizationId}
-        revision={0} canvasId={null} disabled={false} fundingResources={params.has("funding") ? fundingResources : undefined} />
+        revision={0} canvasId={null} disabled={false} onWorkAdded={fundingWork ? refreshWork : undefined} />
+      {fundingWork && <WorkSidebar particles={work} openIds={[]} onToggle={() => {}} onPreview={() => {}} />}
     </main>
   </WorkspaceChatNavigationProvider></SidebarProvider>
 }

@@ -1,7 +1,6 @@
 import "server-only"
 
 import { z } from "zod"
-import { canManageWorkspaceFinance } from "@/lib/workspace/workspace-finance-access"
 import { resourceMatchTargetSchema } from "../matching-types"
 import { matchOpportunity } from "../lib/opportunity-matching"
 import { needForNotice } from "./match-review"
@@ -29,11 +28,8 @@ async function comparisonContext(input: z.infer<typeof comparisonScope>, writing
 export async function loadChatFundingComparison(input: unknown) {
   const scope = comparisonScope.parse(input)
   const context = await comparisonContext(scope, false)
-  const [result, canDecide] = await Promise.all([
-    resourceMatchRpc(context, "list"),
-    canManageWorkspaceFinance({ activeOrg: context.activeOrg, supabase: context.supabase, userId: context.user.id }),
-  ])
-  return { matches: result.matches.filter(match => match.status === "saved"), canDecide }
+  const result = await resourceMatchRpc(context, "list")
+  return { matches: result.matches.filter(match => match.status === "saved") }
 }
 
 export async function refreshSavedChatFundingComparison(input: unknown) {
@@ -56,5 +52,5 @@ export async function refreshSavedChatFundingComparison(input: unknown) {
   // The canonical RPC rechecks finance and source access, resource revision
   // and all selected row revisions before storing any refreshed snapshot.
   const result = await resourceMatchRpc(context, "put", updates)
-  return { matches: result.matches.filter(match => match.status === "saved"), canDecide: true }
+  return { matches: result.matches.filter(match => match.status === "saved") }
 }

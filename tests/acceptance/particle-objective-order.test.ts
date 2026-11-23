@@ -1,7 +1,7 @@
 import type { Particle } from "@/features/workspace-particles/client"
 import { closedWorkView, projectWorkParticles, toggleWork } from "@/features/workspace-objectives/lib/work-particle-view"
 import { describe, expect, it } from "vitest"
-import { orderedObjectives, reorderObjectiveOperations } from "@/features/workspace-objectives/lib/particle-objective-order"
+import { orderedObjectives, orderedWorkItems, reorderObjectiveOperations, reorderWorkOperations } from "@/features/workspace-objectives/lib/particle-objective-order"
 import { applyParticleBatch } from "@/features/workspace-particles/lib/graph-operations"
 import { particleGraphSchema } from "@/features/workspace-particles/lib/particle-schema"
 import { particlePlanningPermissionError } from "@/features/workspace-particles/lib/particle-plan-authority"
@@ -73,4 +73,28 @@ it("pin preserves preview geometry and independently opened branches reserve mea
     expect(Math.abs(a.position.x-b.position.x) >= 330 || Math.abs(a.position.y-b.position.y) >= 210).toBe(true)
   }
   expect(project(toggleWork(both, anchor("A"))).map(n => n.id)).toEqual(["B","shared","B-step","other"])
+})
+
+it("orders and reveals specifically added opportunity widgets alongside objectives", async () => {
+  const opportunity = particle(2, "activity")
+  const regular = particle(3, "activity")
+  if (opportunity.type !== "activity" || regular.type !== "activity") throw new Error("Expected activities")
+  opportunity.data.widget = { kind: "opportunity", organizationId: opportunity.workspaceId, opportunityId: ID(40), work: {} }
+  regular.data.widget = { kind: "opportunity", organizationId: regular.workspaceId, opportunityId: ID(41) }
+  const source = graph([particle(1, "objective"), opportunity, regular])
+  expect(orderedWorkItems(source.particles).map(item => item.id)).toEqual([ID(1), ID(2)])
+  const saved = await applyParticleBatch(source, batch(50, reorderWorkOperations(source.particles, ID(2), ID(1))), NOW)
+  if (!saved.ok) throw new Error(saved.error)
+  const reopened = particleGraphSchema.parse(JSON.parse(JSON.stringify(saved.value.graph)))
+  expect(orderedWorkItems(reopened.particles).map(item => item.id)).toEqual([ID(2), ID(1)])
+  expect(reopened.particles[1]).toMatchObject({ data: { widget: { ...opportunity.data.widget, work: { listOrder: 0 } } } })
+  const nodes = reopened.particles.map(item => ({ id: item.id, position: { x: 9_000, y: 800 }, data: {}, hidden: false }))
+  const project = (view: typeof closedWorkView) => projectWorkParticles(nodes, reopened.particles, view).filter(node => !node.hidden)
+  expect(project(closedWorkView).map(item => item.id)).toEqual([ID(3)])
+  const view = toggleWork(closedWorkView, { id: ID(2), position: { x: 10, y: 10 } })
+  expect(project(view).map(item => item.id)).toEqual([ID(2), ID(3)])
+  expect(project(view)[0]).toMatchObject({ position: { x: 10, y: 10 }, className: "work-particle-open work-particle-pinned" })
+  expect(orderedWorkItems([{ ...opportunity, canvasHidden: true }])).toEqual([])
+  expect(projectWorkParticles(nodes, reopened.particles.map(item => item.id === ID(2) ? { ...item, status: "done" } : item), view)
+    .filter(node => !node.hidden).map(item => item.id)).toEqual([ID(3)])
 })

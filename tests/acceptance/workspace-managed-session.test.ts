@@ -607,6 +607,7 @@ function normalChatFixture(continuation = false, project = "proj_normal_fixture"
     configurationHash, accessRevision: "access-1", inputHash: "server-input-hash" }
   let sessionId: string | null = continuation ? "sess_normal" : null, rootTurnId: string | null = null, revoked = false, loseCreate = false
   let reply = "A normal reply", foreign = false
+  let pendingFunding: { action: object; duplicate?: boolean; terminal?: "failed"; resultStatus?: number } | undefined
   const http: Array<{ url: string; method: string; body: unknown; idempotencyKey: string | null }> = []
   const authority = (): ManagedChatAuthority & { previousRootTurnId: string | null; knownRootTurnIds: string[] } => ({ state: "authorized",
     identity, canvasId: null, providerSessionId: sessionId, rootTurnId,
@@ -631,7 +632,13 @@ function normalChatFixture(continuation = false, project = "proj_normal_fixture"
     const method = options?.method ?? "GET", body = options?.body ? JSON.parse(String(options.body)) : null
     http.push({ url: String(url), method, body, idempotencyKey: new Headers(options?.headers).get("Idempotency-Key") })
     if (loseCreate) throw new Error("Private transport secret")
-    if (method === "POST" && String(url).endsWith("/events")) return new Response(null, { status: 202, headers: { "x-request-id": "req_normal" } })
+    if (method === "POST" && String(url).endsWith("/events")) {
+      const isToolResult = body?.events[0]?.type === "agent.session.input.tool_result"
+      return new Response(null, { status: isToolResult ? pendingFunding?.resultStatus ?? 202 : 202, headers: { "x-request-id": "req_normal" } })
+    }
+    const session = { id: "sess_normal", status: "requires_action",
+      required_actions: pendingFunding ? [pendingFunding.action] : [] }
+    if (pendingFunding && method === "GET" && String(url).endsWith("/sess_normal")) return Response.json(session)
     const root = (id: string) => ({ ...turn(null), id, session_id: "sess_normal", subagent_id: null })
     const frames = [
       ...(!continuation ? [{ type: "agent.session.created", event_id: "event_session", session: { id: "sess_normal", ...(body?.spend_control ? { spend_control: body.spend_control } : {}) } }] : []),
@@ -639,7 +646,12 @@ function normalChatFixture(continuation = false, project = "proj_normal_fixture"
         { type: "agent.session.turn.output_text.delta", event_id: "old_text", session_id: "sess_normal", turn_id: "turn_older", delta: "Old hidden reply" }] : []),
       { type: "agent.session.turn.created", event_id: "created", session_id: "sess_normal", turn_id: "turn_normal", turn: root("turn_normal") },
       { type: "agent.session.turn.output_text.delta", event_id: "text", session_id: foreign ? "sess_foreign" : "sess_normal", turn_id: "turn_normal", delta: reply },
-      { type: "agent.session.turn.completed", event_id: "done", session_id: "sess_normal", turn_id: "turn_normal", turn: root("turn_normal"), usage: null },
+      ...(pendingFunding ? [
+        { type: "agent.session.requires_action", event_id: "pending", session },
+        ...(pendingFunding.duplicate ? [{ type: "agent.session.requires_action", event_id: "duplicate_pending", session }] : []),
+      ] : []),
+      { type: "agent.session.turn." + (pendingFunding?.terminal ?? "completed"), event_id: "done", session_id: "sess_normal", turn_id: "turn_normal",
+        turn: { ...root("turn_normal"), status: pendingFunding?.terminal ?? "completed" }, usage: null },
     ]
     return new Response(frames.map(event => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n",
       { headers: { "content-type": "text/event-stream", "x-request-id": "req_normal" } })
@@ -649,8 +661,101 @@ function normalChatFixture(continuation = false, project = "proj_normal_fixture"
       boundEvidence: null, maxCredits: 1, tariff: { model: "gpt-6.1-sol", version: "test", inputMicrodollarsPerMillion: 1,
         cachedMicrodollarsPerMillion: 0, outputMicrodollarsPerMillion: 1, microdollarsPerCredit: 1 } } }
   return { input, port, http, revoke: () => { revoked = true }, lost: () => { loseCreate = true },
-    foreign: () => { foreign = true }, reply: (text: string) => { reply = text } }
+    foreign: () => { foreign = true }, reply: (text: string) => { reply = text },
+    pending: (request: NonNullable<typeof pendingFunding>) => { pendingFunding = request } }
 }
+
+describe("staging managed funding turns", () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  const args = { operation: "compare", activity: "Food pantry", notices: ["12345", "67890"], refresh: true }
+  const action = { type: "function_call", name: "workspace_funding", turn_id: "turn_normal", call_id: "call_funding", arguments: args }
+  const fundingReply = "[Official notice](https://www.grants.gov/search-results-detail/12345) was checked recently."
+
+  function fixture(continuation = false) {
+    const f = normalChatFixture(continuation)
+    vi.stubEnv("WORKSPACE_AI_MANAGED_FUNDING_ENABLED", "1")
+    const staging = { policyId: "e9c195b3-cc4e-53f1-90e3-92e413111c28", environment: "staging" as const, providerProjectId: f.input.providerProjectId }
+    const configurationHash = managedNormalChatConfigurationHash(f.input.providerProjectId, staging)
+    Object.assign(f.port.identity, { configurationHash })
+    f.input.configuration = { ...f.input.configuration, configurationHash, generationEnabled: true, maxCredits: 0, staging }
+    const funding = vi.fn(async () => fundingReply)
+    f.input.funding = funding
+    f.pending({ action })
+    return { ...f, funding }
+  }
+
+  it.each([false, true])("records the app result through the existing driver on an authorized root (continuation %j)", async continuation => {
+    const f = fixture(continuation), onAnswerDelta = vi.fn()
+    expect(await runManagedNormalChatTurn({ ...f.input, onAnswerDelta })).toMatchObject({
+      state: "recorded", snapshot: { result: { summary: fundingReply } },
+    })
+    if (!continuation) expect(f.http[0].body).toMatchObject({ agent: { tools: [
+      { type: "function", name: "workspace_funding", async: false, parameters: { additionalProperties: false, required: ["operation", "activity", "notices", "refresh"] } },
+    ] } })
+    expect(f.funding).toHaveBeenCalledExactlyOnceWith(args, expect.any(AbortSignal))
+    expect(f.port.claim).toHaveBeenCalledBefore(f.funding)
+    expect(f.http.at(-2)).toMatchObject({ method: "GET" })
+    expect(f.http.at(-1)).toMatchObject({ method: "POST", idempotencyKey: expect.stringMatching(/^[a-f0-9]{64}$/), body: { events: [
+      { type: "agent.session.input.tool_result", turn_id: "turn_normal", call_id: "call_funding", success: true, output: "Workspace replied to the user." },
+    ] } })
+    expect(JSON.stringify(f.http)).not.toContain(fundingReply)
+    expect(onAnswerDelta).not.toHaveBeenCalled()
+  })
+
+  it.each(["wrong turn", "extra input", "invalid write", "oversized", "duplicate", "unconfirmed submit", "revoked"])(
+    "does not expose a funding result after %s", async failure => {
+      const f = fixture(), onAnswerDelta = vi.fn()
+      if (failure === "wrong turn") f.pending({ action: { ...action, turn_id: "turn_old" } })
+      if (failure === "extra input") f.pending({ action: { ...action, arguments: { ...args, privateScope: "untrusted" } } })
+      if (failure === "invalid write") f.pending({ action: { ...action, arguments: { ...args, operation: "pass" } } })
+      if (failure === "oversized") f.pending({ action: { ...action, arguments: " ".repeat(1600) + "{}" } })
+      if (failure === "duplicate") f.pending({ action, duplicate: true })
+      if (failure === "unconfirmed submit") f.pending({ action, resultStatus: 200 })
+      if (failure === "revoked") f.funding.mockImplementationOnce(async () => { f.revoke(); return fundingReply })
+      expect(await runManagedNormalChatTurn({ ...f.input, onAnswerDelta })).toMatchObject({ state: "unknown" })
+      expect(f.funding).toHaveBeenCalledTimes(["duplicate", "unconfirmed submit", "revoked"].includes(failure) ? 1 : 0)
+      expect(f.port.complete).not.toHaveBeenCalled()
+      expect(onAnswerDelta).not.toHaveBeenCalled()
+      expect(JSON.stringify(f.http)).not.toContain(fundingReply)
+    },
+  )
+
+  it("lets the app resolve an explicit contextual write without a model-supplied notice", async () => {
+    const f = fixture()
+    const contextual = { operation: "add", activity: null, notices: [], refresh: false }
+    f.pending({ action: { ...action, arguments: contextual } })
+    expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "recorded" })
+    expect(f.funding).toHaveBeenCalledExactlyOnceWith(contextual, expect.any(AbortSignal))
+  })
+
+  it("settles a failed terminal without the app result", async () => {
+    const f = fixture()
+    f.pending({ action, terminal: "failed" })
+    expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "recorded", snapshot: { status: "failed", result: null } })
+    expect(f.port.complete).toHaveBeenCalledWith(expect.objectContaining({ outcome: "failed", summary: null }))
+  })
+
+  it.each(["non-staging", "missing callback", "member billing", "wrong hash"])(
+    "blocks %s funding before admission or credentials", async failure => {
+      const f = fixture()
+      if (failure === "non-staging") delete f.input.configuration.staging
+      if (failure === "missing callback") delete f.input.funding
+      if (failure === "member billing") f.input.configuration.memberBillingEnabled = true
+      if (failure === "wrong hash") f.input.configuration.configurationHash = "f".repeat(64)
+      expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ state: "denied", reserved: false })
+      expect(f.port.reserve).not.toHaveBeenCalled()
+      expect(f.input.loadClient).not.toHaveBeenCalled()
+    },
+  )
+
+  it("does not enable funding without a staging deployment, even with normal generation enabled", () => {
+    vi.stubEnv("WORKSPACE_AI_MANAGED_FUNDING_ENABLED", "1")
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENABLED", "1")
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENVIRONMENT", "")
+    expect(managedNormalChatDeployment()).toMatchObject({ fundingEnabled: false, configuration: { generationEnabled: false } })
+  })
+})
 
 describe("bounded commercial managed chat", () => {
   const financial = { memberBillingEnabled: true, sessionSpendLimitCents: 2,

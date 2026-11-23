@@ -24,7 +24,6 @@ export default defineConfig({
     { name: "fixture-server-action-boundary", enforce: "pre", resolveId(source, importer) {
       if (source === "../../_lib/workspace-actions" && importer?.includes("/workspace-board/workspace-board-canvas-")) return resolve(__dirname, "board-save-actions.ts")
       if (source === "../managed-document-actions") return actions
-      if (source === "../chat-funding-actions" || source === "../chat-funding-decision-actions") return actions
       if (source === "../managed-plan-form-actions") return "\0fixture-managed-plan-form-actions"
       if (source === "../memory-actions" && importer?.includes("workspace-ai/components/")) return resolve(__dirname, "memory-actions.ts")
       if ((source === "@/features/workspace-objectives/client" || source === resolve(repo, "src/features/workspace-objectives/client")) && importer?.endsWith("workspace-chat-planning.tsx")) return resolve(repo, "src/features/workspace-objectives/components/planning-sidebar-surface.tsx")

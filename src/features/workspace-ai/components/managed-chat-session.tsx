@@ -2,7 +2,7 @@
 
 import { chatRoleRequired } from "../lib/research-conversation"
 
-import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ComponentProps } from "react"
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ComponentProps } from "react"
 import { z } from "zod"
 import styles from "./managed-chat-session.module.css"
 import type { ComposerCommands } from "@/lib/workspace/composer-commands"
@@ -16,6 +16,7 @@ import { quoteWorkspaceResearch, stopWorkspaceResearch } from "../research-actio
 import { COMPOSER_SIGNED_OUT_EVENT, readConversationSelection, writeConversationSelection } from "../lib/conversation-composer-draft"
 import { loadManagedChatDraft, removeManagedChatDraft, saveManagedChatDraft, type ManagedChatDraft } from "../lib/managed-chat-draft"
 import { readManagedChatStream } from "../lib/managed-chat-stream"
+import { parseManagedFundingReply } from "../lib/managed-funding-reply"
 import { parseManagedDocumentDraft } from "../lib/managed-document-draft"
 import { parseManagedPlanFormPreview } from "../lib/managed-plan-form-preview"
 import type { NewObjectiveTarget } from "../research-types"
@@ -32,14 +33,9 @@ import { ResearchConversationView } from "./research-conversation-view"
 import { useResearchConversation } from "./use-research-conversation"
 import { WorkspaceChatKitReview } from "./workspace-chatkit-review"
 
-const ChatFundingComparison = lazy(() => import("@/features/workspace-finance/client")
-  .then(module => ({ default: module.ChatFundingComparison })))
-
 type Props = Omit<NewObjectiveTarget, "mode"> & {
   userId: string; disabled: boolean; commands?: ComposerCommands; openDocument?: () => void
-  fundingResources?: readonly { id: string; title: string; revision: number }[]
-  fundingResourceId?: string
-  onOpenPlan?: (id: string) => void; onProposal?: ComponentProps<typeof WorkspaceChatKitReview>["onProposal"]
+  onOpenPlan?: (id: string) => void; onWorkAdded?: () => void | Promise<unknown>; onProposal?: ComponentProps<typeof WorkspaceChatKitReview>["onProposal"]
 }
 type Quote = {
   maximumCredits: number; tariffVersion: string; billingMode?: "staging_allowance"; availableCredits?: number
@@ -76,12 +72,11 @@ function renderPrompt(prompt: string) {
   } catch { return prompt }
 }
 
-export function ManagedChatSession({ userId, organizationId, canvasId, revision, disabled, commands, openDocument, fundingResources, fundingResourceId, onOpenPlan, onProposal }: Props) {
+export function ManagedChatSession({ userId, organizationId, canvasId, revision, disabled, commands, openDocument, onOpenPlan, onWorkAdded, onProposal }: Props) {
   const scope = useMemo(() => ({ userId, organizationId, canvasId }), [userId, organizationId, canvasId])
   const target = useMemo(() => ({ mode: "new_objective" as const, organizationId, canvasId, revision }), [organizationId, canvasId, revision])
   const panelId = useId()
   const [checkingAccess, setCheckingAccess] = useState(false)
-  const [fundingOpen, setFundingOpen] = useState(false)
   const accessVersion = useRef(0)
   const [signedOut, setSignedOut] = useState(false), [minimized, minimize] = useState(false)
   const [quote, setQuote] = useState<Quote | null>(null), [reason, setReason] = useState<string | null>(null)
@@ -134,7 +129,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
   }, undefined, () => readConversationSelection(scope), () => { if (!submitLock.current) select(null) })
   const revalidateAccess = useEffectEvent(async () => {
     const version = ++accessVersion.current
-    setFundingOpen(false); setCheckingAccess(true); setPartial(""); setActivity(""); setApproval(null)
+    setCheckingAccess(true); setPartial(""); setActivity(""); setApproval(null)
     run.current?.controller.abort()
     await Promise.all([conversation.retry(), refreshQuote()])
     if (alive.current && version === accessVersion.current) setCheckingAccess(false)
@@ -179,6 +174,13 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [receipt && receipt.id, verified, scope, selection, target])
   const current = conversation.turns.at(-1)
+  const lastWorkReceipt = useRef<string | undefined>(undefined)
+  const workReceipt = current && !current.unavailable && parseManagedFundingReply(current.summary ?? "")?.workAdded ? current.id : undefined
+  useEffect(() => {
+    if (!verified || !workReceipt || !onWorkAdded || lastWorkReceipt.current === workReceipt) return
+    lastWorkReceipt.current = workReceipt
+    void Promise.resolve().then(onWorkAdded).catch(() => {})
+  }, [verified, workReceipt, onWorkAdded])
   const usable = current && !current.unavailable && current.rootId === selection ? current : undefined
   const awaiting = usable?.status === "running" || usable?.status === "reconciling"
   const reviewed = !usable?.applied && usable?.responseKind === "proposal" && usable.status === "succeeded"
@@ -288,6 +290,8 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
         <ResearchConversationView conversation={conversation} currentPrompt={draft?.text ?? ""} pending={sending} onOpenPlan={onOpenPlan} renderPrompt={renderPrompt}
           renderReply={turn => {
             const summary = turn.summary ?? ""
+            const funding = parseManagedFundingReply(summary)
+            if (funding) return <ResearchChatReply text={funding.text} />
             const documentDraft = parseManagedDocumentDraft(summary)
             if (documentDraft) return <ManagedDocumentCard key={turn.id} runId={turn.id} organizationId={organizationId}
               canvasId={canvasId} draft={documentDraft} disabled={disabled || sending} />
@@ -310,18 +314,9 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     {quote?.embedding && !sending && !awaiting && <ChatKitDocumentConsent key={JSON.stringify([parent, revision, quote.tariffVersion])} target={target} parent={parent} approved={approved} onApprove={setApproval} />}
     <PlanningComposerSlot disabled={disabled || sending || reviewBusy}>
     {verified && draft ? <ManagedChatComposer placeholder={minimized && empty ? invitation : "Plan anything…"} field={composerField} key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
-      commands={commands} openDocument={openDocument}
-      compareFunding={fundingResources?.length ? () => setFundingOpen(true) : undefined}
-      frozen={disabled || sending || reviewBusy || !verified}
+      commands={commands} openDocument={openDocument} frozen={disabled || sending || reviewBusy || !verified}
       sources={quote?.billingMode ? (quote.nativeContext ? "native" : "none") : "all"} sendDisabled={!quote || !approved || Boolean(financialReason) || Boolean(awaiting)}
       running={sending} stopping={stopping} onStop={() => void stop()} onSend={refs => void send(refs)} error={setError} /> : <ChatComposerPlaceholder unavailable={Boolean(historyError)} />}
     </PlanningComposerSlot>
-    {fundingOpen && fundingResources?.length ? <Suspense fallback={null}>
-      <ChatFundingComparison open={fundingOpen} onOpenChange={setFundingOpen} organizationId={organizationId} canvasId={canvasId}
-        resources={fundingResources} initialResourceId={fundingResourceId} onCloseAutoFocus={event => {
-          event.preventDefault()
-          composerField.current?.focus({ preventScroll: true })
-        }} />
-    </Suspense> : null}
   </div>
 }

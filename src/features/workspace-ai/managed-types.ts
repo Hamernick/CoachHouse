@@ -125,6 +125,8 @@ export type { ManagedQuestionReadRequest, ManagedQuestionDraftRequest, ManagedQu
 export type ManagedQuestionCancelActionResult = { ok: true; requested: boolean; questionCanceled: boolean }
   | { error: string; questionCanceled: boolean }
 
+export type { ManagedFundingToolArguments } from "./lib/managed-funding-tool"
+
 export type ManagedNormalChatInput = {
   port: import("./managed-conversation-types").ManagedChatPort
   configuration: import("./managed-conversation-types").ManagedConversationConfiguration
@@ -132,6 +134,8 @@ export type ManagedNormalChatInput = {
   providerProjectId: string
   /** Separate default-OFF tool profile; never inferred from provider output. */
   questionsEnabled?: boolean
+  /** Actor- and canvas-bound application handler. Its output never reaches the provider. */
+  funding?: (args: import("./lib/managed-funding-tool").ManagedFundingToolArguments, signal: AbortSignal) => Promise<string>
   /** Exact bounded current disclosure from P01; absent never clears retained sources. */
   nativeDisclosure?: import("./managed-conversation-types").ManagedNativeContextPrepared["disclosure"]
   /** Called only after authoritative admission AND the sole durable claim. */

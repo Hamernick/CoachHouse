@@ -5,6 +5,7 @@ import type { AgentTextParam } from "openai/resources/beta/agents/agents"
 import { managedDocumentDraftSchema, parseManagedDocumentDraft } from "../lib/managed-document-draft"
 import { managedPlanFormConfigSchema, parseManagedPlanFormPreview } from "../lib/managed-plan-form-preview"
 import { validManagedFormReply } from "./managed-form-authoring"
+import { parseManagedFundingReply } from "../lib/managed-funding-reply"
 import { researchFormOutputsEnabled } from "./research-output-config"
 
 const message = z.strictObject({ kind: z.literal("message"), text: z.string().trim().min(1).max(1300) })
@@ -28,13 +29,13 @@ export function managedDocumentOutputConfig(): { instructions: string; format: N
 }
 
 export function normalizeManagedChatReply(output: string, structured: boolean): string | null {
-  if (!structured) return output.trim() && validManagedFormReply(output) ? output : null
+  if (!structured) return output.trim() && !parseManagedFundingReply(output) && validManagedFormReply(output) ? output : null
   try {
     const parsed = (researchFormOutputsEnabled() ? documentOrFormReply : documentReply).safeParse(JSON.parse(output))
     if (!parsed.success) return null
     const { result } = parsed.data
     if (result.kind === "message") {
-      return parseManagedDocumentDraft(result.text) || parseManagedPlanFormPreview(result.text) ? null : result.text
+      return parseManagedDocumentDraft(result.text) || parseManagedPlanFormPreview(result.text) || parseManagedFundingReply(result.text) ? null : result.text
     }
     return JSON.stringify(result)
   } catch { return null }

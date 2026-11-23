@@ -10,6 +10,7 @@ import { researchRunSchema } from "./research-run"
 import { storedConversationTarget, savedConversationPlan } from "./conversation-target"
 import { assertResearchProvenance, assertResearchSourcesAccessible } from "./research-result-access"
 import { ResearchRecoveryError } from "./research-recovery"
+import { assertManagedFundingReplyAccess } from "./managed-funding-operation"
 
 /** Readable history is not an executable proposal. Do not call readResearchRun:
  * that checks current proposal applicability and may reject unrelated board edits.
@@ -32,6 +33,7 @@ export async function readConversationHistoryTurn(context: ResearchContext, entr
     const result = researchResultSchema.parse(JSON.parse(raw.proposal ?? "null"))
     assertResearchProvenance(result, raw.id, target)
     await assertResearchSourcesAccessible(context, result, "history")
+    await assertManagedFundingReplyAccess(context, result.summary)
     if (result.responseKind === "answer" || result.responseKind === "clarify") sources = result.sources
   }
   const saved = savedConversationPlan(context, raw.id)

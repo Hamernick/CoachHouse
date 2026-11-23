@@ -9,3 +9,9 @@ export { loadOpportunitySourceOptions } from "./server/opportunity-sources"
 export { mapOrganizationFinanceOpportunity, loadOrganizationFinanceOpportunities } from "./server/opportunities"
 
 export { opportunityCalendarEvents } from "./lib/opportunity-calendar"
+
+export { loadChatFundingComparison, refreshSavedChatFundingComparison } from "./server/chat-funding-comparison"
+export { decideChatFundingMatch } from "./server/chat-funding-decision"
+export { addChatFundingOpportunityToWork } from "./server/chat-funding-work"
+export type { ResourceOpportunityMatch } from "./matching-types"
+export { opportunityValueLabel } from "./lib/opportunity-matching"

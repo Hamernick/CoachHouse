@@ -28,6 +28,11 @@ const report: Particle = {
   ...workshop, id: "00000000-0000-4000-8000-000000000101", title: "Annual report",
   data: { target: null, current: null, unit: "" },
 }
+const opportunity: Particle = {
+  ...common, id: "00000000-0000-4000-8000-000000000011", type: "activity", title: "Neighborhood Grant",
+  data: { template: "task", steps: [], widget: { kind: "opportunity", organizationId: viewerId,
+    opportunityId: "00000000-0000-4000-8000-000000000012", work: {} } },
+}
 function Fixture() {
   const [open, setOpen] = useState(true)
   const [view, setView] = useState(closedWorkView)
@@ -38,6 +43,7 @@ function Fixture() {
   const nodes = useWorkParticleMotion(targets, "fixture")
   return <div data-work-chat-host style={{ position: "relative", margin: "80px auto", width: "50vw" }}>
     <button data-chatkit-disclosure aria-expanded={open} onClick={() => setOpen(!open)}>Toggle chat</button>
+    <button onClick={() => setRecords(items => items.some(item => item.id === opportunity.id) ? items : [...items, opportunity])}>Load saved opportunity</button>
     {open && <div style={{ height: 280 }}>Chat</div>}
     <WorkSidebar particles={records} openIds={view.open.map(item => item.id)} onPreview={id => setView(v => ({ ...v, hover: id ? { id, position: { x: 0, y: 0 } } : null }))}
       itemActions={item => ({

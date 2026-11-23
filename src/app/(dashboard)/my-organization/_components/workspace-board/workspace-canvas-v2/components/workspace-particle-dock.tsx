@@ -9,7 +9,7 @@ import {
   type ParticleLibraryTool,
   type useParticleFlow,
 } from "@/features/workspace-particles/client"
-import { WorkSidebar, toggleWork, reorderObjectiveOperations, type WorkParticleView } from "@/features/workspace-objectives/client"
+import { WorkSidebar, toggleWork, reorderWorkOperations, type WorkParticleView } from "@/features/workspace-objectives/client"
 import { WorkspaceCanvasChatContext } from "./workspace-canvas-chat"
 import { WorkspaceCanvasOverlayDrawer } from "./workspace-canvas-overlay-drawer"
 import type { WorkspaceOverlayDrawerProps } from "./workspace-overlay-drawer-props"
@@ -121,7 +121,7 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
                 }}
                 onMove={particles.editable ? (id, target) => {
                   const graph = particles.getCurrentGraph()
-                  if (graph) void particles.commit(reorderObjectiveOperations(graph.particles, id, target), { optimistic: true })
+                  if (graph) void particles.commit(reorderWorkOperations(graph.particles, id, target), { optimistic: true })
                 } : undefined}
               />
             )}

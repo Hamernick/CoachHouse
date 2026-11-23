@@ -33,7 +33,7 @@ export async function resourceMatchContext(input:unknown, writing:boolean) {
   const selected=resources[0]
   const visible=await projectParticleGraphAudience(selected.graph,actor.user.id)
   if(!visible.particles.some(resource=>resource.id===target.resourceId))throw new Error("This resource is unavailable.")
-  return {...actor,resource:selected.resource,canvasId:selected.canvasId,target}
+  return {...actor,resource:selected.resource,canvasId:selected.canvasId,target,graph:visible}
 }
 export async function resourceMatchRpc(ctx:Awaited<ReturnType<typeof resourceMatchContext>>,action:string,payload:Json=[]) {
   const {data,error}=await createSupabaseAdminClient({actorId:ctx.user.id,requestTimeoutMs:10000}).rpc("manage_resource_opportunity_matches",{p_action:action,p_org_id:ctx.target.organizationId,p_actor_id:ctx.user.id,p_resource_id:ctx.resource.id,p_revision:ctx.resource.revision,p_canvas_id:ctx.canvasId,p_payload:payload})
