@@ -98,14 +98,51 @@ test("generated form edit, keyboard Add, answer routing, denial and reopen in na
     await expect(page.getByRole("status").filter({hasText:"Next step Book weekend shift"})).toBeVisible()
     expect(db.sql("select revision from public.workspace_plan_form_answers")).toBe("2")
     expect(db.sql("select form_id from public.organization_workspace_placements")).toBe(sourceId)
-    // Round-trip a non-form board change through the actor-bound CAS. The board
-    // writer strips the read projection and retains the independently stored binding.
-    expect(db.sql(`begin; set local request.jwt.claim.role='service_role'; set local request.headers='{"x-coach-house-actor-id":"${db.org}"}';
+    // Save a plan edit before entering the hold. Projected widget data remains
+    // separate from the raw board and the actor's saved execution.
+    const claims = `set local request.jwt.claim.role='service_role';
+      set local request.headers='{"x-coach-house-actor-id":"${db.org}"}';`
+    const boardWrite = `begin; ${claims}
       with scope as (select state,updated_at,public.read_workspace_canvas_projection('${db.org}','${db.org}')->'state' visible
       from public.organization_workspace_boards where org_id='${db.org}') select public.commit_workspace_board('${db.org}','${db.org}',
-      updated_at,state,jsonb_set(visible,'{particleGraph,revision}',to_jsonb((visible#>>'{particleGraph,revision}')::int+1)),visible) from scope; commit;`)).toBe("t")
+      updated_at,state,jsonb_set(jsonb_set(visible,'{particleGraph,revision}',to_jsonb((visible#>>'{particleGraph,revision}')::int+1)),
+        '{particleGraph,particles,0,data,planning,plans,0,title}',to_jsonb('Volunteer shifts saved'::text)),visible) from scope; commit;`
+    expect(db.sql(boardWrite)).toBe("t")
+    expect(db.sql(`select state#>>'{particleGraph,particles,0,data,planning,plans,0,title}'
+      from public.organization_workspace_boards where org_id='${db.org}'`)).toBe("Volunteer shifts saved")
     expect(db.sql(`select state::text like '%"planStep"%' from public.organization_workspace_boards where org_id='${db.org}'`)).toBe("f")
-    expect(db.board().particles.some((p:{id:string})=>p.id===saved.placementId)).toBeTruthy()
+
+    const retainedRows = () => db.sql(`select jsonb_build_object(
+      'board',(select to_jsonb(b) from public.organization_workspace_boards b where org_id='${db.org}'),
+      'form',(select to_jsonb(f) from public.organization_forms f where id='${sourceId}'),
+      'placement',(select to_jsonb(p) from public.organization_workspace_placements p where id='${saved.placementId}'),
+      'binding',(select to_jsonb(s) from public.workspace_plan_form_steps s where placement_id='${saved.placementId}'),
+      'answer',(select to_jsonb(a) from public.workspace_plan_form_answers a where actor_id='${db.org}'),
+      'operations',(select jsonb_agg(to_jsonb(o) order by operation_id) from public.organization_form_source_operations o
+        where org_id='${db.org}'));`)
+    const retained = retainedRows()
+    const staleAnswer = JSON.stringify({ ...saved, answer: "Weekday", revision: 2, operationId: db.id(2069) }).replaceAll("'", "''")
+    await db.withRollbackWriteHold(() => {
+      expect(() => db.sql("set lock_timeout='250ms'; " + boardWrite.replace("Volunteer shifts saved", "Stale plan edit"))).toThrow(/Workspace permission or content is changing; retry/)
+      expect(() => db.sql(`begin; set local lock_timeout='250ms'; set local role service_role; ${claims}
+        select public.workspace_plan_form_step('${db.org}','${staleAnswer}'::jsonb); commit;`)).toThrow(/lock timeout/)
+      // Use the previous form projector with the current schema and the live
+      // fixture state. Its output contains the existing form but no plan answer.
+      const priorGraph = JSON.parse(db.sql(`begin; ${claims}
+        select public.project_forms_before_plan_steps('${db.org}','default',state,'${db.org}')->'particleGraph'
+        from public.organization_workspace_boards where org_id='${db.org}'; commit;`))
+      expect(priorGraph.particles).toContainEqual(expect.objectContaining({
+        id: saved.placementId, title: "Shift availability",
+        data: expect.objectContaining({ widget: expect.objectContaining({ kind: "form", source: expect.objectContaining({ id: sourceId }) }) }),
+      }))
+      expect(priorGraph.particles[0].data.planning.plans[0].title).toBe("Volunteer shifts saved")
+      expect(JSON.stringify(priorGraph)).not.toContain("planStep")
+      expect(retainedRows()).toBe(retained)
+    })
+    expect(retainedRows()).toBe(retained)
+    await page.reload()
+    await expect(choices).toHaveValue("Weekend")
+    await expect(page.getByRole("status").filter({hasText:"Next step Book weekend shift"})).toBeVisible()
 
     // Drag the same saved source onto another plan, even though the decision particle is reused.
     await page.getByRole("combobox",{name:"Plan step",exact:true}).selectOption({index:2})

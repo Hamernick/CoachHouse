@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -35,6 +35,36 @@ export async function planFormDatabase() {
   const connection = ["-h",folder,"-p","55432","-U","postgres"]
   const run = (bin:string, args:string[], input?:string) => execFileSync(bin,args,{env,input,encoding:"utf8",stdio:["pipe","pipe","pipe"]}).trim()
   const sql = (command:string) => run("psql",["-XqAt","-v","ON_ERROR_STOP=1",...connection,"-d",database],command)
+  async function withRollbackWriteHold(check: () => void) {
+    const session = spawn("psql", ["-XqAt", "-v", "ON_ERROR_STOP=1", ...connection, "-d", database], { env })
+    let stderr = ""
+    session.stderr.on("data", chunk => { stderr += chunk.toString() })
+    session.stdin.on("error", () => { /* The process result reports startup or connection errors. */ })
+    const exited = new Promise<number | null>((done, reject) => {
+      session.once("error", reject)
+      session.once("close", done)
+    })
+    const ready = new Promise<void>(done => {
+      let stdout = ""
+      session.stdout.on("data", chunk => {
+        stdout += chunk.toString()
+        if (stdout.includes("write hold acquired")) done()
+      })
+    })
+    try {
+      session.stdin.write(`begin; set local idle_in_transaction_session_timeout='20s';
+        lock table public.organization_workspace_boards, public.organization_forms, public.organization_form_source_operations,
+          public.organization_workspace_placements, public.organization_form_canvas_clocks,
+          public.workspace_plan_form_steps, public.workspace_plan_form_answers in share mode nowait;
+        select 'write hold acquired';\n`)
+      await Promise.race([ready, exited.then(() => { throw new Error(stderr || "Write hold ended before acquisition.") })])
+      check()
+    } finally {
+      session.stdin.end("rollback;\n")
+      const code = await exited
+      if (code !== 0) throw new Error(stderr || "Write hold did not release cleanly.")
+    }
+  }
   let started = false
   const close = () => {
     if(started) run("pg_ctl",["-D",join(folder,"data"),"-m","fast","-w","stop"])
@@ -83,7 +113,7 @@ export async function planFormDatabase() {
         return {id:runId,status:"succeeded",result:{responseKind:"answer",summary:JSON.stringify(generated)}}
       }}})
     const actions = requireFrom(bundle) as typeof import("../../../src/features/workspace-ai/managed-plan-form-actions")
-    return { close, actions, rpc, sql, org, recordGeneration:(runId:string)=>{generatedRunId=runId}, actor:(value:string)=>{actor=value}, id,
+    return { close, actions, rpc, sql, withRollbackWriteHold, org, recordGeneration:(runId:string)=>{generatedRunId=runId}, actor:(value:string)=>{actor=value}, id,
       board: () => { const result=rpc("read_workspace_canvas_projection",{}); if(result.error) throw Error(result.error.message); return result.data.state.particleGraph } }
   } catch(error) { close(); throw error }
 }

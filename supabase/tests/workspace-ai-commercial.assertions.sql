@@ -71,16 +71,20 @@ begin
  perform public.assert_ai((select prompt='The preserved draft' from public.workspace_ai_runs where id=resumed_id),'same prompt is durable');
  perform public.assert_ai(public.workspace_ai_managed_chat_claim_locked(resumed_id,owner_id,owner_id,
    jsonb_build_object('kind','start','providerSessionId',null,'inputHash',repeat('a',64)))->>'state'='claimed','reserved input receives one dispatch claim');
- update public.workspace_ai_runs set provider_response_id='fixture-session',proposal='fixture answer',
+ update public.workspace_ai_runs set provider_response_id='fixture-session',
+   proposal='{"title":"Saved chat","summary":"fixture answer","responseKind":"answer"}',
    usage=jsonb_set(usage,'{managed,binding}',jsonb_build_object('rootTurnId','fixture-root')) where id=resumed_id;
  terminal:=jsonb_build_object('outcome','succeeded','replyKind','answer','replyText','fixture answer','providerSessionId','fixture-session',
    'rootTurnId','fixture-root','observationSequence',1,'usage',null);
  perform public.assert_ai(public.workspace_ai_managed_chat_record_locked(resumed_id,owner_id,owner_id,terminal)->>'memberBilling'='pending_usage',
    'missing usage retains hold');
  perform public.assert_ai((select settled_at is null and charged_credits is null from public.workspace_ai_runs where id=resumed_id),'unknown usage never releases hold');
- -- A policy update applies to later requests. This run still uses its saved tariff.
- update public.ai_credit_policy set managed_commercial_profile=jsonb_set(managed_commercial_profile,'{tariff}',
+ -- Close admission before rollback and drain the already claimed turn by its own identity.
+ -- The rate change only applies to later requests.
+ update public.ai_credit_policy set enabled=false,managed_commercial_profile=jsonb_set(managed_commercial_profile,'{tariff}',
    rates||jsonb_build_object('version','fixture-v2','outputMicrodollarsPerMillion',10000000)) where id;
+ perform public.assert_ai(pg_temp.commercial_admit(gen_random_uuid(),owner_id)->>'reason'='ai_disabled',
+   'rollback drain denies new paid chat admission');
  terminal:=terminal||jsonb_build_object('operation','usage','observationSequence',2,'usage',jsonb_build_object('inputTokens',1500,'cachedInputTokens',0,'outputTokens',500));
  perform public.assert_ai(public.workspace_ai_managed_chat_record_locked(resumed_id,owner_id,owner_id,terminal)->>'memberBilling'='settled','completed usage settles from held lots');
  perform public.workspace_ai_managed_chat_record_locked(resumed_id,owner_id,owner_id,terminal);
@@ -88,7 +92,15 @@ begin
  perform public.assert_ai((select count(*)=1 and sum(e.credits)=3 from public.ai_credit_entries e where e.run_id=resumed_id::uuid),'duplicate settlement cannot duplicate debit');
  perform public.assert_ai((select tariff=rates and provider_microdollars=2500 and settled_at is not null
    from public.workspace_ai_runs where id=resumed_id),'settlement uses the original rate and releases the unused hold');
- update public.ai_credit_policy set managed_commercial_profile=jsonb_set(managed_commercial_profile,'{tariff}',rates) where id;
+ result:=public.read_workspace_ai_run(resumed_id,owner_id,owner_id);
+ perform public.assert_ai(result->>'id'=resumed_id::text and result#>>'{target,conversation,id}'=resumed_id::text
+   and result#>>'{conversation_messages,0,parts,0,text}'='The preserved draft'
+   and result#>>'{conversation_messages,1,id}'=resumed_id::text||':assistant'
+   and result#>>'{conversation_messages,1,parts,0,text}'='fixture answer',
+   'settled chat keeps its original thread and messages through the admission hold');
+ update public.ai_credit_policy set enabled=true,managed_commercial_profile=jsonb_set(managed_commercial_profile,'{tariff}',rates) where id;
+ perform public.assert_ai(public.read_workspace_ai_run(resumed_id,owner_id,owner_id)=result,
+   'reopening admission leaves the reconciled chat unchanged');
  perform public.assert_ai(pg_temp.commercial_admit(cancel_id,owner_id)->>'state'='reserved','second draft admitted');
  perform public.assert_ai(public.workspace_ai_managed_chat_claim_locked(cancel_id,owner_id,owner_id,
    jsonb_build_object('kind','start','providerSessionId',null,'inputHash',repeat('a',64)))->>'state'='claimed','reserved input receives one dispatch claim');
