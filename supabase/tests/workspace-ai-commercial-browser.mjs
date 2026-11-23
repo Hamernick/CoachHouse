@@ -120,9 +120,15 @@ export async function startCommercialBrowserFixture() {
         const order = await preparePurchase({ id, orgId: ownerId, actorId: ownerId, pack, mode:"test", returnUrl:"http://localhost/workspace" })
         return createCreditCheckout(order,sdk(order,false))
       },
-      async confirmPurchase(id) {
+      async confirmPurchase(id, type = "checkout.session.completed") {
         const order = await readPurchase(id)
-        const event = { id:"evt_" + id, created: Math.floor(Date.parse(order.created_at)/1000), type:"checkout.session.completed", livemode:false, data:{object:session(order,true)} }
+        const event = {
+          id: `evt_${id}_${type}`,
+          created: Math.floor(Date.parse(order.created_at) / 1000),
+          type,
+          livemode: false,
+          data: { object: session(order, true) },
+        }
         const payload = JSON.stringify(event)
         const signature = stripe.webhooks.generateTestHeaderString({payload,secret:webhookSecret})
         return processAiCreditPurchase(stripe.webhooks.constructEvent(payload,signature,webhookSecret),sdk(order,true),"test")

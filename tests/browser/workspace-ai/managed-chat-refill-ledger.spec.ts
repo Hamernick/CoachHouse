@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test"
 import { aiCreditBalance } from "../../../src/features/ai-credits/lib"
 
+test.use({ locale: "en-US" })
+
 test("verified checkout funds the held draft and its saved reply survives browser reload", async ({ page, context }) => {
   test.setTimeout(120_000)
   const { startCommercialBrowserFixture } = await import("../../../supabase/tests/workspace-ai-commercial-browser.mjs")
@@ -70,7 +72,7 @@ test("verified checkout funds the held draft and its saved reply survives browse
     await page.reload()
     await expect(editor).toHaveValue(prompt)
     await page.getByRole("button", { name: "Buy credits" }).click()
-    await expect(page.getByRole("combobox", { name: "Credit pack" })).toContainText("1,000 credits")
+    await expect(page.getByRole("combobox", { name: "Credit pack" })).toHaveText("1,000 credits · $10.00")
     const checkoutOpened = page.waitForEvent("popup")
     await page.getByRole("button", { name: "Pay", exact: true }).click()
     const popup = await checkoutOpened
@@ -80,7 +82,12 @@ test("verified checkout funds the held draft and its saved reply survives browse
     await popup.getByRole("button", { name: "Confirm test payment" }).click()
     await expect(popup.getByText("Fixture payment confirmed.")).toBeVisible()
     await ledger.confirmPurchase(paidOrders[0])
-    expect(aiCreditBalance(await ledger.readAccount()).available).toBe(1000)
+    await ledger.confirmPurchase(paidOrders[0], "checkout.session.async_payment_succeeded")
+    const fundedAccount = await ledger.readAccount()
+    expect(fundedAccount.lots.filter(lot => lot.kind === "purchased")).toEqual([
+      expect.objectContaining({ credits: 1000, spent: 0, reserved: 0 }),
+    ])
+    expect(aiCreditBalance(fundedAccount).available).toBe(1000)
     await popup.close()
     await page.evaluate(() => window.dispatchEvent(new Event("focus")))
     await expect(page.getByText(/1,000 workspace credits available/)).toBeVisible()
