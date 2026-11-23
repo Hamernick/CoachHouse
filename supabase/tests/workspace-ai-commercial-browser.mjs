@@ -39,16 +39,21 @@ function seedExhaustedWallet(sql) {
     insert into public.ai_credit_packs(key,mode,price_id,credits,amount,currency,enabled)
       values('commercial-test','test','price_fixture',1000,1000,'usd',true);
     insert into public.ai_credit_allowance_rules(key,mode,price_id,label,credits,amount,currency,enabled)
-      values('browser-month','test','price_fixture_month','Verified monthly plan',1,2000,'usd',true);
+      values('browser-month','test','price_fixture_month','Verified monthly plan',1000,2000,'usd',true);
     insert into public.subscriptions(user_id,stripe_subscription_id,stripe_customer_id,status,metadata)
       values(:'owner','sub_browser','cus_browser','active','{"stripe_mode":"test"}');
     select public.bind_ai_credit_subscription(:'owner',:'owner','test','sub_browser','cus_browser',gen_random_uuid());
-    select public.grant_ai_credit_allowance('test','sub_browser','cus_browser','browser-month','in_browser',now()-interval '1 day',now()+interval '29 days');
-    insert into public.workspace_ai_runs(id,org_id,actor_id,request_hash,task,target,prompt,tariff,max_credits,max_provider_microdollars,
-      status,charged_credits,provider_microdollars,provider_cost_state,settled_at,proposal)
-      values(:'spent',:'owner',:'owner',repeat('a',64),'document','{}','Previous usage','{}',1,1,'succeeded',1,1,'measured',now(),'Previous result');
-    insert into public.ai_credit_entries(run_id,lot_id,credits) select :'spent',lot_id,1 from public.ai_credit_allowance_grants where invoice_id='in_browser';`,
-    { owner: ownerId, spent: randomUUID(), profile: JSON.stringify({ ...profile, mode: "test" }) })
+    select public.grant_ai_credit_allowance('test','sub_browser','cus_browser','browser-month','in_browser',now()-interval '14 days',now()+interval '16 days');
+    with spent as (
+      insert into public.workspace_ai_runs(id,org_id,actor_id,request_hash,task,target,prompt,tariff,max_credits,max_provider_microdollars,
+        status,charged_credits,provider_microdollars,provider_cost_state,created_at,settled_at,proposal)
+      select gen_random_uuid(),:'owner',:'owner',repeat('a',64),'document','{}','Previous usage','{}',125,1,
+        'succeeded',125,1,'measured',now()-n*interval '1 day',now()-n*interval '1 day','Previous result'
+        from generate_series(2,9) n returning id
+    )
+    insert into public.ai_credit_entries(run_id,lot_id,credits)
+      select spent.id,grant_row.lot_id,125 from spent cross join public.ai_credit_allowance_grants grant_row where invoice_id='in_browser';`,
+    { owner: ownerId, profile: JSON.stringify({ ...profile, mode: "test" }) })
 }
 
 /** Only Stripe's transport is simulated. The SDK signs/verifies a local event;

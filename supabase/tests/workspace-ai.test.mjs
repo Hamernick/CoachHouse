@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 
-import { execFileSync, spawnSync, spawn } from "node:child_process"
+import { execFile, execFileSync, spawnSync, spawn } from "node:child_process"
 import { accessSync, constants, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { promisify } from "node:util"
 import { pathToFileURL } from "node:url"
 import { testResearchDraftRace } from "./workspace-research-draft-races.mjs"
 import { testProviderExposureRaces } from "./workspace-ai-provider-exposure-races.mjs"
@@ -141,14 +142,39 @@ export function startCommercialDatabase() {
     "supabase/migrations/20261114190000_workspace_ai_managed_accounting.sql",
     "supabase/migrations/20261115170000_workspace_ai_managed_chat_accounting.sql",
     "supabase/migrations/20261123010000_managed_chat_commercial_credits.sql",
+    "supabase/migrations/20261123020000_ai_credit_anniversaries.sql",
+    "supabase/migrations/20261123021000_ai_credit_cancellation.sql",
   ]) commercialSql(source(path))
   return commercialSql
+}
+
+async function verifyConcurrentAnnualInvoice(sql) {
+  const org = "00000000-0000-0000-0000-000000000001"
+  sql(`
+    insert into public.subscriptions(user_id,stripe_subscription_id,stripe_customer_id,status,metadata)
+      values(:'org','sub_annual_race','cus_annual_race','active','{"stripe_mode":"test"}');
+    insert into public.ai_credit_allowance_rules(key,mode,price_id,label,credits,amount,currency,enabled)
+      values('annual-race','test','price_annual_race','Annual race',1000,24000,'usd',true);
+    select public.bind_ai_credit_subscription(:'org',:'org','test','sub_annual_race','cus_annual_race',gen_random_uuid());`, { org })
+  const statement = `select public.grant_ai_credit_allowance('test','sub_annual_race','cus_annual_race','annual-race',
+      'in_annual_race',current_date-interval '2 months',(current_date-interval '2 months')+interval '1 year');`
+  const deliver = () => promisify(execFile)(join(postgresDirectory, "psql"),
+    ["-h",socketDirectory,"-p",port,"-U","postgres","-d","commercial_ai","-XAtq","-v","ON_ERROR_STOP=1",
+      "-c","begin; set local role service_role;","-c",statement,"-c","select pg_sleep(0.1)","-c","commit"])
+  const [first, retry] = await Promise.all([deliver(), deliver()])
+  if (!first.stdout.trim() || first.stdout.trim() !== retry.stdout.trim()) throw new Error("Concurrent invoice deliveries returned different lots")
+  sql(`select public.assert_ai((select count(*)=1 from public.verified_ai_credit_periods where invoice_id='in_annual_race')
+    and (select count(*)=1 and sum(l.credits)=1000 from public.ai_credit_allowance_grants g
+      join public.ai_credit_lots l on l.id=g.lot_id where g.invoice_id='in_annual_race'), 'one annual receipt and installment under concurrent delivery');`)
 }
 
 async function verify() {
   const commercialSql = startCommercialDatabase()
   commercialSql(readFileSync(join(root, "supabase/tests/workspace-ai-commercial.assertions.sql"), "utf8"))
   console.log("[workspace-ai] Commercial eligibility, exhausted draft, verified refill replay, cap, reservation, settlement and cancellation passed.")
+  commercialSql(readFileSync(join(root, "supabase/tests/workspace-ai-anniversaries.assertions.sql"), "utf8"))
+  await verifyConcurrentAnnualInvoice(commercialSql)
+  console.log("[workspace-ai] Monthly and annual anniversaries, concurrent delivery, replay, paid-through cancellation and cap reset passed.")
   if (process.argv.includes("--commercial-only")) return
   runSql("supabase/tests/workspace-ai.assertions.sql")
   runSql("supabase/tests/workspace-research.assertions.sql")

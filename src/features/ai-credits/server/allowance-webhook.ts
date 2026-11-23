@@ -15,14 +15,15 @@ export async function processAiAllowanceInvoice(event: Stripe.Event, stripe: Str
   if (!binding) return
   const setup = await allowanceSetup(binding.org_id, binding.owner_id, mode)
   const subscription = await stripe.subscriptions.retrieve(subscriptionId)
-  const eligible = monthlyAllowanceSubscription(subscription, binding.owner_id, binding.customer_id, mode, setup.rules)
+  if (subscription.id !== binding.subscription_id || subscription.id !== subscriptionId) throw new Error("Allowance subscription identity mismatch.")
+  const eligible = monthlyAllowanceSubscription(subscription, binding.owner_id, binding.customer_id, mode, setup.rules, binding.subscription_id)
   if (!eligible) return
   try {
     const period = await verifyAllowancePeriod(subscription, eligible.rule, incoming.id, stripe)
     await grantAllowance(binding, eligible.rule, period)
   } catch (error) {
     if (!(error instanceof AllowanceIneligible)) throw error
-    // No trial, failed renewal, annual, proration, comped or expired-period grant.
+    // Ineligible invoices never establish an entitlement.
     // Transient provider/DB failures above still retry through the webhook owner.
   }
 }

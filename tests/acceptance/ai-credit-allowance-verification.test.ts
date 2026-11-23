@@ -6,7 +6,7 @@ import type { AllowanceRule } from "@/features/ai-credits/server/allowance-store
 const store = vi.hoisted(() => ({ allowanceSetup: vi.fn(), findAllowanceBinding: vi.fn(), grantAllowance: vi.fn() }))
 vi.mock("@/features/ai-credits/server/allowance-store", () => store)
 const owner = "75000000-0000-4000-8000-000000000001"
-const rule: AllowanceRule = { key: "monthly", mode: "test", price_id: "price_monthly", label: "Monthly", credits: 500, amount: 2000, currency: "usd", enabled: true, allow_discounted: false }
+const rule: AllowanceRule = { key: "monthly", mode: "test", price_id: "price_monthly", label: "Monthly", credits: 1000, amount: 2000, currency: "usd", enabled: true, allow_discounted: false }
 const start = Math.floor(Date.now() / 1000) - 86400, end = start + 30 * 86400
 function fixtures() {
   const subscription = { id: "sub_one", customer: "cus_one", livemode: false, status: "active", pause_collection: null, metadata: { user_id: owner },
@@ -31,14 +31,17 @@ describe("verified monthly allowances", () => {
     expect(monthlyAllowanceSubscription(f.subscription, owner, "cus_one", "test", [rule])?.rule).toEqual(rule)
     expect(await verifyAllowancePeriod(f.subscription, rule, "in_one", f.stripe)).toEqual({ invoiceId: "in_one", start, end })
   })
-  it("does not treat paid-like, annual, multiplied or paused subscriptions as eligible", () => {
+  it("excludes inactive, paused, unsupported interval and multiplied subscriptions", () => {
     for (const status of ["past_due", "incomplete", "trialing", "canceled"]) {
       const f = fixtures(); f.subscription.status = status as Stripe.Subscription.Status
       expect(monthlyAllowanceSubscription(f.subscription, owner, "cus_one", "test", [rule])).toBeNull()
     }
-    const f = fixtures(); f.subscription.items.data[0].price.recurring!.interval = "year"
+    const f = fixtures(); f.subscription.items.data[0].price.recurring!.interval = "week"
     expect(monthlyAllowanceSubscription(f.subscription, owner, "cus_one", "test", [rule])).toBeNull()
-    f.subscription.items.data[0].price.recurring!.interval = "month"; f.subscription.items.data[0].quantity = 2
+    f.subscription.items.data[0].price.recurring!.interval = "month"
+    f.subscription.pause_collection = { behavior: "void", resumes_at: null }
+    expect(monthlyAllowanceSubscription(f.subscription, owner, "cus_one", "test", [rule])).toBeNull()
+    f.subscription.pause_collection = null; f.subscription.items.data[0].quantity = 2
     expect(monthlyAllowanceSubscription(f.subscription, owner, "cus_one", "test", [rule])).toBeNull()
   })
   it("rejects foreign payer/customer/mode and changed commercial terms", () => {
@@ -91,6 +94,49 @@ describe("subscription invoice webhook", () => {
     vi.stubEnv("WORKSPACE_AI_ALLOWANCES_ENABLED", "true"); store.findAllowanceBinding.mockResolvedValue(null)
     await processAiAllowanceInvoice(event, f.stripe, "test"); expect(f.client.subscriptions.retrieve).not.toHaveBeenCalled()
     expect(store.grantAllowance).not.toHaveBeenCalled()
+  })
+  it.each([365, 366])("records the complete verified %i-day annual term for monthly installments", async days => {
+    const f = fixtures()
+    const item = f.subscription.items.data[0]
+    item.price.recurring!.interval = "year"
+    const annual = { ...rule, key: "annual", price_id: "price_annual", label: "Annual", amount: 20000 }
+    item.price.id = annual.price_id
+    item.price.unit_amount = annual.amount
+    f.line.amount = annual.amount
+    Object.assign(f.invoice, { total: annual.amount, amount_paid: annual.amount })
+    f.payment.amount_paid = annual.amount
+    f.intent.amount_received = annual.amount
+    f.line.pricing.price_details.price = annual.price_id
+    const binding = { org_id: owner, owner_id: owner, customer_id: "cus_one", subscription_id: "sub_one", mode: "test" }
+    store.findAllowanceBinding.mockResolvedValue(binding)
+    store.allowanceSetup.mockResolvedValue({ rules: [annual] })
+
+    // A one-month invoice cannot establish a year of entitlement.
+    await processAiAllowanceInvoice(event, f.stripe, "test")
+    expect(store.grantAllowance).not.toHaveBeenCalled()
+    item.current_period_end = f.line.period.end = start + days * 86400
+    await processAiAllowanceInvoice(event, f.stripe, "test")
+    expect(store.grantAllowance).toHaveBeenCalledWith(binding, annual, { invoiceId: "in_one", start, end: item.current_period_end })
+    expect(monthlyAllowanceSubscription(f.subscription, owner, "cus_one", "test", [rule])).toBeNull()
+    expect(monthlyAllowanceSubscription(f.subscription, owner, "cus_one", "test", [{ ...annual, credits: 12000 }])).toBeNull()
+  })
+  it("recovers a delayed paid invoice for an already bound cancellation only during its verified term", async () => {
+    const f = fixtures()
+    const binding = { org_id: owner, owner_id: owner, customer_id: "cus_one", subscription_id: "sub_one", mode: "test" }
+    f.subscription.status = "canceled"
+    store.findAllowanceBinding.mockResolvedValue(binding)
+    store.allowanceSetup.mockResolvedValue({ rules: [rule] })
+    expect(monthlyAllowanceSubscription(f.subscription, owner, "cus_one", "test", [rule])).toBeNull()
+    await processAiAllowanceInvoice(event, f.stripe, "test")
+    expect(store.grantAllowance).toHaveBeenCalledWith(binding, rule, { invoiceId: "in_one", start, end })
+
+    f.intent.latest_charge.refunded = true
+    await processAiAllowanceInvoice(event, f.stripe, "test")
+    f.intent.latest_charge.refunded = false
+    f.line.period = { start: start - 30 * 86400, end: start }
+    Object.assign(f.subscription.items.data[0], { current_period_start: f.line.period.start, current_period_end: f.line.period.end })
+    await processAiAllowanceInvoice(event, f.stripe, "test")
+    expect(store.grantAllowance).toHaveBeenCalledTimes(1)
   })
   it("uses the stored organization binding and lets transient failures retry", async () => {
     const f = fixtures(), binding = { org_id: owner, owner_id: owner, customer_id: "cus_one", subscription_id: "sub_one", mode: "test" }

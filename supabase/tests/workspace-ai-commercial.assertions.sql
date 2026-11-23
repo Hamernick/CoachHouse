@@ -1,8 +1,8 @@
 -- Disposable PostgreSQL fixture. No Stripe or model credentials are used.
 begin;
 select set_config('request.jwt.claim.role','service_role',true);
-create function pg_temp.commercial_admit(run_id uuid, actor uuid) returns jsonb language plpgsql as $$
-declare org constant uuid:='00000000-0000-0000-0000-000000000001'; profile jsonb;
+create function pg_temp.commercial_admit(run_id uuid, actor uuid, org uuid default '00000000-0000-0000-0000-000000000001') returns jsonb language plpgsql as $$
+declare profile jsonb;
 begin
  select managed_commercial_profile into profile from public.ai_credit_policy where id;
  perform set_config('request.headers',jsonb_build_object('x-coach-house-actor-id',actor)::text,true);
@@ -18,7 +18,6 @@ declare owner_id constant uuid:='00000000-0000-0000-0000-000000000001';
  order_id constant uuid:='71000001-0000-4000-8000-000000000001';
  resumed_id constant uuid:='71000001-0000-4000-8000-000000000002';
  cancel_id constant uuid:='71000001-0000-4000-8000-000000000003';
- seed_id constant uuid:='71000001-0000-4000-8000-000000000004';
  included_id uuid; result jsonb; terminal jsonb; rates jsonb:=jsonb_build_object('version','fixture-v1','model','gpt-6.1-sol',
    'inputMicrodollarsPerMillion',1000000,'cachedMicrodollarsPerMillion',100000,'outputMicrodollarsPerMillion',2000000,'microdollarsPerCredit',1000);
 begin
@@ -38,14 +37,18 @@ begin
  insert into public.subscriptions(user_id,stripe_subscription_id,stripe_customer_id,status,metadata)
  values(owner_id,'sub_commercial','cus_commercial','active','{"stripe_mode":"test"}');
  insert into public.ai_credit_allowance_rules(key,mode,price_id,label,credits,amount,currency,enabled)
- values('commercial-month','test','price_fixture_month','Verified current month',1,2000,'usd',true);
+ values('commercial-month','test','price_fixture_month','Verified current month',1000,2000,'usd',true);
  perform public.bind_ai_credit_subscription(owner_id,owner_id,'test','sub_commercial','cus_commercial',gen_random_uuid());
  included_id:=public.grant_ai_credit_allowance('test','sub_commercial','cus_commercial','commercial-month','in_commercial',
-   now()-interval '1 day',now()+interval '29 days');
- insert into public.workspace_ai_runs(id,org_id,actor_id,request_hash,task,target,prompt,tariff,max_credits,max_provider_microdollars,
-   status,charged_credits,provider_microdollars,provider_cost_state,settled_at,proposal)
- values(seed_id,owner_id,owner_id,repeat('c',64),'document','{}','Previous usage',rates,1,1,'succeeded',1,1,'measured',now(),'Previous result');
- insert into public.ai_credit_entries(run_id,lot_id,credits) values(seed_id,included_id,1);
+   now()-interval '14 days',now()+interval '16 days');
+ with spent as (
+   insert into public.workspace_ai_runs(id,org_id,actor_id,request_hash,task,target,prompt,tariff,max_credits,max_provider_microdollars,
+     status,charged_credits,provider_microdollars,provider_cost_state,created_at,settled_at,proposal)
+   select gen_random_uuid(),owner_id,owner_id,repeat('c',64),'document','{}','Previous usage',rates,125,1,
+     'succeeded',125,1,'measured',now()-n*interval '1 day',now()-n*interval '1 day','Previous result'
+     from generate_series(2,9) n returning id
+ )
+ insert into public.ai_credit_entries(run_id,lot_id,credits) select id,included_id,125 from spent;
  perform public.assert_ai(pg_temp.commercial_admit(resumed_id,owner_id)->>'reason'='credits_unavailable','exhausted owner denied before reservation');
  perform public.assert_ai(not exists(select 1 from public.workspace_ai_runs where id=resumed_id),'exhaustion creates no run');
  result:=public.read_ai_credit_purchases(owner_id,owner_id,'test');
@@ -96,7 +99,65 @@ begin
    'revoked unused reservation releases at zero charge');
  perform public.assert_ai(pg_temp.commercial_admit(gen_random_uuid(),owner_id)->>'reason'='credits_unavailable','refunded lot cannot be used again');
  update public.subscriptions set status='canceled' where stripe_subscription_id='sub_commercial';
- perform public.assert_ai(pg_temp.commercial_admit(gen_random_uuid(),owner_id)->>'reason'='ai_disabled','lost eligibility blocks spend despite a balance');
+ perform public.assert_ai(pg_temp.commercial_admit(gen_random_uuid(),owner_id)->>'reason'='credits_unavailable','paid-through cancellation does not unblock refunded credits');
  perform public.assert_ai((select credits=1000 from public.ai_credit_lots where operation_key='stripe-credit:test:pi_commercial'),'lost eligibility preserves purchased value');
+end $$;
+
+-- At the exact invoice end the owner loses refill eligibility but may keep
+-- spending verified purchased credits. Stray adjustment funds remain untouched.
+do $$
+declare
+  org constant uuid := '00000000-0000-0000-0000-000000000004';
+  ended_at timestamptz := now();
+  purchased_order uuid := gen_random_uuid();
+  post_cancel_run uuid := gen_random_uuid();
+  legitimate_lot uuid;
+  adjustment_lot uuid;
+  terminal jsonb;
+begin
+  insert into public.subscriptions(user_id,stripe_subscription_id,stripe_customer_id,status,metadata)
+    values(org,'sub_ended','cus_ended','active','{"stripe_mode":"test"}');
+  perform public.bind_ai_credit_subscription(org,org,'test','sub_ended','cus_ended',gen_random_uuid());
+  insert into public.verified_ai_credit_periods(mode,subscription_id,period_start,period_end,invoice_id,rule_key)
+    values('test','sub_ended',ended_at-interval '1 month',ended_at,'in_ended','commercial-month');
+  update public.subscriptions set status='canceled' where stripe_subscription_id='sub_ended';
+  perform public.assert_ai(not public.has_current_paid_ai_period(org,'test'),'contract ends exactly at the paid-through instant');
+  perform public.assert_ai(public.refresh_ai_credit_allowance(org,'test') is null,'no new installment after final paid anniversary');
+  perform public.assert_ai(not (public.read_ai_credit_purchases(org,org,'test')->'packs' @> '[{"key":"commercial-test"}]'),
+    'ended owner is not offered the commercial refill');
+  begin
+    perform public.prepare_ai_credit_purchase(gen_random_uuid(),org,org,'commercial-test','test','http://localhost/workspace');
+    raise exception 'Canceled owner started a new refill';
+  exception when insufficient_privilege then null;
+  end;
+  insert into public.ai_credit_lots(org_id,operation_key,kind,credits,expires_at)
+    values(org,'stray-adjustment','adjustment',1000,now()+interval '1 day') returning id into adjustment_lot;
+  perform public.assert_ai(pg_temp.commercial_admit(gen_random_uuid(),org,org)->>'reason'='ai_disabled',
+    'no purchase means no managed spend after cancellation');
+
+  -- A historical, verified Stripe fulfillment associated with this wallet.
+  insert into public.ai_credit_purchase_orders(id,org_id,actor_id,pack_key,mode,price_id,credits,amount,currency,return_url,created_at)
+    values(purchased_order,org,org,'commercial-test','test','price_fixture',1000,1000,'usd','http://localhost/workspace',now()-interval '5 days');
+  legitimate_lot := public.fulfill_ai_credit_purchase(purchased_order,'cs_earlier','pi_earlier','test',1000,'usd');
+  perform public.assert_ai(pg_temp.commercial_admit(post_cancel_run,org,org)->>'state'='reserved','ended owner can spend existing purchase');
+  perform public.assert_ai((select count(*)=1 and sum(credits)=10 and bool_and(lot_id=legitimate_lot)
+    from public.ai_credit_reservations where run_id=post_cancel_run), 'post-cancel reservation uses the settled purchase only');
+  perform public.assert_ai(public.workspace_ai_managed_chat_claim_locked(post_cancel_run,org,org,
+    jsonb_build_object('kind','start','providerSessionId',null,'inputHash',repeat('a',64)))->>'state'='claimed','purchased-only request may dispatch');
+  update public.workspace_ai_runs set provider_response_id='session_canceled_owner',proposal='Saved result',
+    usage=jsonb_set(usage,'{managed,binding}','{"rootTurnId":"turn_canceled_owner"}') where id=post_cancel_run;
+  terminal := jsonb_build_object('outcome','succeeded','replyKind','answer','replyText','Saved result','providerSessionId','session_canceled_owner',
+    'rootTurnId','turn_canceled_owner','observationSequence',1,'usage',jsonb_build_object('inputTokens',1500,'cachedInputTokens',0,'outputTokens',500));
+  perform public.assert_ai(public.workspace_ai_managed_chat_record_locked(post_cancel_run,org,org,terminal)->>'memberBilling'='settled',
+    'purchased-only successful reply settles after cancellation');
+  perform public.assert_ai((select sum(credits)=3 from public.ai_credit_entries where lot_id=legitimate_lot),'purchase pays the actual charge');
+  perform public.assert_ai(not exists(select 1 from public.ai_credit_entries where lot_id=adjustment_lot),'stray adjustment cannot pay for the reply');
+  update public.ai_credit_policy set managed_commercial_profile=managed_commercial_profile||'{"mode":"live"}' where id;
+  perform public.assert_ai(pg_temp.commercial_admit(gen_random_uuid(),org,org)->>'reason'='ai_disabled',
+    'a test-mode purchase cannot fund live managed spend');
+  update public.ai_credit_policy set managed_commercial_profile=managed_commercial_profile||'{"mode":"test"}' where id;
+  perform public.record_ai_credit_payment_restriction(purchased_order,'pi_earlier','test','refund','re_earlier','succeeded',1000,'usd','refund-fixture',12);
+  perform public.assert_ai(pg_temp.commercial_admit(gen_random_uuid(),org,org)->>'reason'='ai_disabled',
+    'restricted purchase cannot fund post-cancel requests');
 end $$;
 rollback;
