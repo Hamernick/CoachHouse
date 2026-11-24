@@ -7,8 +7,11 @@ import particleUiFoundation from "../../../src/components/ui/particle-ui/postcss
 
 const repo = resolve(__dirname, "../../..")
 const actions = resolve(__dirname, "actions.ts")
-export default defineConfig({
+export function workspaceAiFixtureConfig(workDemo = false) {
+  return defineConfig({
   root: __dirname,
+  ...(workDemo ? { base: "./", worker: { format: "es" as const }, build: { outDir: resolve(repo, "public/work-item-demo"), emptyOutDir: false,
+    rollupOptions: { input: resolve(__dirname, "work-item-demo.html") } } } : {}),
   envDir: false,
   cacheDir: resolve(repo, "node_modules/.vite-workspace-ai-fixture"),
   esbuild: { jsx: "automatic" },
@@ -22,12 +25,21 @@ export default defineConfig({
   ] },
   plugins: [
     { name: "fixture-server-action-boundary", enforce: "pre", resolveId(source, importer) {
+      if (workDemo && ["workspace-opportunity-lifecycle", "workspace-opportunity-sources"].some(name =>
+        source === "@/actions/" + name || source === resolve(repo, "src/actions", name))) return resolve(__dirname, "work-item-demo-store.ts")
+      if (workDemo && source === "../source-actions" && importer?.includes("workspace-data-views/")) return resolve(__dirname, "work-item-demo-store.ts")
+      if (workDemo && (source === "@/features/workspace-data-views" || source === resolve(repo, "src/features/workspace-data-views")) && importer?.endsWith("particle-widget-preview.tsx"))
+        return resolve(repo, "src/features/workspace-data-views/components/workspace-data-views-panel.tsx")
+      if (workDemo && (source === "@/features/workspace-data-views" || source === resolve(repo, "src/features/workspace-data-views")) && importer?.endsWith("particle-output-capabilities.ts"))
+        return resolve(repo, "src/features/workspace-data-views/lib/index.ts")
+      if (workDemo && source === "next/dynamic") return resolve(__dirname, "next-dynamic.tsx")
       if (source === "../../_lib/workspace-actions" && importer?.includes("/workspace-board/workspace-board-canvas-")) return resolve(__dirname, "board-save-actions.ts")
       if (source === "../managed-document-actions") return actions
       if (source === "../managed-plan-form-actions") return "\0fixture-managed-plan-form-actions"
       if (source === "../memory-actions" && importer?.includes("workspace-ai/components/")) return resolve(__dirname, "memory-actions.ts")
       if ((source === "@/features/workspace-objectives/client" || source === resolve(repo, "src/features/workspace-objectives/client")) && importer?.endsWith("workspace-chat-planning.tsx")) return resolve(repo, "src/features/workspace-objectives/components/planning-sidebar-surface.tsx")
-      if ((source === "@/features/workspace-finance" || source === resolve(repo, "src/features/workspace-finance")) && importer?.endsWith("particle-widget-preview.tsx")) return "\0fixture-opportunity-preview"
+      if ((source === "@/features/workspace-finance" || source === resolve(repo, "src/features/workspace-finance")) && importer?.endsWith("particle-widget-preview.tsx")) return workDemo
+        ? resolve(repo, "src/features/workspace-finance/components/workspace-opportunity-preview.tsx") : "\0fixture-opportunity-preview"
       if ((source === "@/features/workspace-finance" || source === resolve(repo, "src/features/workspace-finance")) && importer?.includes("workspace-tools/")) return resolve(repo, "src/features/workspace-finance/components/workspace-finance-stripe-connection.tsx")
       if ((source === "@/features/workspace-particles/client" || source === resolve(repo, "src/features/workspace-particles/client")) && importer?.includes("workspace-objectives/")) return resolve(__dirname, "revision-particle-client.ts")
       if ((source === "@/components/roadmap/roadmap-calendar" || source === resolve(repo, "src/components/roadmap/roadmap-calendar")) && importer?.endsWith("roadmap-editor-shell.tsx")) return "\0fixture-core-calendar"
@@ -85,4 +97,7 @@ export default defineConfig({
     fixtureServer(),
   ],
   server: { host: "127.0.0.1", port: 3187, strictPort: true, watch: null, fs: { allow: [repo] } },
-})
+  })
+}
+
+export default workspaceAiFixtureConfig()
