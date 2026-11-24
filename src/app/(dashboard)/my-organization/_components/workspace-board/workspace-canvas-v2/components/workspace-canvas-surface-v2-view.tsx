@@ -23,7 +23,6 @@ import { WorkspaceLoadingIndicator } from "@/components/workspace/workspace-page
 import {
   useParticleCalendarTarget,
   ParticleGeometryObserver,
-  ParticlePlanningGuides,
 } from "@/features/workspace-particles/client"
 import { WorkspaceCardShortcutRail } from "../shortcuts/workspace-card-shortcut-rail"
 import { WorkspaceCanvasErrorBoundary } from "../runtime/workspace-canvas-error-boundary"
@@ -399,7 +398,6 @@ export function WorkspaceCanvasSurfaceV2View({
                           : "rgba(148, 163, 184, 0.64)"
                       }
                     />
-                    <ParticlePlanningGuides graph={particles.graph} />
                     <ObjectivePlanViewport focusKey={objectiveCanvas.focusKey} />
                     <ParticleGeometryObserver
                       onChange={particles.layout.geometryChanged}

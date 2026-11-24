@@ -25,7 +25,7 @@ test.beforeAll(async () => {
         // Keep the worker out of this inline browser bundle.
         if (id.endsWith("/src/features/workspace-particles/lib/layout-worker-client.ts")) return 'export async function runParticleWorker(){return {ok:false,code:"unavailable",error:"Layout worker excluded from drag fixture"}}'
         if (id === "\0finance-fixture") return `export { WorkspaceOpportunitiesFeed } from ${JSON.stringify(resolve("src/features/workspace-finance/components/workspace-opportunities-feed.tsx"))}; export { WorkspaceOpportunityPreview } from ${JSON.stringify(resolve("src/features/workspace-finance/components/workspace-opportunity-preview.tsx"))}`
-        if (id === "\0research-fixture") return 'export function WorkspaceResearch(){return null} export function SelectionAssistanceMenu(){return null}'
+        if (id === "\0research-fixture") return 'export function WorkspaceResearch(){return null} export function SelectionAssistanceMenu(){return null} export function ManagedPlanFormAnswer(){return null}'
         if (id === "\0navigation-fixture") return 'export function usePathname(){return "/workspace"} export function useSearchParams(){return new URLSearchParams()} export function useRouter(){return {refresh(){localStorage.setItem("fixture-refreshed","true")},push(){}}}'
         if (!id.includes("/src/") || !/\.tsx?$/.test(id)) return
         const source = readFileSync(id, "utf8")
@@ -471,7 +471,7 @@ test("compact feeds share one panel, preserve drafts and restore Escape focus", 
 test("contextual placement moves only the attached managed card and fades removal", async ({ page }) => {
   await page.getByRole("button", { name: "Show placement canvas" }).click()
   await page.getByRole("button", { name: "Add unassigned", exact: true }).click()
-  await expect(page.getByText("Unassigned", { exact: true })).toBeVisible()
+  await expect(page.locator(".react-flow__node").filter({ hasText: "Unassigned item" })).toBeVisible()
   const read = () => page.evaluate(() => JSON.parse(localStorage.getItem("placement-graph")!))
   const before = await read()
   const created = before.particles.find((item: { title: string }) => item.title === "Unassigned item")

@@ -83,7 +83,7 @@ export function newlyAttachedParticles(graph: ParticleGraph, objective: Objectiv
   return [...changed.values()]
 }
 
-/** Whole-board arrange respects manual placement and the Unassigned region. */
+/** Whole-board arrange moves only managed objectives and managed cards linked to other work. */
 export function particleArrangementIds(graph: ParticleGraph, selected?: ReadonlySet<string>, requested?: readonly string[]) {
   const attached = new Set(particlePlanMemberships(graph).flatMap(({ plan }) => plan.particleIds))
   const connected = new Set(graph.connections.flatMap(link => [link.source, link.target]))

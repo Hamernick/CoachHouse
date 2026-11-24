@@ -8,7 +8,6 @@ import { applyParticleBatch } from "@/features/workspace-particles/lib/graph-ope
 import { reconcileParticleNode } from "@/features/workspace-particles/lib/particle-node-state"
 import { animateParticleNodes } from "@/features/workspace-particles/lib/particle-node-transition"
 import { particleConnectionsToFlow } from "@/features/workspace-particles/lib/particle-flow-adapters"
-import { ParticlePlanningGuides } from "@/features/workspace-particles/components/particle-planning-guides"
 import { useParticleCreate } from "@/features/workspace-particles/hooks/use-particle-create"
 import { useParticlePlans, type PlanningControls } from "@/features/workspace-objectives/hooks/use-particle-plans"
 import type { ParticleNodeData } from "@/features/workspace-particles/components/particle-node"
@@ -67,8 +66,6 @@ export function PlacementFixture() {
       <Button disabled={!graph.particles.some(item => item.title === "Unassigned item")} onClick={attach}>Attach to plan</Button>
       <Button onClick={() => { const item = current.current.particles.find(item => item.title === "Unassigned item"); if (item) void commit([{ kind: "put_particle", particle: { ...item, canvasHidden: true }, expectedRevision: item.revision }]) }}>Remove item</Button>
     </div>
-    <ReactFlow nodes={nodes} edges={particleConnectionsToFlow(graph)} nodeTypes={nodeTypes} onInit={instance => { flow.current = instance }} defaultViewport={{ x: 100, y: 100, zoom: 0.55 }}>
-      <ParticlePlanningGuides graph={graph} />
-    </ReactFlow>
+    <ReactFlow nodes={nodes} edges={particleConnectionsToFlow(graph)} nodeTypes={nodeTypes} onInit={instance => { flow.current = instance }} defaultViewport={{ x: 100, y: 100, zoom: 0.55 }} />
   </div>
 }
