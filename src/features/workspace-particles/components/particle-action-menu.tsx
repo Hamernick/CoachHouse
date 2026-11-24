@@ -41,20 +41,31 @@ export function ParticleActionMenu({
   const openingInspector = useRef(false)
   const disabled = !editable || !onAction
   const independentNote = particle.type === "activity" && particle.data.widget?.kind === "notes" && particle.data.widget.source.kind === "organization_note"
+  const hasDataView = particle.type === "activity" && particle.data.widget?.kind === "data_view"
   const Lock = particle.locked ? UnlockIcon : LockIcon
   const sizes = supportedParticleSizes(particle)
   const size = particle.size ?? ""
   if (!editable)
-    return onPreview ? (
+    return onPreview || hasDataView ? (
       <ParticleMenuOverlay
         title={particle.title}
         selected={selected}
-        onCloseAutoFocus={(event) => event.preventDefault()}
+        onOpen={() => { openingInspector.current = false }}
+        onCloseAutoFocus={(event) => {
+          if (onPreview || openingInspector.current) event.preventDefault()
+        }}
       >
-        <DropdownMenuItem className={ITEM} onSelect={onPreview}>
+        {onPreview && <DropdownMenuItem className={ITEM} onSelect={onPreview}>
           <ExpandIcon aria-hidden />
           Full screen
-        </DropdownMenuItem>
+        </DropdownMenuItem>}
+        {hasDataView && <DropdownMenuItem className={ITEM} onSelect={() => {
+          openingInspector.current = true
+          data.onOpen(particle.id)
+        }}>
+          <ExpandIcon aria-hidden />
+          View details…
+        </DropdownMenuItem>}
       </ParticleMenuOverlay>
     ) : null
   return (

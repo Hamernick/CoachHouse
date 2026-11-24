@@ -2,7 +2,7 @@
 
 import { ParticleButton as Button, ParticleInput as Input, ParticleTextarea as Textarea } from "@/components/ui/particle-ui"
 
-import { WorkspaceDataViewsPanel } from "@/features/workspace-data-views"
+import { WorkspaceDataViewPreview, WorkspaceDataViewsPanel } from "@/features/workspace-data-views"
 import { WorkspaceOpportunityPreview } from "@/features/workspace-finance"
 import { ParticleFormPreview } from "./particle-form-preview"
 
@@ -22,7 +22,12 @@ export function ParticleWidgetPreview({
 }: ParticlePreviewProps) {
   if (particle.type !== "activity" || !particle.data.widget) return null
   const widget = particle.data.widget
-  if (widget.kind === "data_view") return <WorkspaceDataViewsPanel organizationId={particle.workspaceId} viewId={widget.viewId} expanded={Boolean(expanded)} editable={editable} onOpen={onOpen} />
+  if (widget.kind === "data_view") {
+    const target = { organizationId: particle.workspaceId, viewId: widget.viewId }
+    return expanded
+      ? <WorkspaceDataViewsPanel {...target} editable={editable} />
+      : <WorkspaceDataViewPreview key={`${target.organizationId}:${target.viewId}`} {...target} />
+  }
   if (widget.kind === "opportunity") return <WorkspaceOpportunityPreview organizationId={widget.organizationId} opportunityId={widget.opportunityId} />
   if (widget.kind === "form")
     return <ParticleFormPreview definition={widget.definition} expanded={expanded} />

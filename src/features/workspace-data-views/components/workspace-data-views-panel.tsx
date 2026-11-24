@@ -13,8 +13,8 @@ import { DataViewCell } from "./data-view-cell"
 import { exportNativeTableCsv } from "../source-actions"
 import { TABLE_CSV_MAX_BYTES } from "../lib/table-csv"
 
-export function WorkspaceDataViewsPanel({ organizationId, viewId, expanded = true, editable = true, onOpen, onDirtyChange, creationMode, onCancelCreate }: {
-  organizationId: string; viewId: string; expanded?: boolean; editable?: boolean; onOpen?: () => void; onDirtyChange?: (dirty: boolean) => void
+export function WorkspaceDataViewsPanel({ organizationId, viewId, editable = true, onDirtyChange, creationMode, onCancelCreate }: {
+  organizationId: string; viewId: string; editable?: boolean; onDirtyChange?: (dirty: boolean) => void
   creationMode?: "native-table"; onCancelCreate?: () => void
 }) {
   const controller = useWorkspaceDataViewsController(organizationId, viewId)
@@ -75,7 +75,6 @@ export function WorkspaceDataViewsPanel({ organizationId, viewId, expanded = tru
       if (current()) { exportRequest.current = null; setExporting(false) }
     }
   }
-  if (!expanded) return <div className="flex flex-col gap-2"><p className="text-muted-foreground text-sm">{error ? "Source unavailable" : data?.view ? `${data.total} records · ${data.view.name}` : "Choose a source for this saved view."}</p><Button size="lg" color="primary" variant="outline" onClick={onOpen}>Open data view</Button></div>
   return <section aria-label="Saved data view" className="nodrag nopan nowheel flex min-w-0 flex-col gap-3">
     {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
     {uncertain && <Button size="lg" color="primary" disabled={pending} onClick={() => void mutate(uncertain)}>Retry the same request</Button>}

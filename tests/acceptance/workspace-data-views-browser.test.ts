@@ -51,7 +51,7 @@ describe("native saved views controlled browser", () => {
           export const exportNativeTableCsv=async()=>({ok:false,code:'unavailable',error:'Outside this fixture.'});`
         if (module.endsWith("/fixtures/workspace-data-views-browser.tsx")) return `
           import React from 'react';import {createRoot} from 'react-dom/client';
-          import {NativeSavedViews} from '@/features/workspace-data-views';
+          import {NativeSavedViews, WorkspaceDataViewPreview} from '@/features/workspace-data-views';
           import {WorkspaceEditorStatusProvider} from '@/components/workspace/workspace-editor-status';import '@/app/globals.css';
           function Fixture(){const [org,setOrg]=React.useState('${id(10)}'),[hidden,setHidden]=React.useState(false);
             return <WorkspaceEditorStatusProvider><main style={{maxWidth:900,padding:16}}>
@@ -59,11 +59,14 @@ describe("native saved views controlled browser", () => {
               <button onClick={()=>setOrg('${id(11)}')}>Switch organization</button>
               <button onClick={()=>window.dispatchEvent(new CustomEvent('fixture-auth',{detail:'${id(2)}'}))}>Switch account</button>
               <button onClick={()=>window.dispatchEvent(new CustomEvent('fixture-auth',{detail:null}))}>Sign out</button>
+              {new URLSearchParams(window.location.search).has('particle-preview') && <div style={{width:192}} aria-label="Data view particle" role="group">
+                <WorkspaceDataViewPreview key={org} organizationId={org} viewId='${id(2001)}'/>
+              </div>}
               <div hidden={hidden} inert={hidden}><NativeSavedViews organizationId={org}/></div>
             </main></WorkspaceEditorStatusProvider>};createRoot(document.getElementById('root')).render(<Fixture/>);`
       }, configureServer(instance) {
         instance.middlewares.use(async (request, response, next) => {
-          if (request.url === "/") { response.setHeader("Content-Type", "text/html"); response.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/tests/acceptance/fixtures/workspace-data-views-browser.tsx"></script></body></html>'); return }
+          if (request.url?.split("?", 1)[0] === "/") { response.setHeader("Content-Type", "text/html"); response.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/tests/acceptance/fixtures/workspace-data-views-browser.tsx"></script></body></html>'); return }
           if (request.url !== "/native-command" || request.method !== "POST") return next()
           let body = ""; for await (const chunk of request) body += chunk
           const command = dataViewCommandSchema.parse(JSON.parse(body)); commands.push(command)
@@ -90,6 +93,7 @@ describe("native saved views controlled browser", () => {
             if (!existing) result = { ok: true, data: { view: native && saved ? { id: saved.viewId, tableId: id(3099), revision: 1, source: "table", name: saved.name,
               config: { columns: native.columns.map(column => column.key), filter: null, sort: { column: native.columns[0].key, direction: "asc" } } } : null,
               columns: native?.columns ?? [], rows: native ? rows : [], total: native ? rows.length : 0, page: 0, canEdit, provenance: native?.provenance ?? null } }
+            if (denied) result = { ok: false, code: "denied", error: "Access changed." }
           } else if (command.action === "create_view" && command.source.kind === "new_table") {
             if (!canEdit) result = { ok: false, code: "denied", error: "Dataset editing required." }
             else if (created.has(command.viewId) && JSON.stringify(created.get(command.viewId)) !== JSON.stringify(command)) result = { ok: false, code: "conflict", error: "View already exists." }
@@ -116,13 +120,42 @@ describe("native saved views controlled browser", () => {
     browser = await chromium.launch({ headless: true })
   }, 30000)
   afterAll(async () => { releaseDirectory?.(); releaseMutation?.(); releaseCreation?.(); await browser?.close(); await server?.close() })
-  async function open(wait = true) {
+  async function open(wait = true, query = "") {
     const page = await browser.newPage({ viewport: { width: 1100, height: 850 } })
     await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
-    await page.goto(origin, { waitUntil: "domcontentloaded" })
+    await page.goto(`${origin}/${query}`, { waitUntil: "domcontentloaded" })
     if (wait) await page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true }).waitFor()
     return page
   }
+  it("renders saved rows in the particle, reflects edits, and clears rows after revocation", async () => {
+    rows = [
+      { id: id(4001), revision: "7", values: { name: "Ada current", score: 9 } },
+      { id: id(4002), revision: "7", values: { name: "Ada next", score: 4 } },
+    ]
+    const page = await open(false, "?particle-preview")
+    try {
+      const particle = page.getByRole("group", { name: "Data view particle" })
+      const table = particle.getByRole("table", { name: "Current saved view" })
+      await table.getByRole("cell", { name: "Ada current", exact: true }).waitFor()
+      expect(await table.getByRole("columnheader").allTextContents()).toEqual(["Name", "Score"])
+      expect(await table.getByRole("row").count()).toBe(3)
+      expect(await particle.getByRole("button").count()).toBe(0)
+      expect(await table.getByRole("cell", { name: "9", exact: true }).count()).toBe(1)
+      await page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true }).click()
+      await page.getByRole("button", { name: "Edit Name: Ada current", exact: true }).click()
+      await page.getByRole("textbox", { name: "Name", exact: true }).fill("Ada updated")
+      await page.getByRole("button", { name: "Save cell", exact: true }).click()
+      await table.getByRole("cell", { name: "Ada updated", exact: true }).waitFor()
+      denied = true
+      await page.evaluate(orgId => window.dispatchEvent(new CustomEvent("coach-house:workspace-access-changed", {
+        detail: { orgId },
+      })), id(10))
+      await particle.getByRole("status").filter({ hasText: "Data unavailable." }).waitFor()
+      expect(await table.count()).toBe(0)
+    } finally {
+      await page.close()
+    }
+  }, 45_000)
   it("standalone native creation saves, edits and reopens the same table/view without canvas", async () => {
     const page = await open()
     await page.getByRole("button", { name: "New table", exact: true }).click()

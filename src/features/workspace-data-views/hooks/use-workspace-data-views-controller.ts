@@ -1,9 +1,12 @@
 "use client"
 import { useCallback, useEffect, useRef, useState } from "react"
+import { subscribeWorkspaceAccessChanged } from "@/lib/workspace/access-events"
 import { dataViewPageSchema, type DataViewCommand, type DataViewPage } from "../lib/schema"
 import { runDataViewCommand } from "../source-actions"
 
-export function useWorkspaceDataViewsController(organizationId: string, viewId: string) {
+const DATA_VIEW_CHANGED = "coach-house:data-view-changed"
+
+export function useWorkspaceDataViewsController(organizationId: string, viewId: string, preview = false) {
   const [data, setData] = useState<DataViewPage | null>(null)
   const [page, setPage] = useState(0)
   const [pending, setPending] = useState(false)
@@ -12,25 +15,55 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
   const generation = useRef(0)
   const busy = useRef(false)
   const sheetRevision = useRef<{ scope: string; revision: string } | undefined>(undefined)
-  const load = useCallback(async () => {
+  const load = useCallback(async (clear = false) => {
     const current = ++generation.current
     const scope = `${organizationId}:${viewId}`
-    const result = await runDataViewCommand({ action: "read", organizationId, viewId, page, ...(page > 0 && sheetRevision.current?.scope === scope ? { sourceRevision: sheetRevision.current.revision } : {}) })
-    if (current !== generation.current) return false
-    if (!result.ok) {
-      setError(result.error)
-      // Revocation/unavailability clears cached rows and counts immediately.
-      setData(null)
-      if (result.code === "conflict" && sheetRevision.current) { sheetRevision.current = undefined; setPage(0) }
+    if (clear) { setData(null); setError(null) }
+    try {
+      const result = await runDataViewCommand({ action: "read", organizationId, viewId, page, ...(page > 0 && sheetRevision.current?.scope === scope ? { sourceRevision: sheetRevision.current.revision } : {}) })
+      if (current !== generation.current) return false
+      if (!result.ok) {
+        setError(result.error)
+        setData(null)
+        if (result.code === "conflict" && sheetRevision.current) { sheetRevision.current = undefined; setPage(0) }
+        return false
+      }
+      const parsed = dataViewPageSchema.safeParse(result.data)
+      if (!parsed.success || (parsed.data.view && parsed.data.view.id.toLowerCase() !== viewId.toLowerCase())) {
+        setData(null); setError("The saved view is unavailable. Try reloading."); return false
+      }
+      sheetRevision.current = parsed.data.sheetSource ? { scope, revision: parsed.data.sheetSource.revision } : undefined
+      setData(parsed.data)
+      setError(null)
+      return true
+    } catch {
+      if (current === generation.current) {
+        setData(null)
+        setError("The saved view is unavailable. Try reloading.")
+      }
       return false
     }
-    const parsed = dataViewPageSchema.safeParse(result.data)
-    if (!parsed.success) { setData(null); setError("The saved view is unavailable. Try reloading."); return false }
-    sheetRevision.current = parsed.data.sheetSource ? { scope, revision: parsed.data.sheetSource.revision } : undefined
-    setData(parsed.data)
-    return true
   }, [organizationId, viewId, page])
   useEffect(() => { const ticket = generation; void load(); return () => { ticket.current++ } }, [load])
+  useEffect(() => {
+    if (!preview) return
+    const unsubscribe = subscribeWorkspaceAccessChanged(organizationId, () => { void load(true) })
+    const refresh = () => {
+      if (document.visibilityState !== "hidden") void load()
+    }
+    const onSaved = (event: Event) => {
+      if (event instanceof CustomEvent && event.detail?.organizationId === organizationId && event.detail?.viewId === viewId) refresh()
+    }
+    window.addEventListener("focus", refresh)
+    window.addEventListener("online", refresh)
+    window.addEventListener(DATA_VIEW_CHANGED, onSaved)
+    return () => {
+      unsubscribe()
+      window.removeEventListener("focus", refresh)
+      window.removeEventListener("online", refresh)
+      window.removeEventListener(DATA_VIEW_CHANGED, onSaved)
+    }
+  }, [preview, organizationId, viewId, load])
   const mutate = useCallback(async (command: DataViewCommand) => {
     if (busy.current) return false
     busy.current = true; setPending(true); setError(null)
@@ -45,6 +78,9 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
         return false
       }
       setUncertain(null)
+      if ("viewId" in command) window.dispatchEvent(new CustomEvent(DATA_VIEW_CHANGED, {
+        detail: { organizationId: command.organizationId, viewId: command.viewId },
+      }))
       await load()
       return true
     } catch (cause) {
