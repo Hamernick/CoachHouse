@@ -92,7 +92,9 @@ describe("independent note client authority and receipt boundary", () => {
     const current = { ...source, revision: "c".repeat(64), body: { content: "Another member's edit", html: "<p>Another member's edit</p>" } }
     action.mockResolvedValueOnce({ ok: false, code: "conflict", retryable: false, error: "Changed", recovery })
       .mockResolvedValueOnce({ ok: true, value: current })
-    expect(await createOrganizationNote(organizationId, operationId)).toMatchObject({ title: "Another member's edit", source: note.source })
+    const expectedUserId = "00000000-0000-4000-8000-000000000003"
+    expect(await createOrganizationNote(organizationId, operationId, expectedUserId)).toMatchObject({ title: "Another member's edit", source: note.source })
+    expect(action.mock.calls.map(([, actor]) => actor)).toEqual([expectedUserId, expectedUserId])
     expect(action.mock.calls.map(([command]) => command)).toEqual([
       { action: "create", organizationId, operationId, body: { content: "" } },
       { action: "read", organizationId, noteId },
@@ -108,8 +110,8 @@ describe("independent note client authority and receipt boundary", () => {
     }
     for (const code of ["scope", "unavailable"] as const) {
       action.mockReset().mockResolvedValueOnce({ ok: false, code: "conflict", retryable: false, error: "Changed", recovery })
-        .mockResolvedValueOnce({ ok: false, code, retryable: code === "unavailable", error: "No current read" })
-      await expect(createOrganizationNote(organizationId, operationId)).rejects.toBeInstanceOf(code === "scope" ? NoteAccessError : NoteSaveError)
+        .mockResolvedValueOnce({ ok: false, code, retryable: false, error: "No current read" })
+      await expect(createOrganizationNote(organizationId, operationId)).rejects.toMatchObject({ retryable: code === "unavailable" })
       expect(action).toHaveBeenCalledTimes(2)
     }
   })

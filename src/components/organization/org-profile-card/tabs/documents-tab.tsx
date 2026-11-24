@@ -5,12 +5,12 @@ import { Button } from "@/components/ui/button"
 
 import { FeatureUpgradeNotice } from "@/components/paywall/feature-upgrade-notice"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 
 import { useCoreDocumentSource } from "@/components/roadmap/core-document-source/use-core-document-source"
 import { useProfileDocumentLibrary } from "./documents-tab/hooks/use-profile-document-library"
-import { createOrganizationNote, ParticleNoteDocumentDialog, useNoteDocuments, type NoteDocument } from "@/features/workspace-particles/client"
-import { notifyNotesChanged } from "@/lib/modules/notes-events"
+import { ParticleNoteDocumentDialog, useNoteDocuments } from "@/features/workspace-particles/client"
+import { useCreateOrganizationNote } from "./documents-tab/hooks/use-create-organization-note"
 import { useOrganizationDeepLinkFocus } from "../organization-deep-link-focus"
 import {
   DocumentsBanner,
@@ -68,47 +68,7 @@ function ScopedDocumentsTab({
   )
   const inWindowHeader = useWorkspaceWindowHeader()
   const documentsRootRef = useRef<HTMLElement>(null)
-  const [createdNote, setCreatedNote] = useState<NoteDocument | null>(null)
-  const [creatingNote, setCreatingNote] = useState(false)
-  const [noteError, setNoteError] = useState<string | null>(null)
-  const noteAttempt = useRef<string | null>(null), noteFlight = useRef(false), mounted = useRef(false)
-  const noteRecoveryKey = `workspace:note-create:${userId}:${organizationId}`
-  useEffect(() => {
-    mounted.current = true
-    // Only an opaque operation identity is retained, never note content. An
-    // uncertain create is confirmed explicitly, with the same empty request.
-    try {
-      const saved = sessionStorage.getItem(noteRecoveryKey)
-      if (saved && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(saved)) {
-        noteAttempt.current = saved; setNoteError("A note creation needs confirmation. Retry to confirm it.")
-      }
-    } catch { /* In-memory retry remains available when browser storage is disabled. */ }
-    return () => { mounted.current = false }
-  }, [noteRecoveryKey])
-  const createNote = async () => {
-    if (!profileCanEdit || !editMode || noteFlight.current) return
-    const operationId = noteAttempt.current ?? crypto.randomUUID()
-    noteAttempt.current = operationId; noteFlight.current = true
-    setCreatingNote(true); setNoteError(null)
-    try { sessionStorage.setItem(noteRecoveryKey, operationId) } catch { /* Optional recovery pointer. */ }
-    const confirmed = () => {
-      noteAttempt.current = null
-      try { if (sessionStorage.getItem(noteRecoveryKey) === operationId) sessionStorage.removeItem(noteRecoveryKey) } catch { /* No stored prose. */ }
-    }
-    try {
-      const note = await createOrganizationNote(organizationId, operationId)
-      confirmed()
-      if (!mounted.current) return
-      setCreatedNote(note); notifyNotesChanged()
-    } catch (error) {
-      // Even a conflict may refer to a successfully created source whose reply
-      // was lost. Never replace its identity with another create operation.
-      if (mounted.current) setNoteError(error instanceof Error ? error.message : "Unable to confirm note creation. Retry to confirm it.")
-    } finally {
-      noteFlight.current = false
-      if (mounted.current) setCreatingNote(false)
-    }
-  }
+  const noteCreation = useCreateOrganizationNote({ organizationId, userId }, profileCanEdit && editMode)
   const controller = useDocumentsTabController({
     userId,
     library: profileLibrary,
@@ -171,8 +131,8 @@ function ScopedDocumentsTab({
           canUpload={documentFiles.hasStorageAccess}
           driveConnected={googleDrive.connected}
           drivePending={googleDrive.pending}
-          creatingNote={creatingNote}
-          onCreateNote={createNote}
+          creatingNote={noteCreation.creating}
+          onCreateNote={noteCreation.create}
           onSearchQueryChange={controller.setSearchQuery}
           onTabChange={setLibraryTab}
           onViewModeChange={setViewMode}
@@ -184,12 +144,10 @@ function ScopedDocumentsTab({
           onGoogleDrive={() => void googleDrive.connectOrPick()}
         />
 
-        {noteError && <div role="alert" className="flex flex-wrap items-center gap-2 py-2 text-sm">
-          <p>{noteError}</p><Button variant="outline" disabled={!profileCanEdit || creatingNote} onClick={() => void createNote()}>Retry note creation</Button>
-        </div>}
-        {createdNote && <ParticleNoteDocumentDialog note={createdNote} organizationId={organizationId} editable={profileCanEdit && editMode}
+        {noteCreation.error && <p role="alert" className="py-2 text-sm">{noteCreation.error}</p>}
+        {noteCreation.note && <ParticleNoteDocumentDialog note={noteCreation.note} organizationId={organizationId} editable={profileCanEdit && editMode}
           onClose={() => {
-            setCreatedNote(null)
+            noteCreation.close()
             requestAnimationFrame(() => documentsRootRef.current?.querySelector<HTMLButtonElement>("[data-create-note-trigger]")?.focus())
           }} />}
 

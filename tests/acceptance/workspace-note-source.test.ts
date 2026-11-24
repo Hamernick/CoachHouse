@@ -96,7 +96,9 @@ describe("independent note source service (controlled transport; native roles se
     expect(await executeNoteSourceAction(command)).toMatchObject({ ok: false, code: expected, retryable })
   })
   it("derives actor from session and rejects absent actor without RPC", async () => {
-    expect(await executeNoteSourceAction(command)).toMatchObject({ ok: true })
+    expect(await executeNoteSourceAction(command, id(5))).toMatchObject({ ok: false, code: "scope", retryable: false })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+    expect(await executeNoteSourceAction(command, actor)).toMatchObject({ ok: true })
     expect(mocks.rpc.mock.calls[0][1].p_actor_id).toBe(actor)
     mocks.rpc.mockClear(); mocks.user.mockResolvedValue({ data: { user: null }, error: null })
     expect(await executeNoteSourceAction(command)).toMatchObject({ ok: false, code: "scope", retryable: false })

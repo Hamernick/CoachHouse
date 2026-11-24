@@ -18,15 +18,17 @@ class CreatedNoteRecovery extends Error {
   constructor(readonly recovery: NoteCreateRecovery) { super("Read the created note's current version.") }
 }
 
-async function sourceCommand<C extends NoteSourceCommand>(command: C) {
+async function sourceCommand<C extends NoteSourceCommand>(command: C, expectedUserId?: string) {
   try {
-    const reply = await executeNoteSourceAction(command)
+    const reply = expectedUserId === undefined
+      ? await executeNoteSourceAction(command)
+      : await executeNoteSourceAction(command, expectedUserId)
     if (!reply.ok) {
       if (command.action === "create" && reply.code === "conflict" && reply.recovery) {
         throw new CreatedNoteRecovery(parseNoteCreateRecovery(command, reply.recovery))
       }
       if (reply.code === "scope") throw new NoteAccessError(reply.error)
-      throw new NoteSaveError(reply.error, reply.retryable)
+      throw new NoteSaveError(reply.error, reply.retryable || (command.action === "read" && reply.code === "unavailable"))
     }
     return parseNoteSourceResult(command, reply.value)
   } catch (error) {
@@ -35,15 +37,15 @@ async function sourceCommand<C extends NoteSourceCommand>(command: C) {
   }
 }
 
-export async function createOrganizationNote(organizationId: string, operationId: string): Promise<NoteDocument> {
+export async function createOrganizationNote(organizationId: string, operationId: string, expectedUserId?: string): Promise<NoteDocument> {
   let source: NoteSource
   try {
-    source = (await sourceCommand({ action: "create", organizationId, operationId, body: { content: "" } })).source
+    source = (await sourceCommand({ action: "create", organizationId, operationId, body: { content: "" } }, expectedUserId)).source
   } catch (error) {
     if (!(error instanceof CreatedNoteRecovery)) throw error
     // The original receipt proves only creation. A fresh authorized read owns
     // the current body/revision; never replay the empty create as an edit.
-    source = await sourceCommand({ action: "read", organizationId, noteId: error.recovery.noteId })
+    source = await sourceCommand({ action: "read", organizationId, noteId: error.recovery.noteId }, expectedUserId)
   }
   return { id: `organization-note:${source.noteId}`, ...notePreview(source.body.content), updatedAt: source.updatedAt,
     source: { kind: "organization_note", organizationId: source.organizationId, noteId: source.noteId } }

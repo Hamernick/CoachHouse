@@ -29,7 +29,7 @@ async function setup(page: Page) {
     if (state.denied) return failure("scope")
     if (command.action === "read") {
       state.reads++
-      if (state.transientRead) return failure("unavailable", true)
+      if (state.transientRead) return failure("unavailable")
       const value = structuredClone(notes.get(command.noteId))
       if (!value) return failure("scope")
       await state.gate
@@ -55,6 +55,7 @@ async function setup(page: Page) {
     notes.set(noteId, source); receipts.set(command.operationId, structuredClone(value))
     if (command.action === "create" ? state.loseCreate : state.loseSave) {
       state.loseCreate = false; state.loseSave = false
+      await state.gate
       return route.abort("connectionreset")
     }
     await state.gate
@@ -91,17 +92,12 @@ for (const mobile of [false, true]) test(`native note create/save/reopen preserv
   expect(state.createWrites).toBe(1)
 })
 
-test("unknown creation and save recover their exact operation without duplicate notes", async ({ page }) => {
+test("creation retries automatically and an uncertain save recovers its exact draft", async ({ page }) => {
   const { state, create, input } = await setup(page)
   state.loseCreate = true
   await create()
-  await expect(page.getByRole("alert")).toContainText("confirm")
-  const pending = await page.evaluate(() => Object.entries(sessionStorage).filter(([key]) => key.startsWith("workspace:note-create:")))
-  expect(pending).toHaveLength(1)
-  expect(pending[0][1]).toBe(state.requests.find(command => command.action === "create")!.operationId)
-  await page.reload()
-  await create()
   await expect(input).toBeEditable()
+  await expect(page.getByRole("button", { name: "Retry note creation", exact: true })).toHaveCount(0)
   const creates = state.requests.filter(command => command.action === "create")
   expect(creates).toHaveLength(2)
   expect(creates[0]).toEqual(creates[1])
@@ -119,6 +115,19 @@ test("unknown creation and save recover their exact operation without duplicate 
   expect(saves[2].operationId).not.toBe(saves[0].operationId)
   expect(saves[2].body.content).toBe("Newer words before confirmation")
   expect(state.saveWrites).toBe(2)
+})
+
+test("confirmed create denial stops automatic retries", async ({ page }) => {
+  await page.clock.install()
+  const { state, create, input } = await setup(page)
+  state.canEdit = false
+  await create()
+  await expect(page.getByRole("alert").filter({ hasText: /^This note is no longer available\.$/ })).toBeVisible()
+  await page.clock.runFor(2000)
+  expect(state.requests.filter(command => command.action === "create")).toHaveLength(1)
+  expect(state.createWrites).toBe(0)
+  await expect(input).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Retry note creation", exact: true })).toHaveCount(0)
 })
 
 test("dirty note survives transient reads, obeys current read-only access and clears on confirmed denial", async ({ page }) => {
@@ -187,21 +196,26 @@ test("confirmed denial fences both a delayed read and an already dispatched save
 
 test("lost creation followed by another edit recovers the same current note after reload", async ({ page }) => {
   const { state, notes, create, input } = await setup(page)
+  let release = () => {}
+  state.gate = new Promise<void>(resolve => { release = resolve })
   state.loseCreate = true
   await create()
-  await expect(page.getByRole("alert")).toContainText("confirm")
+  await expect.poll(() => state.createWrites).toBe(1)
   const original = [...notes.values()][0]
   notes.set(original.noteId, { ...original, revision: revision(50), body: { content: "Accepted collaborator edit", html: "<p><strong>Accepted collaborator edit</strong></p>" } })
   state.transientRead = true
-  await page.reload(); await create()
-  await expect(page.getByRole("alert")).toContainText("confirm")
+  state.gate = null
+  release()
+  await expect(page.getByRole("alert").filter({ hasText: /^Unable to confirm note creation\.$/ })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Retry note creation", exact: true })).toHaveCount(0)
+  expect(state.requests.filter(command => command.action === "create")).toHaveLength(3)
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith("workspace:note-create:")).length)).toBe(1)
   state.transientRead = false
-  await page.getByRole("button", { name: "Retry note creation", exact: true }).click()
+  await page.reload()
   await expect(input).toHaveText("Accepted collaborator edit")
   await expect(input.locator("strong")).toHaveText("Accepted collaborator edit")
   const creates = state.requests.filter(command => command.action === "create")
-  expect(creates).toHaveLength(3)
+  expect(creates).toHaveLength(4)
   expect(creates.every(command => JSON.stringify(command) === JSON.stringify(creates[0]))).toBe(true)
   expect(state.createWrites).toBe(1)
   expect(state.saveWrites).toBe(0)
