@@ -25,7 +25,7 @@ export function ParticleWidgetPreview({
   if (widget.kind === "data_view") {
     const target = { organizationId: particle.workspaceId, viewId: widget.viewId }
     return expanded
-      ? <WorkspaceDataViewsPanel {...target} editable={editable} />
+      ? <WorkspaceDataViewsPanel {...target} editable={editable} showTitle={false} />
       : <WorkspaceDataViewPreview key={`${target.organizationId}:${target.viewId}`} {...target} />
   }
   if (widget.kind === "opportunity") return <WorkspaceOpportunityPreview organizationId={widget.organizationId} opportunityId={widget.opportunityId} />

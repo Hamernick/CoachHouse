@@ -53,7 +53,7 @@ export function ParticleInspector(props: Parameters<typeof ParticleMetadataInspe
   if (form?.source) return <CanonicalFormInspector key={`${form.source.organizationId}:${form.source.id}`} {...props} source={form.source} />
   if (props.particle.type === "activity" && props.particle.data.widget?.kind === "data_view") return <section className="flex min-w-0 flex-col">
     <ParticleEditorHeader title={props.particle.title} actions={<Button color="secondary" uniform variant="ghost" size="lg" aria-label="Close data view" onClick={props.onClose}><XIcon aria-hidden /></Button>} />
-    <div className="p-3"><WorkspaceDataViewsPanel organizationId={props.particle.workspaceId} viewId={props.particle.data.widget.viewId} editable={props.editable} onDirtyChange={props.onDirtyChange} /></div>
+    <div className="p-3"><WorkspaceDataViewsPanel organizationId={props.particle.workspaceId} viewId={props.particle.data.widget.viewId} showTitle={false} editable={props.editable} onDirtyChange={props.onDirtyChange} /></div>
   </section>
   const note = getParticleNotes(props.particle)
   if (note) {

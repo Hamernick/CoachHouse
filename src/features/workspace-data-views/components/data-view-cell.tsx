@@ -4,6 +4,7 @@ import { ParticleButton as Button } from "@/components/ui/particle-ui"
 import { ParticleInput as Input } from "@/components/ui/particle-ui"
 import { DataViewSelect, DataViewOption } from "./data-view-select"
 import type { DataColumn } from "../lib/schema"
+import { cn } from "@/lib/utils"
 import { parseDataCell } from "../lib/import"
 
 export function formatDataViewValue(value: string | number | boolean | null | undefined) {
@@ -20,7 +21,7 @@ export function DataViewCell({ column, value, revision, writable, pending, canSt
   const [error, setError] = useState<string | null>(null)
   const formatted = formatDataViewValue(value)
   if (!writable || !column.writable) return <span className="text-muted-foreground break-words" title="Read only">{formatted}</span>
-  if (!editing) return <Button size="lg" color="primary" variant="ghost" disabled={pending || !canStartEdit} className="h-auto min-h-11 w-full justify-start whitespace-normal text-left" aria-label={`Edit ${column.label}: ${formatted}`} onClick={() => { setDraft(value == null ? "" : String(value)); setBaseRevision(revision); setEditing(true); onDirty(true) }}>{formatted}</Button>
+  if (!editing) return <Button size="md" color="secondary" variant="ghost" disabled={pending || !canStartEdit} className={cn("h-auto min-h-8 w-full whitespace-normal [@media(pointer:coarse)]:min-h-11", column.type === "number" ? "justify-end pr-0 text-right" : "justify-start pl-0 text-left")} aria-label={`Edit ${column.label}: ${formatted}`} onClick={() => { setDraft(value == null ? "" : String(value)); setBaseRevision(revision); setEditing(true); onDirty(true) }}>{formatted}</Button>
   return <form className="flex min-w-44 flex-col gap-2" onSubmit={async event => {
     event.preventDefault(); setError(null)
     try { if (await onSave(parseDataCell(column, draft), baseRevision)) { setEditing(false); onDirty(false) } }

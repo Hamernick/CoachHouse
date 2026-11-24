@@ -6,7 +6,7 @@ import { runDataViewCommand } from "../source-actions"
 
 const DATA_VIEW_CHANGED = "coach-house:data-view-changed"
 
-export function useWorkspaceDataViewsController(organizationId: string, viewId: string, preview = false) {
+export function useWorkspaceDataViewsController(organizationId: string, viewId: string, pauseRefresh = false) {
   const [data, setData] = useState<DataViewPage | null>(null)
   const [page, setPage] = useState(0)
   const [pending, setPending] = useState(false)
@@ -15,41 +15,42 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
   const generation = useRef(0)
   const busy = useRef(false)
   const sheetRevision = useRef<{ scope: string; revision: string } | undefined>(undefined)
-  const load = useCallback(async (clear = false) => {
+  const load = useCallback(async ({ clear = false, background = false, keepError = false } = {}) => {
     const current = ++generation.current
     const scope = `${organizationId}:${viewId}`
     if (clear) { setData(null); setError(null) }
-    try {
-      const result = await runDataViewCommand({ action: "read", organizationId, viewId, page, ...(page > 0 && sheetRevision.current?.scope === scope ? { sourceRevision: sheetRevision.current.revision } : {}) })
+    const command = { action: "read" as const, organizationId, viewId, page, ...(page > 0 && sheetRevision.current?.scope === scope ? { sourceRevision: sheetRevision.current.revision } : {}) }
+    const read = () => runDataViewCommand(command).catch(() => ({
+      ok: false as const, code: "unavailable" as const, error: "Unable to load saved view.",
+    }))
+    let result = await read()
+    if (current !== generation.current) return false
+    if (!result.ok && result.code === "unavailable") {
+      await new Promise<void>(resolve => setTimeout(resolve, 450))
       if (current !== generation.current) return false
-      if (!result.ok) {
-        setError(result.error)
-        setData(null)
-        if (result.code === "conflict" && sheetRevision.current) { sheetRevision.current = undefined; setPage(0) }
-        return false
-      }
-      const parsed = dataViewPageSchema.safeParse(result.data)
-      if (!parsed.success || (parsed.data.view && parsed.data.view.id.toLowerCase() !== viewId.toLowerCase())) {
-        setData(null); setError("The saved view is unavailable. Try reloading."); return false
-      }
-      sheetRevision.current = parsed.data.sheetSource ? { scope, revision: parsed.data.sheetSource.revision } : undefined
-      setData(parsed.data)
-      setError(null)
-      return true
-    } catch {
-      if (current === generation.current) {
-        setData(null)
-        setError("The saved view is unavailable. Try reloading.")
-      }
+      result = await read()
+      if (current !== generation.current) return false
+    }
+    if (!result.ok) {
+      setError(result.code === "unavailable" ? "Unable to load saved view." : result.error)
+      if (!background || result.code === "denied") setData(null)
+      if (result.code === "conflict" && sheetRevision.current) { sheetRevision.current = undefined; setPage(0) }
       return false
     }
+    const parsed = dataViewPageSchema.safeParse(result.data)
+    if (!parsed.success || (parsed.data.view && parsed.data.view.id.toLowerCase() !== viewId.toLowerCase())) {
+      setData(null); setError("Unable to load saved view."); return false
+    }
+    sheetRevision.current = parsed.data.sheetSource ? { scope, revision: parsed.data.sheetSource.revision } : undefined
+    setData(parsed.data)
+    if (!keepError) setError(null)
+    return true
   }, [organizationId, viewId, page])
   useEffect(() => { const ticket = generation; void load(); return () => { ticket.current++ } }, [load])
   useEffect(() => {
-    if (!preview) return
-    const unsubscribe = subscribeWorkspaceAccessChanged(organizationId, () => { void load(true) })
+    const unsubscribe = subscribeWorkspaceAccessChanged(organizationId, () => { void load({ clear: true }) })
     const refresh = () => {
-      if (document.visibilityState !== "hidden") void load()
+      if (!pauseRefresh && !busy.current && document.visibilityState !== "hidden") void load()
     }
     const onSaved = (event: Event) => {
       if (event instanceof CustomEvent && event.detail?.organizationId === organizationId && event.detail?.viewId === viewId) refresh()
@@ -63,7 +64,7 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
       window.removeEventListener("online", refresh)
       window.removeEventListener(DATA_VIEW_CHANGED, onSaved)
     }
-  }, [preview, organizationId, viewId, load])
+  }, [pauseRefresh, organizationId, viewId, load])
   const mutate = useCallback(async (command: DataViewCommand) => {
     if (busy.current) return false
     busy.current = true; setPending(true); setError(null)
@@ -75,13 +76,15 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
         setError(result.error)
         setUncertain(result.code === "unavailable" ? command : null)
         if (result.code === "denied") setData(null)
+        if (result.code === "conflict") await load({ background: true, keepError: true })
         return false
       }
       setUncertain(null)
       if ("viewId" in command) window.dispatchEvent(new CustomEvent(DATA_VIEW_CHANGED, {
         detail: { organizationId: command.organizationId, viewId: command.viewId },
       }))
-      await load()
+      if (command.action === "save_view" && page !== 0) setPage(0)
+      else await load()
       return true
     } catch (cause) {
       if (command.action !== "create_view") throw cause
@@ -91,6 +94,6 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
       }
       return false
     } finally { busy.current = false; setPending(false) }
-  }, [load])
+  }, [load, page])
   return { data, page, setPage, pending, error, setError, uncertain, load, mutate }
 }

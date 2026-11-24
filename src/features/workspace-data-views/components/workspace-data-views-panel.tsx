@@ -1,39 +1,46 @@
 "use client"
-import { useCallback, useEffect, useId, useRef, useState } from "react"
-import LoaderIcon from "lucide-react/dist/esm/icons/loader-circle"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useWorkspaceEditorStatus } from "@/components/workspace/workspace-editor-status"
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useWorkspaceDataViewsController } from "../hooks/use-workspace-data-views-controller"
 import { DataViewSourcePicker } from "./data-view-source-picker"
-import { DataViewSettings } from "./data-view-settings"
+import { DataViewToolbar } from "./data-view-toolbar"
+import { DataViewTable } from "./data-view-table"
+import type { DataColumn, DataViewPage } from "../lib/schema"
 import { DataViewResponseCell } from "./data-view-response-cell"
 import { responseQuestionKey } from "../lib/response-source"
 import { DataViewCell } from "./data-view-cell"
 import { exportNativeTableCsv } from "../source-actions"
 import { TABLE_CSV_MAX_BYTES } from "../lib/table-csv"
 
-export function WorkspaceDataViewsPanel({ organizationId, viewId, editable = true, onDirtyChange, creationMode, onCancelCreate }: {
-  organizationId: string; viewId: string; editable?: boolean; onDirtyChange?: (dirty: boolean) => void
+type WorkspaceDataViewsPanelProps = {
+  organizationId: string; viewId: string; editable?: boolean; showTitle?: boolean; onDirtyChange?: (dirty: boolean) => void
   creationMode?: "native-table"; onCancelCreate?: () => void
-}) {
-  const controller = useWorkspaceDataViewsController(organizationId, viewId)
+}
+
+export function WorkspaceDataViewsPanel(props: WorkspaceDataViewsPanelProps) {
+  return <WorkspaceDataViewsEditor key={`${props.organizationId}:${props.viewId}`} {...props} />
+}
+
+function WorkspaceDataViewsEditor({ organizationId, viewId, editable = true, showTitle = true, onDirtyChange, creationMode, onCancelCreate }: WorkspaceDataViewsPanelProps) {
+  const [dirty, setDirty] = useState<Record<string, boolean>>({})
+  const hasDrafts = Object.values(dirty).some(Boolean)
+  const hasCellDrafts = Object.entries(dirty).some(([key, value]) => key !== "settings" && value)
+  const controller = useWorkspaceDataViewsController(organizationId, viewId, hasDrafts)
   const { data, pending: sourcePending, error, uncertain, mutate, load, page, setPage, setError } = controller
+  const view = data?.view
   const [exporting, setExporting] = useState(false)
   const [exportMessage, setExportMessage] = useState<{ text: string; failed: boolean } | null>(null)
   const exportRequest = useRef<object | null>(null)
-  const exportHelpId = useId()
-  const exportScope = JSON.stringify([organizationId, viewId, data?.view?.id, data?.view?.tableId, data?.view?.revision])
+  const exportScope = JSON.stringify([organizationId, viewId, view?.id, view?.tableId, view?.revision])
   const currentExportScope = useRef(exportScope)
   currentExportScope.current = exportScope
-  const pending = sourcePending || exporting
+  const changingPage = Boolean(data && data.page !== page)
+  const pending = sourcePending || exporting || changingPage
   useEffect(() => {
     setExporting(false); setExportMessage(null)
     return () => { exportRequest.current = null }
   }, [exportScope])
-  const [settings, setSettings] = useState(false)
-  const [dirty, setDirty] = useState<Record<string, boolean>>({})
-  const hasDrafts = Object.values(dirty).some(Boolean)
   useWorkspaceEditorStatus({ label: "Data view", dirty: hasDrafts || Boolean(uncertain), pending, error: Boolean(error) })
   useEffect(() => { onDirtyChange?.(hasDrafts || sourcePending || Boolean(uncertain)); return () => onDirtyChange?.(false) }, [hasDrafts, sourcePending, uncertain, onDirtyChange])
   const markSettingsDirty = useCallback((value: boolean) => setDirty(current => ({ ...current, settings: value })), [])
@@ -45,10 +52,9 @@ export function WorkspaceDataViewsPanel({ organizationId, viewId, editable = tru
     return () => window.removeEventListener("beforeunload", warn)
   }, [hasDrafts, uncertain])
   const target = { organizationId, viewId }
-  const writable = editable && data?.canEdit && !uncertain
+  const writable = Boolean(editable && data?.canEdit && !uncertain)
   async function downloadCsv() {
-    const view = data?.view
-    if (exportRequest.current || pending || hasDrafts || uncertain || view?.source !== "table" || !view.tableId || view.id !== viewId) return
+    if (exportRequest.current || pending || hasDrafts || uncertain || view?.source !== "table" || !view.tableId || view.id.toLowerCase() !== viewId.toLowerCase()) return
     const request = {}, scope = exportScope
     exportRequest.current = request; setExporting(true); setExportMessage(null)
     const current = () => exportRequest.current === request && currentExportScope.current === scope
@@ -56,8 +62,8 @@ export function WorkspaceDataViewsPanel({ organizationId, viewId, editable = tru
       const result = await exportNativeTableCsv({ ...target, tableId: view.tableId, viewRevision: view.revision })
       if (!current()) return
       if (!result.ok) {
-        setExportMessage({ text: result.error, failed: true })
-        if (result.code === "denied") await load()
+        setExportMessage({ text: result.code === "conflict" ? "The saved view changed during export." : result.error, failed: true })
+        if (result.code === "denied" || result.code === "conflict") await load({ background: true })
         return
       }
       if (result.viewId !== viewId || result.tableId !== view.tableId || result.viewRevision !== view.revision) throw new Error("Unconfirmed export")
@@ -70,33 +76,52 @@ export function WorkspaceDataViewsPanel({ organizationId, viewId, editable = tru
       } finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000) }
       setExportMessage({ text: `Download started: ${result.rowCount.toLocaleString()} saved rows.`, failed: false })
     } catch {
-      if (current()) setExportMessage({ text: "Unable to export the complete saved view. Refresh and try again.", failed: true })
+      if (current()) setExportMessage({ text: "Unable to export the saved view.", failed: true })
     } finally {
       if (current()) { exportRequest.current = null; setExporting(false) }
     }
   }
+  function renderCell(row: DataViewPage["rows"][number], column: DataColumn) {
+    const key = column.key
+    const value = row.values[key]
+    const question = data?.responseSource?.version.definition.questions.find(item => responseQuestionKey(item.id) === key)
+    const response = data?.responseSource?.responses.find(item => item.id === row.id)
+    const onDirty = (value: boolean) => setDirty(current => ({ ...current, [`${row.id}:${key}`]: value }))
+    if (question && response) return <DataViewResponseCell
+      question={question} response={response} display={String(value ?? "")} writable={writable} pending={pending}
+      canStartEdit={!hasDrafts} onDirty={onDirty} onSave={(next, revision) => mutate({
+        ...target, action: "edit_response_cell", requestId: crypto.randomUUID(), rowId: row.id, questionId: question.id, revision, value: next,
+      })}
+    />
+    return <DataViewCell
+      column={column}
+      value={view?.source === "responses" && key === "submitted_at" && value != null ? new Date(String(value)).toLocaleString() : value}
+      revision={row.revision} writable={writable} pending={pending} canStartEdit={!hasDrafts} onDirty={onDirty}
+      onSave={(next, revision) => mutate({
+        ...target, action: "edit_cell", requestId: crypto.randomUUID(), rowId: row.id, revision, column: key, value: next,
+      })}
+    />
+  }
+
   return <section aria-label="Saved data view" className="nodrag nopan nowheel flex min-w-0 flex-col gap-3">
     {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
-    {uncertain && <Button size="lg" color="primary" disabled={pending} onClick={() => void mutate(uncertain)}>Retry the same request</Button>}
-    {!data ? <><p className="text-muted-foreground text-sm" role="status">{error ? "Data unavailable. Saved drafts remain in this view." : "Loading saved view…"}</p><Button size="lg" color="primary" variant="outline" disabled={pending} onClick={() => void load()}>Reload source</Button></> : !data.view ? editable && data.canEdit ? <DataViewSourcePicker {...target} pending={pending || Boolean(uncertain)} nativeOnly={creationMode === "native-table"} onDirty={markSourceDirty} onCancel={onCancelCreate} onCreate={mutate} onError={setError} /> : <p className="text-muted-foreground text-sm">An editor can configure this saved view.</p> : <>
-      <div className="flex flex-wrap items-center gap-2"><strong className="min-w-0 flex-1 truncate">{data.view.name}</strong><Button size="lg" color="primary" variant="outline" disabled={pending} onClick={() => void load()}>Refresh</Button>{writable && <Button size="lg" color="primary" variant="outline" disabled={pending || hasDrafts} onClick={() => setSettings(value => !value)}>{settings ? "Hide settings" : "View settings"}</Button>}</div>
-      {data.view.source === "table" && <div className="flex min-w-0 flex-col items-start gap-1">
-        <Button type="button" size="lg" color="primary" variant="outline" className="h-auto min-h-11 max-w-full whitespace-normal" aria-describedby={exportHelpId} aria-busy={exporting} disabled={pending || hasDrafts || Boolean(uncertain)} onClick={() => void downloadCsv()}>
-          {exporting && <LoaderIcon aria-hidden className="animate-spin motion-reduce:animate-none" />}Export view (CSV)
-        </Button>
-        <p id={exportHelpId} className="text-muted-foreground text-xs">Owners and admins only. All saved matching rows and visible columns, up to 500 rows and 1 MB.</p>
+    {uncertain && <Button size="md" color="secondary" variant="outline" className="self-start" disabled={pending} onClick={() => void mutate(uncertain)}>Retry the same request</Button>}
+    {!data ? !error && <p role="status" className="text-muted-foreground text-sm">Loading saved view…</p>
+      : !view ? editable && data.canEdit ? <DataViewSourcePicker {...target} pending={pending || Boolean(uncertain)} nativeOnly={creationMode === "native-table"} onDirty={markSourceDirty} onCancel={onCancelCreate} onCreate={mutate} onError={setError} /> : <p className="text-muted-foreground text-sm">An editor can configure this saved view.</p>
+      : <>
+        {showTitle && <h3 className="min-w-0 truncate font-medium" title={view.name}>{view.name}</h3>}
+        <DataViewToolbar
+          config={view.config} revision={view.revision} columns={data.columns} editable={editable && data.canEdit}
+          blocked={pending || hasCellDrafts || Boolean(uncertain)} exporting={exporting}
+          sheetUrl={data.sheetSource?.url} onDirty={markSettingsDirty}
+          onSave={(config, revision) => mutate({ ...target, action: "save_view", requestId: crypto.randomUUID(), revision, config })}
+          onExport={view.source === "table" ? () => void downloadCsv() : undefined}
+          onAddRow={editable && data.canEdit && view.source === "table" ? () => void mutate({
+            ...target, action: "add_row", requestId: crypto.randomUUID(), values: {},
+          }) : undefined}
+        />
         {exportMessage && <p role={exportMessage.failed ? "alert" : "status"} className="text-sm">{exportMessage.text}</p>}
-      </div>}
-      {settings && writable && <DataViewSettings key={data.view.id} initial={data.view.config} revision={data.view.revision} columns={data.columns} pending={pending} onDirty={markSettingsDirty} onSave={async (config, revision) => { const success = await mutate({ ...target, action: "save_view", requestId: crypto.randomUUID(), revision, config }); if (success) { setSettings(false); setPage(0) } return success }} />}
-      {data.sheetSource && <p className="text-muted-foreground text-xs">Linked Sheet: {data.sheetSource.title} / {data.sheetSource.sheetTitle} · Reading as {data.sheetSource.email}. Fixed range: row {data.sheetSource.range.startRow}, {data.sheetSource.range.rowCount - 1} data rows, {data.sheetSource.range.columnCount} columns. Cells are read-only. <a className="underline underline-offset-2" href={data.sheetSource.url} target="_blank" rel="noopener noreferrer">Open in Sheets</a></p>}
-      {data.provenance?.kind === "csv_copy" && <p className="text-muted-foreground text-xs">Imported copy of {String(data.provenance.filename)} · {String(data.provenance.rowCount)} original rows. The original file is unchanged.</p>}
-      <div className="max-w-full overflow-x-auto rounded-lg border"><Table><TableHeader><TableRow>{data.view.config.columns.map(key => <TableHead key={key}>{data.columns.find(column => column.key === key)?.label}</TableHead>)}</TableRow></TableHeader><TableBody>
-        {data.rows.map(row => <TableRow key={row.id}>{data.view!.config.columns.map(key => { const column = data.columns.find(item => item.key === key)!; const question = data.responseSource?.version.definition.questions.find(item => responseQuestionKey(item.id) === key); const response = data.responseSource?.responses.find(item => item.id === row.id); return <TableCell key={key} className="max-w-80 align-top"><>{question && response ? <DataViewResponseCell question={question} response={response} display={String(row.values[key] ?? "")} writable={Boolean(writable)} pending={pending} canStartEdit={!hasDrafts && !settings} onDirty={value => setDirty(current => ({ ...current, [`${row.id}:${key}`]: value }))} onSave={(value, revision) => mutate({ ...target, action: "edit_response_cell", requestId: crypto.randomUUID(), rowId: row.id, questionId: question.id, revision, value })} /> : <DataViewCell column={column} value={data.view!.source === "responses" && key === "submitted_at" ? new Date(String(row.values[key])).toLocaleString() : row.values[key]} revision={row.revision} writable={Boolean(writable)} pending={pending} canStartEdit={!hasDrafts && !settings} onDirty={value => setDirty(current => ({ ...current, [`${row.id}:${key}`]: value }))} onSave={async (value, revision) => mutate({ ...target, action: "edit_cell", requestId: crypto.randomUUID(), rowId: row.id, revision, column: key, value })} />}</></TableCell> })}</TableRow>)}
-      </TableBody></Table></div>
-      {data.rows.length === 0 && <p role="status" className="text-muted-foreground text-sm">{data.total === 0 ? "No records match this view." : "This page is empty. Return to the previous page."}</p>}
-      <div className="flex flex-wrap items-center gap-2"><span className="text-muted-foreground flex-1 text-xs tabular-nums">{data.total.toLocaleString()} records · page {page + 1}</span><Button size="lg" color="primary" variant="outline" disabled={page === 0 || pending || hasDrafts} onClick={() => setPage(value => value - 1)}>Previous</Button><Button size="lg" color="primary" variant="outline" disabled={page >= 400 || (page + 1) * 25 >= data.total || pending || hasDrafts} onClick={() => setPage(value => value + 1)}>Next</Button></div>
-      {writable && data.view.source === "table" && <Button size="lg" color="primary" variant="outline" disabled={pending} onClick={() => void mutate({ ...target, action: "add_row", requestId: crypto.randomUUID(), values: {} })}>Add empty row</Button>}
-      {hasDrafts && <p role="status" className="text-muted-foreground text-xs">Unsaved edits stay here until you save or cancel.</p>}
-    </>}
+        <DataViewTable data={data} view={view} loading={changingPage} blocked={pending || hasDrafts || Boolean(uncertain)} onPageChange={setPage} renderCell={renderCell} />
+      </>}
   </section>
 }

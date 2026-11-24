@@ -5,7 +5,7 @@ import { useWorkspaceDataViewsController } from "../hooks/use-workspace-data-vie
 import { formatDataViewValue } from "./data-view-cell"
 
 export function WorkspaceDataViewPreview({ organizationId, viewId }: { organizationId: string; viewId: string }) {
-  const { data, error } = useWorkspaceDataViewsController(organizationId, viewId, true)
+  const { data, error } = useWorkspaceDataViewsController(organizationId, viewId)
   const view = data?.view
 
   if (!data || !view || !data.rows.length) {
