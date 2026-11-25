@@ -3,6 +3,7 @@
 import { useRef, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { useSidebar } from "@/components/ui/sidebar"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useAiUsage } from "./ai-usage-provider"
 import { creditSummary } from "../lib/usage-summary"
@@ -15,7 +16,10 @@ function UsageRow({ label, value, help }: { label: string; value: ReactNode; hel
 
 export function AiUsageSidebar() {
   const usage = useAiUsage()
+  const { state, isMobile } = useSidebar()
   const [open, setOpen] = useState(false)
+  const [tooltipOpen, setTooltipOpen] = useState(false)
+  const showTooltip = state === "collapsed" && !isMobile && !open
   const content = useRef<HTMLDivElement>(null)
   if (!usage) return null
   const summary = usage.data ? creditSummary(usage.data.account) : null
@@ -26,7 +30,7 @@ export function AiUsageSidebar() {
     ? `${summary.available.toLocaleString()} credits left` : label
   return <div data-ai-usage-sidebar>
     <Popover open={open} onOpenChange={next => { setOpen(next); if (next) usage.refresh() }}>
-      <Tooltip delayDuration={150}><TooltipTrigger asChild><PopoverTrigger asChild>
+      <Tooltip delayDuration={150} open={showTooltip && tooltipOpen} onOpenChange={next => setTooltipOpen(showTooltip && next)}><TooltipTrigger asChild><PopoverTrigger asChild>
         <Button variant="ghost" aria-label={`AI usage: ${amount}`} className="h-10 w-fit min-w-0 max-w-full justify-start gap-2 rounded-lg has-[>svg]:px-2 group-data-[collapsible=icon]:w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:has-[>svg]:px-0">
           <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true" className="size-7 shrink-0 text-foreground/75">
             <circle cx="14" cy="14" r="11" fill="none" stroke="currentColor" strokeOpacity=".2" strokeWidth="2" />
@@ -35,7 +39,7 @@ export function AiUsageSidebar() {
           </svg>
           <span className="truncate text-xs tabular-nums text-muted-foreground group-data-[collapsible=icon]:hidden">{amount}</span>
         </Button>
-      </PopoverTrigger></TooltipTrigger>{!open && <TooltipContent side="top" sideOffset={8} showArrow={false} className="rounded-full border bg-popover px-3 py-2 text-sm font-normal text-popover-foreground shadow-none">{label}</TooltipContent>}</Tooltip>
+      </PopoverTrigger></TooltipTrigger>{showTooltip && <TooltipContent side="right" sideOffset={8}>{amount}</TooltipContent>}</Tooltip>
       <PopoverContent ref={content} onOpenAutoFocus={event => { event.preventDefault(); content.current?.focus() }} aria-label="AI usage" side="top" align="start" sideOffset={8} className="w-72 max-w-[calc(100vw-24px)] rounded-2xl p-2 text-left shadow-none">
         <p className="px-2 py-2 text-sm text-muted-foreground">Usage source: {staging ? "Staging trial" : "Workspace credits"}</p>
         <div className="my-1 border-t" />
