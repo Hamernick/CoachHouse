@@ -964,6 +964,40 @@ describe("production normal-message adapter with controlled ports", () => {
     } finally { vi.unstubAllEnvs() }
   })
 
+  it("sends Widget Builder rules to the SDK and settles a validated card without streaming raw JSON", async () => {
+    const priorHash = managedNormalChatConfigurationHash("proj_normal_fixture")
+    const card = { type: "Card", children: [{ type: "Title", value: "Board update" }] }
+    vi.stubEnv("WORKSPACE_AI_WIDGET_AUTHORING_ENABLED", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    try {
+      const f = normalChatFixture()
+      expect(f.input.configuration.configurationHash).not.toBe(priorHash)
+      f.reply(JSON.stringify(card))
+      const onAnswerDelta = vi.fn()
+      expect(await runManagedNormalChatTurn({ ...f.input, onAnswerDelta })).toMatchObject({
+        state: "recorded", snapshot: { result: { summary: JSON.stringify(card) } },
+      })
+      expect(f.http[0].body).toMatchObject({
+        agent: { instructions: expect.stringContaining("Unlike traditional JSX, never use children for text.") },
+        environment: { type: "none" },
+      })
+      expect(onAnswerDelta).not.toHaveBeenCalled()
+
+      const invalid = normalChatFixture()
+      invalid.reply(JSON.stringify({ ...card, onClickAction: { type: "publish" } }))
+      expect(await runManagedNormalChatTurn({ ...invalid.input, onAnswerDelta })).toMatchObject({
+        state: "recorded", snapshot: { status: "failed", result: null },
+      })
+      expect(onAnswerDelta).not.toHaveBeenCalled()
+
+      const ordinary = normalChatFixture()
+      expect(await runManagedNormalChatTurn({ ...ordinary.input, onAnswerDelta })).toMatchObject({
+        state: "recorded", snapshot: { result: { summary: "A normal reply" } },
+      })
+      expect(onAnswerDelta).toHaveBeenCalledWith("A normal reply")
+    } finally { vi.unstubAllEnvs() }
+  })
+
   it("binds form guidance into the profile and settles only validated form output", async () => {
     const priorHash = managedNormalChatConfigurationHash("proj_normal_fixture")
     vi.stubEnv("WORKSPACE_AI_FORM_OUTPUTS", "1")

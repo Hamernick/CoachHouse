@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { expect, test, type Page } from "@playwright/test"
+import { parseManagedWidget } from "../../../src/features/workspace-ai/lib/managed-widget"
 import { creditOrg } from "./credit-actions"
 import { startHistoryDatabase } from "./managed-chat-history-database"
 
@@ -186,4 +187,63 @@ pinnedTest("a new unpinned chat opens after send when the first page contains on
   await expect(button(page, "Unpinned request")).toHaveCount(0)
   await expect(button(page, "Load older chats")).toBeEnabled()
   expect(history.sends).toHaveLength(1)
+})
+
+test("hydrated widgets reject unsupported shapes, actions and excessive trees", () => {
+  const leaf = { type: "Text", value: "One" }
+  const card = (...children: unknown[]) => ({ type: "Card", children })
+  const layout = (...children: unknown[]) => ({ type: "Col", children })
+  const item = { type: "ListViewItem", children: [leaf] }
+  const deep = layout(layout(layout(layout(layout(leaf)))))
+  const broad = card(...Array.from({ length: 6 }, () => layout(...Array(7).fill(leaf))))
+  for (const invalid of [leaf, card(), card(item), card(card(leaf)), card({ type: "Divider" }),
+    { type: "ListView", children: [leaf] }, card({ ...leaf, href: "/test" }), card({ type: "Text", label: "Wrong" }),
+    card({ type: "Badge", value: "Wrong" }), card({ ...item, onClickAction: { type: "submit" } }),
+    card({ type: "Button", label: "Save" }), card({ type: "Text", value: " " }),
+    card({ ...leaf, value: "x".repeat(601) }), card(...Array(13).fill(leaf)), card(deep), broad]) {
+    expect(parseManagedWidget(JSON.stringify(invalid))).toBeNull()
+  }
+  expect(parseManagedWidget(JSON.stringify(card(leaf)).padEnd(12_001))).toBeNull()
+  expect(parseManagedWidget("Normal chat.")).toBeNull()
+  expect(parseManagedWidget("{")).toBeNull()
+})
+
+test("hydrated widgets render in chat with an external copy action after reload", async ({ page, context }) => {
+  const chat = savedChat("Volunteer planning", 1, 2)
+  const summary = { type: "Card", children: [
+    { type: "Title", value: "Volunteer update" },
+    { type: "Row", children: [{ type: "Text", value: "Garden cleanup" }, { type: "Badge", label: "Confirmed" }] },
+    { type: "Divider" }, { type: "Caption", value: "Coordinator <Lee>" },
+  ] }
+  const checklist = { type: "ListView", children: ["Bring gloves", "Confirm venue"].map(value => ({
+    type: "ListViewItem", children: [{ type: "Col", children: [{ type: "Text", value }] }],
+  })) }
+  chat.turns[0].summary = JSON.stringify(summary)
+  chat.turns[1].summary = JSON.stringify(checklist)
+  const history = await historyFixture([chat])
+  try {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"])
+    await history.connect(page)
+    await page.goto(url)
+    const thread = transcript(page)
+    const heading = thread.getByRole("heading", { name: "Volunteer update" })
+    await expect(heading).toBeVisible()
+    await expect(thread.getByText("Coordinator <Lee>", { exact: true })).toBeVisible()
+    const list = thread.getByRole("list")
+    await expect(list.getByRole("listitem")).toHaveText(["Bring gloves", "Confirm venue"])
+    await expect(list.getByRole("button")).toHaveCount(0)
+    await expect(list.getByRole("checkbox")).toHaveCount(0)
+    await page.reload()
+    await expect(heading).toBeVisible()
+    await expect(list).toBeVisible()
+    const actions = thread.getByRole("group", { name: "Response actions" })
+    await expect(actions).toHaveCount(2)
+    await actions.first().getByRole("button", { name: "Copy response" }).click()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Volunteer update\nGarden cleanup Confirmed\nCoordinator <Lee>")
+    await actions.last().getByRole("button", { name: "Copy response" }).click()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Bring gloves\nConfirm venue")
+    expect(history.sends).toHaveLength(0)
+  } finally {
+    history.database.close()
+  }
 })

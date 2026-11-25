@@ -1,6 +1,8 @@
 import "server-only"
 
 import { z } from "zod"
+import { parseManagedWidget } from "../lib/managed-widget"
+import { managedWidgetAuthoringEnabled } from "./managed-widget-authoring"
 import type { AgentTextParam } from "openai/resources/beta/agents/agents"
 import { managedBudgetTableSchema, parseManagedBudgetTable } from "../lib/managed-budget-table"
 import { managedDocumentDraftSchema, parseManagedDocumentDraft } from "../lib/managed-document-draft"
@@ -47,6 +49,10 @@ export function managedChatOutputConfig(): { instructions: string; format: NonNu
 }
 
 export function normalizeManagedChatReply(output: string, structured: boolean, allowBudgetTable: boolean): string | null {
+  if (!structured && /^\s*\{/.test(output) && /"type"\s*:\s*"(?:Card|ListView)"/.test(output)) {
+    const widget = parseManagedWidget(output)
+    return managedWidgetAuthoringEnabled() && widget ? JSON.stringify(widget) : null
+  }
   if (!structured) return output.trim() && !parseManagedFundingReply(output) && !parseManagedBudgetTable(output) &&
     validManagedFormReply(output) ? output : null
   try {
@@ -55,7 +61,7 @@ export function normalizeManagedChatReply(output: string, structured: boolean, a
     if (!parsed.success) return null
     const { result } = parsed.data
     if (result.kind === "message") {
-      return parseManagedDocumentDraft(result.text) || parseManagedPlanFormPreview(result.text) ||
+      return parseManagedWidget(result.text) || parseManagedDocumentDraft(result.text) || parseManagedPlanFormPreview(result.text) ||
         parseManagedFundingReply(result.text) || parseManagedBudgetTable(result.text) ? null : result.text
     }
     if (result.kind === "budget_table" && !allowBudgetTable) return null

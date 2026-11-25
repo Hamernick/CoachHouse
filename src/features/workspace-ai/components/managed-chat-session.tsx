@@ -22,6 +22,8 @@ import type { ResearchConversationTurn } from "../lib/research-conversation"
 import { parseManagedFundingReply } from "../lib/managed-funding-reply"
 import { parseManagedDocumentDraft } from "../lib/managed-document-draft"
 import { parseManagedBudgetTable } from "../lib/managed-budget-table"
+import { parseManagedWidget } from "../lib/managed-widget"
+import { ManagedWidgetReply } from "./managed-widget-reply"
 import { ManagedFormQuestionRevision } from "./managed-form-question-revision"
 import { isManagedFormQuestionEdit, parseManagedPlanFormPreview } from "../lib/managed-plan-form-preview"
 import type { NewObjectiveTarget } from "../research-types"
@@ -375,6 +377,8 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
               return <ManagedFormQuestionRevision key={turn.id} runId={turn.id} organizationId={organizationId} canvasId={canvasId} question={form.question} />
             if (form)
               return <ManagedPlanFormPreview runId={turn.id} organizationId={organizationId} canvasId={canvasId} summary={summary} />
+            const widget = parseManagedWidget(summary)
+            if (widget) return <ManagedWidgetReply widget={widget} sources={turn.sources} />
             return <ResearchChatReply text={summary} sources={turn.sources} />
           }}
           panel={sending && <>{activity && <p role="status" className="text-xs text-muted-foreground">{activity}</p>}
