@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import type { OrganizationDocumentFile } from "@/components/organization/org-profile-card/tabs/documents-tab/hooks/use-organization-document-files"
 import { scope } from "./fixture-data"
 
 const documents = Array.from({ length: 8 }, (_, index) => ({
@@ -93,7 +94,7 @@ test("choose an objective and add a file from the list or grid browser", async (
 })
 
 test("Files uses fresh Documents listings and preserves attachment checks", async ({ page }) => {
-  const original = {
+  const original: OrganizationDocumentFile = {
     id: "00000000-0000-4000-8000-000000000921", name: "Original budget.csv", mimeType: "text/csv", sizeBytes: 256,
     createdAt: "2026-11-24T12:00:00Z", updatedAt: "2026-11-24T12:00:00Z", deletedAt: null,
   }
