@@ -211,18 +211,21 @@ async function handleManagedWorkspaceChat(request: Request, input: import("../re
     if (deployment.nativeContextEnabled) {
       const prepared = await prepareManagedNativeComposerContext({ context, runId: input.id, configuration: deployment.configuration, references: input.context })
       if (prepared.state === "denied" || prepared.state === "unknown")
-        throw new ResearchRecoveryError(prepared.state === "denied" && prepared.reason === "source_changed" ? "sources_changed" : "verification_unavailable")
+        throw new ResearchRecoveryError(prepared.state === "denied" && (prepared.reason === "source_changed" || prepared.reason === "access_denied") ? "sources_changed" : "verification_unavailable")
       if (prepared.state === "prepared") native = fitManagedNativeComposerContext(prepared, records => managedChatRequestFits({ runId: input.id, prompt: input.prompt,
         questionsEnabled: deployment.questionsEnabled, nativeContextEnabled: true, continuation: Boolean(input.parentRunId), disclosure: records[0] as ManagedNativeContextPrepared["disclosure"] }))
     }
     port = await createManagedConversationPort({ context, request: input, configurationHash: deployment.configuration.configurationHash, questionsEnabled: deployment.questionsEnabled,
-      ...(native ? { nativeContext: native.binding } : {}) })
+      ...(deployment.nativeContextEnabled ? { nativeContextEnabled: true } : {}), ...(native ? { nativeContext: native.binding } : {}) })
     if (request.signal.aborted) return Response.json({ error: "Chat is unavailable.", failure: { code: "admission_closed" }, reserved: false }, { status: 409, headers })
     // Reserve before opening the stream so admission denials retain their JSON
     // contract. Only this internal, one-use receipt crosses into the SDK driver.
     let admission: Awaited<ReturnType<typeof port.reserve>>
     try { admission = await port.reserve(deployment.configuration) }
-    catch { return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("reservation_uncertain")), reserved: true }, { status: 409, headers }) }
+    catch (error) {
+      if (error instanceof ResearchRecoveryError && (error.code === "sources_changed" || error.code === "conversation_changed")) throw error
+      return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("reservation_uncertain")), reserved: true }, { status: 409, headers })
+    }
     if (admission.runId !== input.id || admission.state === "unknown")
       return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("reservation_uncertain")), reserved: true }, { status: 409, headers })
     if (admission.state === "denied") return Response.json({ error: "Chat is unavailable.", failure: { code: admission.reason }, reserved: false }, { status: 409, headers })

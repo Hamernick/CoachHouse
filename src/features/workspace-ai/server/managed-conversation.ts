@@ -23,12 +23,15 @@ import { resolveCoreDocumentSource } from "@/lib/roadmap/core-document-source"
 import { nativeDocumentKnowledgeRecord } from "./knowledge-records"
 import { knowledgeFingerprint } from "./research-dependencies"
 import { knowledgeDisclosure } from "./knowledge-evidence"
+import { ResearchRecoveryError } from "./research-recovery"
 import type { ManagedConversationConfiguration, ManagedNativeContextBinding, ManagedNativeContextPrepared, ManagedNativeContextDenied, ManagedNativeContextUnknown } from "../managed-conversation-types"
 
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
 const providerId = z.string().min(1).max(200)
 const nativeSourceId = z.string().regex(/^document:[A-Za-z0-9_-]{1,120}$/)
+const rejectedNativeAuthority = (error: unknown): error is { code: "40001" | "42501" } => typeof error === "object" && error !== null && "code" in error
+  && (error.code === "40001" || error.code === "42501")
 const nativeSnapshotSchema = z.strictObject({
   state: z.literal("native_source"), runId: z.uuid(), organizationId: z.uuid(), actorId: z.uuid(), canvasId: z.uuid().nullable(),
   configurationHash: digest, policyId: z.uuid(), sourceId: nativeSourceId, sourceVersion: digest, snapshotVersion: digest,
@@ -91,7 +94,10 @@ export async function prepareManagedNativeContext(input: {
           location: { kind: "reader_text", start: 0, end: coverage.ranges[0].end } } }],
     }
     return { state: "prepared", runId, binding: managedChatNativeContextSchema.parse(binding), disclosure }
-  } catch { return { state: "unknown", runId, reason: "native_context_unavailable", dispatch: false } }
+  } catch (error) {
+    if (rejectedNativeAuthority(error)) return deny(error.code === "40001" ? "source_changed" : "access_denied")
+    return { state: "unknown", runId, reason: "native_context_unavailable", dispatch: false }
+  }
 }
 const identitySchema = z.strictObject({
   runId: z.uuid(), organizationId: z.uuid(), actorId: z.uuid(), conversationId: z.uuid(),
@@ -213,7 +219,8 @@ function conversationPort({ identity, prompt, previousResponseCanceled, canvasId
  * selected sources, implicit canvas content and legacy sessions are excluded.
  */
 export async function createManagedConversationPort(input: {
-  context: ResearchContext; request: ResearchRequest; configurationHash: string; questionsEnabled?: boolean; nativeContext?: ManagedNativeContextBinding
+  context: ResearchContext; request: ResearchRequest; configurationHash: string; questionsEnabled?: boolean;
+  nativeContextEnabled?: boolean; nativeContext?: ManagedNativeContextBinding
 }): Promise<ManagedChatPort> {
   const request = researchRequestSchema.parse(input.request), configurationHash = digest.parse(input.configurationHash)
   const { context } = input
@@ -232,8 +239,11 @@ export async function createManagedConversationPort(input: {
   let previousResponseCanceled: true | undefined
   let rootId = request.id, turn = 1
   if (request.parentRunId) {
-    const parent = authorizedSchema.extend({ status: z.enum(["succeeded", "failed", "canceled"]), targetRevision: z.number().int().nonnegative() })
-      .safeParse(await command("parent", { ...scope, runId: request.parentRunId }, { canvasId: context.canvasId }))
+    const rawParent = await command("parent", { ...scope, runId: request.parentRunId }, { canvasId: context.canvasId }).catch(error => {
+      if (input.nativeContextEnabled && rejectedNativeAuthority(error)) throw new ResearchRecoveryError("conversation_changed")
+      throw error
+    })
+    const parent = authorizedSchema.extend({ status: z.enum(["succeeded", "failed", "canceled"]), targetRevision: z.number().int().nonnegative() }).safeParse(rawParent)
     if (!parent.success) throw new ManagedConversationUnavailable("conversation_changed")
     if (parent.data.identity.configurationHash !== configurationHash) throw new ManagedConversationUnavailable("profile_changed")
     if (parent.data.canvasId !== context.canvasId || parent.data.targetRevision !== request.target.revision)
@@ -285,7 +295,11 @@ export async function createManagedConversationPort(input: {
             || (nativeContext && JSON.stringify({ ...ready.nativeContext, snapshotVersion: nativeContext.snapshotVersion }) !== JSON.stringify(nativeContext))) return unknown(scope.runId)
           nativeContext = ready.nativeContext
           nativeProfileHash = ready.nativeContextProfileHash
-        } catch { return unknown(scope.runId) }
+        } catch (error) {
+          // native_ready checks authority before the separate financial reserve.
+          if (nativeContext && rejectedNativeAuthority(error)) throw new ResearchRecoveryError(explicitNative ? "sources_changed" : "conversation_changed")
+          return unknown(scope.runId)
+        }
       }
       // The data profile is private adapter configuration, not a finance DTO field.
       const { nativeContextProfileHash: _nativeProfile, ...financial } = configuration

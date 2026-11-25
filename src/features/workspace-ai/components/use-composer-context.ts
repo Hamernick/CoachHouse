@@ -12,7 +12,7 @@ export function useComposerContext(target: NewObjectiveTarget, onInvalidated: (s
   const set = (items: ComposerContextSelection[]) => { current.current = items; setSelected(items) }
   const { access, admit } = useComposerContextAccess(target, current, set, onInvalidated)
   // The planning session also remounts on actor changes.
-  const { search, getCached } = useComposerContextCache(target)
+  const { search, getCached, invalidate } = useComposerContextCache(target)
   const control: ComposerContextControl = { selected, search, getCached, access,
     select(item: ComposerContextItem) {
       const existing = current.current.find(value => value.id === item.id)
@@ -29,5 +29,6 @@ export function useComposerContext(target: NewObjectiveTarget, onInvalidated: (s
     reconcile(items) { set(items.filter(access.allows)) },
     remove(id) { set(current.current.filter(item => item.id !== id)) },
   }
-  return { control, retain(prompt: string) { set(current.current.filter(item => prompt.includes(item.token))) }, clear() { set([]) } }
+  return { control, retain(prompt: string) { set(current.current.filter(item => prompt.includes(item.token))) },
+    clear() { set([]) }, reset() { set([]); invalidate() } }
 }

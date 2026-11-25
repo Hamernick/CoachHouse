@@ -54,12 +54,12 @@ export async function handleWorkspaceChatKit(request: Request) {
         if (part.type !== "input_tag") continue
         const revision = part.data.revision ?? null
         if (versions.has(part.id) && versions.get(part.id) !== revision)
-          return Response.json({ error: "Selected context changed. Select it again." }, { status: 409, headers: noStore })
+          return Response.json({ error: "Selected context changed. Select it again.", failure: { code: "sources_changed" } }, { status: 409, headers: noStore })
         versions.set(part.id, revision)
       }
       const references = composerContextReferencesSchema.parse(Array.from(versions, ([id, revision]) => ({ id, revision })))
       const labels = references.length ? await resolveComposerContextLabels(context, references) : []
-      if (labels.length !== references.length) return Response.json({ error: "Selected context changed. Select it again." }, { status: 409, headers: noStore })
+      if (labels.length !== references.length) return Response.json({ error: "Selected context changed. Select it again.", failure: { code: "sources_changed" } }, { status: 409, headers: noStore })
       const names = new Map(labels.map(record => [record.id, record.title]))
       let prompt = z.string().trim().min(1).max(2000).parse(parts.map(part => part.type === "input_text"
         ? part.text : `@{${names.get(part.id)}}`).join(""))

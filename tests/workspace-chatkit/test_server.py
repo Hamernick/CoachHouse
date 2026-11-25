@@ -59,9 +59,9 @@ class ChatKitTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(all(i["thread_id"] == (root or "saved-run") for i in items))
                 self.assertEqual(items[-1]["content"][0]["text"], "Hello")
 
-    async def test_exhaustion_returns_actor_run_denial_without_assistant_receipt(self):
+    async def test_confirmed_denial_returns_actor_run_status_without_assistant_receipt(self):
         env = {"WORKSPACE_CHATKIT_BRIDGE_KEY": "0" * 64, "WORKSPACE_APP_ORIGIN": "http://localhost:3190"}
-        for reason in ("credits_unavailable", "usage_limit"):
+        for reason in ("credits_unavailable", "usage_limit", "sources_changed", "conversation_changed"):
             with self.subTest(reason=reason):
                 client = httpx.AsyncClient(transport=httpx.MockTransport(
                     lambda _: httpx.Response(200, content=json.dumps({"admissionDenied": reason}) + "\n")))

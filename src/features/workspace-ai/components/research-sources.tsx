@@ -31,6 +31,7 @@ export function ResearchSources({ sources }: { sources: ResearchSource[] }) {
       const title = source.title || "Untitled source"
       const status = coverage(source)
       const table = source.evidence?.tableAnalysis
+      const nativeLocation = source.id.startsWith("document:") ? source.evidence?.location : undefined
       const Icon = source.kind === "web" ? Globe : FileText
       return <li key={source.id} className="min-w-0 max-w-full">
         <Popover>
@@ -75,6 +76,7 @@ export function ResearchSources({ sources }: { sources: ResearchSource[] }) {
                   <p>Currency: {table.request.currencyColumn}; month: {table.request.periodColumn} (YYYY-MM).</p>
                   <p>{table.viewRevision !== null && <>View revision {table.viewRevision.toLocaleString()} · </>}Source revision <span className="break-all font-mono">{table.sourceRevision}</span></p>
                 </div> : <p className="text-xs text-muted-foreground">{source.evidence.contactFields ? `Selected contact fields: ${source.evidence.contactFields.map(field => knowledgePersonFieldLabels[field]).join(", ")}. Other contact fields were not included in this coverage.` : scopeLabels[source.evidence.scope]}</p>}
+                {nativeLocation && <p className="text-xs text-muted-foreground">Read text positions: {nativeLocation.start}–{nativeLocation.end}.</p>}
                 <p className="text-xs text-muted-foreground">Coverage recorded <time dateTime={source.evidence.checkedAt}>{new Date(source.evidence.checkedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</time></p>
               </>}
             </div>

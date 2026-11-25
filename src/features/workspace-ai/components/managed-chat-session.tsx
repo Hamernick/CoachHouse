@@ -86,6 +86,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
   const [draft, setDraft] = useState<ManagedChatDraft | null>(null)
   const [sending, setSending] = useState(false), [stopping, setStopping] = useState(false)
   const [partial, setPartial] = useState(""), [activity, setActivity] = useState("")
+  const [sourcePickerVersion, setSourcePickerVersion] = useState(0)
   const run = useRef<{ id: string; controller: AbortController; text: string; proof?: string } | null>(null)
   const alive = useRef(true), submitLock = useRef(false), quoteVersion = useRef(0)
   const composerField = useRef<HTMLTextAreaElement>(null)
@@ -127,13 +128,14 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
   const conversation = useResearchConversation(target, !signedOut, (_id, _automatic, _target, thread) => {
     if (thread && !submitLock.current) select(thread)
   }, undefined, () => readConversationSelection(scope), () => { if (!submitLock.current) select(null) })
-  const revalidateAccess = useEffectEvent(async () => {
+  async function refreshAccess() {
     const version = ++accessVersion.current
     setCheckingAccess(true); setPartial(""); setActivity(""); setApproval(null)
     run.current?.controller.abort()
     await Promise.all([conversation.retry(), refreshQuote()])
     if (alive.current && version === accessVersion.current) setCheckingAccess(false)
-  })
+  }
+  const revalidateAccess = useEffectEvent(refreshAccess)
   useEffect(() => subscribeWorkspaceAccessChanged(organizationId, () => { void revalidateAccess() }), [organizationId])
   function select(thread: string | null) {
     writeConversationSelection(scope, thread)
@@ -196,6 +198,14 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     run.current = active; submitLock.current = true; setSending(true); setStopping(false)
     setPartial(""); setActivity(""); setError(""); minimize(false)
     change({ attempt: id })
+    const rejectChangedSources = () => {
+      if (quote.nativeContext && sources.length === 1) {
+        const { token } = sources[0]
+        change({ attempt: null, text: draft.text.replaceAll(token, "").trimEnd(), refs: draft.refs.filter(ref => ref.token !== token) })
+        setSourcePickerVersion(version => version + 1)
+      } else change({ attempt: null })
+      setError("Selected context changed. Select it again.")
+    }
     let confirmed = false, denial: string | null = null, frame = 0
     try {
       const response = await fetch("/api/workspace-ai/chatkit", { method: "POST", credentials: "same-origin", signal: active.controller.signal,
@@ -208,8 +218,13 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
       if ([400, 403, 409, 413, 422].includes(response.status)) {
         const result = await response.json().catch(() => null)
         if (alive.current && run.current === active) {
-          if ([409, 413, 422].includes(response.status)) change({ attempt: null })
-          setError(typeof result?.error === "string" ? result.error : "Message unavailable. Check the saved chat.")
+          if (response.status === 409 && result?.failure?.code === "sources_changed") {
+            denial = "sources_changed"
+            rejectChangedSources()
+          } else {
+            if ([409, 413, 422].includes(response.status)) change({ attempt: null })
+            setError(typeof result?.error === "string" ? result.error : "Message unavailable. Check the saved chat.")
+          }
         }
         return
       }
@@ -219,8 +234,12 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
           active.text += event.text; active.proof = event.proof
           if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (run.current === active) setPartial(active.text) })
         } else if (event.kind === "activity") setActivity(event.text)
-        else if (event.kind === "denied") { denial = event.reason; setReason(event.reason); change({ attempt: null }) }
-        else { confirmed = true; if (event.kind === "complete") setPartial(event.text) }
+        else if (event.kind === "denied") {
+          denial = event.reason; setReason(event.reason)
+          if (event.reason === "sources_changed") rejectChangedSources()
+          else change({ attempt: null })
+          if (event.reason === "conversation_changed") setError("This chat is unavailable. Reopen it or start a new chat.")
+        } else { confirmed = true; if (event.kind === "complete") setPartial(event.text) }
       })
     } catch (cause) {
       if (alive.current && run.current === active && !active.controller.signal.aborted)
@@ -228,6 +247,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     } finally {
       cancelAnimationFrame(frame)
       if (alive.current && run.current === active) {
+        if (denial === "conversation_changed") await refreshAccess()
         if (!denial) {
           // An interrupted transport may still have charged or saved the turn.
           // Resolve by this exact identity. A retry retains it if no receipt is visible.
@@ -316,7 +336,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     {verified && draft ? <ManagedChatComposer placeholder={minimized && empty ? invitation : "Plan anything…"} field={composerField} key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
       commands={commands} openDocument={openDocument} frozen={disabled || sending || reviewBusy || !verified}
       sources={quote?.billingMode ? (quote.nativeContext ? "native" : "none") : "all"} sendDisabled={!quote || !approved || Boolean(financialReason) || Boolean(awaiting)}
-      running={sending} stopping={stopping} onStop={() => void stop()} onSend={refs => void send(refs)} error={setError} /> : <ChatComposerPlaceholder unavailable={Boolean(historyError)} />}
+      running={sending} stopping={stopping} sourcePickerVersion={sourcePickerVersion} onStop={() => void stop()} onSend={refs => void send(refs)} error={setError} /> : <ChatComposerPlaceholder unavailable={Boolean(historyError)} />}
     </PlanningComposerSlot>
   </div>
 }

@@ -173,6 +173,85 @@ describe("default-off managed message route and existing stop action", () => {
   expect(port.reserve).toHaveBeenCalledTimes(1)
   expect(mocks.load).not.toHaveBeenCalled();expect(mocks.file).not.toHaveBeenCalled();expect(mocks.config).not.toHaveBeenCalled();expect(mocks.provider).not.toHaveBeenCalled()
  })
+ it("rejects a stale native selection before admission and passes only the new saved passage for the same question", async () => {
+  const deployment = selectNative()
+  const { prepareManagedNativeContext } = await vi.importActual<typeof import("@/features/workspace-ai/server/managed-conversation")>("@/features/workspace-ai/server/managed-conversation")
+  mocks.nativePrepare.mockImplementation(prepareManagedNativeContext)
+  const sourceId = "document:native-guide"
+  const oldSection = { id: "native-guide", title: "Board handbook", slug: "native-guide", lastUpdated: "2026-11-24T21:00:00.000Z",
+   content: "<p>The board workshop meets in the Cedar Room.</p>" }
+  const passage = "The board workshop meets in the Juniper Room."
+  const currentSection = { ...oldSection, lastUpdated: "2026-11-24T22:00:00.000Z", content: `<p>${passage}</p>` }
+  const sourceVersion = createHash("sha256").update(JSON.stringify(currentSection)).digest("hex")
+  mocks.chat.mockImplementation(async (command, args) => {
+   expect(command).toBe("manage_workspace_ai_conversation")
+   expect(args).toMatchObject({ p_action: "native_source", p_id: chatInput.id, p_org_id: WORKSPACE, p_actor_id: ID(90), p_payload: { sourceId, canvasId: null } })
+   return { data: { state: "native_source", runId: chatInput.id, organizationId: WORKSPACE, actorId: ID(90), canvasId: null,
+    configurationHash: deployment.configuration.configurationHash, policyId, sourceId, sourceVersion, snapshotVersion: "c".repeat(64), section: currentSection }, error: null }
+  })
+  const prompt = "Which room hosts the board workshop?"
+  const send = (revision: string) => handleWorkspaceResearch(request({ ...nativeInput(deployment, [{ id: sourceId, revision }]), prompt }))
+  const stale = await send(oldSection.lastUpdated)
+  expect(stale.status).toBe(409)
+  expect(await stale.json()).toMatchObject({ failure: { code: "sources_changed" }, reserved: false })
+  expect(mocks.managedPort).not.toHaveBeenCalled(); expect(mocks.reserve).not.toHaveBeenCalled()
+  expect(mocks.managedRun).not.toHaveBeenCalled(); expect(mocks.managedClient).not.toHaveBeenCalled()
+
+  const port = admitted()
+  mocks.managedRun.mockResolvedValue({ state: "recorded", runId: chatInput.id, snapshot: snapshot() })
+  const fresh = await send(currentSection.lastUpdated)
+  expect(await mocks.nativePrepare.mock.results.at(-1)?.value).toMatchObject({ state: "prepared" })
+  expect(await fresh.json()).toMatchObject({ run: snapshot() })
+  expect(fresh.status).toBe(200)
+  expect(mocks.managedPort).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ request: expect.objectContaining({ prompt }),
+   nativeContext: expect.objectContaining({ sourceId, sourceVersion, sources: [expect.objectContaining({ title: oldSection.title,
+    href: "/workspace/roadmap/native-guide?returnTo=%2Fworkspace%3Fdrawer%3Ddocuments", revision: currentSection.lastUpdated,
+    evidence: expect.objectContaining({ location: { kind: "reader_text", start: 0, end: passage.length } }) })] }) }))
+  expect(mocks.managedRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ nativeDisclosure: expect.objectContaining({ id: sourceId,
+   title: oldSection.title, revision: currentSection.lastUpdated, content: passage }) }))
+  expect(JSON.stringify(mocks.managedRun.mock.calls[0][0].nativeDisclosure)).not.toContain("Cedar Room")
+  expect(port.reserve).toHaveBeenCalledTimes(1)
+ })
+ it.each([
+  { code: "40001", at: "native_ready", inherited: false, failure: "sources_changed", reserved: false },
+  { code: "42501", at: "native_ready", inherited: false, failure: "sources_changed", reserved: false },
+  { code: "40001", at: "native_ready", inherited: true, failure: "conversation_changed", reserved: false },
+  { code: "42501", at: "native_ready", inherited: true, failure: "conversation_changed", reserved: false },
+  { code: "40001", at: "parent", inherited: true, failure: "conversation_changed", reserved: false },
+  { code: "42501", at: "parent", inherited: true, failure: "conversation_changed", reserved: false },
+  { code: "transport", at: "parent", inherited: true, failure: "verification_unavailable", reserved: false },
+  { code: "transport", at: "native_ready", inherited: false, failure: "reservation_uncertain", reserved: true },
+ ])("keeps native admission $code at $at distinct from transport loss (inherited $inherited)", async ({ code, at, inherited, failure, reserved }) => {
+  const deployment = selectNative(), configurationHash = deployment.configuration.configurationHash
+  const { createManagedConversationPort } = await vi.importActual<typeof import("@/features/workspace-ai/server/managed-conversation")>("@/features/workspace-ai/server/managed-conversation")
+  const prepared = nativePrepared(configurationHash), parentRunId = ID(50), actorId = ID(90)
+  mocks.managedPort.mockImplementation(createManagedConversationPort)
+  mocks.nativePrepare.mockResolvedValue(prepared)
+  const calls: string[] = []
+  mocks.chat.mockImplementation(async (command, args) => {
+   expect(command).toBe("manage_workspace_ai_conversation")
+   calls.push(args.p_action)
+   if (args.p_action === at) {
+    if (at === "native_ready") expect(args.p_payload).toMatchObject({ inheritNativeContext: inherited, nativeContext: prepared.binding })
+    if (code === "transport") throw new TypeError("Connection dropped")
+    return { data: null, error: { code, message: "Private database detail" } }
+   }
+   if (args.p_action === "parent") return { data: { state: "authorized", status: "succeeded", targetRevision: 0, canvasId: null,
+    identity: { runId: parentRunId, organizationId: WORKSPACE, actorId, conversationId: parentRunId, parentRunId: null,
+     turn: 1, draftRevision: 0, configurationHash, accessRevision: "a".repeat(64), inputHash: "b".repeat(64) },
+    providerSessionId: "session", rootTurnId: "root", previousRootTurnId: null, knownRootTurnIds: [],
+    nativeContextProfileHash: configurationHash, nativeContext: prepared.binding }, error: null }
+   throw new Error("Unexpected conversation operation")
+  })
+  const body = inherited ? { ...nativeInput(deployment, []), parentRunId } : nativeInput(deployment)
+  const rejected = await handleWorkspaceResearch(request(body))
+  const response = await rejected.json()
+  expect(rejected.status).toBe(409)
+  expect(response).toMatchObject({ failure: { code: failure }, reserved })
+  expect(JSON.stringify(response)).not.toContain("Private database detail")
+  expect(calls).toEqual(at === "parent" ? ["parent"] : inherited ? ["parent", "native_ready"] : ["native_ready"])
+  expect(mocks.managedRun).not.toHaveBeenCalled(); expect(mocks.managedClient).not.toHaveBeenCalled()
+ })
  it.each([undefined,null,"f".repeat(64)])("managed native route withholds capability on missing/null/foreign native policy hash: %j",async nativeContextProfileHash=>{
   const deployment=selectNative()
   mocks.stagingPolicy.mockResolvedValue({...ready(),questionProfileHash:deployment.configuration.configurationHash,nativeContextProfileHash})

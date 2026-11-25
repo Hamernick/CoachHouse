@@ -232,9 +232,20 @@ describe("managed native snapshot producer ABI", () => {
     f.rpc.mockRejectedValueOnce(new Error("Missing native source contract"))
     expect(await prepareNative()).toMatchObject({ state: "unknown", dispatch: false })
   })
+  it.each([["40001", "source_changed"], ["42501", "access_denied"]])("returns definite source admission denial for SQLSTATE %s", async (code, reason) => {
+    f.rpc.mockResolvedValueOnce({ data: null, error: { code, message: "Private database detail" } })
+    expect(await prepareNative()).toEqual({ state: "denied", runId, reason, dispatch: false })
+    expect(f.reserve).not.toHaveBeenCalled()
+  })
 })
 
 describe("server-owned managed conversation authority", () => {
+  it("preserves a parent RPC failure without applying native recovery to ordinary managed chat", async () => {
+    const error = { code: "42501", message: "Private database detail" }
+    f.rpc.mockResolvedValueOnce({ data: null, error })
+    await expect(make({ parentRunId: parentId })).rejects.toEqual(error)
+    expect(f.reserve).not.toHaveBeenCalled()
+  })
   it("derives private identity and prompt hash from verified context", async () => {
     const port = await make(), repeated = await make(), changed = await make({ prompt: "A different question" })
     expect(port.identity).toMatchObject({ runId, organizationId, actorId, conversationId: runId, parentRunId: null, turn: 1, draftRevision: 0 })

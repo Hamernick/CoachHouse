@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react"
+import { useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react"
 import type { ComposerCommands } from "@/lib/workspace/composer-commands"
 import { ComposerAddMenu } from "./composer-add-menu"
 import ArrowUp from "lucide-react/dist/esm/icons/arrow-up"
@@ -19,12 +19,12 @@ type Props = {
   field: RefObject<HTMLTextAreaElement | null>
   target: NewObjectiveTarget; root: string | null; draft: ManagedChatDraft; change: (next: Partial<ManagedChatDraft>) => void
   commands?: ComposerCommands; openDocument?: () => void; frozen: boolean; sendDisabled: boolean; running: boolean; stopping: boolean
-  sources: "native" | "all" | "none"; onSend: (sources: ComposerContextSelection[]) => void
+  sources: "native" | "all" | "none"; sourcePickerVersion: number; onSend: (sources: ComposerContextSelection[]) => void
   onStop: () => void; error: (text: string) => void
 }
 type MenuItem = { id: string; label: string; choose: () => void }
 
-export function ManagedChatComposer({ placeholder, field, target, root, draft, change, commands, openDocument, sources, frozen, sendDisabled, running, stopping, onSend, onStop, error }: Props) {
+export function ManagedChatComposer({ placeholder, field, target, root, draft, change, commands, openDocument, sources, frozen, sendDisabled, running, stopping, sourcePickerVersion, onSend, onStop, error }: Props) {
   const picker = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [restoreVersion, retryRestore] = useState(0), [restoreError, setRestoreError] = useState(false)
@@ -39,6 +39,13 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
       change({ text: parts?.map(p => typeof p === "string" ? p : "[Selected source]").join("") ?? next, parts, refs: [] })
     }
   })
+  const pickerVersion = useRef(sourcePickerVersion)
+  const resetSourcePicker = useEffectEvent(() => context.reset())
+  useEffect(() => {
+    if (pickerVersion.current === sourcePickerVersion) return
+    pickerVersion.current = sourcePickerVersion
+    resetSourcePicker()
+  }, [sourcePickerVersion])
   const match = /(?:^|\s)([@/])([^@/\n{}]*)$/.exec(draft.text)
   const [pickerKind, setPickerKind] = useState<"@" | "/" | null>(null)
   const [pickerQuery, setPickerQuery] = useState("")

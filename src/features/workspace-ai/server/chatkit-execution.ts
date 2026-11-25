@@ -18,6 +18,8 @@ export const chatQuote = z.object({ maximumCredits: z.number().int().nonnegative
 const execution = z.object({ actor: z.uuid(), scope: newObjectiveTargetSchema, root: z.uuid().nullable(), run: z.uuid(),
   managedOnly: z.literal(true).optional(), prompt: z.string().trim().min(1).max(2000), quote: chatQuote, context: composerContextReferencesSchema.optional() })
 
+const streamHeaders = { "Cache-Control": "no-store", "Content-Type": "application/x-ndjson" }
+
 export async function executeChatKitTurn(request: Request, addFundingToWork?: AddChatFundingToWork) {
   try {
     const raw = await readAiRequestBody(request, true)
@@ -27,7 +29,8 @@ export async function executeChatKitTurn(request: Request, addFundingToWork?: Ad
     if (context.user.id !== turn.actor) return new Response(null, { status: 403 })
     const history = turn.root ? await getWorkspaceConversation(turn.scope, turn.root) : null
     const parent = history?.turns?.at(-1)
-    if (turn.root && (!parent || parent.unavailable)) return new Response(null, { status: 409 })
+    if (turn.root && (!parent || parent.unavailable))
+      return new Response(JSON.stringify({ admissionDenied: "conversation_changed" }) + "\n", { headers: streamHeaders })
     const { approvalParent, ...quote } = turn.quote
     if (quote.embeddingApproval && (quote.embeddingApproval !== quote.tariffVersion || approvalParent !== (parent?.id ?? null))) return new Response(null, { status: 409 })
     const next = parent ? await prepareWorkspaceConversationTurn(turn.scope, parent.id) : { target: turn.scope }
@@ -45,7 +48,7 @@ export async function executeChatKitTurn(request: Request, addFundingToWork?: Ad
         try {
           const response = await executeWorkspaceResearch(research, phase => emit({ activity: researchPhaseLabels[phase] }), delta => emit({ delta }), addFundingToWork)
           const result = await response.json()
-          if (!response.ok && result.reserved === false && ["credits_unavailable", "usage_limit"].includes(result.failure?.code)) {
+          if (!response.ok && result.reserved === false && ["credits_unavailable", "usage_limit", "sources_changed", "conversation_changed"].includes(result.failure?.code)) {
             emit({ admissionDenied: result.failure.code })
             return
           }
@@ -59,6 +62,6 @@ export async function executeChatKitTurn(request: Request, addFundingToWork?: Ad
       },
       cancel() { connected = false },
     })
-    return new Response(stream, { headers: { "Cache-Control": "no-store", "Content-Type": "application/x-ndjson" } })
+    return new Response(stream, { headers: streamHeaders })
   } catch { return new Response(null, { status: 400 }) }
 }

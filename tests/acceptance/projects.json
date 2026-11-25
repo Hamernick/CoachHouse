@@ -723,6 +723,7 @@
       "tests/acceptance/workspace-canvas-viewport-command.test.ts",
       "tests/acceptance/workspace-card-shortcuts.test.ts",
       "tests/acceptance/workspace-chat-funding-comparison.test.ts",
+      "tests/acceptance/workspace-chatkit-execution.test.ts",
       "tests/acceptance/workspace-composer-context.test.ts",
       "tests/acceptance/workspace-csv-analysis.test.ts",
       "tests/acceptance/workspace-document-embedding-openai.test.ts",

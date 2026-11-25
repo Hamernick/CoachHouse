@@ -83,5 +83,5 @@ export function useComposerContextCache({ organizationId, canvasId, revision }: 
     cache.pending.set(key, request)
     return request
   }, [cache, getCached, invalidate])
-  return { search, getCached }
+  return { search, getCached, invalidate }
 }

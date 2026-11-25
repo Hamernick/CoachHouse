@@ -36,17 +36,18 @@ create function pg_temp.base_payload(run_id uuid,parent_id uuid default null) re
  select jsonb_build_object('conversationId',case when parent_id is null then run_id else 'b6200000-0000-4000-8000-000000000001'::uuid end,
  'parentRunId',parent_id,'turn',case when parent_id is null then 1 else 2 end,'draftRevision',0,'configurationHash',repeat('f',64),
  'inputHash',encode(sha256(convert_to(run_id::text,'UTF8')),'hex'),'accessRevision',repeat('b',64),'questionProfileHash',repeat('f',64),
- 'conversation',jsonb_build_object('prompt','Synthetic native lifecycle','canvasId',null,'targetRevision',0),
+ 'conversation',jsonb_build_object('prompt','Which room hosts the board workshop?','canvasId',null,'targetRevision',0),
  'generationEnabled',true,'memberBillingEnabled',false,'maximumProviderExposureMicrodollars',null,'boundEvidence',null,'maxCredits',0,'staging',pg_temp.stage(),
  'tariff',jsonb_build_object('version','fixture','model','gpt-6.1-sol','inputMicrodollarsPerMillion',1000000,'cachedMicrodollarsPerMillion',0,'outputMicrodollarsPerMillion',2000000,'microdollarsPerCredit',10)) $$;
 -- Metadata-only synthetic server fixture; actual port/SDK byte derivation is a separate wire proof.
 create function pg_temp.native_metadata(snapshot jsonb) returns jsonb language sql as $$
+ with passage_length as (select length(regexp_replace(snapshot#>>'{section,content}','<[^>]+>','','g')) as count)
  select jsonb_build_object('profileHash',repeat('f',64),'sourceId','document:native-guide','sourceVersion',snapshot->'sourceVersion','snapshotVersion',snapshot->'snapshotVersion',
  'disclosureHash',repeat('e',64),'dependencies',jsonb_build_object('version',1,'contextFingerprint',repeat('c',64),'records',jsonb_build_array(jsonb_build_object('id','document:native-guide','kind','document','fingerprint',repeat('d',64)))),
- 'sources',jsonb_build_array(jsonb_build_object('id','document:native-guide','kind','workspace','title','Native guide','href','/workspace/roadmap/native-guide',
- 'revision',null,'checkedAt','2026-11-16T00:00:00.000Z','evidence',jsonb_build_object('version',1,'coverage','complete','scope','record','checkedAt','2026-11-16T00:00:00.000Z','readAt','2026-11-16T00:00:00.000Z','characters',14,
- 'textCoverage',jsonb_build_object('availableCharacters',14,'totalCharacters',14,'ranges',jsonb_build_array(jsonb_build_object('start',0,'end',14)),'complete',true),
- 'location',jsonb_build_object('kind','reader_text','start',0,'end',14))))) $$;
+ 'sources',jsonb_build_array(jsonb_build_object('id','document:native-guide','kind','workspace','title',snapshot#>>'{section,title}','href','/workspace/roadmap/native-guide?returnTo=%2Fworkspace%3Fdrawer%3Ddocuments',
+ 'revision',snapshot#>'{section,lastUpdated}','checkedAt','2026-11-16T00:00:00.000Z','evidence',jsonb_build_object('version',1,'coverage','complete','scope','record','checkedAt','2026-11-16T00:00:00.000Z','readAt','2026-11-16T00:00:00.000Z','characters',count,
+ 'textCoverage',jsonb_build_object('availableCharacters',count,'totalCharacters',count,'ranges',jsonb_build_array(jsonb_build_object('start',0,'end',count)),'complete',true),
+ 'location',jsonb_build_object('kind','reader_text','start',0,'end',count))))) from passage_length $$;
 create function pg_temp.financial() returns jsonb language sql as $$
  select jsonb_build_object('settled',settled_at,'charged',charged_credits,'maxCredits',max_credits,'maxProvider',max_provider_microdollars,
  'accounting',usage->'managed'->'accounting','runs',(select count(*) from public.workspace_ai_runs),
@@ -57,7 +58,7 @@ create function pg_temp.financial() returns jsonb language sql as $$
 insert into auth.users(id) values('a6200000-0000-4000-8000-000000000001'),('a6200000-0000-4000-8000-000000000002'),('a6200000-0000-4000-8000-000000000003');
 insert into public.profiles(id) select id from auth.users where id in('a6200000-0000-4000-8000-000000000001','a6200000-0000-4000-8000-000000000002','a6200000-0000-4000-8000-000000000003');
 insert into public.organizations(user_id,profile) values('a6200000-0000-4000-8000-000000000001',
- '{"roadmap":{"sections":[{"id":"native-guide","title":"Native guide","slug":"native-guide","content":"<p>Native source.</p>","lastUpdated":null,"documentSource":"editor"}]}}');
+ '{"roadmap":{"sections":[{"id":"native-guide","title":"Board handbook","slug":"native-guide","content":"<p>The board workshop meets in the Cedar Room.</p>","lastUpdated":null,"documentSource":"editor"}]}}');
 insert into public.ai_credit_wallets(org_id) values('a6200000-0000-4000-8000-000000000001');
 insert into public.organization_memberships(org_id,member_id,role) values('a6200000-0000-4000-8000-000000000001','a6200000-0000-4000-8000-000000000002','staff');
 insert into public.subscriptions(user_id,stripe_subscription_id,stripe_customer_id,status,metadata)
@@ -110,10 +111,47 @@ select pg_temp.ncheck(not exists(select 1 from public.workspace_ai_runs),'source
 select pg_temp.keep('native',pg_temp.native_metadata(pg_temp.get('source')));
 select pg_temp.ncheck(pg_temp.call('reserve','b6200000-0000-4000-8000-000000000001',pg_temp.base_payload('b6200000-0000-4000-8000-000000000001')||jsonb_build_object('nativeContext',pg_temp.get('native')||jsonb_build_object('snapshotVersion',repeat('0',64))))->>'code'='40001','stale authoritative snapshot denied before reservation');
 select pg_temp.ncheck(not exists(select 1 from public.workspace_ai_runs),'stale native CAS creates no financial history');
+select pg_temp.keep('selectedCedar',pg_temp.get('source'));
+select pg_temp.keep('selectedCedarMetadata',pg_temp.get('native'));
+select pg_temp.ncheck(pg_temp.get('selectedCedar')#>>'{section,content}'='<p>The board workshop meets in the Cedar Room.</p>',
+ 'old fact came from the selected canonical body');
 reset role;
+-- An owner edit lands after selection and before the service attempts admission.
+update public.organizations
+ set profile=jsonb_set(jsonb_set(profile,'{roadmap,sections,0,content}',to_jsonb('<p>The board workshop meets in the Juniper Room.</p>'::text)),
+   '{roadmap,sections,0,lastUpdated}',to_jsonb('2026-11-16T01:00:00.000Z'::text)),updated_at=clock_timestamp()
+ where user_id='a6200000-0000-4000-8000-000000000001';
+set local role service_role;
+select pg_temp.ncheck(pg_temp.call('reserve','b6200000-0000-4000-8000-000000000001',
+ pg_temp.base_payload('b6200000-0000-4000-8000-000000000001')||jsonb_build_object('nativeContext',pg_temp.get('selectedCedarMetadata')))->>'code'='40001',
+ 'authentic older source binding cannot reserve after the owner changes the body');
+select pg_temp.ncheck(not exists(select 1 from public.workspace_ai_runs),'denial after a real revision change leaves no dispatchable run');
+select pg_temp.keep('source',pg_temp.call('native_source','b6200000-0000-4000-8000-000000000001',pg_temp.source_payload()));
+select pg_temp.ncheck(pg_temp.get('source')->>'state'='native_source'
+ and pg_temp.get('source')#>>'{section,title}'=pg_temp.get('selectedCedar')#>>'{section,title}'
+ and pg_temp.get('source')#>>'{section,content}'='<p>The board workshop meets in the Juniper Room.</p>'
+ and pg_temp.get('source')#>>'{section,lastUpdated}'='2026-11-16T01:00:00.000Z'
+ and pg_temp.get('source')->'sourceVersion'<>pg_temp.get('selectedCedar')->'sourceVersion'
+ and pg_temp.get('source')->'snapshotVersion'<>pg_temp.get('selectedCedar')->'snapshotVersion',
+ 'fresh selection with unchanged title resolves only the current exact passage and updated authority');
+select pg_temp.keep('native',pg_temp.native_metadata(pg_temp.get('source')));
 reset role;
 select pg_temp.ncheck(not public.workspace_ai_managed_native_metadata_valid(jsonb_set(pg_temp.get('native'),'{dependencies,contextFingerprint}',to_jsonb(repeat('1',64)::numeric))),'numeric context fingerprint is not a native metadata hash string');
 select pg_temp.ncheck(not public.workspace_ai_managed_native_metadata_valid(jsonb_set(pg_temp.get('native'),'{dependencies,records,0,fingerprint}',to_jsonb(repeat('1',64)::numeric))),'numeric record fingerprint is not a native metadata hash string');
+do $$declare unavailable jsonb; plain jsonb; no_source boolean; begin
+ begin
+  delete from public.project_folder_workspace_grants
+   where folder_id='d6200000-0000-4000-8000-000000000002' and canvas_id='default';
+  set local role service_role;
+  unavailable:=pg_temp.call('native_source','b6200000-0000-4000-8000-000000000004',pg_temp.source_payload());
+  plain:=pg_temp.call('reserve','b6200000-0000-4000-8000-000000000004',pg_temp.base_payload('b6200000-0000-4000-8000-000000000004'));
+  select usage#>'{managed,binding,nativeContext}' is null into no_source
+   from public.workspace_ai_runs where id='b6200000-0000-4000-8000-000000000004';
+  raise exception 'Rollback alternate plain reserve before quota fixture' using errcode='PZ005';
+ exception when sqlstate 'PZ005' then null;end;
+ perform pg_temp.ncheck(unavailable='{"state":"error","code":"42501"}'::jsonb and plain->>'state'='reserved' and no_source,
+  'a separate ordinary chat can still reserve without disclosing the unavailable source');
+end $$;
 set local role service_role;
 -- Inert terminal synthetic prerequisites: root19, source-bearing child20.
 insert into public.workspace_ai_runs(id,org_id,actor_id,request_hash,task,target,prompt,tariff,max_credits,max_provider_microdollars,status,provider_cost_state,provider_microdollars,charged_credits,settled_at,usage)
@@ -144,17 +182,41 @@ select pg_temp.ncheck(pg_temp.financial()=pg_temp.get('financial'),'native repla
 select pg_temp.ncheck(pg_temp.call('claim','b6200000-0000-4000-8000-000000000002',pg_temp.get('childPayload')||'{"kind":"continue","providerSessionId":"native-session"}')->>'state'='claimed','source-bearing child uses existing continuation claim');
 select pg_temp.call('bind','b6200000-0000-4000-8000-000000000002',pg_temp.get('childPayload')||'{"providerSessionId":"native-session","rootTurnId":"native-root-2","providerRequestId":null,"transport":"accepted"}');
 select pg_temp.ncheck(pg_temp.call('read','b6200000-0000-4000-8000-000000000002','{}')->'nativeContext'=pg_temp.get('native'),'private authority recovers complete immutable source metadata');
-do $$declare published jsonb;begin
+do $$declare published jsonb; continuation jsonb; authorized jsonb; denied jsonb; continuation_absent boolean; begin
  begin
-  if pg_temp.call('result','b6200000-0000-4000-8000-000000000002',pg_temp.get('childPayload')||'{"outcome":"succeeded","replyKind":"answer","replyText":"Synthetic source-derived answer","usage":null,"observationSequence":1,"providerSessionId":"native-session","rootTurnId":"native-root-2"}')->>'state' is distinct from 'recorded' then
+  if pg_temp.call('result','b6200000-0000-4000-8000-000000000002',pg_temp.get('childPayload')||'{"outcome":"succeeded","replyKind":"answer","replyText":"The board workshop meets in the Juniper Room.","usage":null,"observationSequence":1,"providerSessionId":"native-session","rootTurnId":"native-root-2"}')->>'state' is distinct from 'recorded' then
    raise exception 'Native success publication failed';end if;
   published:=pg_temp.call('snapshot','b6200000-0000-4000-8000-000000000002','{}');
   if published->'result'->'sources' is distinct from pg_temp.get('native')->'sources'
    or published->'result'->'dependencies' is distinct from pg_temp.get('native')->'dependencies' then raise exception 'Native provenance was lost';end if;
+  continuation:=pg_temp.base_payload('b6200000-0000-4000-8000-000000000003','b6200000-0000-4000-8000-000000000002')
+   ||jsonb_build_object('turn',3,'nativeContext',pg_temp.get('native'),'inheritNativeContext',true);
+  authorized:=pg_temp.call('native_ready','b6200000-0000-4000-8000-000000000003',continuation);
+  reset role;
+  delete from public.project_folder_workspace_grants
+   where folder_id='d6200000-0000-4000-8000-000000000002' and canvas_id='default';
+  set local role service_role;
+  denied:=jsonb_build_object(
+   'source',pg_temp.call('native_source','b6200000-0000-4000-8000-000000000003',pg_temp.source_payload()),
+   'parent',pg_temp.call('parent','b6200000-0000-4000-8000-000000000002','{}'),
+   'snapshot',pg_temp.call('snapshot','b6200000-0000-4000-8000-000000000002','{}'),
+   'ready',pg_temp.call('native_ready','b6200000-0000-4000-8000-000000000003',continuation),
+   'reserve',pg_temp.call('reserve','b6200000-0000-4000-8000-000000000003',continuation-'inheritNativeContext'),
+   'empty',pg_temp.call('reserve','b6200000-0000-4000-8000-000000000003',continuation-array['inheritNativeContext','nativeContext']));
+  continuation_absent:=not exists(select 1 from public.workspace_ai_runs where id='b6200000-0000-4000-8000-000000000003');
   raise exception 'Rollback alternate synthetic success before question fixture' using errcode='PZ004';
  exception when sqlstate 'PZ004' then null;end;
  perform pg_temp.ncheck(published->'result'->'sources'=pg_temp.get('native')->'sources','native success snapshot publishes actual retained source provenance');
  perform pg_temp.ncheck(published->'result'->'dependencies'=pg_temp.get('native')->'dependencies','native success snapshot preserves all disclosed dependencies');
+ perform pg_temp.ncheck(published#>>'{result,sources,0,revision}'='2026-11-16T01:00:00.000Z'
+  and published#>>'{result,sources,0,href}'='/workspace/roadmap/native-guide?returnTo=%2Fworkspace%3Fdrawer%3Ddocuments',
+  'published citation retains the current source revision and exact section target');
+ perform pg_temp.ncheck(authorized->>'state'='native_ready' and authorized->'nativeContext'=pg_temp.get('native'),
+  'a source-bearing saved chat can inherit the current source while authorized');
+ perform pg_temp.ncheck((select bool_and(denied->key='{"state":"error","code":"42501"}'::jsonb)
+  from unnest(array['source','parent','snapshot','ready','reserve','empty']) as keys(key)),
+  'revoked Board grant blocks source read, saved reply, and same-session continuation even with no chip');
+ perform pg_temp.ncheck(continuation_absent,'denied continuation creates no dispatchable run');
 end $$;
 select pg_temp.keep('work',pg_temp.qcall('begin_work')->'work');
 select pg_temp.keep('capture',pg_temp.qcall('capture',jsonb_build_object('segmentId',pg_temp.get('work')->'segmentId','providerSessionId','native-session','rootTurnId','native-root-2','callId','native-question',
