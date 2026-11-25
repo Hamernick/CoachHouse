@@ -11,7 +11,7 @@ const uploaded = {
   id: "file:budget", revision: "1", title: "Budget.csv", group: "Documents", available: true,
 }
 
-async function openComposer(page: import("@playwright/test").Page, native = false) {
+async function openComposer(page: import("@playwright/test").Page, native = false, files = [...documents, uploaded]) {
   await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
   await page.route("**/__fixture/quote", route => route.fulfill({ json: {
     maximumCredits: 10, availableCredits: 0, tariffVersion: "fixture-v1",
@@ -20,7 +20,7 @@ async function openComposer(page: import("@playwright/test").Page, native = fals
   await page.route("**/__fixture/composer-context", route => {
     const { query } = route.request().postDataJSON()
     return route.fulfill({ json: {
-      items: [...documents, uploaded].filter(item => item.title.toLowerCase().includes(query)),
+      items: files.filter(item => item.title.toLowerCase().includes(query)),
       unavailable: [],
     } })
   })
@@ -34,6 +34,13 @@ test("choose an objective and add a file from the list or grid browser", async (
   await openComposer(page)
   const bar = page.locator("[data-composer-context-bar]")
   const message = page.getByRole("textbox", { name: "Message" })
+  await expect(bar).toBeVisible()
+  const composerSurface = (await page.locator("[data-composer-surface]").boundingBox())!
+  const shelf = (await bar.boundingBox())!
+  expect(shelf.x).toBeGreaterThan(composerSurface.x)
+  expect(shelf.width).toBeLessThan(composerSurface.width)
+  expect(shelf.y).toBeLessThan(composerSurface.y + composerSurface.height)
+  expect((await bar.getByRole("button", { name: "Objectives" }).boundingBox())!.y).toBeGreaterThanOrEqual(composerSurface.y + composerSurface.height)
   await message.fill("Keep this draft")
   await bar.getByRole("button", { name: "Objectives" }).click()
   await page.getByRole("combobox", { name: "Search objectives" }).fill("workshop")
@@ -53,7 +60,13 @@ test("choose an objective and add a file from the list or grid browser", async (
   await expect(dialog.getByRole("button", { name: "Workshop notes 8" })).toBeVisible()
   await dialog.getByRole("button", { name: "Grid view" }).click()
   await expect(dialog.getByRole("button", { name: "Grid view" })).toHaveAttribute("aria-pressed", "true")
-  await dialog.getByRole("searchbox", { name: "Search workspace files" }).fill("budget")
+  const search = dialog.getByRole("searchbox", { name: "Search workspace files" })
+  await search.fill("no such file")
+  await expect(dialog.getByText("No matching files")).toBeVisible()
+  await dialog.getByRole("button", { name: "Clear search" }).click()
+  await expect(search).toHaveValue("")
+  await expect(search).toBeFocused()
+  await search.fill("budget")
   await dialog.getByRole("button", { name: "Budget.csv" }).click()
   await expect(dialog).toBeHidden()
   await expect(message).toBeFocused()
@@ -71,7 +84,7 @@ test("native document mode only offers permitted files and keeps its one-documen
   await files.click()
   const search = page.getByRole("combobox", { name: "Search workspace files" })
   await search.fill("budget")
-  await expect(page.getByText("No matching files.", { exact: true })).toBeVisible()
+  await expect(page.getByText("No matching files", { exact: true })).toBeVisible()
   await search.fill("workshop notes 1")
   await page.getByRole("option", { name: "Workshop notes 1" }).click()
   await files.click()
@@ -79,4 +92,19 @@ test("native document mode only offers permitted files and keeps its one-documen
   await page.getByRole("option", { name: "Workshop notes 2" }).click()
   await expect(page.getByRole("alert")).toContainText("Remove the selected document")
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("@{Workshop notes 1} ")
+})
+
+test("the empty file browser keeps its layout and offers upload", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await openComposer(page, false, [])
+  await page.getByRole("button", { name: "Files", exact: true }).click()
+  await page.getByRole("button", { name: "Browse all" }).click()
+  const dialog = page.getByRole("dialog", { name: "Workspace files" })
+  await expect(dialog.getByText("No files available")).toBeVisible()
+  await expect(dialog.getByText("Upload a file to add it to your message.")).toBeVisible()
+  expect((await dialog.boundingBox())!.height).toBeGreaterThan(300)
+  const chooser = page.waitForEvent("filechooser")
+  await dialog.getByRole("button", { name: "Upload file" }).click()
+  await chooser
+  await expect(dialog).toBeHidden()
 })

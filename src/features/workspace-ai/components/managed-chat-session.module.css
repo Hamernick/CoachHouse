@@ -2,6 +2,9 @@
 @media (pointer: fine) {
   .session [data-managed-composer] {
     zoom: var(--workspace-chat-editor-zoom, 1);
+  }
+
+  .session [data-composer-surface] {
     padding-block: 6px;
     gap: 0;
   }
@@ -26,7 +29,7 @@
 
 @media (pointer: coarse) {
   .session [data-chat-placeholder] [data-composer-toolbar] > span,
-  .session [data-chat-placeholder] > div:first-child,
+  .session [data-chat-placeholder] [data-composer-surface] > div:first-child,
   .session button,
   .session textarea {
     min-height: max(44px, var(--workspace-chat-touch-target, 44px));

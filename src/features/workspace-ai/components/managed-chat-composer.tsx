@@ -12,7 +12,7 @@ import type { ComposerContextItem, ComposerContextSelection } from "@/lib/worksp
 import type { NewObjectiveTarget } from "../research-types"
 import { draftSegments, privateAttachment, sourceParts, type ManagedChatDraft } from "../lib/managed-chat-draft"
 import { restoreWorkspaceComposerSources } from "../context-actions"
-import { chatComposerClass } from "@/components/workspace/workspace-chat-loading"
+import { chatComposerClass, chatComposerFrameClass } from "@/components/workspace/workspace-chat-loading"
 import { usePlanningComposer } from "@/components/workspace/planning-composer-context"
 import { WorkComposerContext } from "@/components/workspace/work-composer-context"
 import { useComposerContext } from "./use-composer-context"
@@ -252,50 +252,52 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
   }
   return <form onBlur={event => {
     if (pickerKind && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setPickerKind(null)
-  }} data-managed-composer aria-label="Chat composer" className={chatComposerClass}
+  }} data-managed-composer aria-label="Chat composer" className={chatComposerFrameClass}
     onSubmit={event => { event.preventDefault(); submit() }}
     onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation() } }}
     onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void upload(event.dataTransfer.files) } }}
     onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); void upload(event.clipboardData.files) } }}>
-    {(items.length > 0 || pickerKind) && <div className="absolute inset-x-0 bottom-full z-20 max-h-52 overflow-auto rounded-lg border bg-popover p-1 text-popover-foreground">
-      {pickerKind && <input ref={filter} type="search" aria-label={pickerKind === "@" ? "Search workspace sources" : "Search commands"}
-        placeholder={pickerKind === "@" ? "Search workspace sources…" : "Search commands…"} value={pickerQuery}
-        role="combobox" aria-expanded aria-controls={menuId} aria-activedescendant={items.length ? menuId + index : undefined}
-        onChange={event => setPickerQuery(event.target.value)} onKeyDown={onFieldKeyDown}
-        className="w-full rounded-md bg-transparent px-3 py-2 text-sm" />}
-      <div id={menuId} role="listbox" aria-label={symbol === "@" ? "Context" : "Commands"}>
-      {items.map((item, i) => <Button key={item.id} id={menuId + i} role="option" type="button" variant="ghost" aria-selected={i === index}
-        className="flex min-h-10 w-full justify-start truncate aria-selected:bg-muted" onMouseDown={event => event.preventDefault()} onClick={() => choose(item)}>{item.label}</Button>)}
+    <div data-composer-surface className={`${chatComposerClass} z-10`}>
+      {(items.length > 0 || pickerKind) && <div className="absolute inset-x-0 bottom-full z-20 max-h-52 overflow-auto rounded-lg border bg-popover p-1 text-popover-foreground">
+        {pickerKind && <input ref={filter} type="search" aria-label={pickerKind === "@" ? "Search workspace sources" : "Search commands"}
+          placeholder={pickerKind === "@" ? "Search workspace sources…" : "Search commands…"} value={pickerQuery}
+          role="combobox" aria-expanded aria-controls={menuId} aria-activedescendant={items.length ? menuId + index : undefined}
+          onChange={event => setPickerQuery(event.target.value)} onKeyDown={onFieldKeyDown}
+          className="w-full rounded-md bg-transparent px-3 py-2 text-sm" />}
+        <div id={menuId} role="listbox" aria-label={symbol === "@" ? "Context" : "Commands"}>
+        {items.map((item, i) => <Button key={item.id} id={menuId + i} role="option" type="button" variant="ghost" aria-selected={i === index}
+          className="flex min-h-10 w-full justify-start truncate aria-selected:bg-muted" onMouseDown={event => event.preventDefault()} onClick={() => choose(item)}>{item.label}</Button>)}
+        </div>
+      </div>}
+      {draft.parts && <div className="text-xs" role="status">{restoreError ? <>Selected context could not be verified.
+        <Button variant="link" type="button" onClick={() => retryRestore(v => v + 1)}>Retry context</Button>
+        <Button variant="link" type="button" onClick={() => { context.clear(); change({ text: draft.parts!.filter(part => typeof part === "string").join(""), parts: null, refs: [] }); field.current?.focus() }}>Remove selected context</Button>
+      </> : "Checking selected context…"}</div>}
+      {draft.attachment && <Button variant="ghost" size="sm" type="button" className="max-w-full self-start" disabled={locked}
+        aria-label={`Remove ${draft.fileName || "attached file"}`} onClick={() => { change({ attachment: null, fileName: null }) }}>
+        <span className="truncate">{draft.fileName || "Attached file"}</span><span aria-hidden>×</span>
+      </Button>}
+      <ParticleTextarea ref={field} rows={1} autoResize maxRows={7} maxLength={2000} placeholder={placeholder} aria-label="Message"
+        aria-controls={items.length ? menuId : undefined} aria-activedescendant={items.length ? menuId + index : undefined}
+        className={`min-w-0 border-0 bg-transparent shadow-none ${objectiveTitle !== null && objectiveMode ? "text-blue-700 dark:text-blue-300" : ""}`}
+        value={text} readOnly={locked} onChange={event => edit(event.target.value)}
+        onKeyDown={onFieldKeyDown} />
+      {objectiveMode && (objectiveError || (objectiveTitle?.length ?? 0) > objectiveTitleLimit) &&
+        <p role="status" className="px-1 text-xs text-muted-foreground">{objectiveError || `Keep the title to ${objectiveTitleLimit} characters.`}</p>}
+      <div data-composer-toolbar className="flex items-center justify-between">
+        <input ref={picker} type="file" hidden accept=".txt,.md,.csv" onChange={event => { void upload(event.target.files); event.target.value = "" }} />
+        <div data-composer-start className="flex min-w-0 items-center gap-1">
+          <ComposerAddMenu disabled={busy || locked || objectiveMode} hasAttachment={Boolean(draft.attachment)}
+            upload={() => picker.current?.click()} context={sources === "none" ? undefined : () => openPicker("@")}
+            commands={commands ? () => openPicker("/") : undefined} document={openDocument} />
+          {work?.toolbarRef && (!planning?.intent || inlineObjective) && <div ref={work.toolbarRef} data-work-toolbar />}
+        </div>
+        {busy && <span role="status" className="text-xs text-muted-foreground">Uploading…</span>}
+        {running ? <Button type="button" size="icon" className="size-9 rounded-full [@media(pointer:coarse)]:size-11" aria-label="Stop response" disabled={stopping} onClick={onStop}><Square aria-hidden /></Button>
+          : <Button size="icon" type="submit" className="size-9 rounded-full [@media(pointer:coarse)]:size-11"
+            aria-label={objectiveMode ? "Add objective" : "Send message"}
+            disabled={locked || busy || (objectiveMode ? !objectiveReady : !text.trim() || sendDisabled || context.control.access?.checking)}><ArrowUp aria-hidden /></Button>}
       </div>
-    </div>}
-    {draft.parts && <div className="text-xs" role="status">{restoreError ? <>Selected context could not be verified.
-      <Button variant="link" type="button" onClick={() => retryRestore(v => v + 1)}>Retry context</Button>
-      <Button variant="link" type="button" onClick={() => { context.clear(); change({ text: draft.parts!.filter(part => typeof part === "string").join(""), parts: null, refs: [] }); field.current?.focus() }}>Remove selected context</Button>
-    </> : "Checking selected context…"}</div>}
-    {draft.attachment && <Button variant="ghost" size="sm" type="button" className="max-w-full self-start" disabled={locked}
-      aria-label={`Remove ${draft.fileName || "attached file"}`} onClick={() => { change({ attachment: null, fileName: null }) }}>
-      <span className="truncate">{draft.fileName || "Attached file"}</span><span aria-hidden>×</span>
-    </Button>}
-    <ParticleTextarea ref={field} rows={1} autoResize maxRows={7} maxLength={2000} placeholder={placeholder} aria-label="Message"
-      aria-controls={items.length ? menuId : undefined} aria-activedescendant={items.length ? menuId + index : undefined}
-      className={`min-w-0 border-0 bg-transparent shadow-none ${objectiveTitle !== null && objectiveMode ? "text-blue-700 dark:text-blue-300" : ""}`}
-      value={text} readOnly={locked} onChange={event => edit(event.target.value)}
-      onKeyDown={onFieldKeyDown} />
-    {objectiveMode && (objectiveError || (objectiveTitle?.length ?? 0) > objectiveTitleLimit) &&
-      <p role="status" className="px-1 text-xs text-muted-foreground">{objectiveError || `Keep the title to ${objectiveTitleLimit} characters.`}</p>}
-    <div data-composer-toolbar className="flex items-center justify-between">
-      <input ref={picker} type="file" hidden accept=".txt,.md,.csv" onChange={event => { void upload(event.target.files); event.target.value = "" }} />
-      <div data-composer-start className="flex min-w-0 items-center gap-1">
-        <ComposerAddMenu disabled={busy || locked || objectiveMode} hasAttachment={Boolean(draft.attachment)}
-          upload={() => picker.current?.click()} context={sources === "none" ? undefined : () => openPicker("@")}
-          commands={commands ? () => openPicker("/") : undefined} document={openDocument} />
-        {work?.toolbarRef && (!planning?.intent || inlineObjective) && <div ref={work.toolbarRef} data-work-toolbar />}
-      </div>
-      {busy && <span role="status" className="text-xs text-muted-foreground">Uploading…</span>}
-      {running ? <Button type="button" size="icon" className="size-9 rounded-full [@media(pointer:coarse)]:size-11" aria-label="Stop response" disabled={stopping} onClick={onStop}><Square aria-hidden /></Button>
-        : <Button size="icon" type="submit" className="size-9 rounded-full [@media(pointer:coarse)]:size-11"
-          aria-label={objectiveMode ? "Add objective" : "Send message"}
-          disabled={locked || busy || (objectiveMode ? !objectiveReady : !text.trim() || sendDisabled || context.control.access?.checking)}><ArrowUp aria-hidden /></Button>}
     </div>
     {work && <ComposerContextBar disabled={locked || busy || objectiveMode} mode={sources} search={search}
       attach={attachWorkspaceFile} focusMessage={() => field.current?.focus({ preventScroll: true })}

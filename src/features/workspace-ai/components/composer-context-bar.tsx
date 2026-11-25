@@ -1,7 +1,8 @@
 "use client"
 
 import { useContext, useEffect, useRef, useState } from "react"
-import { ChevronDown, FileText, FolderOpen, LayoutGrid, List, Plus, Target } from "lucide-react"
+import { FileText, Files, Folder, FolderOpen, FolderPlus, LayoutGrid, List, Search, Upload } from "lucide-react"
+import { chatComposerContextClass } from "@/components/workspace/workspace-chat-loading"
 import { Button } from "@/components/ui/button"
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
@@ -20,7 +21,7 @@ type Props = {
   focusMessage: () => void
 }
 
-const actionClass = "min-w-0 max-w-48 justify-start gap-1.5 text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-11"
+const actionClass = "min-w-0 gap-2 rounded-lg px-2.5 font-normal text-foreground/80 hover:bg-background/80 hover:text-foreground aria-expanded:bg-background [@media(pointer:coarse)]:min-h-11"
 const popoverClass = "w-[min(20rem,var(--radix-popover-content-available-width))] overflow-hidden rounded-xl p-0 shadow-lg"
 const rowClass = "min-h-8 gap-2 [@media(pointer:coarse)]:min-h-11"
 
@@ -36,7 +37,7 @@ function ObjectivePicker({ disabled, focusMessage }: Pick<Props, "disabled" | "f
   }}>
     <PopoverTrigger asChild>
       <Button type="button" variant="ghost" size="sm" disabled={disabled} className={actionClass}>
-        <Target aria-hidden /> Objectives <ChevronDown aria-hidden className="size-3 opacity-60" />
+        <Folder aria-hidden /> Objectives
       </Button>
     </PopoverTrigger>
     <PopoverContent aria-label="Choose objective" side="bottom" align="start" className={popoverClass}
@@ -54,10 +55,10 @@ function ObjectivePicker({ disabled, focusMessage }: Pick<Props, "disabled" | "f
           {startObjective && <CommandItem value="New objective" className={rowClass} onSelect={() => {
             startAfterClose.current = true
             setOpen(false)
-          }}><Plus aria-hidden /> New objective</CommandItem>}
+          }}><FolderPlus aria-hidden /> New objective</CommandItem>}
           {work?.objectives?.map(objective => <CommandItem key={objective.id} value={objective.id} keywords={[objective.title]}
             className={rowClass} onSelect={() => { if (work.openObjective?.(objective.id)) setOpen(false) }}>
-            <Target aria-hidden /><span className="truncate">{objective.title}</span>
+            <Folder aria-hidden /><span className="truncate">{objective.title}</span>
           </CommandItem>)}
         </CommandList>
       </Command>
@@ -65,13 +66,52 @@ function ObjectivePicker({ disabled, focusMessage }: Pick<Props, "disabled" | "f
   </Popover>
 }
 
+const fileStatus = {
+  loading: { title: "Loading files…" },
+  unavailable: { title: "Workspace files are unavailable", detail: "This chat can use files uploaded from your device." },
+  failed: { title: "Couldn’t load workspace files", detail: "Try again to reload the file list." },
+  noMatch: { title: "No matching files", detail: "Try a different name or clear the search." },
+  empty: { title: "No files available", detail: "Upload a file to add it to your message." },
+} as const
+
+function FileBrowserEmpty({ state, onAction, action }: {
+  state: keyof typeof fileStatus
+  onAction?: () => void
+  action?: string
+}) {
+  if (state === "loading") return <div role="status" className="space-y-3 p-4">
+    <span className="sr-only">{fileStatus.loading.title}</span>
+    {[0, 1, 2].map(row => <div key={row} aria-hidden className="flex min-h-14 items-center gap-3 rounded-lg bg-muted/45 px-3">
+      <span className="size-8 rounded-md bg-muted" />
+      <span className="h-3 w-2/5 rounded-sm bg-muted" />
+    </div>)}
+  </div>
+  const { title, detail } = fileStatus[state]
+  return <div className="grid min-h-full place-items-center px-5 py-8 text-center">
+    <div className="flex max-w-xs flex-col items-center gap-2">
+      <span className="mb-2 grid size-12 place-items-center rounded-xl border bg-background text-muted-foreground">
+        {state === "noMatch" ? <Search className="size-5" aria-hidden /> : <FolderOpen className="size-5" aria-hidden />}
+      </span>
+      <div role="status">
+        <p className="font-medium">{title}</p>
+        {action && <p className="mt-1 text-sm text-muted-foreground">{detail}</p>}
+      </div>
+      {action && onAction && <Button type="button" variant="outline" size="sm" className="mt-2" onClick={onAction}>
+        {action === "Upload file" && <Upload aria-hidden />}{action}
+      </Button>}
+    </div>
+  </div>
+}
+
 function FilesPicker({ disabled, mode, search, attach, upload, focusMessage }: Props) {
   const [surface, setSurface] = useState<"quick" | "browse" | null>(null)
   const [query, setQuery] = useState("")
   const [grid, setGrid] = useState(false)
   const [selectionError, setSelectionError] = useState("")
+  const [retry, setRetry] = useState(0)
   const [result, setResult] = useState<{ search: Props["search"]; mode: Props["mode"]; query: string; files: ComposerContextItem[]; failed: boolean }>()
   const trigger = useRef<HTMLButtonElement>(null)
+  const browserSearch = useRef<HTMLInputElement>(null)
   const closeAction = useRef<"browse" | "attach" | null>(null)
   const enabled = surface !== null && mode !== "none"
   const term = query.trim()
@@ -88,12 +128,21 @@ function FilesPicker({ disabled, mode, search, attach, upload, focusMessage }: P
       }).catch(() => { if (active) setResult({ search, mode, query: term, files: [], failed: true }) })
     }, term ? 150 : 0)
     return () => { active = false; clearTimeout(timer) }
-  }, [enabled, mode, search, term])
+  }, [enabled, mode, retry, search, term])
 
   const current = enabled && result?.search === search && result.mode === mode && result.query === term ? result : null
   const files = current?.files ?? []
-  const status = mode === "none" ? "Workspace files aren’t available for this chat." :
-    !current ? "Loading files…" : current.failed ? "Workspace files could not be loaded." : "No matching files."
+  const state = mode === "none" ? "unavailable" :
+    !current ? "loading" : current.failed ? "failed" : term ? "noMatch" : "empty"
+  function uploadFile() {
+    upload?.()
+    setSurface(null)
+  }
+  function retrySearch() {
+    setResult(undefined)
+    setRetry(value => value + 1)
+    browserSearch.current?.focus()
+  }
   function choose(file: ComposerContextItem) {
     const error = attach(file)
     if (error) { setSelectionError(error); return }
@@ -116,7 +165,7 @@ function FilesPicker({ disabled, mode, search, attach, upload, focusMessage }: P
     }}>
       <PopoverTrigger asChild>
         <Button ref={trigger} type="button" variant="ghost" size="sm" disabled={disabled} className={actionClass}>
-          <FileText aria-hidden /> Files <ChevronDown aria-hidden className="size-3 opacity-60" />
+          <Files aria-hidden /> Files
         </Button>
       </PopoverTrigger>
       <PopoverContent aria-label="Choose file" side="bottom" align="start" className={popoverClass}
@@ -131,7 +180,7 @@ function FilesPicker({ disabled, mode, search, attach, upload, focusMessage }: P
         <Command shouldFilter={false}>
           {mode !== "none" && <CommandInput aria-label="Search workspace files" placeholder="Search workspace files…" value={query} onValueChange={changeQuery} />}
           <CommandList>
-            {!files.length && <p role="status" className="px-3 py-4 text-sm text-muted-foreground">{status}</p>}
+            {!files.length && <p role="status" className="px-3 py-4 text-sm text-muted-foreground">{fileStatus[state].title}</p>}
             {files.slice(0, 6).map(file => <CommandItem key={file.id} value={file.id} className={rowClass}
               onSelect={() => choose(file)}><FileText aria-hidden /><span className="truncate">{file.title}</span></CommandItem>)}
           </CommandList>
@@ -142,42 +191,55 @@ function FilesPicker({ disabled, mode, search, attach, upload, focusMessage }: P
             closeAction.current = "browse"
             setSurface("browse")
           }}><FolderOpen aria-hidden /> Browse all</Button>}
-          {upload && <Button type="button" variant="ghost" size="sm" onClick={() => {
-            upload()
-            setSurface(null)
-          }}>Upload file</Button>}
+          {upload && <Button type="button" variant="ghost" size="sm" onClick={uploadFile}>Upload file</Button>}
         </div>}
       </PopoverContent>
     </Popover>
     <Dialog open={surface === "browse"} onOpenChange={open => { if (!open) setSurface(null) }}>
       <DialogContent aria-describedby={undefined}
-        className="grid max-h-[min(76dvh,40rem)] grid-rows-[auto_auto_minmax(0,1fr)] overflow-hidden p-4 sm:max-w-2xl sm:p-6"
+        className="grid h-[min(78dvh,34rem)] grid-rows-[auto_auto_minmax(0,1fr)] gap-4 overflow-hidden rounded-2xl p-4 sm:max-w-3xl sm:p-6"
         onCloseAutoFocus={event => {
           event.preventDefault()
           if (closeAction.current === "attach") focusMessage()
           else trigger.current?.focus({ preventScroll: true })
           closeAction.current = null
         }}>
-        <DialogTitle>Workspace files</DialogTitle>
+        <DialogTitle className="pr-8 text-xl tracking-tight">Workspace files</DialogTitle>
         <div className="flex min-w-0 items-center gap-2">
-          <Input type="search" aria-label="Search workspace files" placeholder="Search workspace files…" value={query}
-            onChange={event => changeQuery(event.target.value)} />
-          <Button type="button" variant="ghost" size="icon" aria-label="List view" aria-pressed={!grid}
-            className="aria-pressed:bg-muted" onClick={() => setGrid(false)}><List aria-hidden /></Button>
-          <Button type="button" variant="ghost" size="icon" aria-label="Grid view" aria-pressed={grid}
-            className="aria-pressed:bg-muted" onClick={() => setGrid(true)}><LayoutGrid aria-hidden /></Button>
+          <div className="relative min-w-0 flex-1">
+            <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input ref={browserSearch} type="search" aria-label="Search workspace files" placeholder="Search workspace files…" value={query}
+              className="h-10 rounded-lg bg-muted/40 ps-9"
+              onChange={event => changeQuery(event.target.value)} />
+          </div>
+          <div role="group" aria-label="File view" className="flex shrink-0 rounded-lg border bg-muted/40 p-0.5">
+            <Button type="button" variant="ghost" size="icon" aria-label="List view" aria-pressed={!grid}
+              className="size-8 rounded-md aria-pressed:bg-background aria-pressed:shadow-sm [@media(pointer:coarse)]:size-11"
+              onClick={() => setGrid(false)}><List aria-hidden /></Button>
+            <Button type="button" variant="ghost" size="icon" aria-label="Grid view" aria-pressed={grid}
+              className="size-8 rounded-md aria-pressed:bg-background aria-pressed:shadow-sm [@media(pointer:coarse)]:size-11"
+              onClick={() => setGrid(true)}><LayoutGrid aria-hidden /></Button>
+          </div>
         </div>
-        <div className="min-h-0 overflow-y-auto overscroll-contain">
+        <div className="min-h-0 overflow-y-auto overscroll-contain rounded-xl border bg-muted/20">
           {selectionError && <p role="alert" className="pb-2 text-sm text-destructive">{selectionError}</p>}
-          {!files.length ? <p role="status" className="py-4 text-sm text-muted-foreground">{status}</p> :
-            <ul className={cn("p-1", grid ? "grid grid-cols-2 gap-2 sm:grid-cols-3" : "divide-y")}>
+          {!files.length ? <FileBrowserEmpty state={state}
+            action={state === "noMatch" ? "Clear search" : state === "failed" ? "Retry" :
+              (state === "empty" || state === "unavailable") && upload ? "Upload file" : undefined}
+            onAction={state === "noMatch" ? () => {
+              changeQuery("")
+              browserSearch.current?.focus()
+            } : state === "failed" ? retrySearch : uploadFile} /> :
+            <ul className={cn("p-2", grid ? "grid grid-cols-2 gap-2 sm:grid-cols-3" : "divide-y")}>
               {files.map(file => <li className="min-w-0" key={file.id}>
                 <Button type="button" variant="ghost" title={file.title}
-                  className={cn("h-auto min-h-11 w-full min-w-0 justify-start gap-3 whitespace-normal text-left",
-                    grid && "min-h-24 flex-col items-start gap-2 rounded-lg border py-3")}
+                  className={cn("h-auto min-h-14 w-full min-w-0 justify-start gap-3 whitespace-normal rounded-lg px-3 text-left",
+                    grid && "min-h-28 flex-col items-start gap-2 border bg-background py-3")}
                   onClick={() => choose(file)}>
-                  <FileText aria-hidden className="text-muted-foreground" />
-                  <span className="min-w-0 break-words">{file.title}</span>
+                  <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
+                    <FileText aria-hidden />
+                  </span>
+                  <span className="line-clamp-2 min-w-0 break-words">{file.title}</span>
                 </Button>
               </li>)}
             </ul>}
@@ -188,7 +250,7 @@ function FilesPicker({ disabled, mode, search, attach, upload, focusMessage }: P
 }
 
 export function ComposerContextBar(props: Props) {
-  return <div className="mt-1 flex min-w-0 items-center gap-1 border-t pt-1" data-composer-context-bar>
+  return <div className={chatComposerContextClass} data-composer-context-bar>
     <ObjectivePicker disabled={props.disabled} focusMessage={props.focusMessage} />
     <FilesPicker {...props} />
   </div>
