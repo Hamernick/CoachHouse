@@ -36,7 +36,7 @@
     top: auto;
     bottom: calc(100% + 6px);
     left: 0;
-    width: min(13.5rem, 100%);
+    width: min(15rem, 100%);
   }
   .sidebar[data-compact-expanded="false"] { width: fit-content; }
   .sidebar[data-compact-expanded="true"] .list { display: block; }
