@@ -1596,6 +1596,19 @@ describe("explicit localhost managed gate", () => {
     expect(await runManagedNormalChatTurn({ ...f.input, localSurface: deployment.localSurface })).toMatchObject({ state: "denied", reason: "ai_disabled", reserved: false })
     expect(f.port.reserve).not.toHaveBeenCalled(); expect(f.input.loadClient).not.toHaveBeenCalled()
   })
+  it("requires the configured personal staging policy, matching request hash and local origin", () => {
+    configure()
+    const personalId = "b983d7f0-72eb-4949-968b-b6832f611142"
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_STAGING_POLICY_ID", personalId)
+    expect(managedNormalChatDeployment(requestScope).localRequestAllowed).toBe(false)
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_POLICY_ID", personalId)
+    const candidate = managedNormalChatDeployment(requestScope)
+    expect(candidate.localApproved).toBe(false)
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_LOCAL_APPROVED_HASH", candidate.configuration.configurationHash)
+    expect(managedNormalChatDeployment(requestScope)).toMatchObject({ localApproved: true,
+      configuration: { generationEnabled: true, staging: { policyId: personalId } } })
+    expect(managedNormalChatDeployment({ ...requestScope, host: "example.org" }).localApproved).toBe(false)
+  })
   it("does not accept local opt-in without actual verified request provenance", () => {
     configure()
     expect(managedNormalChatDeployment().configuration.generationEnabled).toBe(false)
