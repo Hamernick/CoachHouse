@@ -301,7 +301,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
       aria-label={minimized ? "Open chat" : "Minimize chat"} aria-controls={panelId} aria-expanded={!minimized} onClick={() => minimize(value => !value)}>
       {minimized ? <Maximize2 aria-hidden /> : <Minus aria-hidden />}
     </Button>
-    <div id={panelId} className="rounded-2xl border bg-card text-card-foreground" hidden={minimized}>
+    <div id={panelId} className="border border-transparent text-foreground" hidden={minimized}>
       <div className={chatPanelClass}>
         {empty ? <div role="region" aria-label="Chat conversation" className="grid h-full place-items-center px-4"><p className="text-center text-xl font-medium">{invitation}</p></div>
           : checkingAccess || conversation.error || (!verified && !sending) ? <div className="grid h-full place-items-center" aria-busy={!historyError}>

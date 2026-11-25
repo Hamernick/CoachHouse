@@ -20,7 +20,7 @@ export function ChatComposerPlaceholder({ unavailable = false }: { unavailable?:
 export function WorkspaceChatLoading() {
   return <div data-workspace-chatkit data-workspace-chat-session className="pointer-events-none flex w-full flex-col gap-2" aria-busy="true">
     <div aria-hidden className="size-7 self-end" />
-    <div aria-hidden className={`${chatPanelClass} justify-center rounded-2xl border bg-card px-6`}>
+    <div aria-hidden className={`${chatPanelClass} justify-center border border-transparent px-6`}>
       <div className="mx-auto h-3 w-32 rounded-full bg-muted" />
     </div>
     <ChatComposerPlaceholder />
