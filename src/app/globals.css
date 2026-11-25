@@ -1103,7 +1103,7 @@ html:has([data-public-home-flat-surfaces]) body *::after {
   }
 }
 /* Shared opaque material for the persistent canvas controls. */
-.canvas-glass.canvas-planning-material {
+.canvas-planning-material {
   --canvas-planning-background: color-mix(in srgb, var(--muted) 95%, var(--foreground));
   --canvas-overlay-solid: light-dark(#fff, var(--canvas-planning-background));
   --canvas-overlay-tint: light-dark(#fff, var(--canvas-planning-background));
