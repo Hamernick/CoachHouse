@@ -20,6 +20,7 @@ import { savedResearchProcessing } from "./lib/research-processing"
 import { researchRecoveryResponse } from "./server/research-recovery"
 import { resolveAuthenticatedAppContext } from "@/lib/auth/request-context"
 import { researchFormTargetSchema } from "./research-types"
+import { boundedResponsesDeployment, boundedResponsesSelected, stopBoundedResponsesChat } from "./server/bounded-responses-chat"
 
 /** Stop-only authority belongs to the existing actor-bound SQL operation. Do not
  * disclose/read a revoked source merely to stop spending on its active request. */
@@ -36,6 +37,17 @@ export async function stopWorkspaceResearchForm(input: unknown) {
 
 export async function quoteWorkspaceResearch(target:ResearchTarget, publicBrief?: ResearchPublicBrief, managedOnly = false) {
   try {
+    if (boundedResponsesSelected()) {
+      const deployment = boundedResponsesDeployment()
+      const unavailable = (code: string) => ({ error: "Chat is unavailable.", failure: { code } })
+      if (!deployment) return unavailable("ai_disabled")
+      if (target.mode !== "new_objective" || publicBrief !== undefined) return unavailable("admission_unavailable")
+      const context = await loadResearchContext(target, false, { includeDataViewSources: false })
+      const account = await readAiAccount(target.organizationId, context.user.id)
+      if (!account.enabled || account.paymentReview) return unavailable("ai_disabled")
+      return { maximumCredits: deployment.maxCredits, tariffVersion: deployment.tariff.version, provider: "OpenAI" as const,
+        model: deployment.tariff.model, availableCredits: aiCreditBalance(account).available }
+    }
     const managed = await managedChatRequestDeployment()
     if (managedOnly && !managed.selected) return { error: "Managed chat is unavailable.", failure: { code: "ai_disabled" } }
     if (managed.localRequested && (!managed.localRequestAllowed || !managed.selected || !managed.configuration.generationEnabled))
@@ -167,6 +179,10 @@ export async function stopWorkspaceResearch(id:string,target:ResearchTarget, par
     z.uuid().parse(target.organizationId)
     if (!await managedChatStopRequestAllowed()) return { error: "Research could not be stopped. Check status." }
     const actor = await resolveAuthenticatedAppContext()
+    const bounded = await stopBoundedResponsesChat({ runId: id, organizationId: target.organizationId, actorId: actor.user.id })
+    if (bounded !== "not_bounded") return bounded === "unknown"
+      ? { error: "Research could not be stopped. Check status." }
+      : { ok: true, requested: bounded === "requested" }
     const stop = await loadManagedConversationStopPort({ runId: id, organizationId: target.organizationId, actorId: actor.user.id })
     if (stop.state === "unknown") return { error: "Research could not be stopped. Check status." }
     if (stop.state === "managed") {

@@ -233,6 +233,11 @@ async function verifyConcurrentManagedCreditCap(sql) {
 
 async function verify() {
   const commercialSql = startCommercialDatabase()
+  if (process.argv.includes("--bounded-responses-only")) {
+    const { verifyBoundedResponses } = await import("./workspace-ai-bounded-responses.mjs")
+    await verifyBoundedResponses({ sql: commercialSql, postgresDirectory, socketDirectory, port })
+    return
+  }
   commercialSql(readFileSync(join(root, "supabase/tests/workspace-ai-commercial.assertions.sql"), "utf8"))
   console.log("[workspace-ai] Commercial eligibility, exhausted draft, verified refill replay, cap, reservation, settlement and cancellation passed.")
   commercialSql(readFileSync(join(root, "supabase/tests/workspace-ai-anniversaries.assertions.sql"), "utf8"))

@@ -19,6 +19,10 @@ vi.mock("@/features/workspace-ai/conversation-actions", () => ({
 vi.mock("@/features/workspace-ai/server/research-context", () => ({ loadResearchContext: mocks.context }))
 vi.mock("@/features/workspace-ai/server/research-run", () => ({ executeWorkspaceResearch: mocks.execute }))
 vi.mock("@/features/workspace-ai/server/composer-context", () => ({ resolveComposerContextLabels: mocks.contextLabels }))
+vi.mock("@/features/workspace-ai/server/bounded-responses-chat", () => ({
+  boundedResponsesSelected: () => process.env.WORKSPACE_AI_CHAT_BACKEND === "bounded_responses",
+  boundedResponsesDeployment: () => ({ maxCredits: 15, tariff: { version: "responses-plain-gpt5mini-v1" } }),
+}))
 
 const actor = ID(90)
 const scope = { mode: "new_objective", organizationId: WORKSPACE, canvasId: ID(91), revision: 0 }
@@ -83,5 +87,45 @@ describe("native source recovery through the custom chat transport", () => {
     expect(mocks.history).toHaveBeenCalledWith(scope, root)
     expect(mocks.nextTurn).not.toHaveBeenCalled()
     expect(mocks.execute).not.toHaveBeenCalled()
+  })
+})
+
+describe("bounded Responses through the same custom chat bridge", () => {
+  it.each(["file", "source"])("rejects a %s at ingress before checking the attachment or source", async kind => {
+    vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", "bounded_responses")
+    const origin = "http://localhost:3190"
+    const reply = await handleWorkspaceChatKit(new Request(origin + "/api/workspace-ai/chatkit", {
+      method: "POST",
+      headers: { origin, "x-chat-scope": JSON.stringify(scope), "x-chat-client": "managed", "x-chat-run": ID(92),
+        "x-chat-quote": JSON.stringify({ maximumCredits: 15, tariffVersion: "responses-plain-gpt5mini-v1" }) },
+      body: JSON.stringify({ type: "threads.create", params: { input: {
+        content: [{ type: "input_text", text: "Hello" },
+          ...(kind === "source" ? [{ type: "input_tag", id: "document:native-guide", data: {} }] : [])],
+        attachments: kind === "file" ? [{ id: ID(93), revision: ID(94) }] : [],
+      } } }),
+    }))
+    expect(reply.status).toBe(409)
+    expect(await reply.json()).toMatchObject({ error: "Remove attached files and selected sources before sending this message." })
+    expect(mocks.context).not.toHaveBeenCalled()
+    expect(mocks.contextLabels).not.toHaveBeenCalled()
+  })
+
+  it("passes the existing credit denial from signed execution without a new send", async () => {
+    vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", "bounded_responses")
+    mocks.execute.mockResolvedValue(Response.json({ reserved: false, failure: { code: "credits_unavailable" } }, { status: 409 }))
+    const body = JSON.stringify({
+      actor, scope, root: ID(93), run: ID(92), managedOnly: true, prompt: "Hello",
+      quote: { maximumCredits: 15, tariffVersion: "responses-plain-gpt5mini-v1" },
+    })
+    mocks.history.mockResolvedValue({ turns: [{ id: ID(95), unavailable: false }] })
+    const reply = await executeChatKitTurn(new Request("http://localhost:3190/api/internal/workspace-chatkit/execute", {
+      method: "POST", body, headers: await bridgeHeaders("execute", body, ""),
+    }))
+    expect(await reply.text()).toBe('{"admissionDenied":"credits_unavailable"}\n')
+    expect(mocks.nextTurn).not.toHaveBeenCalled()
+    expect(mocks.execute).toHaveBeenCalledTimes(1)
+    const forwarded = mocks.execute.mock.calls[0][0] as Request
+    expect(forwarded.headers.get("x-managed-only")).toBe("1")
+    expect(await forwarded.json()).toMatchObject({ id: ID(92), parentRunId: ID(95), target: scope, prompt: "Hello" })
   })
 })

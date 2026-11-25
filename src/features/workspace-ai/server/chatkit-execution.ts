@@ -11,6 +11,7 @@ import { chatAnnotations } from "./chatkit-history"
 import { researchPhaseLabels } from "../lib/research-phase"
 import { verifyBridge } from "./chatkit-bridge"
 import { readAiRequestBody } from "./request-body"
+import { boundedResponsesSelected } from "./bounded-responses-chat"
 
 export const chatQuote = z.object({ maximumCredits: z.number().int().nonnegative(), tariffVersion: z.string().min(1).max(80),
   embeddingApproval: z.string().min(1).max(80).optional(), approvalParent: z.uuid().nullable().optional(),
@@ -25,7 +26,10 @@ export async function executeChatKitTurn(request: Request, addFundingToWork?: Ad
     const raw = await readAiRequestBody(request, true)
     if (!await verifyBridge(request, raw)) return new Response(null, { status: 403 })
     const turn = execution.parse(JSON.parse(raw))
-    const context = await loadResearchContext(turn.scope)
+    const bounded = boundedResponsesSelected()
+    const context = bounded
+      ? await loadResearchContext(turn.scope, false, { includeDataViewSources: false })
+      : await loadResearchContext(turn.scope)
     if (context.user.id !== turn.actor) return new Response(null, { status: 403 })
     const history = turn.root ? await getWorkspaceConversation(turn.scope, turn.root) : null
     const parent = history?.turns?.at(-1)
@@ -33,7 +37,7 @@ export async function executeChatKitTurn(request: Request, addFundingToWork?: Ad
       return new Response(JSON.stringify({ admissionDenied: "conversation_changed" }) + "\n", { headers: streamHeaders })
     const { approvalParent, ...quote } = turn.quote
     if (quote.embeddingApproval && (quote.embeddingApproval !== quote.tariffVersion || approvalParent !== (parent?.id ?? null))) return new Response(null, { status: 409 })
-    const next = parent ? await prepareWorkspaceConversationTurn(turn.scope, parent.id) : { target: turn.scope }
+    const next = parent && !bounded ? await prepareWorkspaceConversationTurn(turn.scope, parent.id) : { target: turn.scope }
     if (!next.target) return new Response(null, { status: 409 })
     const headers = new Headers({ origin: new URL(request.url).origin, host: request.headers.get("host") ?? "",
       cookie: request.headers.get("cookie") ?? "", "content-type": "application/json" })

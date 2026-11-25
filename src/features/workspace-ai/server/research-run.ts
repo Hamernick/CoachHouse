@@ -42,11 +42,13 @@ import type { FormSource } from "@/features/organization-forms"
 import type { ResearchContext } from "./research-context"
 import { assertManagedFundingReplyAccess, runManagedFundingOperation, type AddChatFundingToWork } from "./managed-funding-operation"
 import { parseManagedFundingReply } from "../lib/managed-funding-reply"
+import { boundedResponsesSelected } from "./bounded-responses-chat"
+import { handleBoundedResponsesChat } from "./bounded-responses-route"
 
 const runIdentity = { kind:z.literal("particle_research"), userId:z.uuid().optional(), conversation:researchConversationLinkSchema.optional() }
 export const researchRunSchema=z.object({id:z.uuid(),status:researchSnapshotSchema.shape.status,target:z.union([
   existingResearchTargetSchema.extend({...runIdentity,canvasId:z.string().nullable().optional()}),
-  newObjectiveTargetSchema.extend({...runIdentity,userId:z.uuid(),runtime:z.literal("managed_chat").optional()}),
+  newObjectiveTargetSchema.extend({...runIdentity,userId:z.uuid(),runtime:z.enum(["managed_chat", "bounded_responses_chat"]).optional()}),
 ]),prompt:z.string().optional(),proposal:z.string().nullable(),conversation_messages:z.unknown().optional(),chatkit_interrupted_reply:z.string().max(1500).nullish(),charged_credits:z.number().nullable(),cancel_requested_at:z.string().nullable(),tariff:z.unknown().optional(),max_credits:z.unknown().optional()})
 export const researchFormRunSchema = researchRunSchema.extend({ target: researchFormRunTargetSchema })
 
@@ -320,6 +322,12 @@ export async function executeWorkspaceResearch(request: Request, reportPhase?: (
   let reserved:string|null=null, reservationAttempt:string|null=null, responseId:string|null=null
   try {
     const body = await (async () => { try { return await readAiRequestBody(request) } catch { throw new ResearchRecoveryError("invalid_request") } })()
+    if (boundedResponsesSelected()) {
+      const bounded = researchRequestSchema.safeParse(body)
+      if (!bounded.success)
+        return Response.json({ ...researchRecoveryResponse(new ResearchRecoveryError("invalid_request")), reserved: false }, { status: 409, headers })
+      return handleBoundedResponsesChat(request, bounded.data, readResearchRun, reportPhase)
+    }
     const managed = await managedChatRequestDeployment(request)
     if (request.headers.get("x-managed-only") === "1" && !managed.selected)
       return Response.json({ error: "Managed chat is unavailable.", failure: { code: "ai_disabled" }, reserved: false }, { status: 409, headers })

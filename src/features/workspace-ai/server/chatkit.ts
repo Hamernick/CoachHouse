@@ -11,6 +11,7 @@ import { chatThread, readChatThread } from "./chatkit-history"
 import { managedAttachmentsEnabled } from "./managed-form-authoring"
 import { chatAttachmentReference, promptWithChatAttachment } from "./private-chat-attachment"
 import { readAiRequestBody } from "./request-body"
+import { boundedResponsesDeployment, boundedResponsesSelected } from "./bounded-responses-chat"
 
 const input = z.object({ content: z.array(z.discriminatedUnion("type", [
   z.object({ type: z.literal("input_text"), text: z.string().max(2000) }),
@@ -33,6 +34,17 @@ export async function handleWorkspaceChatKit(request: Request) {
   try {
     const scope = newObjectiveTargetSchema.parse(JSON.parse(request.headers.get("x-chat-scope") ?? "null"))
     const message = payload.parse(await readAiRequestBody(request))
+    const readQuote = () => chatQuote.parse(JSON.parse(request.headers.get("x-chat-quote") ?? "null"))
+    const quote = boundedResponsesSelected() && "input" in message.params ? readQuote() : null
+    if (quote && "input" in message.params) {
+      const profile = boundedResponsesDeployment()
+      if (!profile)
+        return Response.json({ error: "Chat is unavailable.", failure: { code: "ai_disabled" } }, { status: 409, headers: noStore })
+      if (message.params.input.attachments.length || message.params.input.content.some(part => part.type === "input_tag"))
+        return Response.json({ error: "Remove attached files and selected sources before sending this message." }, { status: 409, headers: noStore })
+      if (quote.embeddingApproval || quote.billingMode || quote.maximumCredits !== profile.maxCredits || quote.tariffVersion !== profile.tariff.version)
+        return Response.json({ error: "Chat pricing changed. Reopen the chat and try again." }, { status: 409, headers: noStore })
+    }
     const root = "thread_id" in message.params ? message.params.thread_id : null
     let thread = null
     let threads = null
@@ -47,7 +59,9 @@ export async function handleWorkspaceChatKit(request: Request) {
       threads = list.entries.map(entry => chatThread(entry.rootId, entry.createdAt, entry.customTitle ?? entry.title ?? null))
     }
     if ("input" in message.params) {
-      const context = await loadResearchContext(scope, false)
+      const context = quote
+        ? await loadResearchContext(scope, false, { includeDataViewSources: false })
+        : await loadResearchContext(scope, false)
       const parts = message.params.input.content
       const versions = new Map<string, string | null>()
       for (const part of parts) {
@@ -78,8 +92,7 @@ export async function handleWorkspaceChatKit(request: Request) {
       }
       message.params.input.content = [{ type: "input_text", text: prompt }]
       turn = { actor: context.user.id, scope, root, prompt, ...(request.headers.get("x-chat-client") === "managed" ? { managedOnly: true } : {}), ...(references.length ? { context: references } : {}),
-        run,
-        quote: chatQuote.parse(JSON.parse(request.headers.get("x-chat-quote") ?? "null")) }
+        run, quote: quote ?? readQuote() }
     }
     const body = JSON.stringify({ message: { ...message, metadata: {} }, thread, threads, turn })
     const headers = await bridgeHeaders("process", body, turn ? workspaceSessionCookie(request) : "")

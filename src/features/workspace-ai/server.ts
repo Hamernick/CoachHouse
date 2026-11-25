@@ -10,3 +10,4 @@ export { handleWorkspaceChatKit } from "./server/chatkit"
 
 export { executeChatKitTurn } from "./server/chatkit-execution"
 export { uploadPrivateChatAttachment } from "./server/private-chat-attachment"
+export { handleBoundedResponsesWebhook } from "./server/bounded-responses-webhook"

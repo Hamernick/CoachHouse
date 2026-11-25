@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({ nativePrepare:vi.fn(),actionHeaders:vi.fn(),localSupabaseUrl:undefined as string|undefined,questionRun:vi.fn(),questionPort:vi.fn(),stagingPolicy:vi.fn(),managedPort:vi.fn(),managedRun:vi.fn(),managedClient:vi.fn(),managedStopPort:vi.fn(),managedStop:vi.fn(),auth:vi.fn(),embedding:vi.fn(),canvas:vi.fn(), context:vi.fn(), config:vi.fn(), reserve:vi.fn(), claim:vi.fn(), settle:vi.fn(), correlate:vi.fn(), reconcile:vi.fn(), read:vi.fn(), provider:vi.fn(), load:vi.fn(),file:vi.fn(),history:vi.fn(),account:vi.fn(),chat:vi.fn() }))
+const bounded = vi.hoisted(() => ({ deployment: vi.fn(), start: vi.fn(), stop: vi.fn() }))
+vi.mock("@/features/workspace-ai/server/bounded-responses-chat", () => ({
+ boundedResponsesSelected: () => process.env.WORKSPACE_AI_CHAT_BACKEND === "bounded_responses",
+ boundedResponsesDeployment: bounded.deployment, startBoundedResponsesChat: bounded.start, stopBoundedResponsesChat: bounded.stop,
+}))
 vi.mock("next/headers", async original => ({ ...await original<typeof import("next/headers")>(), headers: mocks.actionHeaders }))
 vi.mock("@/lib/env", async original => {
  const originalEnv = await original<typeof import("@/lib/env")>()
@@ -56,6 +61,7 @@ beforeEach(()=>{
  mocks.load.mockResolvedValue([])
  mocks.auth.mockResolvedValue({ user: { id: ID(90) }, activeOrg: { orgId: WORKSPACE } })
  mocks.managedStopPort.mockResolvedValue({ state: "not_managed" })
+ bounded.stop.mockResolvedValue("not_bounded")
  mocks.questionPort.mockResolvedValue({ state: "denied", runId: ID(2), reason: "access_denied", dispatch: false })
  mocks.account.mockResolvedValue({enabled:true,paymentReview:false,lots:[]})
  mocks.context.mockResolvedValue({user:{id:ID(90)},canvasId:null,graph:graph(),objective:particle(1,"objective"),target})
@@ -65,6 +71,116 @@ beforeEach(()=>{
  mocks.provider.mockResolvedValue({canceled:false,result:null,responseId:"response",usage:{input:10,cachedInput:0,output:2}})
  mocks.read.mockResolvedValue({id:ID(2),status:"failed",target:{...target,kind:"particle_research"},proposal:null,charged_credits:0,cancel_requested_at:null})
 })
+
+describe("bounded Responses profile through the existing funded chat ingress", () => {
+ const chatTarget = { mode: "new_objective" as const, organizationId: WORKSPACE, canvasId: null, revision: 0 }
+ const tariff = { version: "responses-plain-gpt5mini-v1", model: "gpt-5-mini-2025-08-07" }
+ const chatInput = { ...input, target: chatTarget, prompt: "Hello", tariffVersion: tariff.version, maximumCredits: 15 }
+ const rootConversation = { id: chatInput.id, parentId: null, turn: 1, draftRevision: 0 }
+ const scoped = { user: { id: ID(90) }, canvasId: null, graph: graph(), target: chatTarget }
+ const saved = {
+  id: chatInput.id, status: "succeeded", charged_credits: 2, cancel_requested_at: null, prompt: chatInput.prompt,
+  target: { ...chatTarget, kind: "particle_research", runtime: "bounded_responses_chat", userId: scoped.user.id, conversation: rootConversation },
+  proposal: JSON.stringify({ runId: chatInput.id, target: chatTarget, responseKind: "answer", title: "Answer", summary: "Hello back",
+   items: [], decisions: [], questions: [], removeReferences: [], sources: [], dependencies: { version: 1, contextFingerprint: "a".repeat(64), records: [] } }),
+ }
+ const start = (value: unknown = chatInput) => {
+  const base = request(value)
+  base.headers.set("x-managed-only", "1")
+  return handleWorkspaceResearch(base)
+ }
+ function select() {
+  vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", "bounded_responses")
+  bounded.deployment.mockReturnValue({ tariff, maxCredits: chatInput.maximumCredits })
+  mocks.context.mockResolvedValue(scoped)
+ }
+ it("fails closed when selected without a qualified deployment", async () => {
+  select()
+  bounded.deployment.mockReturnValue(null)
+  expect(await quoteWorkspaceResearch(chatTarget, undefined, true)).toMatchObject({ failure: { code: "ai_disabled" } })
+  const response = await start()
+  expect(response.status).toBe(409)
+  expect(await response.json()).toMatchObject({ failure: { code: "ai_disabled" }, reserved: false })
+  expect(mocks.context).not.toHaveBeenCalled()
+  expect(bounded.start).not.toHaveBeenCalled()
+  expect(mocks.managedRun).not.toHaveBeenCalled()
+  expect(mocks.provider).not.toHaveBeenCalled()
+ })
+ it("quotes the pinned amount against the existing wallet before and after a refill", async () => {
+  select()
+  expect(await quoteWorkspaceResearch(chatTarget, undefined, true)).toMatchObject({ maximumCredits: 15, availableCredits: 0, tariffVersion: tariff.version })
+  mocks.account.mockResolvedValue({ enabled: true, paymentReview: false,
+   lots: [{ kind: "purchased", credits: 1000, spent: 0, reserved: 0, expiresAt: null }] })
+  expect(await quoteWorkspaceResearch(chatTarget, undefined, true)).toMatchObject({ maximumCredits: 15, availableCredits: 1000, tariffVersion: tariff.version })
+  expect(mocks.account).toHaveBeenCalledWith(WORKSPACE, scoped.user.id)
+  expect(bounded.start).not.toHaveBeenCalled()
+ })
+ it.each([
+  ["selected source", { context: [{ id: "document:private", revision: "2026-11-23T10:00:00.000Z" }] }, "sources_changed"],
+  ["embedding", { embeddingApproval: tariff.version }, "invalid_request"],
+  ["stale quote", { maximumCredits: 14 }, "pricing_changed"],
+  ["legacy plan target", { target }, "invalid_request"],
+ ] as const)("rejects %s before admission", async (_case, added, code) => {
+  select()
+  const response = await start({ ...chatInput, ...added })
+  expect(response.status).toBe(409)
+  expect(await response.json()).toMatchObject({ failure: { code }, reserved: false })
+  expect(mocks.context).not.toHaveBeenCalled()
+  expect(bounded.start).not.toHaveBeenCalled()
+ })
+ it("uses the same run identity and canonical saved reply after transport uncertainty", async () => {
+  select()
+  bounded.start.mockResolvedValue({ state: "unknown", runId: chatInput.id })
+  const interrupted = await start()
+  expect(interrupted.status).toBe(409)
+  expect(await interrupted.json()).toMatchObject({ failure: { code: "run_interrupted" }, reserved: true })
+  expect(bounded.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+   input: chatInput, context: scoped, conversation: rootConversation, history: [],
+  }))
+  mocks.read.mockResolvedValue(saved)
+  expect(await getWorkspaceResearch(chatInput.id, chatTarget)).toMatchObject({
+   run: { id: chatInput.id, status: "succeeded", credits: 2, result: { summary: "Hello back" } },
+  })
+  expect(bounded.start).toHaveBeenCalledTimes(1)
+  expect(mocks.managedRun).not.toHaveBeenCalled()
+  expect(mocks.provider).not.toHaveBeenCalled()
+ })
+ it("reads the authenticated parent and hands only its plain-text exchange to the next run", async () => {
+  select()
+  const id = ID(75)
+  mocks.read.mockResolvedValue(saved)
+  bounded.start.mockResolvedValue({ state: "unknown", runId: id })
+  await start({ ...chatInput, id, parentRunId: chatInput.id, prompt: "Continue" })
+  expect(bounded.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+   conversation: { ...rootConversation, parentId: chatInput.id, turn: 2 },
+   history: [{ role: "user", text: chatInput.prompt }, { role: "assistant", text: "Hello back" }],
+  }))
+ })
+ it("does not carry a Managed Agents thread into the bounded profile", async () => {
+  select()
+  mocks.read.mockResolvedValue({ ...saved, target: { ...saved.target, runtime: "managed_chat" } })
+  const reply = await start({ ...chatInput, id: ID(75), parentRunId: chatInput.id, prompt: "Continue" })
+  expect(reply.status).toBe(409)
+  expect(await reply.json()).toMatchObject({ failure: { code: "conversation_changed" }, reserved: false })
+  expect(bounded.start).not.toHaveBeenCalled()
+ })
+ it("lets the current composer receive the saved terminal result from the same settlement", async () => {
+  select()
+  mocks.read.mockResolvedValue(saved)
+  bounded.start.mockResolvedValue({ state: "pending", runId: chatInput.id })
+  const reply = await start()
+  expect(reply.ok).toBe(true)
+  expect(await reply.json()).toMatchObject({ run: { id: chatInput.id, credits: 2, result: { summary: "Hello back" } } })
+  expect(bounded.start).toHaveBeenCalledTimes(1)
+ })
+ it("routes Stop through the owned run even after generation is disabled", async () => {
+  bounded.stop.mockResolvedValue("requested")
+  expect(await stopWorkspaceResearch(chatInput.id, chatTarget)).toEqual({ ok: true, requested: true })
+  expect(bounded.stop).toHaveBeenCalledExactlyOnceWith({ runId: chatInput.id, actorId: scoped.user.id, organizationId: WORKSPACE })
+  expect(mocks.managedStopPort).not.toHaveBeenCalled()
+ })
+})
+
 describe("default-off managed message route and existing stop action", () => {
  const chatTarget = { mode: "new_objective" as const, organizationId: WORKSPACE, canvasId: null, revision: 0 }
  const chatInput = { ...input, target: chatTarget, prompt: "Hello", maximumCredits: 1, tariffVersion: "managed-plain-chat-v1-proposed" }
