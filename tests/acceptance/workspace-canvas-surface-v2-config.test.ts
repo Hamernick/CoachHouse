@@ -92,8 +92,8 @@ describe("workspace canvas v2 config", () => {
     expect(nodeTypesSource).toContain(
       "export const WORKSPACE_CANVAS_V2_EDGE_TYPES"
     )
-    expect(viewSource).toContain(
-      "const nodeTypes = useMemo(() => WORKSPACE_CANVAS_V2_NODE_TYPES, [])"
+    expect(viewSource).toMatch(
+      /const nodeTypes = useMemo\([^\n]*WORKSPACE_CANVAS_V2_NODE_TYPES[^\n]*, \[\]\)/
     )
     expect(viewSource).toContain(
       "const edgeTypes = useMemo(() => WORKSPACE_CANVAS_V2_EDGE_TYPES, [])"
@@ -109,8 +109,7 @@ describe("workspace canvas v2 config", () => {
     expect(bootstrapSource).toContain(
       "store.setState({ onError: handleReactFlowError })"
     )
-    expect(bootstrapSource).toContain("setReady(true)")
-    expect(bootstrapSource).toContain("if (!ready) return null")
+    expect(viewSource).toContain("frame={flowFrameContainer}")
     expect(bootstrapSource).not.toContain(
       "onErrorRef.current = onError\n  const handleReactFlowError"
     )

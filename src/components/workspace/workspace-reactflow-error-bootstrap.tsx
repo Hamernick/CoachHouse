@@ -19,14 +19,17 @@ export type WorkspaceReactFlowErrorHandler = (
 
 export function WorkspaceReactFlowErrorBootstrap({
   onError,
+  frame,
   children,
 }: {
   onError: WorkspaceReactFlowErrorHandler
+  /** A positioned frame. Pass null until its ref is assigned. */
+  frame?: HTMLElement | null
   children: (onError: WorkspaceReactFlowErrorHandler) => ReactNode
 }) {
   const store = useStoreApi()
   const onErrorRef = useRef(onError)
-  const [ready, setReady] = useState(false)
+  const [readyFrame, setReadyFrame] = useState<HTMLElement | null | undefined>(null)
 
   useEffect(() => {
     onErrorRef.current = onError
@@ -45,10 +48,27 @@ export function WorkspaceReactFlowErrorBootstrap({
     if (store.getState().onError !== handleReactFlowError) {
       store.setState({ onError: handleReactFlowError })
     }
-    setReady(true)
-  }, [handleReactFlowError, store])
+    if (frame === null) return
 
-  if (!ready) return null
+    const markReady = () => {
+      if (frame && (!frame.clientWidth || !frame.clientHeight)) return false
+      setReadyFrame(frame)
+      return true
+    }
+    if (markReady() || !frame) return
 
-  return <>{children(handleReactFlowError)}</>
+    const observer = new ResizeObserver(() => {
+      if (markReady()) observer.disconnect()
+    })
+    observer.observe(frame)
+    return () => observer.disconnect()
+  }, [frame, handleReactFlowError, store])
+
+  if (readyFrame === null || readyFrame !== frame) return null
+
+  // Keep the initialized graph and its camera when an outer layout briefly
+  // collapses. The frame itself still determines the visible canvas bounds.
+  return frame
+    ? <div className="absolute inset-0 min-h-px min-w-px">{children(handleReactFlowError)}</div>
+    : <>{children(handleReactFlowError)}</>
 }

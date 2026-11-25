@@ -349,7 +349,7 @@ export function WorkspaceCanvasSurfaceV2View({
             data-workspace-canvas-flow-frame="true"
             className="absolute inset-0 z-0 max-w-full min-w-0 overflow-hidden"
           >
-              <WorkspaceReactFlowErrorBootstrap onError={onError}>
+              <WorkspaceReactFlowErrorBootstrap onError={onError} frame={flowFrameContainer}>
                 {(handleReactFlowError) => (
                   <ReactFlow<Node>
                     nodes={flowNodes}
