@@ -17,7 +17,7 @@ export async function budgetTableDatabase() {
   const root = resolve(__dirname, "../../..")
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "ch-budget-table-")))
   const database = "workspace_sharing_fixture_budget_table"
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     NODE_ENV: "test", PATH: process.env.PATH, LC_ALL: "C",
     PGOPTIONS: "-c statement_timeout=10000 -c coach_house.workspace_sharing_fixture=isolated-test-only",
   }
