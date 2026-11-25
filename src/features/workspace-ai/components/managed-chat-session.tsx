@@ -345,7 +345,8 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     ? <p role="status" className="px-3 py-2 text-sm">{chatRoleRequired}</p>
     : conversation.error ? <Button variant="link" type="button" onClick={() => void conversation.retry()}>Retry chat history</Button>
     : unavailable && <p role="status" className="text-sm text-muted-foreground">Chat unavailable.</p>
-  const invitation = "What should we work on?"
+  const showHistoryStatus = checkingAccess || Boolean(conversation.error) || (!verified && !sending)
+  const loadingChat = showHistoryStatus && !historyError
   if (signedOut) return null
   return <div data-workspace-chatkit data-workspace-chat-session="true" className={`${styles.session} nodrag nopan nowheel flex w-full min-w-0 flex-col gap-2`}>
     <WorkspaceChatSidebar conversation={conversation} disabled={disabled || sending || reviewBusy || conversation.error === chatRoleRequired}
@@ -354,11 +355,9 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
       aria-label={minimized ? "Open chat" : "Minimize chat"} aria-controls={panelId} aria-expanded={!minimized} onClick={() => minimize(value => !value)}>
       {minimized ? <Maximize2 aria-hidden /> : <Minus aria-hidden />}
     </Button>}
-    {(hasTranscript || !verified) && <div id={panelId} className="border border-transparent text-foreground" hidden={minimized}>
+    {(hasTranscript || !verified) && !loadingChat && <div id={panelId} className="border border-transparent text-foreground" hidden={minimized}>
       <div className={chatPanelClass}>
-        {checkingAccess || conversation.error || (!verified && !sending) ? <div className="grid h-full place-items-center" aria-busy={!historyError}>
-            {historyError || <span role="status" className="text-sm text-muted-foreground">Loading chat…</span>}
-          </div> : (
+        {showHistoryStatus ? <div className="grid h-full place-items-center">{historyError}</div> : (
         <ResearchConversationView conversation={conversation} currentPrompt={draft?.text ?? ""} pending={sending} onOpenPlan={onOpenPlan} renderPrompt={renderPrompt}
           renderReply={turn => {
             const summary = turn.summary ?? ""
@@ -391,8 +390,11 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     {conversation.error !== chatRoleRequired && (financialReason || error) && <p role="status" className="rounded-xl border bg-card px-3 py-2 text-sm text-card-foreground">{financialReason || error}</p>}
     {(!quote?.billingMode && (quote || financialReason)) && <ManagedChatCreditStatus organizationId={organizationId} maximum={quote?.maximumCredits ?? 0} reason={reason} onRefresh={() => void refreshQuote()} />}
     {quote?.embedding && !sending && !awaiting && <ChatKitDocumentConsent key={JSON.stringify([parent, revision, quote.tariffVersion])} target={target} parent={parent} approved={approved} onApprove={setApproval} />}
-    {empty && <div role="region" aria-label="Chat conversation" data-chat-welcome className="px-4 pb-5 text-center">
-      <p className="text-xl font-medium">{invitation}</p>
+    {(empty || loadingChat) && <div id={loadingChat ? panelId : undefined} role="region" aria-label="Chat conversation"
+      data-chat-welcome hidden={loadingChat && minimized} className="px-4 pb-5 text-center">
+      <p role={loadingChat ? "status" : undefined} className={loadingChat ? "text-sm leading-7 text-muted-foreground" : "text-xl font-medium"}>
+        {loadingChat ? "Loading chat…" : "What should we work on?"}
+      </p>
     </div>}
     <PlanningComposerSlot inlineObjective={Boolean(verified && draft)} disabled={disabled || sending || reviewBusy}>
     {verified && draft ? <ManagedChatComposer placeholder="Let's get to work..." field={composerField} key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
