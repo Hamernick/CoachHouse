@@ -22,7 +22,7 @@ export type ComposerContextAccess = {
 export type ComposerContextControl = {
   access?: ComposerContextAccess
   selected: ComposerContextSelection[]
-  search: (query: string) => Promise<ComposerContextResult>
+  search: (query: string, options?: { fresh?: boolean }) => Promise<ComposerContextResult>
   getCached?: (query: string) => ComposerContextResult | undefined
   select: (item: ComposerContextItem) => ComposerContextSelection
   remove: (id: string) => void

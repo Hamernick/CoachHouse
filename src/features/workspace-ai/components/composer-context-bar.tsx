@@ -8,10 +8,12 @@ import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { WorkComposerContext, useWorkObjectiveCommand, type WorkObjective } from "@/components/workspace/work-composer-context"
+import { WorkComposerContext, useWorkObjectiveCommand, type ComposerFileLibraryScope, type WorkObjective } from "@/components/workspace/work-composer-context"
+import { WorkspaceWindowHeaderScope } from "@/components/workspace/workspace-window-header-slots"
 import { ObjectiveInlineTitle, ParticleStatusLabel, ParticleStatusMark, WorkItemMenu } from "@/features/workspace-objectives/client"
 import type { ComposerContextControl, ComposerContextItem } from "@/lib/workspace/composer-context"
 import { cn } from "@/lib/utils"
+import { findComposerFileSource, useComposerFileLibrary } from "./composer-file-library"
 
 type Props = {
   disabled: boolean
@@ -145,8 +147,28 @@ function FileBrowserEmpty({ state, onAction, action }: {
   </div>
 }
 
-function FilesPicker({ disabled, mode, search, attach, upload, focusMessage }: Props) {
-  const [surface, setSurface] = useState<"quick" | "browse" | null>(null)
+type FilesSurface = "quick" | "browse" | null
+type FileChoice = { id: string; title: string; source?: ComposerContextItem }
+type FilePickerProps = Props & { surface: FilesSurface; setSurface: React.Dispatch<React.SetStateAction<FilesSurface>> }
+
+function FilesPicker(props: Props) {
+  const scope = useContext(WorkComposerContext)?.fileLibraryScope
+  const [surface, setSurface] = useState<FilesSurface>(null)
+  const picker = { ...props, surface, setSurface }
+  return scope ? <WorkspaceWindowHeaderScope active={surface !== null}>
+    <DocumentsFilesPicker {...picker} scope={scope} />
+  </WorkspaceWindowHeaderScope> : <FilesPickerContent {...picker} />
+}
+
+function DocumentsFilesPicker({ scope, ...props }: FilePickerProps & { scope: ComposerFileLibraryScope }) {
+  const library = useComposerFileLibrary(scope)
+  return <FilesPickerContent {...props} library={library} openDocuments={scope.openDocuments} />
+}
+
+function FilesPickerContent({ disabled, mode, search, attach, upload, focusMessage, surface, setSurface, library, openDocuments }: FilePickerProps & {
+  library?: ReturnType<typeof useComposerFileLibrary>
+  openDocuments?: () => void
+}) {
   const [query, setQuery] = useState("")
   const [grid, setGrid] = useState(false)
   const [selectionError, setSelectionError] = useState("")
@@ -154,15 +176,16 @@ function FilesPicker({ disabled, mode, search, attach, upload, focusMessage }: P
   const [result, setResult] = useState<{ search: Props["search"]; mode: Props["mode"]; query: string; files: ComposerContextItem[]; failed: boolean }>()
   const trigger = useRef<HTMLButtonElement>(null)
   const browserSearch = useRef<HTMLInputElement>(null)
-  const closeAction = useRef<"browse" | "attach" | null>(null)
+  const closeAction = useRef<"browse" | "attach" | "documents" | null>(null)
   const enabled = surface !== null && mode !== "none"
+  const syncedLibrary = Boolean(library)
   const term = query.trim()
 
   useEffect(() => {
     if (!enabled) return
     let active = true
     const timer = setTimeout(() => {
-      void search(term).then(response => {
+      void search(term, { fresh: syncedLibrary }).then(response => {
         if (!active) return
         const files = response.items.filter(item => item.available && item.group === "Documents" &&
           (item.id.startsWith("document:") || (mode === "all" && item.id.startsWith("file:"))))
@@ -170,23 +193,39 @@ function FilesPicker({ disabled, mode, search, attach, upload, focusMessage }: P
       }).catch(() => { if (active) setResult({ search, mode, query: term, files: [], failed: true }) })
     }, term ? 150 : 0)
     return () => { active = false; clearTimeout(timer) }
-  }, [enabled, mode, retry, search, term])
+  }, [enabled, mode, retry, search, syncedLibrary, term])
 
   const current = enabled && result?.search === search && result.mode === mode && result.query === term ? result : null
-  const files = current?.files ?? []
-  const state = mode === "none" ? "unavailable" :
-    !current ? "loading" : current.failed ? "failed" : term ? "noMatch" : "empty"
+  const sources = new Map(current?.files.map(file => [file.id, file]))
+  const queryText = term.toLocaleLowerCase()
+  const files: FileChoice[] = library
+    ? library.items.filter(item => item.name.toLocaleLowerCase().includes(queryText))
+      .map(item => ({ id: item.id, title: item.name, source: findComposerFileSource(item, sources) }))
+    : (current?.files ?? []).map(source => ({ id: source.id, title: source.title, source }))
+  const browsing = syncedLibrary || mode !== "none"
+  const state = !browsing ? "unavailable" :
+    (library ? library.loading : !current) ? "loading" :
+    (library ? library.failed : current?.failed) ? "failed" : term ? "noMatch" : "empty"
+  const checkingSources = enabled && !current
   function uploadFile() {
     upload?.()
     setSurface(null)
   }
   function retrySearch() {
+    library?.refresh()
     setResult(undefined)
     setRetry(value => value + 1)
     browserSearch.current?.focus()
   }
-  function choose(file: ComposerContextItem) {
-    const error = attach(file)
+  function choose(file: FileChoice) {
+    if (!file.source) {
+      if (checkingSources || !openDocuments) return
+      closeAction.current = "documents"
+      setSurface(null)
+      openDocuments()
+      return
+    }
+    const error = attach(file.source)
     if (error) { setSelectionError(error); return }
     closeAction.current = "attach"
     setSurface(null)
@@ -217,19 +256,22 @@ function FilesPicker({ disabled, mode, search, attach, upload, focusMessage }: P
           event.preventDefault()
           if (action === "browse") return
           closeAction.current = null
-          focusMessage()
+          if (action === "attach") focusMessage()
         }}>
         <Command shouldFilter={false}>
-          {mode !== "none" && <CommandInput aria-label="Search workspace files" placeholder="Search workspace files…" value={query} onValueChange={changeQuery} />}
+          {browsing && <CommandInput aria-label="Search workspace files" placeholder="Search workspace files…" value={query} onValueChange={changeQuery} />}
           <CommandList>
             {!files.length && <p role="status" className="px-3 py-4 text-sm text-muted-foreground">{fileStatus[state].title}</p>}
             {files.slice(0, 6).map(file => <CommandItem key={file.id} value={file.id} className={rowClass}
-              onSelect={() => choose(file)}><FileText aria-hidden /><span className="truncate">{file.title}</span></CommandItem>)}
+              disabled={checkingSources}
+              onSelect={() => choose(file)}><FileText aria-hidden /><span className="min-w-0 flex-1 truncate">{file.title}</span>
+              {!file.source && !checkingSources && <span className="shrink-0 text-xs text-muted-foreground">Open in Documents</span>}
+            </CommandItem>)}
           </CommandList>
         </Command>
         {selectionError && <p role="alert" className="px-3 pb-2 text-sm text-destructive">{selectionError}</p>}
-        {(mode !== "none" || upload) && <div className="flex justify-between gap-1 border-t p-1">
-          {mode !== "none" && <Button type="button" variant="ghost" size="sm" onClick={() => {
+        {(browsing || upload) && <div className="flex justify-between gap-1 border-t p-1">
+          {browsing && <Button type="button" variant="ghost" size="sm" onClick={() => {
             closeAction.current = "browse"
             setSurface("browse")
           }}><FolderOpen aria-hidden /> Browse all</Button>}
@@ -243,7 +285,7 @@ function FilesPicker({ disabled, mode, search, attach, upload, focusMessage }: P
         onCloseAutoFocus={event => {
           event.preventDefault()
           if (closeAction.current === "attach") focusMessage()
-          else trigger.current?.focus({ preventScroll: true })
+          else if (closeAction.current !== "documents") trigger.current?.focus({ preventScroll: true })
           closeAction.current = null
         }}>
         <DialogTitle className="pr-8 text-xl tracking-tight">Workspace files</DialogTitle>
@@ -254,14 +296,10 @@ function FilesPicker({ disabled, mode, search, attach, upload, focusMessage }: P
               className="h-10 rounded-lg bg-muted/40 ps-9"
               onChange={event => changeQuery(event.target.value)} />
           </div>
-          <div role="group" aria-label="File view" className="flex shrink-0 rounded-lg border bg-muted/40 p-0.5">
-            <Button type="button" variant="ghost" size="icon" aria-label="List view" aria-pressed={!grid}
-              className="size-8 rounded-md aria-pressed:bg-background aria-pressed:shadow-sm [@media(pointer:coarse)]:size-11"
-              onClick={() => setGrid(false)}><List aria-hidden /></Button>
-            <Button type="button" variant="ghost" size="icon" aria-label="Grid view" aria-pressed={grid}
-              className="size-8 rounded-md aria-pressed:bg-background aria-pressed:shadow-sm [@media(pointer:coarse)]:size-11"
-              onClick={() => setGrid(true)}><LayoutGrid aria-hidden /></Button>
-          </div>
+          <Button type="button" variant="outline" size="icon" aria-label="Grid view" aria-pressed={grid}
+            title={grid ? "Switch to list view" : "Switch to grid view"}
+            className="size-10 shrink-0 rounded-lg bg-muted/40 [@media(pointer:coarse)]:size-11"
+            onClick={() => setGrid(value => !value)}>{grid ? <List aria-hidden /> : <LayoutGrid aria-hidden />}</Button>
         </div>
         <div className="min-h-0 overflow-y-auto overscroll-contain rounded-xl border bg-muted/20">
           {selectionError && <p role="alert" className="pb-2 text-sm text-destructive">{selectionError}</p>}
@@ -275,13 +313,17 @@ function FilesPicker({ disabled, mode, search, attach, upload, focusMessage }: P
             <ul className={cn("p-2", grid ? "grid grid-cols-2 gap-2 sm:grid-cols-3" : "divide-y")}>
               {files.map(file => <li className="min-w-0" key={file.id}>
                 <Button type="button" variant="ghost" title={file.title}
+                  disabled={checkingSources}
                   className={cn("h-auto min-h-14 w-full min-w-0 justify-start gap-3 whitespace-normal rounded-lg px-3 text-left",
                     grid && "min-h-28 flex-col items-start gap-2 border bg-background py-3")}
                   onClick={() => choose(file)}>
                   <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
                     <FileText aria-hidden />
                   </span>
-                  <span className="line-clamp-2 min-w-0 break-words">{file.title}</span>
+                  <span className="min-w-0">
+                    <span className="line-clamp-2 break-words">{file.title}</span>
+                    {!file.source && !checkingSources && <span className="block text-xs text-muted-foreground">Open in Documents</span>}
+                  </span>
                 </Button>
               </li>)}
             </ul>}

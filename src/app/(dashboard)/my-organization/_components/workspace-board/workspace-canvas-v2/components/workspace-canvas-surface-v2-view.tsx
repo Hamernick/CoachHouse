@@ -279,6 +279,7 @@ export function WorkspaceCanvasSurfaceV2View({
     onInit,
   })
   const { canvasReady, handleCanvasInit } = useCanvasReadiness(flowHandlers.onInit)
+  const openDocuments = useCallback(() => onOpenWorkspaceDataDrawer({ tab: "documents" }), [onOpenWorkspaceDataDrawer])
 
   useRegisterAppShellAccountMenuAction(tutorialRestartAccountMenuAction)
 
@@ -321,6 +322,7 @@ export function WorkspaceCanvasSurfaceV2View({
             dataAction={
               <WorkspaceParticleDock
                 workView={workView} onWorkView={onWorkView}
+                onOpenDocuments={openDocuments}
                 particles={particles.controls}
                 tools={library.tools}
                 tutorialActive={tutorialActive}

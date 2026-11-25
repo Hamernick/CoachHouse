@@ -25,6 +25,7 @@ type Props = WorkspaceOverlayDrawerProps & {
   tools: ParticleLibraryTool[]
   workView: WorkParticleView
   onWorkView: React.Dispatch<React.SetStateAction<WorkParticleView>>
+  onOpenDocuments: () => void
   tutorialActive: boolean
 }
 
@@ -32,7 +33,7 @@ type Props = WorkspaceOverlayDrawerProps & {
 export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
   particles,
   tools,
-  workView, onWorkView, tutorialActive,
+  workView, onWorkView, onOpenDocuments, tutorialActive,
   ...props
 }: Props) {
   const anchored = useContext(WorkspaceCanvasChatContext)
@@ -56,6 +57,7 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
     remove: () => deleteObjective(item.id),
   }), [prepareObjectiveEdit, edit, cardAction, management, orgId, workspaceCanvasId, refresh, deleteObjective])
   const workComposer = useMemo(() => showWork ? {
+    fileLibraryScope: { organizationId: orgId, userId: props.viewerId, openDocuments: onOpenDocuments },
     toolbarRef: setWorkToolbar,
     createObjective: canEdit && editable ? (title: string) =>
       create("objective", title, undefined, { fromChat: true, fromWork: true, inspect: false }) : undefined,
@@ -64,7 +66,7 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
     itemActions: canEdit ? itemActions : undefined,
     pending: !editable || pending,
     openObjective: (id: string) => select(id, { view: "details" }),
-  } : null, [showWork, canEdit, editable, pending, create, graph, itemActions, select])
+  } : null, [showWork, orgId, props.viewerId, onOpenDocuments, canEdit, editable, pending, create, graph, itemActions, select])
   function workAnchor(id: string, row?: HTMLElement) {
     const flow = particles.flow.current
     const sidebar = row?.closest("[data-work-sidebar]") ?? document.querySelector("[data-work-sidebar]")

@@ -62,10 +62,10 @@ export function useComposerContextCache({ organizationId, canvasId, revision }: 
     const entry = cache.results.get(query.trim().toLocaleLowerCase())
     if (cache.isCurrent() && entry && entry.expires > Date.now()) return entry.value
   }, [cache])
-  const search = useCallback((query: string): Promise<ComposerContextResult> => {
+  const search = useCallback((query: string, options?: { fresh?: boolean }): Promise<ComposerContextResult> => {
     if (!cache.isCurrent() || document.visibilityState === "hidden") return Promise.reject(new DOMException("Context needs refreshing.", "AbortError"))
     const key = query.trim().toLocaleLowerCase(), cached = getCached(key)
-    if (cached) return Promise.resolve(cached)
+    if (cached && !options?.fresh) return Promise.resolve(cached)
     const pending = cache.pending.get(key)
     if (pending) return pending
     const epoch = cache.currentEpoch()

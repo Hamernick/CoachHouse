@@ -7,8 +7,10 @@ import type { Particle } from "@/features/workspace-particles/client"
 import { usePlanningComposer } from "./planning-composer-context"
 
 export type WorkObjective = Extract<Particle, { type: "objective" }>
+export type ComposerFileLibraryScope = { organizationId: string; userId: string; openDocuments: () => void }
 
 export const WorkComposerContext = createContext<{
+  fileLibraryScope?: ComposerFileLibraryScope
   toolbarRef?: RefCallback<HTMLDivElement>
   createObjective?: (title: string) => Promise<boolean>
   objectives?: readonly WorkObjective[]

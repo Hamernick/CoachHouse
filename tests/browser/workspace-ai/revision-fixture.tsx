@@ -70,6 +70,7 @@ function RevisionSession() {
   const [graph,setGraph]=useState<ParticleGraph>(()=>JSON.parse(localStorage.getItem("revision-graph") ?? JSON.stringify(initialGraph())))
   const [browse,setBrowse]=useState("")
   const [openedObjective, setOpenedObjective] = useState("")
+  const [documentsOpened, setDocumentsOpened] = useState(false)
   const [plannerEnabled,setPlannerEnabled]=useState(true)
   const [error,setError]=useState<string|null>(null),[owner,setOwner]=useState(true)
   const current=useRef(graph);current.current=graph
@@ -113,6 +114,7 @@ function RevisionSession() {
   if (["chatkit", "managed"].includes(params.get("chat") ?? "")) {
     const showContextPickers = params.has("context-pickers")
     const composer = <><PlanningComposerProvider><WorkComposerContext value={showContextPickers || params.has("work-objective-command") ? {
+      fileLibraryScope: params.has("document-library-files") ? { ...scope, openDocuments: () => setDocumentsOpened(true) } : undefined,
       createObjective: title => create("objective", title, undefined, { fromChat: true, fromWork: true, inspect: false }),
       objectives: graph.particles.filter(item => item.type === "objective"),
       particles: graph.particles,
@@ -130,6 +132,7 @@ function RevisionSession() {
     </ParticleChatManualCreation>
     {params.has("work-objective-command") && <WorkObjectiveShortcutFixture />}
     {showContextPickers && <output data-testid="opened-objective">{openedObjective}</output>}
+    {documentsOpened && <section aria-label="Documents library" />}
     </WorkComposerContext></PlanningComposerProvider><output data-testid="composer-search">{browse}</output></>
     if (!visiblePlacement) return composer
     return <ThemeProvider><div className="workspace-layout-surface relative h-screen w-screen">

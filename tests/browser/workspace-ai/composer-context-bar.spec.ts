@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { scope } from "./fixture-data"
 
 const documents = Array.from({ length: 8 }, (_, index) => ({
   id: `document:source-${index + 1}`,
@@ -67,8 +68,12 @@ test("choose an objective and add a file from the list or grid browser", async (
   await page.getByRole("button", { name: "Browse all" }).click()
   const dialog = page.getByRole("dialog", { name: "Workspace files" })
   await expect(dialog.getByRole("button", { name: "Workshop notes 8" })).toBeVisible()
-  await dialog.getByRole("button", { name: "Grid view" }).click()
-  await expect(dialog.getByRole("button", { name: "Grid view" })).toHaveAttribute("aria-pressed", "true")
+  const view = dialog.getByRole("button", { name: "Grid view" })
+  await expect(view).toHaveAttribute("aria-pressed", "false")
+  await view.click()
+  await expect(view).toHaveAttribute("aria-pressed", "true")
+  await view.click()
+  await expect(view).toHaveAttribute("aria-pressed", "false")
   const search = dialog.getByRole("searchbox", { name: "Search workspace files" })
   await search.fill("no such file")
   await expect(dialog.getByText("No matching files")).toBeVisible()
@@ -85,6 +90,55 @@ test("choose an objective and add a file from the list or grid browser", async (
   await page.getByRole("button", { name: "Upload file" }).click()
   await chooser
   expect(sends).toBe(0)
+})
+
+test("Files uses fresh Documents listings and preserves attachment checks", async ({ page }) => {
+  const original = {
+    id: "00000000-0000-4000-8000-000000000921", name: "Original budget.csv", mimeType: "text/csv", sizeBytes: 256,
+    createdAt: "2026-11-24T12:00:00Z", updatedAt: "2026-11-24T12:00:00Z", deletedAt: null,
+  }
+  let savedFiles = [original]
+  const note = {
+    id: "organization-note:00000000-0000-4000-8000-000000000922", title: "Workshop notes", summary: "", updatedAt: original.updatedAt,
+    source: { kind: "organization_note", organizationId: scope.organizationId, noteId: "00000000-0000-4000-8000-000000000922" },
+  }
+  await page.route("**/api/account/organization-document-library?*", route => route.fulfill({ json: {
+    ...scope, canEdit: true, documents: {}, policyEntries: [], policyProgramOptions: [], policyPeopleOptions: [],
+    roadmapSections: [], publicSlug: null,
+  } }))
+  await page.route("**/api/account/organization-document-files?*", route => {
+    const url = new URL(route.request().url())
+    expect(url.searchParams.get("organizationId")).toBe(scope.organizationId)
+    expect(url.searchParams.get("expectedUserId")).toBe(scope.userId)
+    return route.fulfill({ json: { files: savedFiles, hasStorageAccess: true, quota: { usedBytes: 256, limitBytes: 10_000 } } })
+  })
+  await page.route("**/api/account/workspace-notes?*", route => route.fulfill({ json: { notes: [note] } }))
+  await page.route("**/api/integrations/google-drive/connection?*", route => route.fulfill({ json: { ok: true, connection: { connected: false } } }))
+  await page.route("**/api/integrations/google-drive/documents?*", route => route.fulfill({ json: { ok: true, documents: [] } }))
+  await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
+  await page.route("**/__fixture/quote", route => route.fulfill({ json: { maximumCredits: 10, availableCredits: 0, tariffVersion: "fixture-v1" } }))
+  await page.route("**/__fixture/composer-context", route => {
+    const { query } = route.request().postDataJSON()
+    return route.fulfill({ json: { unavailable: [], items: savedFiles.filter(file => !file.deletedAt && file.name.toLowerCase().includes(query))
+      .map(file => ({ id: `file:${file.id}`, revision: file.updatedAt, title: file.name, group: "Documents", available: true })) } })
+  })
+  await page.route("**/__fixture/composer-context-check", route => route.fulfill({ json: route.request().postDataJSON().references }))
+  await page.goto("/?revisions&staging-quote&chat=managed&visible-placement&context-pickers&document-library-files")
+  const files = page.getByRole("button", { name: "Files", exact: true })
+  await files.click()
+  await expect(page.getByRole("option", { name: original.name, exact: true })).toBeEnabled()
+  await page.getByRole("option", { name: /Workshop notes Open in Documents/ }).click()
+  await expect(page.getByRole("region", { name: "Documents library" })).toBeAttached()
+  savedFiles = [
+    { ...original, deletedAt: original.updatedAt },
+    { ...original, id: "00000000-0000-4000-8000-000000000923", name: "Revised budget.csv", updatedAt: "2026-11-25T12:00:00Z" },
+  ]
+  await files.click()
+  await expect(page.getByRole("option", { name: "Revised budget.csv", exact: true })).toBeEnabled()
+  await expect(page.getByRole("option", { name: original.name })).toHaveCount(0)
+  await page.getByRole("button", { name: "Browse all" }).click()
+  await page.getByRole("dialog", { name: "Workspace files" }).getByRole("button", { name: "Revised budget.csv", exact: true }).click()
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("@{Revised budget.csv} ")
 })
 
 test("use Objectives and Files while writing an objective", async ({ page }) => {
