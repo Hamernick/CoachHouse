@@ -292,7 +292,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     ? <p role="status" className="px-3 py-2 text-sm">{chatRoleRequired}</p>
     : conversation.error ? <Button variant="link" type="button" onClick={() => void conversation.retry()}>Retry chat history</Button>
     : unavailable && <p role="status" className="text-sm text-muted-foreground">Chat unavailable.</p>
-  const invitation = "Let's get started"
+  const invitation = "What should we work on?"
   if (signedOut) return null
   return <div data-workspace-chatkit data-workspace-chat-session="true" className={`${styles.session} nodrag nopan nowheel flex w-full min-w-0 flex-col gap-2`}>
     <WorkspaceChatSidebar conversation={conversation} disabled={disabled || sending || reviewBusy || conversation.error === chatRoleRequired}
@@ -301,10 +301,9 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
       aria-label={minimized ? "Open chat" : "Minimize chat"} aria-controls={panelId} aria-expanded={!minimized} onClick={() => minimize(value => !value)}>
       {minimized ? <Maximize2 aria-hidden /> : <Minus aria-hidden />}
     </Button>
-    <div id={panelId} className="border border-transparent text-foreground" hidden={minimized}>
+    <div id={empty ? undefined : panelId} className="border border-transparent text-foreground" hidden={minimized}>
       <div className={chatPanelClass}>
-        {empty ? <div role="region" aria-label="Chat conversation" className="grid h-full place-items-center px-4"><p className="text-center text-xl font-medium">{invitation}</p></div>
-          : checkingAccess || conversation.error || (!verified && !sending) ? <div className="grid h-full place-items-center" aria-busy={!historyError}>
+        {!empty && (checkingAccess || conversation.error || (!verified && !sending) ? <div className="grid h-full place-items-center" aria-busy={!historyError}>
             {historyError || <span role="status" className="text-sm text-muted-foreground">Loading chat…</span>}
           </div> : (
         <ResearchConversationView conversation={conversation} currentPrompt={draft?.text ?? ""} pending={sending} onOpenPlan={onOpenPlan} renderPrompt={renderPrompt}
@@ -320,7 +319,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
             return <ResearchChatReply text={summary} sources={turn.sources} />
           }}
           panel={sending && <>{activity && <p role="status" className="text-xs text-muted-foreground">{activity}</p>}
-            {partial && !partial.trimStart().startsWith("{") && <ResearchChatReply text={partial} />}</>} />)}
+            {partial && !partial.trimStart().startsWith("{") && <ResearchChatReply text={partial} />}</>} />))}
         {verified && !sending && usable && (awaiting || reviewed) && <WorkspaceChatKitReview key={usable.id} userId={userId} runId={usable.id} target={usable.target ?? target}
           disabled={disabled} onBusy={setReviewBusy} onProposal={onProposal} onStatus={(id, status) => { if (status !== usable.status) void conversation.record(id, status) }} />}
       </div>
@@ -332,6 +331,9 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     {conversation.error !== chatRoleRequired && (financialReason || error) && <p role="status" className="rounded-xl border bg-card px-3 py-2 text-sm text-card-foreground">{financialReason || error}</p>}
     {(!quote?.billingMode && (quote || financialReason)) && <ManagedChatCreditStatus organizationId={organizationId} maximum={quote?.maximumCredits ?? 0} reason={reason} onRefresh={() => void refreshQuote()} />}
     {quote?.embedding && !sending && !awaiting && <ChatKitDocumentConsent key={JSON.stringify([parent, revision, quote.tariffVersion])} target={target} parent={parent} approved={approved} onApprove={setApproval} />}
+    {empty && <div id={panelId} role="region" aria-label="Chat conversation" className="px-4 pb-5 text-center" hidden={minimized}>
+      <p className="text-xl font-medium">{invitation}</p>
+    </div>}
     <PlanningComposerSlot inlineObjective={Boolean(verified && draft)} disabled={disabled || sending || reviewBusy}>
     {verified && draft ? <ManagedChatComposer placeholder={minimized && empty ? invitation : "Let's get to work..."} field={composerField} key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
       commands={commands} openDocument={openDocument} frozen={disabled || sending || reviewBusy || !verified}

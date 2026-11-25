@@ -83,7 +83,7 @@ test("draft recovery isolates actors and skips a revoked chat on reload", async 
 
 test("loading retains the composer footprint and empty chats invite input in both sizes", async ({ page }) => {
   await serveChats(page)
-  const invitation = "Let's get started"
+  const invitation = "What should we work on?"
   let release!: () => void
   let gate = new Promise<void>(resolve => { release = resolve })
   await page.route("**/__fixture/conversation", async route => {
@@ -101,7 +101,13 @@ test("loading retains the composer footprint and empty chats invite input in bot
   const readyBounds = await page.getByRole("form", { name: "Chat composer" }).boundingBox()
   expect(readyBounds!.height).toBeCloseTo(loadingBounds!.height, 0)
   await page.getByRole("button", { name: "New chat", exact: true }).click()
-  await expect(page.getByText(invitation, { exact: true })).toBeVisible()
+  const prompt = page.getByText(invitation, { exact: true })
+  await expect(prompt).toBeVisible()
+  const promptBounds = (await prompt.boundingBox())!
+  const composerBounds = (await page.getByRole("form", { name: "Chat composer" }).boundingBox())!
+  const gap = composerBounds.y - promptBounds.y - promptBounds.height
+  expect(gap).toBeGreaterThan(0)
+  expect(gap).toBeLessThan(40)
   await expect(editor).toHaveAttribute("placeholder", "Let's get to work...")
   await page.getByRole("button", { name: "Minimize chat" }).click()
   await expect(editor).toHaveAttribute("placeholder", invitation)
