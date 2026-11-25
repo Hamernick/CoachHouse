@@ -115,6 +115,14 @@ function RevisionSession() {
     const composer = <><PlanningComposerProvider><WorkComposerContext value={showContextPickers || params.has("work-objective-command") ? {
       createObjective: title => create("objective", title, undefined, { fromChat: true, fromWork: true, inspect: false }),
       objectives: graph.particles.filter(item => item.type === "objective"),
+      particles: graph.particles,
+      itemActions: showContextPickers ? item => ({
+        rename: title => controls.edit({ ...item, title }),
+        duplicate: () => create("objective", item.title + " (copy)", undefined, { fromWork: true, inspect: false }),
+        destinations: [],
+        move: async () => false,
+        remove: async () => { throw new Error("Unexpected delete") },
+      }) : undefined,
       openObjective: id => { setOpenedObjective(id); return true },
     } : null}><ParticleChatManualCreation onBrowse={query => setBrowse(query || "All Particles")}
     onCreate={(type,title) => create(type,title,undefined,{fromChat:true,inspect:false})}>

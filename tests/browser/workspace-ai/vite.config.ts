@@ -37,6 +37,7 @@ export function workspaceAiFixtureConfig(workDemo = false) {
       if (source === "../managed-document-actions") return actions
       if (source === "../managed-plan-form-actions") return "\0fixture-managed-plan-form-actions"
       if (source === "../memory-actions" && importer?.includes("workspace-ai/components/")) return resolve(__dirname, "memory-actions.ts")
+      if ((source === "@/features/workspace-objectives/client" || source === resolve(repo, "src/features/workspace-objectives/client")) && importer?.endsWith("composer-context-bar.tsx")) return "\0fixture-work-objective-components"
       if ((source === "@/features/workspace-objectives/client" || source === resolve(repo, "src/features/workspace-objectives/client")) && importer?.endsWith("workspace-chat-planning.tsx")) return resolve(repo, "src/features/workspace-objectives/components/planning-sidebar-surface.tsx")
       if ((source === "@/features/workspace-finance" || source === resolve(repo, "src/features/workspace-finance")) && importer?.endsWith("particle-widget-preview.tsx")) return workDemo
         ? resolve(repo, "src/features/workspace-finance/components/workspace-opportunity-preview.tsx") : "\0fixture-opportunity-preview"
@@ -77,6 +78,12 @@ export function workspaceAiFixtureConfig(workDemo = false) {
       if ((source === "../server/actions" || source === "../actions") && importer?.includes("workspace-sharing/")) return resolve(__dirname, "sharing-actions.ts")
       return null
     }, load(id) {
+      if (id === "\0fixture-work-objective-components") {
+        const components = resolve(repo, "src/features/workspace-objectives/components")
+        return `export { ObjectiveInlineTitle } from ${JSON.stringify(resolve(components, "objective-inline-title.tsx"))}
+        export { ParticleStatusLabel, ParticleStatusMark } from ${JSON.stringify(resolve(components, "particle-status.tsx"))}
+        export { WorkItemMenu } from ${JSON.stringify(resolve(components, "work-item-menu.tsx"))}`
+      }
       if (id === "\0fixture-managed-plan-form-actions") return `async function call(path, body) {
         const response = await fetch("/fixture/plan-form/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
         if (!response.ok) throw new Error("Plan form fixture request failed")

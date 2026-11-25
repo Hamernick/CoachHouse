@@ -1,14 +1,15 @@
 "use client"
 
 import { useContext, useEffect, useId, useRef, useState } from "react"
-import { FileText, Files, Folder, FolderOpen, FolderPlus, LayoutGrid, List, Search, Upload } from "lucide-react"
+import { FileText, Files, FolderOpen, LayoutGrid, List, Plus, Search, Upload } from "lucide-react"
 import { chatComposerContextClass } from "@/components/workspace/workspace-chat-loading"
 import { Button } from "@/components/ui/button"
-import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
+import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { WorkComposerContext, useWorkObjectiveCommand } from "@/components/workspace/work-composer-context"
+import { WorkComposerContext, useWorkObjectiveCommand, type WorkObjective } from "@/components/workspace/work-composer-context"
+import { ObjectiveInlineTitle, ParticleStatusLabel, ParticleStatusMark, WorkItemMenu } from "@/features/workspace-objectives/client"
 import type { ComposerContextControl, ComposerContextItem } from "@/lib/workspace/composer-context"
 import { cn } from "@/lib/utils"
 
@@ -25,6 +26,31 @@ const actionClass = "min-w-0 gap-2 rounded-lg px-2.5 font-normal text-foreground
 const popoverClass = "w-[min(20rem,var(--radix-popover-content-available-width))] overflow-hidden rounded-xl p-0 shadow-lg"
 const rowClass = "min-h-8 gap-2 [@media(pointer:coarse)]:min-h-11"
 
+type ObjectiveWork = NonNullable<React.ContextType<typeof WorkComposerContext>>
+
+function ObjectiveChoice({ objective, work, onOpen }: {
+  objective: WorkObjective
+  work: ObjectiveWork
+  onOpen: () => void
+}) {
+  const [renaming, setRenaming] = useState(false)
+  const actions = work.itemActions?.(objective)
+  const pending = work.pending ?? false
+
+  return <li className="flex min-w-0 flex-wrap items-center">
+    {renaming && actions ? <ObjectiveInlineTitle initial={objective.title} label="Work item name" compact
+      pending={pending} onSave={actions.rename} onCancel={() => setRenaming(false)} /> : <>
+      <Button type="button" variant="ghost" size="sm" className={cn(rowClass, "min-w-0 flex-1 justify-start px-2 font-normal")}
+        onClick={onOpen}>
+        <ParticleStatusMark particle={objective} particles={work.particles} />
+        <span className="truncate">{objective.title}</span>
+        <ParticleStatusLabel particle={objective} particles={work.particles} />
+      </Button>
+      {actions && <WorkItemMenu title={objective.title} actions={actions} pending={pending} rename={() => setRenaming(true)} />}
+    </>}
+  </li>
+}
+
 function ObjectivePicker({ disabled, focusMessage }: Pick<Props, "disabled" | "focusMessage">) {
   const work = useContext(WorkComposerContext)
   const startObjective = useWorkObjectiveCommand()
@@ -33,6 +59,8 @@ function ObjectivePicker({ disabled, focusMessage }: Pick<Props, "disabled" | "f
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const startAfterClose = useRef(false)
+  const term = query.trim().toLocaleLowerCase()
+  const objectives = work?.objectives?.filter(objective => objective.title.toLocaleLowerCase().includes(term)) ?? []
   return <Popover open={open} onOpenChange={next => {
     if (next) setQuery("")
     setOpen(next)
@@ -48,6 +76,7 @@ function ObjectivePicker({ disabled, focusMessage }: Pick<Props, "disabled" | "f
       </Button>
     </PopoverTrigger>
     <PopoverContent aria-label="Choose objective" side="bottom" align="start" className={popoverClass}
+      onSubmit={event => event.stopPropagation()}
       onCloseAutoFocus={event => {
         if (!startAfterClose.current) return
         event.preventDefault()
@@ -55,20 +84,25 @@ function ObjectivePicker({ disabled, focusMessage }: Pick<Props, "disabled" | "f
         focusMessage()
         startObjective?.()
       }}>
-      <Command>
-        <CommandInput aria-label="Search objectives" placeholder="Search objectives…" value={query} onValueChange={setQuery} />
-        <CommandList>
-          <CommandEmpty>No matching objectives.</CommandEmpty>
-          {startObjective && <CommandItem value="New objective" className={rowClass} onSelect={() => {
+      <div className="flex items-center gap-2 border-b px-3">
+        <Search aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <Input type="search" aria-label="Search objectives" placeholder="Search objectives…" value={query}
+          onChange={event => setQuery(event.target.value)}
+          className="h-10 border-0 bg-transparent p-0 shadow-none focus-visible:ring-0 dark:bg-transparent" />
+      </div>
+      <div className="max-h-[min(18rem,calc(var(--radix-popover-content-available-height)-2.5rem))] overflow-y-auto p-1">
+        {startObjective && !term && <Button type="button" variant="ghost" size="sm"
+          className={cn(rowClass, "w-full justify-start px-2 font-normal")} onClick={() => {
             startAfterClose.current = true
             setOpen(false)
-          }}><FolderPlus aria-hidden /> New objective</CommandItem>}
-          {work?.objectives?.map(objective => <CommandItem key={objective.id} value={objective.id} keywords={[objective.title]}
-            className={rowClass} onSelect={() => { if (work.openObjective?.(objective.id)) setOpen(false) }}>
-            <Folder aria-hidden /><span className="truncate">{objective.title}</span>
-          </CommandItem>)}
-        </CommandList>
-      </Command>
+          }}><Plus aria-hidden /> New objective</Button>}
+        {work && objectives.length > 0 ? <ul aria-label="Objectives">
+          {objectives.map(objective => <ObjectiveChoice key={objective.id} objective={objective} work={work}
+            onOpen={() => { if (work.openObjective?.(objective.id)) setOpen(false) }} />)}
+        </ul> : <p role="status" className="px-2 py-2 text-sm text-muted-foreground">
+          {term ? "No matching objectives." : "No active objectives."}
+        </p>}
+      </div>
     </PopoverContent>
   </Popover>
 }

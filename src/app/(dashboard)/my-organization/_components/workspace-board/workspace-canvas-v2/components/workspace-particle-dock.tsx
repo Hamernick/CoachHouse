@@ -2,15 +2,15 @@
 
 import { moveWorkObjective } from "../../../../_lib/move-work-objective"
 import { useWorkspaceManagement } from "@/features/workspace-management/client"
-import { memo, useContext, useMemo, useState } from "react"
-import { WorkComposerContext } from "@/components/workspace/work-composer-context"
+import { memo, useCallback, useContext, useMemo, useState } from "react"
+import { WorkComposerContext, type WorkObjective } from "@/components/workspace/work-composer-context"
 import {
   ParticleDiscardDialog,
   particleInspectorMaxWidth,
   type ParticleLibraryTool,
   type useParticleFlow,
 } from "@/features/workspace-particles/client"
-import { WorkSidebar, toggleWork, orderedObjectives, reorderWorkOperations, type WorkParticleView } from "@/features/workspace-objectives/client"
+import { WorkSidebar, toggleWork, orderedObjectives, reorderWorkOperations, type WorkItemActions, type WorkParticleView } from "@/features/workspace-objectives/client"
 import { WorkspaceCanvasChatContext } from "./workspace-canvas-chat"
 import { WorkspaceCanvasOverlayDrawer } from "./workspace-canvas-overlay-drawer"
 import type { WorkspaceOverlayDrawerProps } from "./workspace-overlay-drawer-props"
@@ -39,14 +39,32 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
   const management = useWorkspaceManagement()
   const [workToolbar, setWorkToolbar] = useState<HTMLDivElement | null>(null)
   const showWork = anchored && Boolean(particles.graph) && !particles.error
-  const { canEdit, editable, create, graph, select } = particles
+  const { canEdit, editable, pending, create, graph, select, prepareObjectiveEdit, edit, cardAction, refresh, deleteObjective } = particles
+  const { orgId, workspaceCanvasId } = props.uiPreferencesScope
+  const itemActions = useCallback((item: WorkObjective): WorkItemActions => ({
+    rename: async title => await prepareObjectiveEdit() && edit({ ...item, title }),
+    duplicate: () => cardAction(item.id, "duplicate"),
+    destinations: management?.pending || management?.scope?.orgId !== orgId ? [] :
+      management.scope.workspaces.filter(workspace => workspace.id !== (workspaceCanvasId ?? null)),
+    move: async to => {
+      if (!await prepareObjectiveEdit()) return false
+      const result = await moveWorkObjective({ org: orgId, from: workspaceCanvasId ?? null, to, id: item.id, revision: item.revision })
+      if ("error" in result) throw new Error(result.error)
+      await refresh()
+      return true
+    },
+    remove: () => deleteObjective(item.id),
+  }), [prepareObjectiveEdit, edit, cardAction, management, orgId, workspaceCanvasId, refresh, deleteObjective])
   const workComposer = useMemo(() => showWork ? {
     toolbarRef: setWorkToolbar,
     createObjective: canEdit && editable ? (title: string) =>
       create("objective", title, undefined, { fromChat: true, fromWork: true, inspect: false }) : undefined,
     objectives: orderedObjectives(graph?.particles ?? []).filter(item => item.status !== "done"),
+    particles: graph?.particles,
+    itemActions: canEdit ? itemActions : undefined,
+    pending: !editable || pending,
     openObjective: (id: string) => select(id, { view: "details" }),
-  } : null, [showWork, canEdit, editable, create, graph, select])
+  } : null, [showWork, canEdit, editable, pending, create, graph, itemActions, select])
   function workAnchor(id: string, row?: HTMLElement) {
     const flow = particles.flow.current
     const sidebar = row?.closest("[data-work-sidebar]") ?? document.querySelector("[data-work-sidebar]")
@@ -100,20 +118,7 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
                 particles={particles.graph.particles}
                 toolbar={workToolbar}
                 pending={!particles.editable || particles.pending}
-                itemActions={particles.canEdit ? item => ({
-                  rename: async title => await particles.prepareObjectiveEdit() && particles.edit({ ...item, title }),
-                  duplicate: () => particles.cardAction(item.id, "duplicate"),
-                  destinations: management?.pending || management?.scope?.orgId !== props.uiPreferencesScope.orgId ? [] :
-                    management.scope.workspaces.filter(workspace => workspace.id !== (props.uiPreferencesScope.workspaceCanvasId ?? null)),
-                  move: async to => {
-                    if (!await particles.prepareObjectiveEdit()) return false
-                    const result = await moveWorkObjective({ org: props.uiPreferencesScope.orgId, from: props.uiPreferencesScope.workspaceCanvasId ?? null, to, id: item.id, revision: item.revision })
-                    if ("error" in result) throw new Error(result.error)
-                    await particles.refresh()
-                    return true
-                  },
-                  remove: () => particles.deleteObjective(item.id),
-                }) : undefined}
+                itemActions={workComposer?.itemActions}
                 openIds={workView.open.map(anchor => anchor.id)}
                 onPreview={(id, row) => {
                   const hover = id && !workView.open.some(a => a.id === id) ? workAnchor(id, row) : null

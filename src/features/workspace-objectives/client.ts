@@ -10,6 +10,9 @@ export { useObjectivePlanningAccess } from "./hooks/use-objective-planning-acces
 
 export { PlanningSidebarSurface } from "./components/planning-sidebar-surface"
 
+export { ObjectiveInlineTitle } from "./components/objective-inline-title"
+export { ParticleStatusLabel, ParticleStatusMark } from "./components/particle-status"
+export { WorkItemMenu, type WorkItemActions } from "./components/work-item-menu"
 export { WorkSidebar } from "./components/work-sidebar"
 export { closedWorkView, toggleWork, projectWorkParticles, type WorkParticleView } from "./lib/work-particle-view"
 export { orderedObjectives, reorderWorkOperations } from "./lib/particle-objective-order"
