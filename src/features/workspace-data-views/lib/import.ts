@@ -1,10 +1,14 @@
 import { dataColumnsSchema, type DataColumn, type DataRowValues } from "./schema"
 
 /** Explicit bounded copy: quoted CSV and embedded newlines; no formula evaluation. */
-export function parseDataTableCsv(text: string): { columns: DataColumn[]; rows: DataRowValues[] } {
+export function parseDataTableCsv(
+  text: string,
+  onRecord?: (start: number, end: number) => void,
+): { columns: DataColumn[]; rows: DataRowValues[] } {
   if (text.length > 1_000_000) throw new Error("Use a CSV smaller than 1 MB.")
   const records: string[][] = []
   let record: string[] = [], cell = "", quoted = false, closed = false
+  let recordStart = 0
   for (let index = 0; index < text.length; index++) {
     const char = text[index]
     if (quoted) {
@@ -14,7 +18,9 @@ export function parseDataTableCsv(text: string): { columns: DataColumn[]; rows: 
     } else if (char === '"' && !cell && !closed) quoted = true
     else if (char === ",") { record.push(cell); cell = ""; closed = false }
     else if (char === "\n" || char === "\r") {
+      onRecord?.(recordStart, index)
       if (char === "\r" && text[index + 1] === "\n") index++
+      recordStart = index + 1
       record.push(cell); records.push(record); record = []; cell = ""; closed = false
     } else {
       if (closed || char === '"') throw new Error("CSV quotes are invalid. No rows were imported.")
@@ -22,7 +28,11 @@ export function parseDataTableCsv(text: string): { columns: DataColumn[]; rows: 
     }
   }
   if (quoted) throw new Error("CSV has an unclosed quoted cell. No rows were imported.")
-  if (cell || record.length || closed) { record.push(cell); records.push(record) }
+  if (cell || record.length || closed) {
+    onRecord?.(recordStart, text.length)
+    record.push(cell)
+    records.push(record)
+  }
   const headers = records.shift()
   if (!headers?.length || headers.some(header => !header.trim())) throw new Error("Every column needs a header.")
   if (records.length > 500) throw new Error("Import up to 500 rows at a time.")

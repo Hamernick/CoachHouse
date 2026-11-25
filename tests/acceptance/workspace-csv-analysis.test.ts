@@ -18,7 +18,7 @@ import { runResearchProvider } from "@/features/workspace-ai/server/research-pro
 import { assertInitialResearchRequestFits, hasResearchTableSources } from "@/features/workspace-ai/server/research-provider-request"
 import { researchResultSchema, type KnowledgeRecord } from "@/features/workspace-ai/research-types"
 import { tableAnalysisEvidenceSchema } from "@/lib/workspace/table-analysis-schema"
-import { calculateCsvBudget } from "@/features/workspace-data-views"
+import { calculateCsvBudget, calculateCsvCategoryTotal } from "@/features/workspace-data-views"
 import type { ResearchContext } from "@/features/workspace-ai/server/research-context"
 import { graph, particle, ID, WORKSPACE } from "./fixtures/particle-fixtures"
 const fileId=ID(80),actorId=ID(90),canvasId=ID(99)
@@ -213,6 +213,45 @@ describe("complete uploaded CSV analysis",()=>{
  })
 })
 const config={tariff:{version:"fixture",model:"fixture",inputMicrodollarsPerMillion:1,cachedMicrodollarsPerMillion:0,outputMicrodollarsPerMillion:1,microdollarsPerCredit:2000},maxSearchCalls:0,maxRounds:3,maxOutputTokens:1500,maxInputBytes:20000,maxCredits:20,maxCost:40000}
+
+describe("complete CSV category totals", () => {
+  it("sums exact decimals and includes only the contributing CSV records", () => {
+    const first = '0.10,"Outreach, city","Two\nlines"'
+    const second = '0.20,"Outreach, city",Supplies'
+    const last = '-0.01,"Outreach, city",Refund'
+    const csv = ["USD,Category,Description", first, second, '99,Outreach,"Another\r\nrecord"', last].join("\r\n")
+    const row = (rowNumber: number, amount: string, record: string) => {
+      const start = csv.indexOf(record)
+      return { rowNumber, amount, start, end: start + record.length }
+    }
+    expect(calculateCsvCategoryTotal(csv, "outreach, city")).toEqual({
+      category: "Outreach, city",
+      currency: "USD",
+      total: "0.29",
+      rows: [
+        row(2, "0.10", first),
+        row(3, "0.20", second),
+        row(5, "-0.01", last),
+      ],
+    })
+  })
+
+  it.each([
+    ["empty", "Category,USD\n"],
+    ["category absent", "Category,USD\nMaterials,0.10\n"],
+    ["ambiguous category", "Category,USD\nOutreach,0.10\noutreach,0.20\n"],
+    ["ambiguous currency", "Category,Amount\nOutreach,0.10\n"],
+    ["duplicate amount column", "Category,USD,USD\nOutreach,0.10,0.20\n"],
+    ["invalid quoting", 'Category,USD\n"Outreach,0.10\n'],
+    ["precision loss", "Category,USD\nOutreach,0.101\n"],
+    ["quoted newline in an amount", 'Category,USD\nOutreach,"0.10\n"\n'],
+    ["out-of-range amount", "Category,USD\nOutreach,1000000000000.01\n"],
+    ["malformed unselected record", "Category,USD\nOutreach,0.10\nMaterials,=10\n"],
+  ])("fails closed for %s", (_label, csv) => {
+    expect(() => calculateCsvCategoryTotal(csv, "Outreach")).toThrow()
+  })
+})
+
 const response=(params:unknown,output:unknown[])=>{dispatched.push(structuredClone(params));return(async function*(){yield{type:"response.completed",response:{id:"controlled",status:"completed",usage:{input_tokens:100,output_tokens:20,input_tokens_details:{cached_tokens:0}},output}}})()}
 it.each(["single","comparison","grouped"])("uses source headers and complete CSV for controlled board readiness (%s)",async mode=>{
  const comparison=mode==="comparison",grouped=mode==="grouped"

@@ -9,4 +9,4 @@ export { NativeSavedViews } from "./components/native-saved-views"
 
 export { existingDataViewSourceSchema, composableDataViewSchema, createExistingDataViewCommandSchema, type ComposableDataView } from "./lib/existing-source"
 
-export { calculateTableBudget, calculateCsvBudget, parseBudgetCsv, tableAnalysisSnapshotSchema } from "./lib/table-analysis"
+export { calculateTableBudget, calculateCsvBudget, calculateCsvCategoryTotal, parseBudgetCsv, tableAnalysisSnapshotSchema } from "./lib/table-analysis"

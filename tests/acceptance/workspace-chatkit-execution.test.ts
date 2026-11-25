@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   context: vi.fn(),
   execute: vi.fn(),
   contextLabels: vi.fn(),
+  attachment: vi.fn(),
 }))
 
 vi.mock("@/features/workspace-ai/conversation-actions", () => ({
@@ -17,6 +18,7 @@ vi.mock("@/features/workspace-ai/conversation-actions", () => ({
   prepareWorkspaceConversationTurn: mocks.nextTurn,
 }))
 vi.mock("@/features/workspace-ai/server/research-context", () => ({ loadResearchContext: mocks.context }))
+vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: mocks.attachment }) }))
 vi.mock("@/features/workspace-ai/server/research-run", () => ({ executeWorkspaceResearch: mocks.execute }))
 vi.mock("@/features/workspace-ai/server/composer-context", () => ({ resolveComposerContextLabels: mocks.contextLabels }))
 vi.mock("@/features/workspace-ai/server/bounded-responses-chat", () => ({
@@ -88,6 +90,40 @@ describe("native source recovery through the custom chat transport", () => {
     expect(mocks.nextTurn).not.toHaveBeenCalled()
     expect(mocks.execute).not.toHaveBeenCalled()
   })
+})
+
+it("forwards only the authorized CSV reference through signed chat execution", async () => {
+  vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ATTACHMENTS", "1")
+  vi.stubEnv("WORKSPACE_CHATKIT_SERVICE_URL", "https://service.test")
+  const origin = "http://localhost:3190", run = ID(92)
+  const question = "How much did we spend on Outreach?"
+  const reference = { id: ID(96), revision: ID(97) }
+  const file = { name: "budget.csv", content: "Category,USD\nOutreach,0.10\nOutreach,0.20" }
+  mocks.context.mockResolvedValue({ user: { id: actor }, target: scope, canvasId: scope.canvasId })
+  mocks.attachment.mockResolvedValue({ data: file, error: null })
+  const forward = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"))
+  try {
+    const send = (attachments: typeof reference[], text: string) => handleWorkspaceChatKit(new Request(origin + "/api/workspace-ai/chatkit", {
+      method: "POST", headers: { origin, "x-chat-client": "managed", "x-chat-upload-scope": run, "x-chat-scope": JSON.stringify(scope),
+        "x-chat-run": run, "x-chat-quote": JSON.stringify({ maximumCredits: 1, tariffVersion: "fixture" }) },
+      body: JSON.stringify({ type: "threads.create", params: { input: { attachments, content: [{ type: "input_text", text }] } } }),
+    }))
+    expect((await send([reference], question)).ok).toBe(true)
+    const turn = JSON.parse(String(forward.mock.calls[0][1]?.body)).turn
+    expect(turn.uploadedBudget).toEqual({ reference, question })
+    expect(JSON.parse(turn.prompt)).toEqual({ message: question, attachedText: file })
+
+    expect((await send([], turn.prompt)).ok).toBe(true)
+    expect(JSON.parse(String(forward.mock.calls[1][1]?.body)).turn.uploadedBudget).toBeUndefined()
+
+    const body = JSON.stringify(turn)
+    mocks.execute.mockResolvedValue(Response.json({ reserved: false, failure: { code: "sources_changed" } }, { status: 409 }))
+    const execution = await executeChatKitTurn(new Request(origin + "/api/internal/workspace-chatkit/execute", {
+      method: "POST", body, headers: await bridgeHeaders("execute", body, ""),
+    }))
+    expect(await execution.text()).toBe('{"admissionDenied":"sources_changed"}\n')
+    expect(mocks.execute.mock.calls[0][4]).toEqual({ reference, question, root: null, actorId: actor })
+  } finally { forward.mockRestore() }
 })
 
 describe("bounded Responses through the same custom chat bridge", () => {

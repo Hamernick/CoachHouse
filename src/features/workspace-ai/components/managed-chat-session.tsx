@@ -17,6 +17,8 @@ import { quoteWorkspaceResearch, stopWorkspaceResearch } from "../research-actio
 import { COMPOSER_SIGNED_OUT_EVENT, readConversationSelection, writeConversationSelection } from "../lib/conversation-composer-draft"
 import { loadManagedChatDraft, removeManagedChatDraft, saveManagedChatDraft, type ManagedChatDraft } from "../lib/managed-chat-draft"
 import { readManagedChatStream } from "../lib/managed-chat-stream"
+import { parseUploadedCsvBudgetReply } from "../lib/uploaded-csv-budget"
+import type { ResearchConversationTurn } from "../lib/research-conversation"
 import { parseManagedFundingReply } from "../lib/managed-funding-reply"
 import { parseManagedDocumentDraft } from "../lib/managed-document-draft"
 import { parseManagedPlanFormPreview } from "../lib/managed-plan-form-preview"
@@ -61,16 +63,60 @@ const submittedFile = z.strictObject({
   message: z.string(), attachedText: z.strictObject({ name: z.string(), content: z.string() }),
 })
 
-function renderPrompt(prompt: string) {
-  if (prompt.length > 2000 || !prompt.startsWith('{"message":')) return prompt
+function readSubmittedFile(prompt: string) {
+  if (prompt.length > 2000 || !prompt.startsWith('{"message":')) return null
   try {
-    const submitted = submittedFile.safeParse(JSON.parse(prompt))
-    if (!submitted.success) return prompt
-    return <>{submitted.data.message}<details className="mt-1 max-w-full text-xs">
-      <summary className="cursor-pointer break-all">{submitted.data.attachedText.name}</summary>
-      <pre className="max-h-32 overflow-auto whitespace-pre-wrap">{submitted.data.attachedText.content}</pre>
-    </details></>
-  } catch { return prompt }
+    return submittedFile.safeParse(JSON.parse(prompt)).data ?? null
+  } catch {
+    return null
+  }
+}
+
+const attachmentRowId = (run: string, row: number) => `chat-attachment-${run}-row-${row}`
+
+function budgetReceipt(turn: ResearchConversationTurn, file: ReturnType<typeof readSubmittedFile>) {
+  const receipt = parseUploadedCsvBudgetReply(turn.summary ?? "")
+  if (!file || !receipt || receipt.name !== file.attachedText.name ||
+      receipt.rows.some(([, , end]) => end > file.attachedText.content.length)) return null
+  return receipt
+}
+
+function renderPrompt(prompt: string, turn: ResearchConversationTurn) {
+  const file = readSubmittedFile(prompt)
+  if (!file) return prompt
+  const { name, content } = file.attachedText
+  const receipt = budgetReceipt(turn, file)
+  let cursor = 0
+  const rows = receipt?.rows.map(([row, start, end]) => {
+    const before = content.slice(cursor, start)
+    cursor = end
+    return <span key={row}>{before}<span id={attachmentRowId(turn.id, row)} tabIndex={-1}
+      className="scroll-my-3 rounded-sm target:bg-accent focus:bg-accent focus:outline focus:outline-offset-1">{content.slice(start, end)}</span></span>
+  })
+  return <>{file.message}<details className="mt-1 max-w-full text-xs">
+    <summary className="cursor-pointer break-all">{name}</summary>
+    <pre className="max-h-32 overflow-auto whitespace-pre-wrap">{rows}{content.slice(cursor)}</pre>
+  </details></>
+}
+
+function UploadedCsvBudgetReply({ runId, receipt }: { runId: string; receipt: NonNullable<ReturnType<typeof budgetReceipt>> }) {
+  return <div className="min-w-0 space-y-1 text-sm">
+    <p>{receipt.category} total: ${receipt.total}.</p>
+    <div className="break-all text-xs text-muted-foreground">{receipt.name}</div>
+    <ul aria-label="Source rows" className="flex flex-wrap gap-x-3">
+      {receipt.rows.map(([row]) => <li key={row}><a href={`#${attachmentRowId(runId, row)}`}
+        className="inline-flex min-h-6 items-center rounded-sm text-sm text-primary underline underline-offset-2 focus-visible:outline [@media(pointer:coarse)]:min-h-11"
+        onClick={event => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+          const target = document.getElementById(attachmentRowId(runId, row))
+          const details = target?.closest("details")
+          if (!target || !details) return
+          event.preventDefault()
+          details.open = true
+          target.focus()
+        }}>Row {row}</a></li>)}
+    </ul>
+  </div>
 }
 
 export function ManagedChatSession({ userId, organizationId, canvasId, revision, disabled, commands, openDocument, onOpenPlan, onWorkAdded, onProposal }: Props) {
@@ -313,6 +359,8 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
         <ResearchConversationView conversation={conversation} currentPrompt={draft?.text ?? ""} pending={sending} onOpenPlan={onOpenPlan} renderPrompt={renderPrompt}
           renderReply={turn => {
             const summary = turn.summary ?? ""
+            const budget = budgetReceipt(turn, readSubmittedFile(turn.prompt))
+            if (budget) return <UploadedCsvBudgetReply runId={turn.id} receipt={budget} />
             const funding = parseManagedFundingReply(summary)
             if (funding) return <ResearchChatReply text={funding.text} />
             const documentDraft = parseManagedDocumentDraft(summary)

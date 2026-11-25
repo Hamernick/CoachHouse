@@ -11,6 +11,7 @@ import { chatThread, readChatThread } from "./chatkit-history"
 import { managedAttachmentsEnabled } from "./managed-form-authoring"
 import { chatAttachmentReference, promptWithChatAttachment } from "./private-chat-attachment"
 import { readAiRequestBody } from "./request-body"
+import { uploadedCsvBudgetCategory } from "../lib/uploaded-csv-budget"
 import { boundedResponsesDeployment, boundedResponsesSelected } from "./bounded-responses-chat"
 
 const input = z.object({ content: z.array(z.discriminatedUnion("type", [
@@ -79,6 +80,7 @@ export async function handleWorkspaceChatKit(request: Request) {
         ? part.text : `@{${names.get(part.id)}}`).join(""))
       const run = z.uuid().parse(request.headers.get("x-chat-run"))
       const [file] = message.params.input.attachments
+      const uploadedBudget = file && uploadedCsvBudgetCategory(prompt) ? { reference: file, question: prompt } : undefined
       if (file) {
         if (request.headers.get("x-chat-client") !== "managed" || !managedAttachmentsEnabled())
           return Response.json({ error: "File processing is unavailable for this chat." }, { status: 409, headers: noStore })
@@ -92,7 +94,7 @@ export async function handleWorkspaceChatKit(request: Request) {
       }
       message.params.input.content = [{ type: "input_text", text: prompt }]
       turn = { actor: context.user.id, scope, root, prompt, ...(request.headers.get("x-chat-client") === "managed" ? { managedOnly: true } : {}), ...(references.length ? { context: references } : {}),
-        run, quote: quote ?? readQuote() }
+        run, quote: quote ?? readQuote(), ...(uploadedBudget ? { uploadedBudget } : {}) }
     }
     const body = JSON.stringify({ message: { ...message, metadata: {} }, thread, threads, turn })
     const headers = await bridgeHeaders("process", body, turn ? workspaceSessionCookie(request) : "")

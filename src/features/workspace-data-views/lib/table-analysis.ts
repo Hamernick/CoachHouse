@@ -24,10 +24,23 @@ function cents(value: unknown): bigint {
   // Canonical JSON numbers only. Reject ambiguous strings, nulls, rounding and
   // exponent/unsafe magnitudes instead of silently coercing financial data.
   if (typeof value !== "number" || !Number.isFinite(value) || Math.abs(value) > 1_000_000_000_000) throw Error("Invalid amount")
-  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(String(value))
+  return decimalCents(String(value))
+}
+
+function decimalCents(value: string): bigint {
+  const match = /^(-?)(0|[1-9]\d*)(?:\.(\d{1,2}))?$/.exec(value)
   if (!match) throw Error("Amounts must have at most two decimal places")
   return BigInt(match[1] ? -1 : 1) * (BigInt(match[2]) * BigInt(100) + BigInt((match[3] ?? "").padEnd(2,"0")))
 }
+
+function csvAmountCents(value: unknown): bigint {
+  if (typeof value !== "string" || value.length > 17) throw Error("Invalid CSV amount")
+  const exact = decimalCents(value)
+  const limit = BigInt(100_000_000_000_000)
+  if (exact < -limit || exact > limit) throw Error("Invalid CSV amount")
+  return exact
+}
+
 const money = (value: bigint) => `${value < BigInt(0) ? "-" : ""}${(value < BigInt(0) ? -value : value) / BigInt(100)}.${String((value < BigInt(0) ? -value : value) % BigInt(100)).padStart(2,"0")}`
 
 export function calculateTableBudget(snapshot: z.infer<typeof budgetAnalysisSnapshotSchema>, request: TableAnalysisRequest) {
@@ -87,15 +100,42 @@ export function calculateCsvBudget(text: string, request: TableAnalysisRequest) 
   const rows = parsed.rows.map(values => {
     const typed = {...values}
     for (const key of amounts) {
-      const value = values[key]
-      // No whitespace, separators, exponents, currency symbols or formulas.
-      if (typeof value !== "string" || !/^-?(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(value)) throw Error("Ambiguous CSV amount")
-      const numeric = Number(value)
-      // The shared numeric calculation applies the same magnitude/scale limits.
-      cents(numeric)
-      typed[key] = numeric
+      // Convert only after applying the existing decimal precision and magnitude limits.
+      typed[key] = Number(csvAmountCents(values[key])) / 100
     }
     return {id:"",revision:"",values:typed}
   })
   return {...calculateBudgetSelection({columns,rows},input),dataRows:rows.length,columns:parsed.columns.map(({key,label})=>({key,label}))}
+}
+
+/** An exact category sum over complete CSV records with explicit USD amounts. */
+export function calculateCsvCategoryTotal(text: string, category: string) {
+  const requested = tableAnalysisGroupLabelSchema.parse(category).toLowerCase()
+  const ranges: { start: number; end: number }[] = []
+  const parsed = parseDataTableCsv(text, (start, end) => ranges.push({ start, end }))
+  const columns = new Map(parsed.columns.map(column => [column.label.toLowerCase(), column.key]))
+  const categoryColumn = columns.get("category")
+  const amountColumn = columns.get("usd")
+  if (columns.size !== parsed.columns.length || !categoryColumn || !amountColumn || !parsed.rows.length) {
+    throw Error("Use a CSV with distinct Category and USD columns and at least one data row.")
+  }
+
+  const labels = new Set<string>()
+  const rows: { rowNumber: number; amount: string; start: number; end: number }[] = []
+  let total = BigInt(0)
+
+  for (const [index, record] of parsed.rows.entries()) {
+    const label = tableAnalysisGroupLabelSchema.parse(record[categoryColumn])
+    const amount = csvAmountCents(record[amountColumn])
+    if (label.toLowerCase() !== requested) continue
+    labels.add(label)
+    total += amount
+    // The header is record 1. Quoted line breaks belong to the same record.
+    rows.push({ rowNumber: index + 2, amount: money(amount), ...ranges[index + 1] })
+  }
+
+  if (labels.size > 1) throw Error("More than one CSV category matches this name.")
+  const [matchedCategory] = labels
+  if (!matchedCategory) throw Error("No CSV rows match this category.")
+  return { category: matchedCategory, currency: "USD" as const, total: money(total), rows }
 }

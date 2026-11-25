@@ -46,7 +46,7 @@ import { managedNormalChatDeployment, managedNormalChatStopOperationId } from "@
 import { researchChatStream } from "@/features/workspace-ai/server/research-chat-stream"
 import { createResearchProgressReceiver } from "@/features/workspace-ai/lib/research-progress"
 import { managedQuestionResponseRequestSchema } from "@/features/workspace-ai/research-types"
-import { handleWorkspaceResearch, readResearchRun } from "@/features/workspace-ai/server/research-run"
+import { executeWorkspaceResearch, handleWorkspaceResearch, readResearchRun } from "@/features/workspace-ai/server/research-run"
 import { ID, WORKSPACE, graph, particle } from "./fixtures/particle-fixtures"
 const target={organizationId:WORKSPACE,objectiveId:ID(1),revision:0}
 const input={id:ID(2),target,prompt:"Develop this objective",skill:"planning" as const,tariffVersion:"test",maximumCredits:20}
@@ -262,6 +262,80 @@ describe("default-off managed message route and existing stop action", () => {
   expiresAt: "2026-11-17T00:00:00.000Z", allowanceMicrodollars: 1_000_000, submissionsUsed: 3, remainingSubmissions: 17,
   activeNewTurns: 0, memberMaxCredits: 0, maximumProviderExposureMicrodollars: null, providerExpenseState: "unknown", dispatch: false })
  const stagingInput = () => ({ ...chatInput, maximumCredits: 0, billingMode: "staging_allowance", tariffVersion: "managed-plain-chat-staging-v1" })
+ describe("uploaded CSV budget", () => {
+  const question = "How much did we spend on Outreach?"
+  const file = {
+   name: "campaign-budget.csv",
+   content: "Category,USD\nOutreach,350.10\nMaterials,800\nOutreach,245.20\nTravel,200\nOutreach,275.05\n",
+  }
+  const source = { actorId: ID(90), root: null, question, reference: { id: ID(81), revision: ID(82) } }
+  const prompt = JSON.stringify({ message: question, attachedText: file })
+  const selectBudget = () => {
+   selectStaging()
+   vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ATTACHMENTS", "1")
+   mocks.chat.mockResolvedValue({ data: file, error: null })
+  }
+  const budgetInput = () => ({ ...stagingInput(), prompt })
+
+  it.each([null, ID(83)])("rechecks the attachment before admitting the exact reply (chat root %s)", async root => {
+   selectBudget()
+   const port = admitted()
+   const value = { ...budgetInput(), ...(root ? { parentRunId: ID(84) } : {}) }
+   const expectedReply = {
+    kind: "uploaded_csv_budget", name: file.name, category: "Outreach", total: "870.35",
+    rows: [[2, 13, 28], [4, 43, 58], [6, 70, 85]],
+   }
+   const saved = snapshot()
+   mocks.managedRun.mockResolvedValue({
+    state: "recorded", runId: chatInput.id,
+    snapshot: { ...saved, result: { ...saved.result, summary: JSON.stringify(expectedReply) } },
+   })
+
+   const response = await executeWorkspaceResearch(request(value), undefined, undefined, undefined, { ...source, root })
+   expect(mocks.managedRun).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ budgetReply: expect.any(String) }))
+   expect(JSON.parse(mocks.managedRun.mock.calls[0][0].budgetReply)).toEqual(expectedReply)
+   expect(response.status).toBe(200)
+   expect(JSON.parse((await response.json()).run.result.summary)).toEqual(expectedReply)
+   expect(mocks.chat).toHaveBeenCalledExactlyOnceWith("private_chat_attachment", {
+    p_org: WORKSPACE, p_actor: source.actorId, p_canvas: null, p_conversation: root ?? chatInput.id,
+    p_existing: Boolean(root), p_file: null, p_reference: source.reference,
+   })
+   expect(mocks.chat.mock.invocationCallOrder[0]).toBeLessThan(port.reserve.mock.invocationCallOrder[0])
+   expect(port.reserve).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+   ["revoked", "42501", source.actorId, file.content, true],
+   ["stale revision", "P0002", source.actorId, file.content, true],
+   ["changed content", null, source.actorId, file.content.replace("350.10", "350.11"), true],
+   ["mismatched actor", null, ID(91), file.content, false],
+  ] as const)("refuses %s before reserving or using a provider", async (_case, code, actorId, content, expectedRead) => {
+   selectBudget()
+   mocks.chat.mockResolvedValue(code ? { data: null, error: { code } } : { data: { ...file, content }, error: null })
+   const response = await executeWorkspaceResearch(request(budgetInput()), undefined, undefined, undefined, { ...source, actorId })
+   expect(response.status).toBe(409)
+   expect(await response.json()).toMatchObject({ reserved: false, failure: { code: "sources_changed" } })
+   expect(mocks.chat).toHaveBeenCalledTimes(expectedRead ? 1 : 0)
+   expect(mocks.managedPort).not.toHaveBeenCalled()
+   expect(mocks.reserve).not.toHaveBeenCalled()
+   expect(mocks.managedRun).not.toHaveBeenCalled()
+   expect(mocks.managedClient).not.toHaveBeenCalled()
+   expect(mocks.provider).not.toHaveBeenCalled()
+  })
+
+  it("does not accept client-supplied upload metadata as a trusted source", async () => {
+   selectBudget()
+   const forged = await handleWorkspaceResearch(request({ ...budgetInput(), uploadedBudget: source }))
+   expect(await forged.json()).toMatchObject({ failure: { code: "invalid_request" }, reserved: false })
+   expect(mocks.managedPort).not.toHaveBeenCalled()
+   admitted()
+   mocks.managedRun.mockResolvedValue({ state: "recorded", runId: chatInput.id, snapshot: snapshot() })
+   const response = await handleWorkspaceResearch(request(budgetInput()))
+   expect(response.status).toBe(200)
+   expect(mocks.chat).not.toHaveBeenCalled()
+   expect(mocks.managedRun.mock.calls[0][0]).not.toHaveProperty("budgetReply")
+  })
+ })
  const selectNative = () => {
   selectStaging();vi.stubEnv("WORKSPACE_AI_MANAGED_NATIVE_CONTEXT_ENABLED","1")
   return managedNormalChatDeployment()

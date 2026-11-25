@@ -5,8 +5,12 @@ import { newObjectiveTargetSchema } from "../research-types"
 import { loadResearchContext, type ResearchContext } from "./research-context"
 import { managedAttachmentsEnabled } from "./managed-form-authoring"
 import { readAiRequestBytes } from "./request-body"
+import { uploadedCsvBudgetReply } from "../lib/uploaded-csv-budget"
 
 export const chatAttachmentReference = z.strictObject({ id: z.uuid(), revision: z.uuid() })
+export const uploadedBudgetSourceSchema = z.strictObject({ reference: chatAttachmentReference, question: z.string().trim().min(1).max(2000) })
+export type UploadedBudgetSource = z.infer<typeof uploadedBudgetSourceSchema> & { root: string | null; actorId: string }
+
 const filename = z.string().min(1).max(120).regex(/^[^/\\\p{Cc}]+\.(txt|md|csv)$/iu)
 const attachmentFile = z.strictObject({ name: filename, content: z.string().min(1).max(2000) })
 const uploaded = z.strictObject({ name: filename, reference: chatAttachmentReference })
@@ -51,6 +55,17 @@ export async function promptWithChatAttachment(prompt: string, context: Research
   const file = attachmentFile.parse(await attachment(context, conversation, existing, { reference }))
   // The submitted text becomes part of this actor's private immutable message,
   // preserving both the exact bytes disclosed and the run's normal input hash.
-  const message = JSON.stringify({ message: prompt, attachedText: file })
+  const message = attachmentPrompt(prompt, file)
   return message.length <= 2000 ? message : null
+}
+
+function attachmentPrompt(message: string, attachedText: z.infer<typeof attachmentFile>) {
+  return JSON.stringify({ message, attachedText })
+}
+
+export async function readUploadedBudgetReply(source: UploadedBudgetSource, context: ResearchContext, run: string, prompt: string) {
+  if (!managedAttachmentsEnabled() || context.user.id !== source.actorId) throw new Error("Attachment unavailable")
+  const file = attachmentFile.parse(await attachment(context, source.root ?? run, Boolean(source.root), { reference: source.reference }))
+  if (attachmentPrompt(source.question, file) !== prompt) throw new Error("Attachment changed")
+  return uploadedCsvBudgetReply(source.question, file)
 }

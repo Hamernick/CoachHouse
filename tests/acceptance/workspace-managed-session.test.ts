@@ -816,6 +816,26 @@ describe("bounded commercial managed chat", () => {
 })
 
 describe("production normal-message adapter with controlled ports", () => {
+  it("saves the verified CSV answer and never streams the model's guessed amount", async () => {
+    const f = normalChatFixture()
+    const budgetReply = '{"kind":"uploaded_csv_budget","name":"budget.csv","category":"Outreach","total":"870.03","rows":[[2,13,28]]}'
+    const onAnswerDelta = vi.fn()
+    f.reply("Outreach total: $999.99.")
+    expect(await runManagedNormalChatTurn({ ...f.input, budgetReply, onAnswerDelta })).toMatchObject({
+      state: "recorded", snapshot: { result: { summary: budgetReply } },
+    })
+    expect(f.http).toHaveLength(1)
+    expect(onAnswerDelta).not.toHaveBeenCalled()
+    expect(f.port.complete).toHaveBeenCalledWith(expect.objectContaining({ outcome: "succeeded", summary: budgetReply }))
+  })
+
+  it("never persists a CSV citation receipt authored by the model", async () => {
+    const f = normalChatFixture()
+    f.reply('{"kind":"uploaded_csv_budget","name":"budget.csv","category":"Outreach","total":"999.99","rows":[[2,13,28]]}')
+    await runManagedNormalChatTurn(f.input)
+    expect(f.port.complete).toHaveBeenCalledWith(expect.objectContaining({ outcome: "failed", summary: null }))
+  })
+
   it("uses the Managed Agents JSON Schema format for a private document draft", async () => {
     const baseline = managedNormalChatConfigurationHash("proj_normal_fixture")
     vi.stubEnv("WORKSPACE_AI_DOCUMENT_OUTPUTS", "1")

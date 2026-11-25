@@ -12,6 +12,7 @@ import { managedQuestionnaireSchema } from "../research-types"
 import { knowledgeDisclosedRecordSchema } from "../lib/knowledge-tool-contract"
 import { managedFundingToolArgumentsSchema, managedFundingToolName } from "../lib/managed-funding-tool"
 import { isManagedTurnEvent } from "../managed-types"
+import { parseUploadedCsvBudgetReply } from "../lib/uploaded-csv-budget"
 import type { ManagedNormalChatInput, ManagedNormalChatResult, ManagedNormalChatStopInput, ManagedNormalChatStopResult } from "../managed-types"
 import type { ManagedChatStopRecoveryPort, ManagedNativeContextPrepared, ManagedQuestionClaim, ManagedQuestionWorkLease } from "../managed-conversation-types"
 
@@ -295,6 +296,7 @@ async function consumeManagedChatTurn(input: ManagedNormalChatInput, client: Ope
       if ((await port.bind({ providerSessionId: binding.sessionId, rootTurnId: binding.rootTurnId, providerRequestId: binding.requestId, transport: "accepted" })).state !== "recorded")
         throw new Error("Managed root receipt unknown")
     }
+    if (event.type === "agent.session.requires_action" && input.budgetReply) throw new Error("Unexpected action for a CSV answer")
     if (event.type === "agent.session.requires_action" && input.funding) {
       if (!binding.rootTurnId || fundingReply !== undefined) throw new Error("Managed funding action limit exceeded")
       const api = client.beta.agents.sessions, options = { maxRetries: 0, timeout: 15000, signal }
@@ -338,7 +340,7 @@ async function consumeManagedChatTurn(input: ManagedNormalChatInput, client: Ope
       return { state: "waiting", runId, question: saved.question, reserved: true }
     }
     if (!binding.rootTurnId || !isManagedTurnEvent(event, binding.sessionId, binding.rootTurnId)) continue
-    if (event.type === "agent.session.turn.output_text.delta") {
+    if (event.type === "agent.session.turn.output_text.delta" && !input.budgetReply) {
       if (text.length + event.delta.length > 1500) { await cancelManagedTurn(input, client); return deniedChat(runId, "output_too_large", true) }
       text += event.delta
       // Source-bearing turns keep their existing final disclosure check.
@@ -357,7 +359,9 @@ async function consumeManagedChatTurn(input: ManagedNormalChatInput, client: Ope
   close()
   if (!binding.sessionId || !binding.rootTurnId || !terminal || signal.aborted) throw new Error("Managed turn outcome unknown")
   await read()
-  const summary = terminal === "completed" ? (fundingReply ?? normalizeManagedChatReply(text, structuredOutput)) : null
+  let summary = terminal === "completed" ? (input.budgetReply ?? fundingReply ?? normalizeManagedChatReply(text, structuredOutput)) : null
+  // Only the authorized attachment reader can issue a record citation receipt.
+  if (!input.budgetReply && summary && parseUploadedCsvBudgetReply(summary)) summary = null
   const result = await port.complete(summary ? {
     outcome: "succeeded", replyKind: "answer", summary, usage, observationSequence: 1, providerSessionId: binding.sessionId, rootTurnId: binding.rootTurnId,
   } : { outcome: terminal === "cancelled" ? "canceled" : "failed", replyKind: null, summary: null, usage,

@@ -12,12 +12,13 @@ import { researchPhaseLabels } from "../lib/research-phase"
 import { verifyBridge } from "./chatkit-bridge"
 import { readAiRequestBody } from "./request-body"
 import { boundedResponsesSelected } from "./bounded-responses-chat"
+import { uploadedBudgetSourceSchema } from "./private-chat-attachment"
 
 export const chatQuote = z.object({ maximumCredits: z.number().int().nonnegative(), tariffVersion: z.string().min(1).max(80),
   embeddingApproval: z.string().min(1).max(80).optional(), approvalParent: z.uuid().nullable().optional(),
   billingMode: z.literal("staging_allowance").optional() })
 const execution = z.object({ actor: z.uuid(), scope: newObjectiveTargetSchema, root: z.uuid().nullable(), run: z.uuid(),
-  managedOnly: z.literal(true).optional(), prompt: z.string().trim().min(1).max(2000), quote: chatQuote, context: composerContextReferencesSchema.optional() })
+  managedOnly: z.literal(true).optional(), prompt: z.string().trim().min(1).max(2000), quote: chatQuote, context: composerContextReferencesSchema.optional(), uploadedBudget: uploadedBudgetSourceSchema.optional() })
 
 const streamHeaders = { "Cache-Control": "no-store", "Content-Type": "application/x-ndjson" }
 
@@ -50,7 +51,8 @@ export async function executeChatKitTurn(request: Request, addFundingToWork?: Ad
       async start(controller) {
         const emit = (event: object) => { if (connected) controller.enqueue(encoder.encode(JSON.stringify(event) + "\n")) }
         try {
-          const response = await executeWorkspaceResearch(research, phase => emit({ activity: researchPhaseLabels[phase] }), delta => emit({ delta }), addFundingToWork)
+          const response = await executeWorkspaceResearch(research, phase => emit({ activity: researchPhaseLabels[phase] }), delta => emit({ delta }), addFundingToWork,
+            turn.uploadedBudget && { ...turn.uploadedBudget, root: turn.root, actorId: turn.actor })
           const result = await response.json()
           if (!response.ok && result.reserved === false && ["credits_unavailable", "usage_limit", "sources_changed", "conversation_changed"].includes(result.failure?.code)) {
             emit({ admissionDenied: result.failure.code })
