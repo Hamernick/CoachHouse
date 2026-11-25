@@ -27,6 +27,47 @@ export function verifyWorkspaceAiSourceContext({sql,migration,org,viewer,project
  assert.throws(()=>sql(query(viewer,other)),/Workspace context unavailable/)
  for(const role of ['anon','authenticated']) assert.equal(sql(`select has_function_privilege('${role}','filter_workspace_ai_sources(uuid,text,uuid,uuid[],text[])','execute');`),'f')
  for(const role of ['anon','authenticated','service_role']) assert.equal(sql(`select has_function_privilege('${role}','workspace_ai_folder_available(uuid,text,uuid,uuid,uuid)','execute');`),'f')
+ // Board reads both restricted folders; Communications reads only its own.
+ const communications = '92000000-0000-4000-8000-000000000003'
+ const communicationsFolder = '92000000-0000-4000-8000-000000000004'
+ const communicationsFile = '92000000-0000-4000-8000-000000000005'
+ const communicationsSection = 'communications-guide'
+ sql(`${identity(org)}update organizations set profile=jsonb_set(profile,'{roadmap,sections}',
+ (profile#>'{roadmap,sections}')||jsonb_build_array(jsonb_build_object(
+   'id','${communicationsSection}','slug','${communicationsSection}','title','Communications guide',
+   'content','<p>Send the workshop brief on Thursday.</p>'))) where user_id='${org}';`)
+ sql(`update organization_workspace_boards
+ set state=jsonb_set(state,'{workspaceCatalog,entries}',jsonb_build_array(
+   jsonb_build_object('id','${canvas}','name','Board'),
+   jsonb_build_object('id','${communications}','name','Communications')))
+ where org_id='${org}';
+ insert into workspace_source_audiences values('${org}','${communications}');
+ insert into workspace_source_audience_members select '${org}','${communications}',member_id,created_at,'view'
+ from organization_memberships where org_id='${org}' and member_id='${viewer}';
+ insert into project_asset_folders values('${project}','${communicationsFolder}','restricted','${org}',null);
+ insert into project_folder_workspace_grants values
+ ('${project}','${communicationsFolder}','${org}','${canvas}','view'),
+ ('${project}','${communicationsFolder}','${org}','${communications}','view');
+ insert into organization_document_files values
+ ('${communicationsFile}','${org}','Communications brief',null,'${org}/library/communications',null);
+ insert into document_file_folder_authorities values('${communicationsFile}','${project}','${communicationsFolder}');
+ insert into core_document_folder_authorities values('${org}','${communicationsSection}','${project}','${communicationsFolder}');`)
+ const readBothFolders = (actor, workspace) => JSON.parse(sql(`${identity(actor)}
+ select filter_workspace_ai_sources('${org}','${workspace}','${actor}',
+ array['${file}','${communicationsFile}']::uuid[],array['good','${communicationsSection}']);`))
+ const communicationsOnly = {fileIds:[communicationsFile],sectionIds:[communicationsSection]}
+ const boardOnly = {fileIds:[file],sectionIds:['good']}
+ for (const actor of [viewer, org]) {
+  assert.deepEqual(readBothFolders(actor, canvas), {
+   fileIds:[file,communicationsFile],sectionIds:[communicationsSection,'good'],
+  }, 'Board chat can read both folders')
+  assert.deepEqual(readBothFolders(actor, communications), communicationsOnly,
+   'Communications chat cannot read Board sources even when the actor can personally read them')
+ }
+ sql(`delete from project_folder_workspace_grants
+ where project_id='${project}' and folder_id='${communicationsFolder}' and canvas_id='${canvas}';`)
+ assert.deepEqual(readBothFolders(org, canvas), boardOnly,'Revoking one workspace grant removes only that folder')
+ assert.deepEqual(readBothFolders(org, communications), communicationsOnly,'The other workspace grant remains valid')
  sql(`delete from project_folder_workspace_grants where project_id='${project}';`)
  assert.deepEqual(read(),shared,'Revoking workspace eligibility removes both source types despite personal access')
  sql(`insert into project_folder_workspace_grants values('${project}','${folder}','${org}','${canvas}','view');
@@ -43,5 +84,5 @@ export function verifyWorkspaceAiSourceContext({sql,migration,org,viewer,project
  sql(`delete from organization_workspace_boards where org_id='${org}';`)
  assert.deepEqual(read(org,'default'),shared,'Initial unsaved default canvas keeps inherited sources only')
  assert.throws(()=>sql(query(org,canvas)),/Workspace context unavailable/)
- console.log('Passed: AI context actor AND workspace eligibility, owner retention, native/core parity, inherited migration, revocation, stale canvas, spoof/ACL and bounded inputs.')
+ console.log('Passed: AI context actor AND workspace eligibility, Board/Communications folder grants, owner retention, native/core parity, inherited migration, revocation, stale canvas, spoof/ACL and bounded inputs.')
 }
