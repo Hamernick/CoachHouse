@@ -27,14 +27,13 @@ export function AiUsageSidebar() {
   return <div data-ai-usage-sidebar>
     <Popover open={open} onOpenChange={next => { setOpen(next); if (next) usage.refresh() }}>
       <Tooltip delayDuration={150}><TooltipTrigger asChild><PopoverTrigger asChild>
-        <Button variant="ghost" aria-label={`AI usage: ${amount}`} className="h-10 w-full min-w-0 justify-start gap-2 rounded-lg px-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+        <Button variant="ghost" aria-label={`AI usage: ${amount}`} className="h-10 w-fit min-w-0 max-w-full justify-start gap-2 rounded-lg has-[>svg]:px-2 group-data-[collapsible=icon]:w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:has-[>svg]:px-0">
           <svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true" className="size-7 shrink-0 text-foreground/75">
             <circle cx="14" cy="14" r="11" fill="none" stroke="currentColor" strokeOpacity=".2" strokeWidth="2" />
             <circle cx="14" cy="14" r="11" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray={`${(staging ? staging.remainingSubmissions / staging.maximumSubmissions * 100 : summary?.percent ?? (summary?.available ? 100 : 0)) * .69115} 69.115`} transform="rotate(-90 14 14)" />
             <rect x="10.5" y="10.5" width="7" height="7" rx="1.5" fill="currentColor" opacity=".55" transform="rotate(45 14 14)" />
           </svg>
-          <span className="truncate text-sm font-normal group-data-[collapsible=icon]:hidden">AI usage</span>
-          <span className="ml-auto truncate text-xs tabular-nums text-muted-foreground group-data-[collapsible=icon]:hidden">{amount}</span>
+          <span className="truncate text-xs tabular-nums text-muted-foreground group-data-[collapsible=icon]:hidden">{amount}</span>
         </Button>
       </PopoverTrigger></TooltipTrigger>{!open && <TooltipContent side="top" sideOffset={8} showArrow={false} className="rounded-full border bg-popover px-3 py-2 text-sm font-normal text-popover-foreground shadow-none">{label}</TooltipContent>}</Tooltip>
       <PopoverContent ref={content} onOpenAutoFocus={event => { event.preventDefault(); content.current?.focus() }} aria-label="AI usage" side="top" align="start" sideOffset={8} className="w-72 max-w-[calc(100vw-24px)] rounded-2xl p-2 text-left shadow-none">
