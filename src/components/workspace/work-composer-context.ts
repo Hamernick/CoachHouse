@@ -18,12 +18,12 @@ export const WorkComposerContext = createContext<{
   openObjective?: (id: string) => boolean
 } | null>(null)
 
-export function useWorkObjectiveCommand() {
+export function useWorkObjectiveCommand(commandDraft?: string) {
   const createObjective = useContext(WorkComposerContext)?.createObjective
   const planning = usePlanningComposer()
   if (!createObjective || !planning) return
   return () => planning.choose(
     { kind: "objective", command: objectiveCommand, maxLength: objectiveTitleLimit, submit: createObjective },
-    planning.intent?.command === objectiveCommand ? undefined : objectiveCommand + " ",
+    commandDraft ?? (planning.intent?.command === objectiveCommand ? undefined : objectiveCommand + " "),
   )
 }

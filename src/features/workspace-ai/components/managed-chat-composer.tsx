@@ -4,6 +4,7 @@ import { useContext, useEffect, useEffectEvent, useId, useRef, useState, type Ke
 import { objectiveCommand, objectiveTitleLimit, readObjectiveCommand, type ComposerCommands } from "@/lib/workspace/composer-commands"
 import { ComposerAddMenu } from "./composer-add-menu"
 import { ComposerContextBar } from "./composer-context-bar"
+import { toast } from "sonner"
 import ArrowUp from "lucide-react/dist/esm/icons/arrow-up"
 import Square from "lucide-react/dist/esm/icons/square"
 import { Button } from "@/components/ui/button"
@@ -14,7 +15,7 @@ import { draftSegments, privateAttachment, sourceParts, type ManagedChatDraft } 
 import { restoreWorkspaceComposerSources } from "../context-actions"
 import { chatComposerClass, chatComposerFrameClass } from "@/components/workspace/workspace-chat-loading"
 import { usePlanningComposer } from "@/components/workspace/planning-composer-context"
-import { WorkComposerContext } from "@/components/workspace/work-composer-context"
+import { WorkComposerContext, useWorkObjectiveCommand } from "@/components/workspace/work-composer-context"
 import { useComposerContext } from "./use-composer-context"
 
 type Props = {
@@ -34,6 +35,8 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
   const text = inlineObjective ? planning.draft : draft.text
   const objectiveTitle = readObjectiveCommand(text)
   const objectiveMode = inlineObjective || Boolean(work && objectiveTitle !== null)
+  const typedObjective = objectiveMode && !inlineObjective
+  const continueObjective = useWorkObjectiveCommand(typedObjective ? text : undefined)
   const objectiveReady = Boolean(work?.createObjective && objectiveTitle && objectiveTitle.length <= objectiveTitleLimit)
   const savingObjectiveRef = useRef(false)
   const [savingObjective, setSavingObjective] = useState(false)
@@ -132,7 +135,7 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
   }, [text, symbol, query, pickerKind, dismissed, sources, search, frozen, draft.refs, field])
   useEffect(() => () => { uploading.current?.abort() }, [])
   async function upload(files: FileList | null) {
-    if (!files?.length || objectiveMode || frozen || draft.attempt || uploading.current) return
+    if (!files?.length || locked || uploading.current) return
     if (files.length !== 1 || draft.attachment) return error("Attach one file at a time.")
     const file = files[0]
     if (!/\.(txt|md|csv)$/i.test(file.name) || file.size > 8000 || !file.size)
@@ -158,21 +161,25 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
   const locked = frozen || Boolean(draft.attempt) || Boolean(draft.parts) || savingObjective
   function attachWorkspaceFile(file: ComposerContextItem) {
     const nativeDocument = file.id.startsWith("document:")
-    if (locked || busy || objectiveMode || sources === "none" || (sources === "native" && !nativeDocument))
+    if (locked || busy || sources === "none" || (sources === "native" && !nativeDocument))
       return "This file is unavailable for this chat."
-    const current = draft.refs.filter(ref => text.includes(ref.token))
+    if (typedObjective && !continueObjective) return "Finish or clear the objective before adding a file."
+    const message = typedObjective ? "" : draft.text
+    const current = draft.refs.filter(ref => message.includes(ref.token))
     if (current.some(ref => ref.id === file.id)) return null
     if (sources === "native" && current.length) return "Remove the selected document before adding another."
     try {
       const fileRef = context.control.select(file)
-      const separator = text && !/\s$/.test(text) ? " " : ""
-      const next = text + separator + fileRef.token + " "
+      const separator = message && !/\s$/.test(message) ? " " : ""
+      const next = message + separator + fileRef.token + " "
       if (next.length > 2000) {
         context.control.remove(fileRef.id)
         return "Shorten your message before adding this file."
       }
+      if (typedObjective) continueObjective?.()
       setDismissed(next)
       change({ text: next, refs: [...current, fileRef] })
+      if (objectiveMode) toast.success("File added to your chat draft.")
       return null
     } catch (cause) {
       return cause instanceof Error ? cause.message : "This file could not be added."
@@ -299,7 +306,7 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
             disabled={locked || busy || (objectiveMode ? !objectiveReady : !text.trim() || sendDisabled || context.control.access?.checking)}><ArrowUp aria-hidden /></Button>}
       </div>
     </div>
-    {work && <ComposerContextBar disabled={locked || busy || objectiveMode} mode={sources} search={search}
+    {work && <ComposerContextBar disabled={locked || busy} objectiveMode={objectiveMode} mode={sources} search={search}
       attach={attachWorkspaceFile} focusMessage={() => field.current?.focus({ preventScroll: true })}
       upload={draft.attachment ? undefined : () => picker.current?.click()} />}
   </form>

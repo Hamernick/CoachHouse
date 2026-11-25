@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils"
 
 type Props = {
   disabled: boolean
+  objectiveMode: boolean
   mode: "all" | "native" | "none"
   search: ComposerContextControl["search"]
   attach: (file: ComposerContextItem) => string | null
@@ -51,14 +52,14 @@ function ObjectiveChoice({ objective, work, onOpen }: {
   </li>
 }
 
-function ObjectivePicker({ disabled, focusMessage }: Pick<Props, "disabled" | "focusMessage">) {
+function ObjectivePicker({ disabled, objectiveMode, focusMessage }: Pick<Props, "disabled" | "objectiveMode" | "focusMessage">) {
   const work = useContext(WorkComposerContext)
   const startObjective = useWorkObjectiveCommand()
   const countId = useId()
   const count = work?.objectives?.length ?? 0
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
-  const startAfterClose = useRef(false)
+  const focusAfterClose = useRef(false)
   const term = query.trim().toLocaleLowerCase()
   const objectives = work?.objectives?.filter(objective => objective.title.toLocaleLowerCase().includes(term)) ?? []
   return <Popover open={open} onOpenChange={next => {
@@ -78,11 +79,10 @@ function ObjectivePicker({ disabled, focusMessage }: Pick<Props, "disabled" | "f
     <PopoverContent aria-label="Choose objective" side="bottom" align="start" className={popoverClass}
       onSubmit={event => event.stopPropagation()}
       onCloseAutoFocus={event => {
-        if (!startAfterClose.current) return
+        if (!focusAfterClose.current) return
+        focusAfterClose.current = false
         event.preventDefault()
-        startAfterClose.current = false
-        focusMessage()
-        startObjective?.()
+        if (document.activeElement === document.body) focusMessage()
       }}>
       <div className="flex items-center gap-2 border-b px-3">
         <Search aria-hidden className="size-4 shrink-0 text-muted-foreground" />
@@ -93,8 +93,9 @@ function ObjectivePicker({ disabled, focusMessage }: Pick<Props, "disabled" | "f
       <div className="max-h-[min(18rem,calc(var(--radix-popover-content-available-height)-2.5rem))] overflow-y-auto p-1">
         {startObjective && !term && <Button type="button" variant="ghost" size="sm"
           className={cn(rowClass, "w-full justify-start px-2 font-normal")} onClick={() => {
-            startAfterClose.current = true
+            focusAfterClose.current = true
             setOpen(false)
+            if (!objectiveMode) startObjective()
           }}><Plus aria-hidden /> New objective</Button>}
         {work && objectives.length > 0 ? <ul aria-label="Objectives">
           {objectives.map(objective => <ObjectiveChoice key={objective.id} objective={objective} work={work}
@@ -292,7 +293,7 @@ function FilesPicker({ disabled, mode, search, attach, upload, focusMessage }: P
 
 export function ComposerContextBar(props: Props) {
   return <div className={chatComposerContextClass} data-composer-context-bar>
-    <ObjectivePicker disabled={props.disabled} focusMessage={props.focusMessage} />
+    <ObjectivePicker disabled={props.disabled} objectiveMode={props.objectiveMode} focusMessage={props.focusMessage} />
     <FilesPicker {...props} />
   </div>
 }

@@ -87,6 +87,50 @@ test("choose an objective and add a file from the list or grid browser", async (
   expect(sends).toBe(0)
 })
 
+test("use Objectives and Files while writing an objective", async ({ page }) => {
+  await openComposer(page)
+  const message = page.getByRole("textbox", { name: "Message" })
+  const objectives = page.getByRole("button", { name: "Objectives", exact: true })
+  const files = page.getByRole("button", { name: "Files", exact: true })
+  await page.route("**/api/workspace-ai/attachments", route => route.fulfill({ json: {
+    name: "agenda.txt",
+    reference: { id: "00000000-0000-4000-8000-000000000901", revision: "00000000-0000-4000-8000-000000000902" },
+  } }))
+
+  await message.fill("Keep this draft")
+  await objectives.click()
+  await page.getByRole("button", { name: "New objective" }).click()
+  await expect(message).toHaveValue("/objective ")
+  await message.fill("/objective Neighborhood plan")
+  await objectives.click()
+  await page.getByRole("button", { name: "Community workshop 50% work", exact: true }).click()
+  await expect(page.getByTestId("opened-objective")).toHaveText("00000000-0000-4000-8000-000000000101")
+  await files.click()
+  await page.getByRole("option", { name: "Workshop notes 1", exact: true }).click()
+  await expect(message).toHaveValue("/objective Neighborhood plan")
+
+  await files.click()
+  const chooser = page.waitForEvent("filechooser")
+  await page.getByRole("button", { name: "Upload file" }).click()
+  await (await chooser).setFiles({ name: "agenda.txt", mimeType: "text/plain", buffer: Buffer.from("Agenda") })
+  await expect(page.getByRole("button", { name: "Remove agenda.txt" })).toBeVisible()
+  await expect(message).toHaveValue("/objective Neighborhood plan")
+  await message.press("Escape")
+  await expect(message).toHaveValue("Keep this draft @{Workshop notes 1} ")
+
+  await message.fill("/objective Annual event")
+  await objectives.click()
+  await page.getByRole("button", { name: "New objective" }).click()
+  await expect(message).toHaveValue("/objective Annual event")
+  await files.click()
+  await page.getByRole("option", { name: "Workshop notes 2", exact: true }).click()
+  await expect(message).toHaveValue("/objective Annual event")
+  await page.getByRole("button", { name: "Add objective", exact: true }).click()
+  await expect(message).toHaveValue("@{Workshop notes 2} ")
+  await objectives.click()
+  await expect(page.getByRole("button", { name: "Annual event Not started", exact: true })).toBeVisible()
+})
+
 test("objective progress and item actions are available without opening the objective", async ({ page }) => {
   await openComposer(page)
   const message = page.getByRole("textbox", { name: "Message" })
