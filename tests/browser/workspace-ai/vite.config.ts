@@ -35,6 +35,7 @@ export function workspaceAiFixtureConfig(workDemo = false) {
       if (workDemo && source === "next/dynamic") return resolve(__dirname, "next-dynamic.tsx")
       if (source === "../../_lib/workspace-actions" && importer?.includes("/workspace-board/workspace-board-canvas-")) return resolve(__dirname, "board-save-actions.ts")
       if (source === "../managed-document-actions") return actions
+      if (source === "./managed-form-canvas-action" && importer?.endsWith("/workspace-ai/client.ts")) return "\0fixture-managed-plan-form-actions"
       if (source === "../managed-plan-form-actions") return "\0fixture-managed-plan-form-actions"
       if (source === "../memory-actions" && importer?.includes("workspace-ai/components/")) return resolve(__dirname, "memory-actions.ts")
       if ((source === "@/features/workspace-objectives/client" || source === resolve(repo, "src/features/workspace-objectives/client")) && importer?.endsWith("composer-context-bar.tsx")) return "\0fixture-work-objective-components"
@@ -89,6 +90,9 @@ export function workspaceAiFixtureConfig(workDemo = false) {
         if (!response.ok) throw new Error("Plan form fixture request failed")
         return response.json()
       }
+      export const placeManagedForm = input => call("place", input)
+      export const readManagedPlanForm = input => call("read", input)
+      export const saveManagedPlanForm = input => call("save", input)
       export const attachManagedPlanForm = input => call("attach", input)
       export const accessManagedPlanFormStep = input => call("step", input)`
       if (id === "\0fixture-core-calendar") return 'export function RoadmapCalendar(){throw new Error("Calendar outside native core fixture")}'

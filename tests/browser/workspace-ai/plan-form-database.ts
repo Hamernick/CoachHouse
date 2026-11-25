@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { createRequire } from "node:module"
 import type { DepOptimizationOptions } from "vite"
 
-type BundleOptions = NonNullable<DepOptimizationOptions["esbuildOptions"]> & { entryPoints: string[]; bundle: boolean; outfile: string; platform: "node"; format: "cjs" }
+type BundleOptions = NonNullable<DepOptimizationOptions["esbuildOptions"]> & { stdin: { contents: string; resolveDir: string }; bundle: boolean; outfile: string; platform: "node"; format: "cjs" }
 
 const repo = resolve(__dirname, "../../..")
 const id = (n: number) => `10000000-0000-4000-8000-${n.toString().padStart(12, "0")}`
@@ -100,10 +100,15 @@ export async function planFormDatabase() {
       "@/lib/auth/request-context": "export async function resolveAuthenticatedAppContext(){return globalThis.planFormFixture.context()}",
       "@/lib/supabase/admin": "export function createSupabaseAdminClient(){return {rpc:globalThis.planFormFixture.rpc}}",
       "./server/research-run": "export async function readResearchRun(id){return globalThis.planFormFixture.run(id)}",
+      "./research-run": "export async function readResearchRun(id){return globalThis.planFormFixture.run(id)}",
       "./server/research-output-config": "export function researchFormOutputsEnabled(){return true}",
+      "./research-output-config": "export function researchFormOutputsEnabled(){return true}",
       "server-only": "",
     }
-    await esbuild.build({entryPoints:[join(repo,"src/features/workspace-ai/managed-plan-form-actions.ts")],bundle:true,outfile:bundle,platform:"node",format:"cjs",
+    await esbuild.build({stdin: { contents: [
+      'export * from "./src/features/workspace-ai/managed-plan-form-actions"',
+      'export * from "./src/features/workspace-ai/managed-form-canvas-action"',
+    ].join("\n"), resolveDir: repo },bundle:true,outfile:bundle,platform:"node",format:"cjs",
       plugins:[{name:"fixture-actor-and-provider",setup(build){build.onResolve({filter:/.*/},args=>Object.hasOwn(shims,args.path)?{path:args.path,namespace:"fixture"}:null)
         build.onLoad({filter:/.*/,namespace:"fixture"},args=>({contents:shims[args.path],resolveDir:repo,loader:"js"}))}}],
       logLevel:"silent",tsconfig:join(repo,"tsconfig.json")})
@@ -112,7 +117,7 @@ export async function planFormDatabase() {
         if (runId !== generatedRunId || actor !== org) throw new Error("Unknown private generated draft")
         return {id:runId,status:"succeeded",result:{responseKind:"answer",summary:JSON.stringify(generated)}}
       }}})
-    const actions = requireFrom(bundle) as typeof import("../../../src/features/workspace-ai/managed-plan-form-actions")
+    const actions = requireFrom(bundle) as typeof import("../../../src/features/workspace-ai/managed-plan-form-actions") & typeof import("../../../src/features/workspace-ai/managed-form-canvas-action")
     return { close, actions, rpc, sql, withRollbackWriteHold, org, recordGeneration:(runId:string)=>{generatedRunId=runId}, actor:(value:string)=>{actor=value}, id,
       board: () => { const result=rpc("read_workspace_canvas_projection",{}); if(result.error) throw Error(result.error.message); return result.data.state.particleGraph } }
   } catch(error) { close(); throw error }

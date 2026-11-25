@@ -1,7 +1,36 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import { generated, planFormDatabase } from "./plan-form-database"
 
-test("generated form edit, keyboard Add, answer routing, denial and reopen in native PostgreSQL", async ({ page }) => {
+async function generateForm(page: Page, db: Awaited<ReturnType<typeof planFormDatabase>>) {
+  // The managed SDK wire is exercised separately with intercepted provider
+  // events. Deliver its bounded reply to the actual custom chat composer.
+  const prompt = "Generate an editable form asking volunteers when they can help."
+  let turn: { id: string; rootId: string; prompt: string; summary: string; status: string; turn: number; unavailable: boolean } | null = null
+  await page.route("**/__fixture/quote", route => route.fulfill({ json: {
+    billingMode: "staging_allowance", maximumCredits: 0, tariffVersion: "fixture-form",
+  } }))
+  await page.route("**/__fixture/conversation", route => {
+    const rootId = route.request().postDataJSON().rootId
+    return route.fulfill({ json: { entries: turn ? [turn] : [], ...(rootId ? { turns: turn?.id === rootId ? [turn] : [] } : {}) } })
+  })
+  await page.route("**/api/workspace-ai/chatkit", route => {
+    const request = route.request(), id = request.headers()["x-chat-run"]
+    expect(turn).toBeNull()
+    expect(request.headers()["x-chat-client"]).toBe("managed")
+    expect(request.postDataJSON().params.input.content).toEqual([{ type: "input_text", text: prompt }])
+    turn = { id, rootId: id, prompt, summary: JSON.stringify(generated), status: "succeeded", turn: 1, unavailable: false }
+    db.recordGeneration(id)
+    const done = { type: "thread.item.done", item: { id: id + ":assistant", content: [{ text: turn.summary }] } }
+    return route.fulfill({ contentType: "text/event-stream", body: "data: " + JSON.stringify(done) + "\n\n" })
+  })
+  await page.goto("/plan-form.html?staging-quote&chat=managed")
+  await expect(page.getByRole("button",{name:"Edit",exact:true})).toHaveCount(0)
+  const composer = page.getByRole("textbox", { name: "Message", exact: true })
+  await composer.fill(prompt)
+  await composer.press("Enter")
+}
+
+test("generated form independent save, reopen, keyboard Add, drag, replay and answer routing in native PostgreSQL", async ({ page }) => {
   test.skip(process.env.CH_PLAN_FORM_POSTGRES !== "1", "Set CH_PLAN_FORM_POSTGRES=1 with local PostgreSQL binaries installed.")
   test.setTimeout(90000)
   const db = await planFormDatabase()
@@ -16,7 +45,9 @@ test("generated form edit, keyboard Add, answer routing, denial and reopen in na
       if (path.endsWith("/board")) response = db.board()
       else {
         const input = route.request().postDataJSON()
-        if (path.endsWith("/attach")) {
+        if (path.endsWith("/read")) response = await db.actions.readManagedPlanForm(input)
+        else if (path.endsWith("/save")) response = await db.actions.saveManagedPlanForm(input)
+        else if (path.endsWith("/attach")) {
           bind = input; response = await db.actions.attachManagedPlanForm(input)
           if (loseFirstPlacementReceipt && response && typeof response === "object" && "placementId" in response) {
             loseFirstPlacementReceipt = false
@@ -31,35 +62,28 @@ test("generated form edit, keyboard Add, answer routing, denial and reopen in na
       }
       await route.fulfill({json:response})
     })
-    // The managed SDK wire is exercised separately with intercepted provider
-    // events. Deliver its bounded reply to the actual custom chat composer.
-    const prompt = "Generate an editable form asking volunteers when they can help."
-    let turn: { id: string; rootId: string; prompt: string; summary: string; status: string; turn: number; unavailable: boolean } | null = null
-    await page.route("**/__fixture/quote", route => route.fulfill({ json: {
-      billingMode: "staging_allowance", maximumCredits: 0, tariffVersion: "fixture-form",
-    } }))
-    await page.route("**/__fixture/conversation", route => {
-      const rootId = route.request().postDataJSON().rootId
-      return route.fulfill({ json: { entries: turn ? [turn] : [], ...(rootId ? { turns: turn?.id === rootId ? [turn] : [] } : {}) } })
-    })
-    await page.route("**/api/workspace-ai/chatkit", route => {
-      const request = route.request(), id = request.headers()["x-chat-run"]
-      expect(turn).toBeNull()
-      expect(request.headers()["x-chat-client"]).toBe("managed")
-      expect(request.postDataJSON().params.input.content).toEqual([{ type: "input_text", text: prompt }])
-      turn = { id, rootId: id, prompt, summary: JSON.stringify(generated), status: "succeeded", turn: 1, unavailable: false }
-      db.recordGeneration(id)
-      const done = { type: "thread.item.done", item: { id: id + ":assistant", content: [{ text: turn.summary }] } }
-      return route.fulfill({ contentType: "text/event-stream", body: "data: " + JSON.stringify(done) + "\n\n" })
-    })
-    await page.goto("/plan-form.html?staging-quote&chat=managed")
-    await expect(page.getByRole("button",{name:"Edit",exact:true})).toHaveCount(0)
-    const composer = page.getByRole("textbox", { name: "Message", exact: true })
-    await composer.fill(prompt)
-    await composer.press("Enter")
+    await generateForm(page, db)
     await page.getByRole("button",{name:"Edit",exact:true}).click()
     await page.getByRole("textbox",{name:"Form title"}).fill("Shift availability")
     await page.getByRole("button",{name:"Done",exact:true}).click()
+    await page.getByRole("button", { name: "Save", exact: true }).click()
+    await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeVisible()
+    const sourceId = db.sql(`select id from public.organization_forms where org_id='${db.org}'`)
+    expect(sourceId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(db.sql(`select count(*) from public.organization_workspace_placements where org_id='${db.org}'`)).toBe("0")
+    expect(db.sql(`select count(*) from public.workspace_plan_form_steps where org_id='${db.org}'`)).toBe("0")
+
+    // Keep the selected chat but discard its tab-local form draft. The reopened
+    // title must come from the saved native source, not the generated transcript.
+    await page.evaluate(() => {
+      for (const key of Object.keys(sessionStorage)) {
+        if (key.startsWith("ch:plan-form:")) sessionStorage.removeItem(key)
+      }
+    })
+    await page.reload()
+    await expect(page.getByRole("region", { name: "Shift availability" })).toBeVisible()
+    await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeVisible()
+    expect(db.sql(`select count(*) from public.organization_workspace_placements where org_id='${db.org}'`)).toBe("0")
     await page.getByRole("combobox",{name:"Plan step",exact:true}).selectOption({index:1})
     await page.getByRole("combobox",{name:"Next step for Weekday",exact:true}).selectOption("weekday")
     await page.getByRole("combobox",{name:"Next step for Weekend",exact:true}).selectOption("weekend")
@@ -72,8 +96,8 @@ test("generated form edit, keyboard Add, answer routing, denial and reopen in na
     expect(bind.operationId).toBe(originalOperation)
     const first = await db.actions.attachManagedPlanForm(bind)
     expect(first).toHaveProperty("placementId")
-    expect(db.sql("select count(*) from public.workspace_plan_form_steps")).toBe("1")
-    const sourceId = db.sql("select form_id from public.organization_workspace_placements")
+    expect(db.sql(`select count(*) from public.workspace_plan_form_steps where org_id='${db.org}'`)).toBe("1")
+    expect(db.sql(`select form_id from public.organization_workspace_placements where org_id='${db.org}'`)).toBe(sourceId)
     const choices = page.getByRole("combobox",{name:"When can you help?"})
     await choices.selectOption("Weekday")
     await page.getByRole("button",{name:"Save answer"}).click()
@@ -97,7 +121,7 @@ test("generated form edit, keyboard Add, answer routing, denial and reopen in na
     await expect(choices).toHaveValue("Weekend")
     await expect(page.getByRole("status").filter({hasText:"Next step Book weekend shift"})).toBeVisible()
     expect(db.sql("select revision from public.workspace_plan_form_answers")).toBe("2")
-    expect(db.sql("select form_id from public.organization_workspace_placements")).toBe(sourceId)
+    expect(db.sql(`select form_id from public.organization_workspace_placements where org_id='${db.org}'`)).toBe(sourceId)
     // Save a plan edit before entering the hold. Projected widget data remains
     // separate from the raw board and the actor's saved execution.
     const claims = `set local request.jwt.claim.role='service_role';
@@ -157,11 +181,14 @@ test("generated form edit, keyboard Add, answer routing, denial and reopen in na
     await pane.dispatchEvent("dragover",{dataTransfer:transfer,...point})
     await pane.dispatchEvent("drop",{dataTransfer:transfer,...point})
     await expect(page.getByText("Added to plan.",{exact:true})).toBeVisible()
-    expect(db.sql("select count(distinct form_id) from public.organization_workspace_placements")).toBe("1")
-    expect(db.sql("select count(*) from public.workspace_plan_form_steps")).toBe("2")
+    expect(db.sql(`select count(distinct form_id) from public.organization_workspace_placements where org_id='${db.org}'`)).toBe("1")
+    expect(db.sql(`select count(*) from public.workspace_plan_form_steps where org_id='${db.org}'`)).toBe("2")
     expect(bind.layout).toMatchObject({positionMode:"manual",position:{x:92,y:75}})
     const second = await db.actions.attachManagedPlanForm(bind)
     if (!("placementId" in second)) throw new Error(second.error)
+    expect(second.formId).toBe(sourceId)
+    expect(db.sql(`select count(*) from public.organization_workspace_placements where org_id='${db.org}'`)).toBe("2")
+    expect(db.sql(`select count(*) from public.organization_forms where org_id='${db.org}'`)).toBe("1")
     const other = await db.actions.accessManagedPlanFormStep({action:"read",organizationId:db.org,canvasId:null,formId:sourceId,placementId:second.placementId,
       objectiveId:bind.objectiveId,planId:bind.planId,stepId:bind.stepId})
     expect(other).toMatchObject({execution:{answer:null,nextStepId:null,revision:0}})
@@ -177,3 +204,82 @@ test("generated form edit, keyboard Add, answer routing, denial and reopen in na
     expect(issues).toEqual([])
   } finally { db.close() }
 })
+
+for (const inputMethod of ["keyboard", "drag"] as const) {
+  test(`standalone form placement by ${inputMethod} survives a lost receipt and reuses the saved native form`, async ({ page }) => {
+    test.skip(process.env.CH_PLAN_FORM_POSTGRES !== "1", "Requires local PostgreSQL.")
+    test.setTimeout(90000)
+    const db = await planFormDatabase()
+    const requests: Record<string, unknown>[] = []
+    const issues: string[] = []
+    page.on("pageerror", error => issues.push(error.message))
+
+    try {
+      db.sql(`update public.organization_workspace_boards set state=jsonb_set(state,'{particleGraph,particles}','[]'::jsonb) where org_id='${db.org}'`)
+      await page.route("**/fixture/plan-form/*", async route => {
+        const path = new URL(route.request().url()).pathname.split("/").pop()
+        if (path === "board") return route.fulfill({ json: db.board() })
+        const input = route.request().postDataJSON()
+        if (path === "read") return route.fulfill({ json: await db.actions.readManagedPlanForm(input) })
+        if (path === "save") return route.fulfill({ json: await db.actions.saveManagedPlanForm(input) })
+        if (path !== "place") throw new Error(`Unexpected standalone form request: ${path}`)
+        requests.push(input)
+        const result = await db.actions.placeManagedForm(input)
+        if (requests.length === 1 && "placementId" in result) {
+          return route.fulfill({ json: { error: "Placement receipt interrupted" } })
+        }
+        return route.fulfill({ json: result })
+      })
+      await generateForm(page, db)
+      const chat = page.getByRole("list", { name: "Conversation" })
+      await chat.getByRole("button", { name: "Edit", exact: true }).click()
+      await chat.getByRole("textbox", { name: "Form title" }).fill("Volunteer signup")
+      await chat.getByRole("button", { name: "Done", exact: true }).click()
+      const preview = chat.getByRole("region", { name: "Volunteer signup", exact: true })
+      await preview.getByRole("button", { name: "Save", exact: true }).click()
+      await expect(preview.getByRole("button", { name: "Saved", exact: true })).toBeVisible()
+      const originalForm = db.sql(`select id from public.organization_forms where org_id='${db.org}'`)
+      expect(db.sql(`select count(*) from public.organization_workspace_placements where org_id='${db.org}'`)).toBe("0")
+
+      const canvas = page.getByRole("region", { name: "Workspace canvas" })
+      const add = preview.getByRole("button", { name: "Add to canvas", exact: true })
+      const point = { x: 130, y: 90 }
+      if (inputMethod === "keyboard") await add.press("Enter")
+      else await preview.dragTo(canvas.locator(".react-flow__pane"), { sourcePosition: { x: 5, y: 5 }, targetPosition: point })
+      await expect(preview.getByText("Placement receipt interrupted", { exact: true })).toBeVisible()
+      await page.reload()
+      const particle = canvas.getByRole("article", { name: "Volunteer signup", exact: true })
+      await expect(particle).toContainText("When can you help?")
+      await add.press("Enter")
+      await expect.poll(() => requests.length).toBe(2)
+      expect(requests[1]).toEqual(requests[0])
+      await expect(preview.getByRole("status")).toContainText("Added to canvas")
+      await expect(particle).toHaveCount(1)
+      expect(db.sql(`select form_id from public.organization_workspace_placements where org_id='${db.org}'`)).toBe(originalForm)
+      const layout = JSON.parse(db.sql(`select layout from public.organization_workspace_placements where org_id='${db.org}'`))
+      expect(layout.positionMode).toBe(inputMethod === "drag" ? "manual" : "managed")
+      if (inputMethod === "drag") {
+        expect(layout.position.x).toBeCloseTo(point.x, 0)
+        expect(layout.position.y).toBeCloseTo(point.y, 0)
+      }
+      if (inputMethod === "keyboard") {
+        const placementId = db.sql(`select id from public.organization_workspace_placements where org_id='${db.org}'`)
+        await preview.getByRole("button", { name: "Edit", exact: true }).click()
+        await preview.getByRole("textbox", { name: "Question", exact: true }).fill("Which shift works for you?")
+        await preview.getByRole("button", { name: "Done", exact: true }).click()
+        await preview.getByRole("button", { name: "Save", exact: true }).click()
+        await expect(particle).toContainText("Which shift works for you?")
+        await page.reload()
+        await expect(particle).toContainText("Which shift works for you?")
+        await expect(preview).toContainText("Which shift works for you?")
+        expect(db.sql(`select id from public.organization_workspace_placements where org_id='${db.org}'`)).toBe(placementId)
+        expect(db.sql(`select form_id from public.organization_workspace_placements where org_id='${db.org}'`)).toBe(originalForm)
+      }
+      expect(db.sql(`select count(*) from public.workspace_plan_form_steps where org_id='${db.org}'`)).toBe("0")
+      expect(db.sql(`select count(*) from public.organization_forms where org_id='${db.org}'`)).toBe("1")
+      expect(issues).toEqual([])
+    } finally {
+      db.close()
+    }
+  })
+}

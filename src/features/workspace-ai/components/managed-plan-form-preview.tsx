@@ -1,13 +1,13 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { z } from "zod"
 import { useReactFlow } from "@xyflow/react"
 import { ParticleButton, ParticleInput, ParticleSelect } from "@/components/ui/particle-ui"
 import { createParticle, type ParticleGraph } from "@/features/workspace-particles"
 import { placeParticleBesideChat } from "@/features/workspace-particles/client"
 import { usePlanFormCanvas, useResearchBoardDrag } from "./research-board-drop"
-import { attachManagedPlanForm } from "../managed-plan-form-actions"
+import { attachManagedPlanForm, readManagedPlanForm, saveManagedPlanForm } from "../managed-plan-form-actions"
 import { managedPlanFormConfigSchema, parseManagedPlanFormPreview, type ManagedPlanFormConfig } from "../lib/managed-plan-form-preview"
 import type { ResearchPlacement } from "../lib/research-placement"
 
@@ -32,14 +32,14 @@ const attemptSchema = z.strictObject({
   payload: z.string(), operationId: z.uuid(), layout: z.strictObject({ position: z.strictObject({ x:z.number(), y:z.number() }), positionMode:z.enum(["manual","managed"]),locked:z.literal(false) }),
 })
 const previewStateSchema = z.strictObject({
-  draft: managedPlanFormConfigSchema, step: z.string().max(120), routes:z.array(z.string().max(48)).max(6), attempt:attemptSchema.nullable(),
+  draft: managedPlanFormConfigSchema, baseRevision: z.string().nullable().optional(), step: z.string().max(120), routes:z.array(z.string().max(48)).max(6), attempt:attemptSchema.nullable(),
 })
 type Props = { runId: string; organizationId: string; canvasId: string | null; summary: string }
 export function ManagedPlanFormPreview(props: Props) {
-  const generated = parseManagedPlanFormPreview(props.summary)
+  const generated = useMemo(() => parseManagedPlanFormPreview(props.summary), [props.summary])
   const canvas = usePlanFormCanvas()
   if (!generated) return null
-  if (!canvas) return <section aria-label={generated.title} className="space-y-1 rounded-xl border bg-background p-3 text-sm">
+  if (!canvas?.editable) return <section aria-label={generated.title} className="space-y-1 rounded-xl border bg-background p-3 text-sm">
     <strong>{generated.title}</strong><p>{generated.question}</p>
     <ul className="list-inside list-disc">{generated.options.map(option => <li key={option}>{option}</li>)}</ul>
   </section>
@@ -54,7 +54,7 @@ function FormPreview({ runId, organizationId, canvasId, generated, canvas }: Pro
   const key = ["ch:plan-form", canvas.actorId, organizationId, canvasId ?? "default", runId].join(":")
   const [draft, update] = useState<ManagedPlanFormConfig>(generated)
   const [ready, setReady] = useState(false)
-  const choices = useMemo(() => planDecisions(canvas.graph), [canvas.graph])
+  const choices = useMemo(() => canvas.owner ? planDecisions(canvas.graph) : [], [canvas.owner, canvas.graph])
   const [step, setStep] = useState("")
   const selected = choices.find(item => item.key === step)
   const [routeKeys, setRoutes] = useState<string[]>([])
@@ -62,36 +62,96 @@ function FormPreview({ runId, organizationId, canvasId, generated, canvas }: Pro
   const [pending, setPending] = useState(false)
   const busy = useRef(false)
   const [message, setMessage] = useState("")
-  const [confirmed, setConfirmed] = useState("")
+  const [confirmed, setConfirmed] = useState<string | null>(null)
+  const [source, setSource] = useState<{ formId: string; revision: string; config: ManagedPlanFormConfig } | null>(null)
   const attempt = useRef<z.infer<typeof attemptSchema> | null>(null)
+  const scope = useMemo(() => ({ organizationId, canvasId, runId }), [organizationId, canvasId, runId])
+
   useEffect(() => {
-    try {
-      const restored = previewStateSchema.safeParse(JSON.parse(sessionStorage.getItem(key) ?? "null"))
-      if (restored.success) {
-        update(restored.data.draft); setStep(restored.data.step); setRoutes(restored.data.routes); attempt.current = restored.data.attempt
-      }
-    } catch { /* This browser may not retain tab-scoped drafts. */ }
-    setReady(true)
-  }, [key])
-  const persist = () => {
-    try { sessionStorage.setItem(key, JSON.stringify({draft, step, routes:routeKeys, attempt:attempt.current})) }
-    catch { /* The canonical writer also enforces one binding per step. */ }
-  }
-  useEffect(() => {
-    if (ready) {
-      try { sessionStorage.setItem(key, JSON.stringify({ draft, step, routes:routeKeys, attempt:attempt.current })) } catch { /* Storage is optional. */ }
+    let active = true
+    setReady(false)
+    const reopen = async () => {
+      const result = await readManagedPlanForm(scope)
+      if (!active) return
+      if ("error" in result) { setMessage(result.error); return }
+      const current = result.saved
+      let content = current?.config ?? generated
+      try {
+        const restored = previewStateSchema.safeParse(JSON.parse(sessionStorage.getItem(key) ?? "null"))
+        if (restored.success) {
+          const cached = restored.data
+          const sameRevision = (cached.baseRevision ?? null) === (current?.revision ?? null)
+          const sameContent = JSON.stringify(cached.draft) === JSON.stringify(content)
+          if (sameRevision || sameContent) {
+            content = cached.draft
+            setStep(cached.step)
+            setRoutes(cached.routes)
+            attempt.current = cached.attempt
+          }
+        }
+      } catch { /* The canonical form is available without browser storage. */ }
+      setSource(current)
+      update(content)
+      setReady(true)
+      setMessage("")
     }
-  }, [ready, key, draft, step, routeKeys])
+    void reopen().catch(() => { if (active) setMessage("Unable to load the current form.") })
+    return () => { active = false }
+  }, [key, scope, generated])
+
+  const baseRevision = source?.revision ?? null
+  const persist = useCallback((placement: typeof attempt.current) => {
+    try { sessionStorage.setItem(key, JSON.stringify({ draft, baseRevision, step, routes: routeKeys, attempt: placement })) }
+    catch { /* The server also rejects duplicate placements. */ }
+  }, [key, draft, baseRevision, step, routeKeys])
+  useEffect(() => {
+    if (ready) persist(attempt.current)
+  }, [ready, persist])
   const parsed = managedPlanFormConfigSchema.safeParse(draft)
+  const saved = Boolean(parsed.success && source && JSON.stringify(source.config) === JSON.stringify(parsed.data))
+  const sourcePlacements = source && canvas.graph?.particles.flatMap(particle => {
+    const widget = particle.type === "activity" ? particle.data.widget : undefined
+    return widget?.kind === "form" && widget.source?.id === source.formId ? [widget] : []
+  })
+  const save = async () => {
+    if (!ready || !canvas.editable || !parsed.success || busy.current || saved) return
+    busy.current = true
+    setPending(true)
+    setMessage("")
+    try {
+      const result = await saveManagedPlanForm({ ...scope, config: parsed.data, expectedRevision: baseRevision })
+      if ("error" in result) { setMessage(result.error); return }
+      setSource(result.saved)
+      update(result.saved.config)
+      setEditing(false)
+      if (sourcePlacements?.length && !await canvas.refresh().catch(() => false)) {
+        setMessage("Form saved. Reopen the canvas to see the update.")
+      }
+    } catch { setMessage("Could not confirm the form was saved.") }
+    finally { busy.current = false; setPending(false) }
+  }
   const routes = draft.options.flatMap((answer,index) => {
     const edge = selected?.edges.find(item => item.outcome === routeKeys[index])
     return edge ? [{ answer, outcome: edge.outcome, nextStepId: edge.nextStepId }] : []
   })
-  const valid = Boolean(ready && canvas.owner && selected && parsed.success && routes.length === draft.options.length && new Set(routes.map(r => r.nextStepId)).size >= 2)
+  const destination = selected?.key ?? "canvas"
+  const valid = Boolean(ready && canvas.editable && canvas.graph && parsed.success && (selected
+    ? routes.length === draft.options.length && new Set(routes.map(r => r.nextStepId)).size >= 2
+    : canvas.placeManagedForm))
+  const hasPlacement = sourcePlacements?.some(widget => {
+    const binding = widget.planStep
+    return selected
+      ? binding?.objectiveId === selected.objectiveId && binding.planId === selected.planId && binding.stepId === selected.stepId
+      : !binding
+  })
+  const payload = JSON.stringify([destination, parsed.success ? parsed.data : null, routes])
+  const recoveringPlacement = attempt.current?.payload === payload
+  const placed = confirmed === destination || Boolean(hasPlacement && !recoveringPlacement)
+  useEffect(() => {
+    if (confirmed === destination && hasPlacement) setConfirmed(null)
+  }, [confirmed, destination, hasPlacement])
   const place = async (position?: ResearchPlacement) => {
-    if (!valid || !selected || !canvas.graph || !parsed.success || busy.current || confirmed === step) return
-    const { objectiveId, planId, stepId } = selected
-    const payload = JSON.stringify([selected.key, parsed.data, routes])
+    if (!valid || !canvas.graph || !parsed.success || busy.current || placed) return
     busy.current = true
     setPending(true)
     try {
@@ -101,39 +161,62 @@ function FormPreview({ runId, organizationId, canvasId, generated, canvas }: Pro
           position: position ?? placeParticleBesideChat(flow, canvas.graph, placeholder), positionMode: position ? "manual" : "managed", locked: false,
         } }
       }
-      persist()
+      persist(attempt.current)
+      if (source && !saved) {
+        const result = await saveManagedPlanForm({ ...scope, config: parsed.data, expectedRevision: source.revision })
+        if ("error" in result) { setMessage(result.error); return }
+        setSource(result.saved)
+      }
       const { operationId, layout } = attempt.current
-      const result = await attachManagedPlanForm({ runId, organizationId, canvasId, objectiveId, planId, stepId, config: parsed.data, routes, layout, operationId })
+      const input = { ...scope, config: parsed.data, layout, operationId }
+      const result = selected
+        ? await attachManagedPlanForm({ ...input, objectiveId: selected.objectiveId, planId: selected.planId, stepId: selected.stepId, routes })
+        : await canvas.placeManagedForm?.(input)
+      if (!result) return
       if ("error" in result) { setMessage(result.error); return }
-      const refreshed = await canvas.refresh()
-      setConfirmed(step)
-      setMessage(refreshed ? "Added to plan." : "Form saved to the plan. Reload the canvas to see it.")
+      setConfirmed(destination)
+      setEditing(false)
+      const [current, refreshed] = await Promise.all([
+        readManagedPlanForm(scope).catch(() => null),
+        canvas.refresh().catch(() => false),
+      ])
+      if (current && "saved" in current && current.saved) {
+        setSource(current.saved)
+        update(current.saved.config)
+      }
+      setMessage(refreshed ? (selected ? "Added to plan." : "Added to canvas.") : "Form added. Reopen the canvas to see it.")
       attempt.current = null
-      persist()
+      persist(null)
     } catch { setMessage("Unable to confirm placement. Retry this draft.") }
     finally { busy.current = false; setPending(false) }
   }
-  const drag = useResearchBoardDrag(place, !valid || pending || confirmed === step || editing)
+  const drag = useResearchBoardDrag(place, !valid || pending || placed || editing)
   return <section aria-label={draft.title} className="nodrag nopan space-y-2 rounded-xl border bg-background p-3 text-sm" {...drag}>
     <div className="flex items-center justify-between gap-2">
       <strong className="min-w-0 break-words">{draft.title}</strong>
-      <ParticleButton color="secondary" type="button" disabled={pending} size="sm" variant="ghost" onClick={() => setEditing(!editing)}>{editing ? "Done" : "Edit"}</ParticleButton>
+      <ParticleButton color="secondary" type="button" disabled={!ready || pending} size="sm" variant="ghost" onClick={() => setEditing(!editing)}>{editing ? "Done" : "Edit"}</ParticleButton>
     </div>
     {editing ? <fieldset disabled={pending} className="space-y-2">
       <label>Form title<ParticleInput value={draft.title} maxLength={40} onChange={e => update({ ...draft, title: e.target.value })} /></label>
       <label>Question<ParticleInput value={draft.question} maxLength={100} onChange={e => update({ ...draft, question: e.target.value })} /></label>
       {draft.options.map((answer, i) => <label key={i}>Answer {i+1}<ParticleInput value={answer} maxLength={60} onChange={e => update({ ...draft, options: draft.options.map((v,j) => i===j ? e.target.value : v) })} /></label>)}
     </fieldset> : <div><p>{draft.question}</p><ul className="list-inside list-disc">{draft.options.map((item,i) => <li key={i}>{item}</li>)}</ul></div>}
-    {canvas.owner && <fieldset className="space-y-2" disabled={pending}>
-      <label>Plan step<ParticleSelect aria-label="Plan step" value={step} onChange={e => {setStep(e.target.value);setRoutes([]);setMessage("")}}>
-        <option value="">Choose a decision step</option>{choices.map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
-      </ParticleSelect></label>
-      {!choices.length && <p>Connect a decision to two next steps in a plan to attach this form.</p>}
+    {canvas.editable && <fieldset className="space-y-2" disabled={!ready || pending}>
+      {choices.length > 0 && <label>Plan step<ParticleSelect aria-label="Plan step" value={step} onChange={e => {setStep(e.target.value);setRoutes([]);setMessage("")}}>
+        <option value="">Canvas only</option>{choices.map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
+      </ParticleSelect></label>}
       {selected && draft.options.map((answer,i) => <label key={i}>Next step for {answer}
         <ParticleSelect aria-label={`Next step for ${answer}`} value={routeKeys[i] ?? ""} onChange={e => { const keys = [...routeKeys]; keys[i] = e.target.value; setRoutes(keys) }}>
           <option value="">Choose a route</option>{selected.edges.map(edge => <option key={edge.outcome} value={edge.outcome}>{edge.label} — {edge.title}</option>)}
         </ParticleSelect></label>)}
-      <ParticleButton type="button" color="primary" disabled={!valid || confirmed === step} onClick={() => void place()}>Add to plan</ParticleButton>
+      <div className="flex flex-wrap items-center gap-2">
+        <ParticleButton type="button" color="secondary" variant="outline" disabled={!ready || !parsed.success || pending || saved} onClick={() => void save()}>
+          {saved ? "Saved" : "Save"}
+        </ParticleButton>
+        {(selected || canvas.placeManagedForm) && <ParticleButton type="button" color="primary" disabled={!valid || pending || placed} onClick={() => void place()}>
+          {selected ? "Add to plan" : placed ? "Added to canvas" : "Add to canvas"}
+        </ParticleButton>}
+      </div>
     </fieldset>}
     <p role="status">{message}</p>
   </section>

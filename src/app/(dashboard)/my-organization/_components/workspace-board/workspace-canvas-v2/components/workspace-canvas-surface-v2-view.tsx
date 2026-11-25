@@ -1,6 +1,6 @@
 "use client"
 
-import { ResearchBoardDropProvider } from "@/features/workspace-ai/client"
+import { placeManagedForm, ResearchBoardDropProvider } from "@/features/workspace-ai/client"
 import { placeManagedBudgetTable } from "../../../../_lib/workspace-budget-table-actions"
 
 import { useWorkspaceTutorialRestartAccountMenuAction } from "./use-workspace-tutorial-restart-account-menu-action"
@@ -305,7 +305,7 @@ export function WorkspaceCanvasSurfaceV2View({
         aria-busy={!canvasReady}
       >
         <ReactFlowProvider>
-        <ResearchBoardDropProvider key={`${workspaceDataDrawerViewerId}:${uiPreferencesScope.orgId}:${guideParams.get("workspace") ?? "default"}`} canvas={flowFrameContainer} placeBudgetTable={placeManagedBudgetTable} planForms={{ graph: particles.graph, refresh: particles.controls.refresh, actorId: workspaceDataDrawerViewerId, owner: Boolean(particles.controls.planningAccess?.isOrganizationOwner) }} enabled={allowEditing && !tutorialActive && particles.editable}>
+        <ResearchBoardDropProvider key={`${workspaceDataDrawerViewerId}:${uiPreferencesScope.orgId}:${guideParams.get("workspace") ?? "default"}`} canvas={flowFrameContainer} placeBudgetTable={placeManagedBudgetTable} placeManagedForm={placeManagedForm} planForms={{ graph: particles.graph, refresh: particles.controls.refresh, actorId: workspaceDataDrawerViewerId, owner: Boolean(particles.controls.planningAccess?.isOrganizationOwner) }} enabled={allowEditing && !tutorialActive && particles.editable}>
         <WorkspaceCanvasChatContext.Provider value={!tutorialActive && !presentationMode}>
         <WorkspaceParticleCanvasProviders
           workspaceId={uiPreferencesScope.orgId}

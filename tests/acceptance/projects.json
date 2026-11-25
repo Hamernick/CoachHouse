@@ -742,6 +742,7 @@
       "tests/acceptance/workspace-finance.test.ts",
       "tests/acceptance/workspace-fiscal-sponsorship-card.test.ts",
       "tests/acceptance/workspace-foundation-rollout.test.ts",
+      "tests/acceptance/workspace-generated-form-save.test.ts",
       "tests/acceptance/workspace-loading-performance.test.ts",
       "tests/acceptance/workspace-managed-conversation.test.ts",
       "tests/acceptance/workspace-managed-evaluation-operator.test.ts",

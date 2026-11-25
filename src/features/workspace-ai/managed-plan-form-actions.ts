@@ -1,21 +1,43 @@
 "use server"
 
-import { createHash } from "node:crypto"
 import { z } from "zod"
 import { resolveAuthenticatedAppContext } from "@/lib/auth/request-context"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
-import { runFormSource } from "@/features/organization-forms/server"
-import { formPlacementLayoutSchema } from "@/features/organization-forms"
-import { researchFormOutputsEnabled } from "./server/research-output-config"
+import { formPlacementLayoutSchema, formSourceRevisionSchema } from "@/features/organization-forms"
+import { authorizedManagedForm, ensureManagedForm, managedFormAddressSchema, ManagedFormError, readSavedManagedForm, saveManagedForm, stableId } from "./server/managed-plan-form-source"
+import type { SavedManagedForm } from "./server/managed-plan-form-source"
 import { assertVisiblePlanFormStep } from "./server/managed-plan-form-access"
-import { readResearchRun } from "./server/research-run"
-import { managedPlanFormConfigSchema, parseManagedPlanFormPreview } from "./lib/managed-plan-form-preview"
+import { managedPlanFormConfigSchema } from "./lib/managed-plan-form-preview"
 import { planFormScopeSchema, planFormStepSchema, planFormRouteSchema, planFormAnswerSchema, planFormReadSchema, planFormExecutionSchema, planFormBindingSchema } from "./lib/managed-plan-form-step"
 import type { PlanFormExecution } from "./lib/managed-plan-form-step"
 
-function stableId(parts: string[]) {
-  const hex = createHash("sha256").update(JSON.stringify(parts)).digest("hex")
-  return [hex.slice(0,8), hex.slice(8,12), "8"+hex.slice(13,16), "a"+hex.slice(17,20), hex.slice(20,32)].join("-")
+function failure(error: unknown, fallback: string) {
+  if (error instanceof ManagedFormError) return { error: error.message }
+  if (error instanceof Error && "status" in error && error.status === 409)
+    return { error: "The saved form changed. Reopen it before saving." }
+  return { error: fallback }
+}
+
+export async function readManagedPlanForm(input: unknown): Promise<{ saved: SavedManagedForm | null } | { error: string }> {
+  try {
+    const address = managedFormAddressSchema.parse(input)
+    const identity = await authorizedManagedForm(address, await resolveAuthenticatedAppContext())
+    return { saved: await readSavedManagedForm(identity) }
+  } catch (error) {
+    return failure(error, "Unable to load the saved form.")
+  }
+}
+
+const saveSchema = managedFormAddressSchema.extend({ config: managedPlanFormConfigSchema, expectedRevision: formSourceRevisionSchema.nullable() })
+
+export async function saveManagedPlanForm(input: unknown): Promise<{ saved: SavedManagedForm } | { error: string }> {
+  try {
+    const { config, expectedRevision, ...address } = saveSchema.parse(input)
+    const identity = await authorizedManagedForm(address, await resolveAuthenticatedAppContext())
+    return { saved: await saveManagedForm(identity, config, expectedRevision) }
+  } catch (error) {
+    return failure(error, "Unable to confirm the save. Your draft is preserved.")
+  }
 }
 
 const attachSchema = planFormScopeSchema.extend(planFormStepSchema.shape).extend({
@@ -24,36 +46,14 @@ const attachSchema = planFormScopeSchema.extend(planFormStepSchema.shape).extend
 
 export async function attachManagedPlanForm(input: unknown): Promise<{ placementId: string; formId: string } | { error: string }> {
   try {
-    if (!researchFormOutputsEnabled()) return { error: "Generated forms are unavailable." }
     const { runId, operationId, config, layout, routes, ...scope } = attachSchema.parse(input)
     const actor = await resolveAuthenticatedAppContext()
     const { user, activeOrg } = actor
     if (activeOrg.orgId !== scope.organizationId || activeOrg.role !== "owner") return { error: "The organization owner can attach a form to this plan." }
     await assertVisiblePlanFormStep(actor, scope)
-    const snapshot = await readResearchRun(runId, { mode: "new_objective", revision: 0, organizationId: scope.organizationId, canvasId: scope.canvasId }, { requireManagedChat: true })
-    if (snapshot.status !== "succeeded" || snapshot.result?.responseKind !== "answer" || !parseManagedPlanFormPreview(snapshot.result.summary))
-      return { error: "Reopen the completed form draft before adding it." }
-    const identity = [scope.organizationId, user.id, runId]
-    const formId = stableId(["plan-form", ...identity])
-    const content = { title: config.title, description: "", definition: { questions: [{ id: stableId(["question", ...identity]),
-      type: "single_choice" as const, required: true, label: config.question, options: config.options }] } }
-    // A retry can reuse an independently edited native source if it matches what
-    // the user reviewed. Otherwise only the original create request can succeed.
-    let saved
-    try {
-      saved = await runFormSource(user.id, { action: "read_form_source", organizationId: scope.organizationId, formId })
-    } catch (error) {
-      if (!(error instanceof Error && "status" in error && error.status === 403)) throw error
-    }
-    if (!saved) {
-      await runFormSource(user.id, { action: "create_form_source", schemaVersion: 1, organizationId: scope.organizationId, formId,
-        operationId: stableId(["create", ...identity]), originCanvasId: scope.canvasId, content })
-      saved = await runFormSource(user.id, { action: "read_form_source", organizationId: scope.organizationId, formId })
-    }
-    const question = saved.definition.questions[0]
-    if (saved.title !== config.title || saved.definition.questions.length !== 1 || question?.type !== "single_choice" || question.label !== config.question ||
-      question.id !== content.definition.questions[0].id || JSON.stringify(question.options) !== JSON.stringify(config.options))
-      return { error: "The saved form changed. Reopen its current source before adding it." }
+    const identity = await authorizedManagedForm({ organizationId: scope.organizationId, canvasId: scope.canvasId, runId }, actor)
+    const saved = await ensureManagedForm(identity, config)
+    const formId = saved.formId
     const placementId = stableId(["placement", formId, operationId])
     const command = planFormBindingSchema.parse({ ...scope, action: "bind", formId, placementId, operationId, expectedSourceRevision: saved.revision, routes, layout })
     const admin = createSupabaseAdminClient({ actorId: user.id, requestTimeoutMs: 10000 })
@@ -61,8 +61,8 @@ export async function attachManagedPlanForm(input: unknown): Promise<{ placement
     if (error || z.strictObject({ placementId: z.uuid() }).parse(data).placementId !== placementId)
       return { error: "Form saved. Check the selected step and retry placement." }
     return { placementId, formId }
-  } catch {
-    return { error: "Unable to confirm this form. Keep the draft and retry." }
+  } catch (error) {
+    return failure(error, "Unable to confirm this form. Keep the draft and retry.")
   }
 }
 
