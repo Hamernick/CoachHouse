@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react"
+import { useContext, useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react"
 import type { ComposerCommands } from "@/lib/workspace/composer-commands"
 import { ComposerAddMenu } from "./composer-add-menu"
 import ArrowUp from "lucide-react/dist/esm/icons/arrow-up"
@@ -12,6 +12,7 @@ import type { NewObjectiveTarget } from "../research-types"
 import { draftSegments, privateAttachment, sourceParts, type ManagedChatDraft } from "../lib/managed-chat-draft"
 import { restoreWorkspaceComposerSources } from "../context-actions"
 import { chatComposerClass } from "@/components/workspace/workspace-chat-loading"
+import { WorkComposerToolbarContext } from "@/components/workspace/work-composer-toolbar"
 import { useComposerContext } from "./use-composer-context"
 
 type Props = {
@@ -25,6 +26,7 @@ type Props = {
 type MenuItem = { id: string; label: string; choose: () => void }
 
 export function ManagedChatComposer({ placeholder, field, target, root, draft, change, commands, openDocument, sources, frozen, sendDisabled, running, stopping, sourcePickerVersion, onSend, onStop, error }: Props) {
+  const workToolbar = useContext(WorkComposerToolbarContext)
   const picker = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [restoreVersion, retryRestore] = useState(0), [restoreError, setRestoreError] = useState(false)
@@ -193,9 +195,12 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
       onKeyDown={onFieldKeyDown} />
     <div data-composer-toolbar className="flex items-center justify-between">
       <input ref={picker} type="file" hidden accept=".txt,.md,.csv" onChange={event => { void upload(event.target.files); event.target.value = "" }} />
-      <ComposerAddMenu disabled={busy || locked} hasAttachment={Boolean(draft.attachment)}
-        upload={() => picker.current?.click()} context={sources === "none" ? undefined : () => openPicker("@")}
-        commands={commands ? () => openPicker("/") : undefined} document={openDocument} />
+      <div data-composer-start className="flex min-w-0 items-center gap-1">
+        <ComposerAddMenu disabled={busy || locked} hasAttachment={Boolean(draft.attachment)}
+          upload={() => picker.current?.click()} context={sources === "none" ? undefined : () => openPicker("@")}
+          commands={commands ? () => openPicker("/") : undefined} document={openDocument} />
+        {workToolbar && <div ref={workToolbar} data-work-toolbar />}
+      </div>
       {busy && <span role="status" className="text-xs text-muted-foreground">Uploading…</span>}
       {running ? <Button type="button" size="icon" className="size-9 rounded-full [@media(pointer:coarse)]:size-11" aria-label="Stop response" disabled={stopping} onClick={onStop}><Square aria-hidden /></Button>
         : <Button size="icon" type="submit" className="size-9 rounded-full [@media(pointer:coarse)]:size-11" aria-label="Send message"

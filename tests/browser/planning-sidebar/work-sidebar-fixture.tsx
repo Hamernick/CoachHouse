@@ -35,17 +35,25 @@ const opportunity: Particle = {
 }
 function Fixture() {
   const [open, setOpen] = useState(true)
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const [view, setView] = useState(closedWorkView)
   const [records, setRecords] = useState([workshop, invite])
   const targets = useMemo(() => projectWorkParticles(records.map((item, index) => ({
       id: item.id, position: { x: 9000 + index * 180, y: 12000 }, data: { label: item.title },
     })), records, view), [records, view])
   const nodes = useWorkParticleMotion(targets, "fixture")
-  return <div data-work-chat-host style={{ position: "relative", margin: "80px auto", width: "50vw" }}>
+  return <div style={{ container: "workspace-canvas / inline-size" }}>
+    <div data-work-chat-host style={{ position: "relative", margin: "80px auto", width: "min(50rem, calc(100% - 2rem))" }}>
     <button data-chatkit-disclosure aria-expanded={open} onClick={() => setOpen(!open)}>Toggle chat</button>
     <button onClick={() => setRecords(items => items.some(item => item.id === opportunity.id) ? items : [...items, opportunity])}>Load saved opportunity</button>
-    {open && <div style={{ height: 280 }}>Chat</div>}
-    <WorkSidebar particles={records} openIds={view.open.map(item => item.id)} onPreview={id => setView(v => ({ ...v, hover: id ? { id, position: { x: 0, y: 0 } } : null }))}
+    <div hidden={!open} style={{ height: 280 }}>Chat</div>
+    <form aria-label="Chat composer" className="min-h-20" onSubmit={event => { event.preventDefault(); throw new Error("Unexpected chat submission") }}>
+      <div className="flex items-center gap-1" data-composer-toolbar>
+        <button type="button" aria-label="Add files and more">+</button>
+        <div ref={setToolbar} data-work-toolbar />
+      </div>
+    </form>
+    <WorkSidebar toolbar={toolbar} particles={records} openIds={view.open.map(item => item.id)} onPreview={id => setView(v => ({ ...v, hover: id ? { id, position: { x: 0, y: 0 } } : null }))}
       itemActions={item => ({
         rename: async title => { setRecords(items => items.map(value => value.id === item.id ? { ...item, title } : value)); return true },
         duplicate: async () => { setRecords(items => [...items, { ...item, id: report.id, title: item.title + " (copy)" }]); return true },
@@ -56,6 +64,7 @@ function Fixture() {
       onToggle={id => setView(v => toggleWork(v, { id, position: { x: 0, y: 0 } }))}
       onMove={(id, target) => setRecords(items => { const next = [...items]; const from = next.findIndex(item => item.id === id); const to = next.findIndex(item => item.id === target); next.splice(to, 0, ...next.splice(from, 1)); return next })}
       onCreate={async title => { setRecords(items => [...items, { ...report, title }]); setView(v => toggleWork(v, { id: report.id, position: { x: 0, y: 0 } })); return true }} />
+    </div>
     <div style={{ width: 600, height: 320 }}><ReactFlow nodes={nodes} edges={[{ id: "branch", source: workshop.id, target: invite.id }]} /></div>
   </div>
 }

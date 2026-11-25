@@ -2,7 +2,8 @@
 
 import { moveWorkObjective } from "../../../../_lib/move-work-objective"
 import { useWorkspaceManagement } from "@/features/workspace-management/client"
-import { memo, useContext } from "react"
+import { memo, useContext, useState } from "react"
+import { WorkComposerToolbarContext } from "@/components/workspace/work-composer-toolbar"
 import {
   createParticle, ParticleDiscardDialog,
   particleInspectorMaxWidth,
@@ -36,6 +37,8 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
 }: Props) {
   const anchored = useContext(WorkspaceCanvasChatContext)
   const management = useWorkspaceManagement()
+  const [workToolbar, setWorkToolbar] = useState<HTMLDivElement | null>(null)
+  const showWork = anchored && particles.graph && !particles.error
   function workAnchor(id: string, row?: HTMLElement) {
     const flow = particles.flow.current
     const sidebar = row?.closest("[data-work-sidebar]") ?? document.querySelector("[data-work-sidebar]")
@@ -81,11 +84,14 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
       particleComposer={
         !tutorialActive ? (
           <div data-work-chat-host className="relative">
-            <WorkspaceParticleComposerSlot workspaceCanvasId={props.uiPreferencesScope.workspaceCanvasId} session={particles} sourceScope={{userId:props.viewerId,organizationId:props.uiPreferencesScope.orgId}} organizationName={props.organizationEditorData.initialProfile.name ?? undefined} />
+            <WorkComposerToolbarContext value={showWork ? setWorkToolbar : null}>
+              <WorkspaceParticleComposerSlot workspaceCanvasId={props.uiPreferencesScope.workspaceCanvasId} session={particles} sourceScope={{userId:props.viewerId,organizationId:props.uiPreferencesScope.orgId}} organizationName={props.organizationEditorData.initialProfile.name ?? undefined} />
+            </WorkComposerToolbarContext>
             {anchored && particles.graph && !particles.error && (
               <WorkSidebar
                 key={JSON.stringify([props.viewerId, props.uiPreferencesScope.orgId, props.uiPreferencesScope.workspaceCanvasId])}
                 particles={particles.graph.particles}
+                toolbar={workToolbar}
                 pending={!particles.editable || particles.pending}
                 itemActions={particles.canEdit ? item => ({
                   rename: async title => await particles.prepareObjectiveEdit() && particles.edit({ ...item, title }),

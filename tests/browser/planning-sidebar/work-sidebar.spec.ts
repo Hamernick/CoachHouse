@@ -32,6 +32,7 @@ test("attached Work sidebar creates a named item inline and stays open across ch
   const work = page.getByRole("complementary", { name: "Work", exact: true })
   const row = work.getByRole("button", { name: "Community workshop", exact: true })
   await expect(row).toBeVisible()
+  await expect(page.getByRole("form", { name: "Chat composer" }).getByRole("button", { name: "Work", exact: true })).toBeHidden()
   const host = await page.locator("[data-work-chat-host]").boundingBox()
   const sidebar = await work.boundingBox()
   expect(sidebar!.x).toBeCloseTo(host!.x + host!.width + 6, 0)
@@ -70,18 +71,39 @@ test("attached Work sidebar creates a named item inline and stays open across ch
   await expect(work.locator('[data-sidebar="menu-sub-item"]').first()).toHaveText("Community workshop")
 })
 
-test("compact Work sidebar opens and closes the native branch from the keyboard", async ({ page }) => {
+test("compact Work opens beside the plus and stays available when chat is minimized", async ({ page, browserName }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const work = page.getByRole("complementary", { name: "Work", exact: true })
+  const composer = page.getByRole("form", { name: "Chat composer" })
+  const toggle = composer.getByRole("button", { name: "Work", exact: true })
+  const plus = composer.getByRole("button", { name: "Add files and more" })
   const row = work.getByRole("button", { name: "Community workshop", exact: true })
   const child = page.locator('.react-flow__node[data-id="00000000-0000-4000-8000-000000000004"]')
+  await expect(work).toBeHidden()
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  const toggleBounds = (await toggle.boundingBox())!
+  const plusBounds = (await plus.boundingBox())!
+  expect(toggleBounds.x - plusBounds.x - plusBounds.width).toBeCloseTo(4, 0)
+  expect(toggleBounds.y + toggleBounds.height / 2).toBeCloseTo(plusBounds.y + plusBounds.height / 2, 0)
+  await plus.focus()
+  await plus.press(browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab")
+  await expect(toggle).toBeFocused()
+  await toggle.press("Enter")
+  await expect(work.getByRole("button", { name: "Close Work" })).toBeFocused()
+  const bounds = (await work.boundingBox())!
+  expect((await composer.boundingBox())!.y - bounds.y - bounds.height).toBeCloseTo(6, 0)
   await row.focus()
   await expect(child).toBeVisible()
   await row.press("Enter")
   await expect(row).toHaveAttribute("aria-pressed", "true")
   await row.press("Escape")
   await expect(child).toBeHidden()
-  await expect(work.getByRole("button", { name: "Work", exact: true })).toBeFocused()
+  await expect(toggle).toBeFocused()
+  await expect(work).toBeHidden()
+  await page.getByRole("button", { name: "Toggle chat" }).click()
+  await expect(toggle).toBeVisible()
+  await toggle.click()
+  await expect(row).toBeVisible()
 })
 
 test("pin keeps the exact hover position when saved board coordinates are offscreen", async ({ page }) => {

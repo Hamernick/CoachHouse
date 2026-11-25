@@ -1,6 +1,7 @@
 "use client"
 
-import { useId, useMemo, useRef, useState } from "react"
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import ChevronRight from "lucide-react/dist/esm/icons/chevron-right"
 import Plus from "lucide-react/dist/esm/icons/plus"
 import { SidebarMenuSub, SidebarMenuSubButton, SidebarMenuSubItem } from "@/components/ui/sidebar/layout-primitives"
@@ -16,6 +17,7 @@ import styles from "./work-sidebar.module.css"
 
 type Props = {
   particles: readonly Particle[]
+  toolbar?: HTMLElement | null
   itemActions?: (item: Extract<Particle, { type: "objective" }>) => WorkItemActions
   onCreate?: (title: string) => Promise<boolean>
   pending?: boolean
@@ -50,31 +52,80 @@ function WorkRow({ id, title, kind, active, disabled, onPreview, onToggle, onSte
     </>}
   </SidebarMenuSubItem>
 }
-export function WorkSidebar({ particles, itemActions, onCreate, pending = false, openIds, onToggle, onPreview, onMove }: Props) {
+export function WorkSidebar({ particles, toolbar, itemActions, onCreate, pending = false, openIds, onToggle, onPreview, onMove }: Props) {
   const listId = useId()
+  const sidebar = useRef<HTMLElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
+  const toolbarToggle = useRef<HTMLButtonElement>(null)
+  const compactHeading = useRef<HTMLButtonElement>(null)
   const [expanded, setExpanded] = useState(true)
+  const [compactExpanded, setCompactExpanded] = useState(false)
   const [adding, setAdding] = useState(false)
   const addButton = useRef<HTMLButtonElement>(null)
   const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates, keyboardCodes: { start: ["Space"], end: ["Space"], cancel: ["Escape"] } }))
   const workItems = useMemo(() => orderedWorkItems(particles).filter(item => item.status !== "done"), [particles])
-  return (
-    <aside aria-label="Work" className={styles.sidebar} data-work-sidebar data-expanded={expanded}
-      onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented && event.currentTarget.contains(event.target as Node)) { onPreview(null); const last = openIds.at(-1); if (last) onToggle(last); toggle.current?.focus() } }}>
+
+  useLayoutEffect(() => {
+    const panel = sidebar.current
+    const host = panel?.parentElement
+    const composer = toolbar?.closest("form")
+    if (!panel || !host || !composer) return
+    const measure = () => {
+      const frame = host.getBoundingClientRect()
+      if (!frame.height || !composer.getClientRects().length) return
+      const offset = (frame.bottom - composer.getBoundingClientRect().top) * host.offsetHeight / frame.height
+      panel.style.setProperty("--work-composer-height", `${offset}px`)
+    }
+    const resize = new ResizeObserver(measure)
+    resize.observe(composer, { box: "border-box" })
+    resize.observe(host, { box: "border-box" })
+    measure()
+    return () => resize.disconnect()
+  }, [toolbar])
+
+  useEffect(() => {
+    if (compactExpanded) compactHeading.current?.focus({ preventScroll: true })
+  }, [compactExpanded])
+
+  function toggleCompact() {
+    onPreview(null)
+    setCompactExpanded(!compactExpanded)
+    if (compactExpanded && toolbarToggle.current?.getClientRects().length) toolbarToggle.current.focus({ preventScroll: true })
+  }
+  const compactToggleProps = { type: "button" as const, "aria-expanded": compactExpanded, "aria-controls": listId, onClick: toggleCompact }
+  const compactToggleLabel = <>Work <ChevronRight aria-hidden className={compactExpanded ? "rotate-90" : "-rotate-90"} /></>
+
+  return <>
+    {toolbar && createPortal(<Button {...compactToggleProps} ref={toolbarToggle} variant="ghost" size="sm"
+      className={`${styles.heading} ${styles.toolbarToggle}`}>{compactToggleLabel}</Button>, toolbar)}
+    <aside ref={sidebar} aria-label="Work" className={styles.sidebar} data-work-sidebar data-expanded={expanded} data-compact-expanded={compactExpanded}
+      onKeyDown={event => {
+        if (event.key !== "Escape" || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return
+        const last = openIds.at(-1)
+        if (last) onToggle(last)
+        if (compactHeading.current?.getClientRects().length) {
+          if (compactExpanded) toggleCompact()
+          return
+        }
+        onPreview(null)
+        toggle.current?.focus()
+      }}>
       <div className={styles.header}>
-        <Button ref={toggle} variant="ghost" size="sm" className={styles.heading}
+        <Button ref={toggle} variant="ghost" size="sm" className={`${styles.heading} ${styles.desktopToggle}`}
           aria-expanded={expanded} aria-controls={listId} onClick={() => { setExpanded(!expanded); onPreview(null) }}>
           Work <ChevronRight aria-hidden className={expanded ? "rotate-90" : undefined} />
         </Button>
+        <Button {...compactToggleProps} ref={compactHeading} variant="ghost" size="sm" aria-label={compactExpanded ? "Close Work" : undefined}
+          className={`${styles.heading} ${styles.compactHeading}`}>{compactToggleLabel}</Button>
         {onCreate && <Button ref={addButton} variant="ghost" size="icon" className={styles.add} disabled={pending}
           aria-label="Add work item" title="Add work item" onClick={() => {
             setExpanded(true); onPreview(null); setAdding(true)
             if (adding) document.getElementById(listId)?.querySelector("input")?.focus()
           }}><Plus aria-hidden /></Button>}
       </div>
-      <div id={listId} hidden={!expanded} className={styles.list}>
+      <div id={listId} className={styles.list}>
         {(workItems.length > 0 || adding) && <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={() => onPreview(null)}
           onDragEnd={({ active, over }) => { if (over && over.id !== active.id) onMove?.(String(active.id), String(over.id)) }}>
         <SortableContext items={workItems.map(item => item.id)} strategy={verticalListSortingStrategy}><SidebarMenuSub>
@@ -89,5 +140,5 @@ export function WorkSidebar({ particles, itemActions, onCreate, pending = false,
         </SidebarMenuSub></SortableContext></DndContext>}
       </div>
     </aside>
-  )
+  </>
 }

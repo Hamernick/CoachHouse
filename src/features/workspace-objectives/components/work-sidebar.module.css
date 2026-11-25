@@ -12,28 +12,48 @@
   pointer-events: auto;
 }
 .sidebar[data-expanded="false"] { width: fit-content; }
+.sidebar[data-expanded="false"] .list,
+.toolbarToggle,
+.compactHeading { display: none; }
 .header { display: flex; align-items: center; justify-content: space-between; padding: 3px; }
-.heading, .add, .close { border-radius: 10px; }
+.heading, .add { border-radius: 10px; }
 .heading { color: var(--muted-foreground); gap: 6px; font-weight: 500; }
 .heading svg { width: 12px; height: 12px; color: var(--muted-foreground); }
-.add, .close { width: 32px; height: 32px; color: var(--muted-foreground); }
+.add { width: 32px; height: 32px; color: var(--muted-foreground); }
 .list { max-height: min(45dvh, 24rem); overflow: auto; overscroll-behavior: contain; }
 .list:not(:empty) { padding: 0 4px 4px; }
-@media (min-width: 1100px) {
+@container workspace-canvas (width >= 76rem) {
   :global([data-work-chat-host]):has(:global([data-chatkit-disclosure][aria-expanded="true"])) > .sidebar { top: 2.25rem; }
   :global([data-work-chat-host]):has(:global([data-chatkit-disclosure][aria-expanded="false"])) > .sidebar { bottom: 0; top: auto; }
 }
-@media (max-width: 1099px) {
-  .sidebar { left: auto; right: 2.5rem; width: min(13.5rem, calc(100% - 5rem)); }
-  :global([data-work-chat-host]):has(:global([data-chatkit-disclosure][aria-expanded="false"])) > .sidebar { top: auto; bottom: 100%; }
+/* Fit the full chat and Work sidebar to the right of its center point. */
+@container workspace-canvas (width < 76rem) {
+  .toolbarToggle, .compactHeading { display: inline-flex; }
+  .toolbarToggle { height: 28px; }
+  .desktopToggle { display: none; }
+  .sidebar, .sidebar[data-expanded="false"] {
+    top: auto;
+    bottom: calc(100% + 6px);
+    left: 0;
+    width: min(13.5rem, 100%);
+  }
+  .sidebar[data-compact-expanded="false"] { width: fit-content; }
+  .sidebar[data-compact-expanded="true"] .list { display: block; }
+  .sidebar[data-compact-expanded="false"] :is(.list, .add) { display: none; }
+  :global([data-work-chat-host]):has(:global([data-work-toolbar] > button:not([hidden] *, [inert] *))) > .sidebar {
+    bottom: calc(var(--work-composer-height, 5rem) + 6px);
+  }
+  :global([data-work-chat-host]):has(:global([data-work-toolbar] > button:not([hidden] *, [inert] *))) > .sidebar[data-compact-expanded="false"] {
+    display: none;
+  }
 }
 @media (pointer: coarse) {
-  .heading, .add, .close { min-height: 44px; }
-  .add, .close { min-width: 44px; }
+  .heading, .add { min-height: 44px; }
+  .add { min-width: 44px; }
   .list { max-height: 32dvh; }
 }
 @supports (top: anchor(top)) {
-  @media (min-width: 1100px) {
+  @container workspace-canvas (width >= 76rem) {
     :global([data-work-chat-host]):has(> .sidebar) :global([data-chatkit-disclosure][aria-expanded="true"] + div:not([hidden])) {
       anchor-name: --work-chat-window;
     }

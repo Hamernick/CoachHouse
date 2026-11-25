@@ -17,6 +17,7 @@
   }
 
   .session [data-composer-toolbar] > button,
+  .session [data-composer-start] > button,
   .session [data-chat-placeholder] [data-composer-toolbar] > span {
     width: 28px;
     height: 28px;
