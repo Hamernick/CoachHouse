@@ -1,4 +1,5 @@
 import { useRef, useState, type ComponentProps } from "react"
+import { ReactFlow } from "@xyflow/react"
 import { Tabs } from "@/components/ui/tabs"
 import { ParticleComposer } from "@/features/workspace-particles/components/particle-composer"
 import { WorkspaceCanvasTopRail, WorkspaceCanvasTopTabs } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-canvas-top-tabs"
@@ -49,7 +50,10 @@ function TopRailFixture() {
   const [zoom, setZoom] = useState(0)
   const tabs = useRef<HTMLDivElement>(null)
   const organizationEditorData = { initialProfile: { name: "Example organization with a long name", logoUrl: null } } as ComponentProps<typeof WorkspaceCanvasOrganizationButton>["organizationEditorData"]
-  return <main className="relative h-dvh">
+  return <main className="workspace-layout-surface relative h-dvh">
+    <ReactFlow className="workspace-flow" defaultNodes={[{
+      id: "rail-drag", position: { x: 40, y: 140 }, data: { label: "Drag sample" },
+    }]} />
     <div className={dock.dockHost}>
       <Tabs className="contents" value={tab} onValueChange={setTab} activationMode="manual">
         <WorkspaceCanvasTopRail

@@ -432,6 +432,34 @@ test("canvas controls join into one row as the canvas narrows", async ({ page })
 })
 
 
+test("dragging a particle preserves the top rail backgrounds", async ({ page }) => {
+  await page.getByRole("button", { name: "Show overlay samples" }).click()
+  await page.getByRole("button", { name: "Show top rail" }).click()
+  const rail = page.getByRole("group", { name: "Workspace controls" })
+  const node = page.locator('.react-flow__node[data-id="rail-drag"]')
+  const getBackgrounds = () => rail.evaluate(element => ({
+    rail: getComputedStyle(element).backgroundColor,
+    controls: [...element.querySelectorAll(".canvas-glass")].map(control => getComputedStyle(control).backgroundColor),
+  }))
+
+  for (const width of [1100, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    if (width === 390) await expect.poll(async () => (await getBackgrounds()).controls)
+      .toEqual(Array(3).fill("rgba(0, 0, 0, 0)"))
+    const before = await getBackgrounds()
+    expect(before.rail).toBe("rgba(0, 0, 0, 0)")
+    const bounds = await node.boundingBox()
+    if (!bounds) throw new Error("The drag sample is missing.")
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(bounds.x + bounds.width / 2 + 30, bounds.y + bounds.height / 2 + 40, { steps: 4 })
+    await expect(node).toHaveClass(/dragging/)
+    await expect.poll(getBackgrounds).toEqual(before)
+    await page.mouse.up()
+    await expect(node).not.toHaveClass(/dragging/)
+  }
+})
+
 test("canvas overlays share dock glass with accessible solid fallback", async ({ page }, testInfo) => {
   await page.getByRole("button", { name: "Show overlay samples" }).click()
   const surfaces = page.locator(".canvas-glass")

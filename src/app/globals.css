@@ -1134,10 +1134,9 @@ html:has([data-public-home-flat-surfaces]) body *::after {
   }
 }
 
-/* Moving cards should not repeatedly rasterize every floating glass surface.
-   Restore the normal material as soon as React Flow finishes the gesture. */
+/* Suspend blur while dragging and let each surface keep its own background. */
 @media (forced-colors: none) {
-  .workspace-layout-surface:has(.workspace-flow .react-flow__node.dragging) .canvas-glass {
+  :where(.workspace-layout-surface:has(.workspace-flow .react-flow__node.dragging)) .canvas-glass {
     background: var(--canvas-overlay-solid);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
