@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Route } from "@playwright/test"
 import type { OrganizationDocumentFile } from "@/components/organization/org-profile-card/tabs/documents-tab/hooks/use-organization-document-files"
 import { scope } from "./fixture-data"
 
@@ -93,14 +93,14 @@ test("choose an objective and add a file from the list or grid browser", async (
   expect(sends).toBe(0)
 })
 
-test("Files uses fresh Documents listings and preserves attachment checks", async ({ page }) => {
+test("Files keeps rows usable while searching contents and checking a selected file", async ({ page }) => {
   const original: OrganizationDocumentFile = {
-    id: "00000000-0000-4000-8000-000000000921", name: "Original budget.csv", mimeType: "text/csv", sizeBytes: 256,
+    id: "00000000-0000-4000-8000-000000000921", name: "Original budget.txt", mimeType: "text/plain", sizeBytes: 256,
     createdAt: "2026-11-24T12:00:00Z", updatedAt: "2026-11-24T12:00:00Z", deletedAt: null,
   }
   let savedFiles = [original]
   const note = {
-    id: "organization-note:00000000-0000-4000-8000-000000000922", title: "Workshop notes", summary: "", updatedAt: original.updatedAt,
+    id: "organization-note:00000000-0000-4000-8000-000000000922", title: "Workshop notes", summary: "The accreditation date is in spring.", updatedAt: original.updatedAt,
     source: { kind: "organization_note", organizationId: scope.organizationId, noteId: "00000000-0000-4000-8000-000000000922" },
   }
   await page.route("**/api/account/organization-document-library?*", route => route.fulfill({ json: {
@@ -118,28 +118,55 @@ test("Files uses fresh Documents listings and preserves attachment checks", asyn
   await page.route("**/api/integrations/google-drive/documents?*", route => route.fulfill({ json: { ok: true, documents: [] } }))
   await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
   await page.route("**/__fixture/quote", route => route.fulfill({ json: { maximumCredits: 10, availableCredits: 0, tariffVersion: "fixture-v1" } }))
-  await page.route("**/__fixture/composer-context", route => {
-    const { query } = route.request().postDataJSON()
-    return route.fulfill({ json: { unavailable: [], items: savedFiles.filter(file => !file.deletedAt && file.name.toLowerCase().includes(query))
-      .map(file => ({ id: `file:${file.id}`, revision: file.updatedAt, title: file.name, group: "Documents", available: true })) } })
+  let accessCheck: Route | undefined
+  await page.route("**/__fixture/composer-restore", route => {
+    const { references: [reference] } = route.request().postDataJSON()
+    if (reference.id === `file:${original.id}`) { accessCheck = route; return }
+    const row = savedFiles.find(file => `file:${file.id}` === reference.id && file.updatedAt === reference.revision && !file.deletedAt)
+    return route.fulfill({ json: row ? [{ ...reference, title: row.name }] : [] })
+  })
+  let contentSearch: Route | undefined
+  await page.route("**/__fixture/composer-file-contents", route => {
+    if (route.request().postDataJSON().query === "scholarships") { contentSearch = route; return }
+    return route.fulfill({ json: [] })
   })
   await page.route("**/__fixture/composer-context-check", route => route.fulfill({ json: route.request().postDataJSON().references }))
   await page.goto("/?revisions&staging-quote&chat=managed&visible-placement&context-pickers&document-library-files")
   const files = page.getByRole("button", { name: "Files", exact: true })
   await files.click()
-  await expect(page.getByRole("option", { name: original.name, exact: true })).toBeEnabled()
-  await page.getByRole("option", { name: /Workshop notes Open in Documents/ }).click()
+  const originalRow = page.getByRole("option", { name: /Original budget\.txt Updated/ })
+  const notesRow = page.getByRole("option", { name: /Workshop notes Updated/ })
+  await expect(originalRow).toBeEnabled()
+  await expect(originalRow.locator("time")).toHaveAttribute("datetime", original.updatedAt)
+  await originalRow.click()
+  await expect.poll(() => Boolean(accessCheck)).toBe(true)
+  await expect(notesRow).toBeEnabled()
+  await notesRow.click()
   await expect(page.getByRole("region", { name: "Documents library" })).toBeAttached()
+  await accessCheck!.fulfill({ json: [{ id: `file:${original.id}`, revision: original.updatedAt, title: original.name }] })
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("")
   savedFiles = [
     { ...original, deletedAt: original.updatedAt },
-    { ...original, id: "00000000-0000-4000-8000-000000000923", name: "Revised budget.csv", updatedAt: "2026-11-25T12:00:00Z" },
+    { ...original, id: "00000000-0000-4000-8000-000000000923", name: "Revised budget.txt", updatedAt: "2026-11-25T12:00:00Z" },
   ]
   await files.click()
-  await expect(page.getByRole("option", { name: "Revised budget.csv", exact: true })).toBeEnabled()
+  await expect(page.getByRole("option", { name: /Revised budget\.txt Updated/ })).toBeEnabled()
   await expect(page.getByRole("option", { name: original.name })).toHaveCount(0)
   await page.getByRole("button", { name: "Browse all" }).click()
-  await page.getByRole("dialog", { name: "Workspace files" }).getByRole("button", { name: "Revised budget.csv", exact: true }).click()
-  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("@{Revised budget.csv} ")
+  const dialog = page.getByRole("dialog", { name: "Workspace files" })
+  const search = dialog.getByRole("searchbox", { name: "Search workspace files" })
+  await search.fill("accreditation")
+  await expect(dialog.getByRole("button", { name: /Workshop notes Updated/ })).toBeEnabled()
+  await search.fill("scholarships")
+  await expect.poll(() => Boolean(contentSearch)).toBe(true)
+  const revised = savedFiles[1]
+  await contentSearch!.fulfill({ json: [{ id: `file:${revised.id}`, revision: revised.updatedAt }] })
+  const revisedRow = dialog.getByRole("button", { name: /Revised budget\.txt Updated/ })
+  await expect(revisedRow).toBeEnabled()
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await expect(revisedRow).toBeEnabled()
+  await revisedRow.click()
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("@{Revised budget.txt} ")
 })
 
 test("use Objectives and Files while writing an objective", async ({ page }) => {

@@ -306,7 +306,7 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
             disabled={locked || busy || (objectiveMode ? !objectiveReady : !text.trim() || sendDisabled || context.control.access?.checking)}><ArrowUp aria-hidden /></Button>}
       </div>
     </div>
-    {work && <ComposerContextBar disabled={locked || busy} objectiveMode={objectiveMode} mode={sources} search={search}
+    {work && <ComposerContextBar disabled={locked || busy} objectiveMode={objectiveMode} mode={sources} target={target} search={search}
       attach={attachWorkspaceFile} focusMessage={() => field.current?.focus({ preventScroll: true })}
       upload={draft.attachment ? undefined : () => picker.current?.click()} />}
   </form>
