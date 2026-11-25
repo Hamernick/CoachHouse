@@ -1,4 +1,5 @@
 "use client"
+import { useChatRecovery } from "../hooks/use-chat-recovery"
 import { isResearchReply } from "../lib/research-response"
 import { ResearchChatActivity, ResearchChatReply, type ChatActivityStep } from "./research-chat-response"
 import { useResearchChatStream } from "./use-research-chat-stream"
@@ -40,7 +41,7 @@ export type ResearchComposer = {
   followup?: { id: string; prepare: () => Promise<boolean> }
   pending: boolean; inputDisabled: boolean; submitDisabled: boolean; submit: () => Promise<void>
 }
-type Props = { parentRunId?: string; restoreRunId?: string; autoStart?: boolean; onRunChange?: (id: string, status: string) => void; context?: ComposerContextReference[]; contextDetails?: readonly Pick<ComposerContextItem, "id" | "detail">[]; children?: (composer: ResearchComposer) => ReactNode; target: ResearchTarget; userId: string; planContext?: ResearchPlanContext; stale?: boolean; initialPrompt?: string; onPromptChange?: (prompt: string) => void; onProposal?: (result: ResearchResult, draft?: ResearchDraft, placement?: ResearchPlacement) => Promise<boolean>; onClose: () => void }
+type Props = { backgroundReview?: boolean; parentRunId?: string; restoreRunId?: string; autoStart?: boolean; onRunChange?: (id: string, status: string) => void; context?: ComposerContextReference[]; contextDetails?: readonly Pick<ComposerContextItem, "id" | "detail">[]; children?: (composer: ResearchComposer) => ReactNode; target: ResearchTarget; userId: string; planContext?: ResearchPlanContext; stale?: boolean; initialPrompt?: string; onPromptChange?: (prompt: string) => void; onProposal?: (result: ResearchResult, draft?: ResearchDraft, placement?: ResearchPlacement) => Promise<boolean>; onClose: () => void }
 type RunResponse = { run?: unknown; error?: string; failure?: { code?: unknown } }
 const scopeIdentity = (target: ResearchTarget) => target.mode === "new_objective" ? `${target.organizationId}:new_objective:${target.canvasId ?? "default"}` : `${target.organizationId}:${target.objectiveId}:${target.plan?.id ?? "new"}${target.proposalId ? `:proposal:${target.proposalId}` : ""}`
 const identity = (target: ResearchTarget) => `${scopeIdentity(target)}:${target.revision}:${target.plan?.revision ?? ""}`
@@ -50,7 +51,7 @@ export function WorkspaceResearch(props: Props) {
   // A target change owns a new session; late responses cannot reach its state or storage.
   return <ResearchSession key={`${props.userId}:${identity(props.target)}`} {...props} />
 }
-function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, context, contextDetails, children, target, userId, planContext, stale: targetStale, initialPrompt = "", onPromptChange, onProposal, onClose }: Props) {
+function ResearchSession({ backgroundReview = false, parentRunId, restoreRunId, autoStart, onRunChange, context, contextDetails, children, target, userId, planContext, stale: targetStale, initialPrompt = "", onPromptChange, onProposal, onClose }: Props) {
   const { send: sendChat, activity } = useResearchChatStream(userId)
   const [prompt, setPrompt] = useState(initialPrompt), [skill, setSkill] = useState<ResearchRequest["skill"]>(initialResearchSkill(target))
   const [quote, setQuote] = useState<Quote | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false)
@@ -250,8 +251,7 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
       }
     }
   }
-  // Restore once per mounted scope through the existing authorized reader. A
-  // running/failed read remains explicit recovery, never polling or generation.
+  // Restore once per mounted scope through the existing authorized reader.
   const restoreSavedRun = useEffectEvent((id: string) => { void recover(false, id) })
   useEffect(() => {
     alive.current = true
@@ -276,25 +276,7 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
       autoStarted.current = true; submitInitialTurn()
     }
   }, [autoStart, quote, restoreRunId, embeddingApproved])
-  const recheckVisibleResult = useEffectEvent((reconnect: boolean) => {
-    if (pendingQuestion) return
-    const resumable = reconnect && runId && (!failure || researchRecovery[failure].action === "check_status")
-    if (document.visibilityState === "visible" && (result || resumable) && !targetStale) void recover(false, runId, reconnect)
-  })
-  useEffect(() => {
-    const recheck = (event: Event) => {
-      clearPreviews()
-      recheckVisibleResult(event.type === "online" || event.type === "visibilitychange")
-    }
-    window.addEventListener("focus", recheck)
-    window.addEventListener("online", recheck)
-    document.addEventListener("visibilitychange", recheck)
-    return () => {
-      window.removeEventListener("focus", recheck)
-      window.removeEventListener("online", recheck)
-      document.removeEventListener("visibilitychange", recheck)
-    }
-  }, [])
+  useResearchSessionRecovery({ backgroundReview, runId, result, pendingQuestion, targetStale, receipt, failure, recover, clearPreviews })
   const stale = Boolean(targetStale || (result && identity(result.target) !== identity(target)))
   const add = async (placement?: ResearchPlacement) => {
     if (!onProposal || !result || isResearchReply(result) || working.current || checkingRun.current || stale || !recovery.ready || recovery.busy || recovery.uncertain) return
@@ -399,7 +381,7 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
       {!children && !runId && !result && <Button color="primary" type="submit" size="md" disabled={busy || !quote || !embeddingApproved || !prompt.trim() || Boolean(failure && researchRecovery[failure].action === "reopen")}>{target.mode === "new_objective" ? "Generate plan" : "Research"}</Button>}
     </div>
   </form>
-  const quietReview = Boolean(children && sidebarUsage && target.mode === "new_objective" && ![publicAvailable, quote?.embedding, runId, result, error, message, receipt, leaving, checking].some(Boolean))
+  const quietReview = hideEmptyReview(backgroundReview, result, Boolean(children), Boolean(sidebarUsage), target.mode, [publicAvailable, quote?.embedding, runId, result, error, message, receipt, leaving, checking])
   const followup = researchFollowupReady({ target, applied, receipt, busy, checking, stale, error, attempted, result, recovery, validDraft })
     ? { id: receipt!.id, prepare: async () => {
       if (working.current || checkingRun.current) return false
@@ -409,6 +391,40 @@ function ResearchSession({ parentRunId, restoreRunId, autoStart, onRunChange, co
   const questionPanel = renderQuestionPanel({ question: pendingQuestion, runId, target, userId, onResponse: respondToQuestion,
     onRefreshRun: async () => { await recover(false, runId, true) }, onBusyChange: setQuestionBusy })
   return renderResearchSession({ children, activity, navigationBlocked: [busy, dirty, recovery.uncertain, questionBusy].some(Boolean), followup, panel: questionPanel ?? (hideResearchPanel(quietReview, Boolean(children), checking, Boolean(result)) ? null : replyOrProposal(result, error, panel)), prompt, setPrompt, onPromptChange, busy: questionInputBusy(busy, pendingQuestion), checking, runId, result, stale, quote, embeddingApproved, failure, start })
+}
+
+function hideEmptyReview(background: boolean, result: ResearchResult | null, embedded: boolean, sidebar: boolean, mode: ResearchTarget["mode"], content: unknown[]) {
+  return (background && !result) || (embedded && sidebar && mode === "new_objective" && !content.some(Boolean))
+}
+
+function useResearchSessionRecovery({ backgroundReview, runId, result, pendingQuestion, targetStale, receipt, failure, recover, clearPreviews }: {
+  backgroundReview: boolean; runId: string | null; result: ResearchResult | null; pendingQuestion: ManagedQuestionProjection | null
+  targetStale?: boolean; receipt: ResearchRunReceiptValue | null; failure: ResearchRecoveryCode | null
+  recover: (stop: boolean, id: string | null, reconnect?: boolean) => Promise<void>; clearPreviews: () => void
+}) {
+  const pendingReview = backgroundReview && Boolean(runId) && !result && !pendingQuestion && !targetStale &&
+    (!receipt || ["reserved", "running", "reconciling"].includes(receipt.status)) &&
+    (!failure || researchRecovery[failure].action === "check_status")
+  useChatRecovery(pendingReview, () => recover(false, runId))
+  const recheckVisibleResult = useEffectEvent((reconnect: boolean) => {
+    clearPreviews()
+    if (pendingQuestion) return
+    const resumable = reconnect && runId && (!failure || researchRecovery[failure].action === "check_status")
+    if (document.visibilityState === "visible" && (result || resumable) && !targetStale) void recover(false, runId, reconnect)
+  })
+  useEffect(() => {
+    const recheck = (event: Event) => {
+      recheckVisibleResult(event.type === "online" || event.type === "visibilitychange")
+    }
+    window.addEventListener("focus", recheck)
+    window.addEventListener("online", recheck)
+    document.addEventListener("visibilitychange", recheck)
+    return () => {
+      window.removeEventListener("focus", recheck)
+      window.removeEventListener("online", recheck)
+      document.removeEventListener("visibilitychange", recheck)
+    }
+  }, [])
 }
 
 function renderQuestionPanel(props: {

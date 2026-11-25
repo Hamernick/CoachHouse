@@ -1,4 +1,5 @@
 "use server"
+import { recoverBusyStagingChat } from "./server/managed-chat-recovery"
 import { managedChatRequestDeployment, managedChatStopRequestAllowed } from "./server/managed-chat-session"
 import { readManagedChatStagingPolicy, MANAGED_CHAT_STAGING_LIMITS, stagingSubmissionLimit } from "@/features/ai-credits/accounting"
 import { managedQuestionReadRequestSchema, managedQuestionDraftRequestSchema, managedQuestionCancelRequestSchema } from "./research-types"
@@ -71,7 +72,12 @@ export async function quoteWorkspaceResearch(target:ResearchTarget, publicBrief?
       if (managed.questionsEnabled && !managed.configuration.questionProfileHash) return unavailable("staging_not_authorized")
       if (target.mode !== "new_objective" || publicBrief !== undefined || context.target.organizationId !== target.organizationId)
         return unavailable("staging_not_authorized")
-      const policy = await readManagedChatStagingPolicy({ ...binding, organizationId: context.target.organizationId, actorId: context.user.id })
+      const scope = { organizationId: context.target.organizationId, actorId: context.user.id }
+      let policy = await readManagedChatStagingPolicy({ ...binding, ...scope })
+      if (policy.state === "denied" && policy.reason === "staging_capacity_busy" &&
+          await recoverBusyStagingChat(scope, binding.providerProjectId).catch(() => false)) {
+        policy = await readManagedChatStagingPolicy({ ...binding, ...scope })
+      }
       if (policy.state === "denied") return unavailable(policy.reason)
       if (policy.state !== "ready" || policy.binding.policyId !== binding.policyId || policy.binding.environment !== binding.environment
         || policy.binding.providerProjectId !== managed.providerProjectId) return unavailable("admission_unavailable")
@@ -160,7 +166,7 @@ export async function cancelManagedWorkspaceQuestion(input: ManagedQuestionCance
 }
 
 export async function getWorkspaceResearch(id:string,target:ResearchTarget) {
-  try {return {run:await readResearchRun(id,target)}} catch(error) {return researchRecoveryResponse(error)}
+  try {return {run:await readResearchRun(id,target,{recoverStopped:true})}} catch(error) {return researchRecoveryResponse(error)}
 }
 export async function listWorkspaceResearch(target: ResearchTarget) {
   try {

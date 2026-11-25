@@ -1,3 +1,4 @@
+import { recoverOwnedChatStop } from "./managed-chat-recovery"
 import { managedChatRequestDeployment, managedChatRequestFits } from "./managed-chat-session"
 import type { ManagedNormalChatResult } from "../managed-types"
 import { managedQuestionResponseRequestSchema, type ManagedQuestionResponseRequest } from "../research-types"
@@ -107,7 +108,7 @@ export async function readResearchFormRun(id: string, target: ResearchFormTarget
     resultRevision: result ? 1 : null,
     applicability: applied ? "already_applied" : result ? result.responseKind === "proposal" ? "review_required" : "read_only" : "unavailable" })
 }
-export async function readResearchRun(id:string,target:ResearchTarget, options?: { requireManagedChat: boolean }) {
+export async function readResearchRun(id:string,target:ResearchTarget, options?: { requireManagedChat?: boolean; recoverStopped?: boolean }): Promise<z.infer<typeof researchSnapshotSchema>> {
   z.uuid().parse(id)
   const deployment = await managedChatRequestDeployment()
   if (deployment.localRequested && !deployment.localRequestAllowed) throw new ResearchRecoveryError("verification_unavailable")
@@ -127,6 +128,13 @@ export async function readResearchRun(id:string,target:ResearchTarget, options?:
   if(run.id!==id || run.target.mode!==target.mode || (target.mode==="new_objective" && run.target.canvasId!==target.canvasId) || run.target.objectiveId!==target.objectiveId || run.target.organizationId!==target.organizationId ||
     run.target.plan?.id!==target.plan?.id || run.target.proposalId!==target.proposalId ||
     (run.target.userId!==undefined && run.target.userId!==context.user.id) || (run.target.canvasId!==undefined && run.target.canvasId!==context.canvasId)) throw new ResearchRecoveryError("scope_mismatch")
+  if (options?.recoverStopped && run.target.mode === "new_objective" && run.target.runtime === "managed_chat" && run.cancel_requested_at &&
+      (run.status === "running" || run.status === "reconciling")) {
+    await assertResearchCanvasAccess(context)
+    if (deployment.providerProjectId && await recoverOwnedChatStop({ organizationId: target.organizationId, actorId: context.user.id }, id, deployment.providerProjectId)) {
+      return readResearchRun(id, target, { ...options, recoverStopped: false })
+    }
+  }
   if ((target.mode === "new_objective" || run.target.conversation) && run.status === "succeeded") {
     const applied = context.graph.particles.find(p => p.type === "objective" &&
       [...(p.data.planning?.plans ?? []), ...(p.data.planning?.proposals ?? [])].some(plan => plan.researchRunId === run.id))

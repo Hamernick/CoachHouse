@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import OpenAI from "openai"
 import { createHash } from "node:crypto"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
-import { managedLocalStopRequestAllowed, managedNormalChatDeployment } from "@/features/workspace-ai/server/managed-chat-session"
+import { managedLocalStopRequestAllowed, managedNormalChatDeployment, refreshStoppedManagedChatTurn } from "@/features/workspace-ai/server/managed-chat-session"
 import { knowledgeDisclosure } from "@/features/workspace-ai/server/knowledge-evidence"
 import { runManagedQuestionResponse, parseManagedQuestionArguments, managedNormalChatStopOperationId, stopManagedNormalChatTurn, managedNormalChatConfigurationHash, runManagedNormalChatTurn, createManagedEventDiagnostics, createManagedSessionAdapter, ManagedSessionFailure } from "../../src/features/workspace-ai/server/managed-session"
 import { createManagedEvaluationHarness } from "../../src/features/workspace-ai/server/managed-boundary"
@@ -1205,6 +1205,18 @@ const commercialFixtureTerms = { generationEnabled: true, memberBillingEnabled: 
 
 describe("explicit managed Stop terminal recovery", () => {
   afterEach(() => { vi.unstubAllEnvs(); chatRpc.mockReset() })
+
+  it("passively settles a previously stopped run with one metadata GET and no provider submission", async () => {
+    const f = explicitStopFixture()
+    expect(await refreshStoppedManagedChatTurn(f.input)).toBe(true)
+    expect(await refreshStoppedManagedChatTurn(f.input)).toBe(true)
+    expect(f.calls.map(call => call.method)).toEqual(["GET"])
+    expect(f.input.port.cancel).not.toHaveBeenCalled()
+    expect(f.recovery.finalize).toHaveBeenCalledTimes(1)
+    f.saved({ state: "not_requested", runId: scope.runId })
+    expect(await refreshStoppedManagedChatTurn(f.input)).toBe(false)
+    expect(f.calls).toHaveLength(1)
+  })
 
   it("retains one claimed Sol input and one Stop across a lost connection", async () => {
     stubPlainCommercialFlags()

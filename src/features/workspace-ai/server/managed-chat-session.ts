@@ -566,19 +566,19 @@ export function managedNormalChatStopOperationId(runId: string) {
  * An existing/unknown claim never permits a second provider stop submission. */
 type ManagedExplicitStopInput = ManagedNormalChatStopInput & { loadRecoveryClient?: (providerProjectId: string) => Promise<OpenAI> }
 
-async function reconcileExplicitStop(input: ManagedExplicitStopInput, recovery: ManagedChatStopRecoveryPort,
-  claim: Awaited<ReturnType<ManagedNormalChatStopInput["port"]["cancel"]>>): Promise<ManagedNormalChatStopResult> {
+async function reconcileRecordedStop(input: ManagedExplicitStopInput, recovery: ManagedChatStopRecoveryPort,
+  claim?: Awaited<ReturnType<ManagedNormalChatStopInput["port"]["cancel"]>>): Promise<ManagedNormalChatStopResult> {
   const { port } = input, runId = port.runId, unknown = { state: "unknown" as const, runId }
   const saved = await recovery.read()
   if (saved.runId !== runId || saved.state === "unknown" || saved.state === "not_requested") return unknown
   if (saved.state === "settled") return { state: "existing", runId }
   if (saved.providerProjectId !== localChatPin.providerProjectId || !Number.isFinite(Date.parse(saved.stopRequestedAt))
     || !saved.providerSessionId.trim() || !saved.rootTurnId.trim()
-    || (claim.state === "claimed" && (!claim.dispatch || claim.providerSessionId !== saved.providerSessionId))) return unknown
+    || (claim?.state === "claimed" && (!claim.dispatch || claim.providerSessionId !== saved.providerSessionId))) return unknown
   const client = await (input.loadRecoveryClient ? input.loadRecoveryClient(saved.providerProjectId) : input.loadClient())
   if (client.project !== saved.providerProjectId || client.baseURL !== "https://api.openai.com/v1") return unknown
   // An existing/unbound stop claim authorizes no repeat cancellation or input.
-  if (claim.state === "claimed") {
+  if (claim?.state === "claimed") {
     let requestId: string | null = null
     try {
       const sent = await client.beta.agents.sessions.events.create(saved.providerSessionId, { "Idempotency-Key": input.operationId,
@@ -594,7 +594,7 @@ async function reconcileExplicitStop(input: ManagedExplicitStopInput, recovery: 
         providerRequestId: requestId, transport: "unknown" }) } catch { /* Terminal metadata may still resolve this Stop. */ }
     }
   }
-  // One metadata GET per explicit Stop. No session history, output items or replay.
+  // Metadata for the original root only. A passive read never sends a cancellation.
   const observed = await client.beta.agents.sessions.turns.retrieve(saved.rootTurnId, { session_id: saved.providerSessionId },
     { maxRetries: 0, timeout: 15000 }).withResponse()
   const turn = observed.data
@@ -607,13 +607,22 @@ async function reconcileExplicitStop(input: ManagedExplicitStopInput, recovery: 
   return settled.runId === runId && settled.state === "settled" ? { state: "existing", runId } : unknown
 }
 
+/** Observe an already requested cancellation after a disconnect or timeout. */
+export async function refreshStoppedManagedChatTurn(input: ManagedExplicitStopInput): Promise<boolean> {
+  if (!input.port.recovery) return false
+  try {
+    const result = await reconcileRecordedStop(input, input.port.recovery)
+    return result.state === "existing"
+  } catch { return false }
+}
+
 export async function stopManagedNormalChatTurn(input: ManagedExplicitStopInput): Promise<ManagedNormalChatStopResult> {
   const { port } = input, runId = port.runId
   let sessionId: string | null = null, requestId: string | null = null
   try {
     const claim = await port.cancel({ operationId: input.operationId })
     if (claim.runId !== runId || claim.state === "unknown") return { state: "unknown", runId }
-    if (port.recovery) return await reconcileExplicitStop(input, port.recovery, claim)
+    if (port.recovery) return await reconcileRecordedStop(input, port.recovery, claim)
     if (claim.state === "existing" || claim.state === "unbound") return { state: claim.state, runId }
     if (!claim.dispatch) return { state: "unknown", runId }
     sessionId = claim.providerSessionId

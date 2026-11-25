@@ -39,6 +39,7 @@ import { ManagedPlanFormPreview } from "./managed-plan-form-preview"
 import { ResearchChatReply } from "./research-chat-response"
 import { ResearchConversationView } from "./research-conversation-view"
 import { useResearchConversation } from "./use-research-conversation"
+import { useChatRecovery } from "../hooks/use-chat-recovery"
 import { WorkspaceChatKitReview } from "./workspace-chatkit-review"
 
 type Props = Omit<NewObjectiveTarget, "mode"> & {
@@ -155,7 +156,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
         setQuote(null)
         const why = "failure" in result ? result.failure?.code ?? null : null
         setReason(why)
-        if (!limitReason(why)) setError(why === "ai_disabled" ? "" : result.error || "Chat is unavailable.")
+        if (!limitReason(why)) setError(why === "ai_disabled" || why === "staging_capacity_busy" ? "" : result.error || "Chat is unavailable.")
         quoteUnavailable.current = true
         return
       }
@@ -239,6 +240,8 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
   }, [verified, workReceipt, onWorkAdded])
   const usable = current && !current.unavailable && current.rootId === selection ? current : undefined
   const awaiting = usable?.status === "running" || usable?.status === "reconciling"
+  useChatRecovery(!sending && reason === "staging_capacity_busy", refreshQuote)
+  useChatRecovery(Boolean(held && !receipt && !sending && verified), conversation.retry)
   const reviewed = !usable?.applied && usable?.responseKind === "proposal" && usable.status === "succeeded"
   const parent = usable?.id ?? null
   const approved = !quote?.embedding || Boolean(approval && approval.parent === parent && approval.maximumCredits === quote.maximumCredits && approval.tariffVersion === quote.tariffVersion)
@@ -277,7 +280,9 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
             rejectChangedSources()
           } else {
             if ([409, 413, 422].includes(response.status)) change({ attempt: null })
-            setError(typeof result?.error === "string" ? result.error : "Message unavailable. Check the saved chat.")
+            if (result?.failure?.code === "staging_capacity_busy") {
+              denial = "staging_capacity_busy"; setReason(denial); setQuote(null); setError("")
+            } else setError(typeof result?.error === "string" ? result.error : "Message unavailable. Check the saved chat.")
           }
         }
         return
@@ -292,6 +297,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
           denial = event.reason; setReason(event.reason)
           if (event.reason === "sources_changed") rejectChangedSources()
           else change({ attempt: null })
+          if (event.reason === "staging_capacity_busy") { setQuote(null); setError("") }
           if (event.reason === "conversation_changed") setError("This chat is unavailable. Reopen it or start a new chat.")
         } else { confirmed = true; if (event.kind === "complete") setPartial(event.text) }
       })
@@ -384,13 +390,10 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
           panel={sending && <>{activity && <p role="status" className="text-xs text-muted-foreground">{activity}</p>}
             {partial && !partial.trimStart().startsWith("{") && <ResearchChatReply text={partial} />}</>} />)}
         {verified && !sending && usable && (awaiting || reviewed) && <WorkspaceChatKitReview key={usable.id} userId={userId} runId={usable.id} target={usable.target ?? target}
-          disabled={disabled} onBusy={setReviewBusy} onProposal={onProposal} onStatus={(id, status) => { if (status !== usable.status) void conversation.record(id, status) }} />}
+          disabled={disabled} onBusy={setReviewBusy} onProposal={onProposal} onStatus={(id, status) => { if (status !== usable.status) { void conversation.record(id, status); void refreshQuote() } }} />}
       </div>
     </div>}
     {minimized && historyError}
-    {draft?.attempt && !sending && !financialReason && <p className="rounded-xl border bg-card px-3 py-2 text-sm text-card-foreground" role="status">
-      This message has no confirmed receipt yet. <Button type="button" variant="link" onClick={() => void conversation.retry()}>Check saved chat</Button>
-    </p>}
     {conversation.error !== chatRoleRequired && (financialReason || error) && <p role="status" className="rounded-xl border bg-card px-3 py-2 text-sm text-card-foreground">{financialReason || error}</p>}
     {(!quote?.billingMode && (quote || financialReason)) && <ManagedChatCreditStatus organizationId={organizationId} maximum={quote?.maximumCredits ?? 0} reason={reason} onRefresh={() => void refreshQuote()} />}
     {quote?.embedding && !sending && !awaiting && <ChatKitDocumentConsent key={JSON.stringify([parent, revision, quote.tariffVersion])} target={target} parent={parent} approved={approved} onApprove={setApproval} />}

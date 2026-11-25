@@ -1,3 +1,4 @@
+import type { WorkspaceAiRunsTable } from "./workspace_ai_runs"
 import type { OrganizationBrandKitsTable } from "./organization_brand_kits"
 import type { OrganizationFormsTable, OrganizationFormVersionsTable, OrganizationWorkspacePlacementsTable, OrganizationFormSourceOperationsTable, OrganizationFormSourceCutoversTable, OrganizationFormCanvasClocksTable } from "./organization_forms"
 import type { DocumentCollaborationRoomsTable, DocumentCollaborationUpdatesTable, DocumentFileVersionsTable, DocumentVersionOperationsTable } from "./document_collaboration"
@@ -264,6 +265,7 @@ export type { GoogleDriveConnectionsTable } from "./google_drive_connections"
 export type { OrganizationExternalDocumentsTable } from "./organization_external_documents"
 
 export type PublicTables = {
+  workspace_ai_runs: WorkspaceAiRunsTable
   organization_forms: OrganizationFormsTable
   organization_form_versions: OrganizationFormVersionsTable
   organization_workspace_placements: OrganizationWorkspacePlacementsTable

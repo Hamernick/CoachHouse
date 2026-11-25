@@ -168,11 +168,11 @@ test("an interrupted turn reopens its later durable receipt without dispatching 
   const editor = page.getByRole("textbox", { name: "Message" })
   await editor.fill(prompt)
   await editor.press("Enter")
-  await expect(page.getByRole("button", { name: "Check saved chat" })).toBeVisible()
+  await expect.poll(() => sends).toBe(1)
+  await expect(page.getByRole("button", { name: "Check saved chat" })).toHaveCount(0)
   await expect(editor).toHaveValue(prompt)
   known = true
-  await page.reload()
-  await expect(page.getByText("Recovered reply", { exact: true })).toBeVisible()
+  await expect(page.getByText("Recovered reply", { exact: true })).toBeVisible({ timeout: 12000 })
   await expect(editor).toHaveValue("")
   expect(sends).toBe(1)
   expect(stops).toBe(0)
@@ -208,4 +208,32 @@ test("literal prose survives, while selected context requires current source aut
   await page.getByRole("button", { name: "Remove selected context" }).click()
   await expect(editor).toHaveValue("Keep @{literal}. Consult  ")
   expect(sent).toBe(0)
+})
+
+test("a held chat turn recovers without exposing the planning form or asking for a status check", async ({ page }) => {
+  const id = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
+  let settled = false, reads = 0, sends = 0
+  await page.route("**/__fixture/conversation", route => {
+    const entry = { id, rootId: id, turn: 1, prompt: "My existing question", unavailable: false,
+      summary: null, status: settled ? "canceled" : "running" }
+    return route.fulfill({ json: { entries: [entry], ...(route.request().postDataJSON().rootId ? { turns: [entry] } : {}) } })
+  })
+  await page.route("**/__fixture/quote", route => route.fulfill({ json: settled ? { maximumCredits: 0, tariffVersion: "personal" } :
+    { error: "Chat is unavailable.", failure: { code: "staging_capacity_busy" } } }))
+  await page.route("**/__fixture/revision-read", route => {
+    reads++
+    return route.fulfill({ json: { run: { version: 1, id, status: settled ? "canceled" : "running", result: null,
+      resultRevision: null, credits: null, applicability: "unavailable" } } })
+  })
+  await page.route("**/api/workspace-ai/chatkit", route => { sends++; return route.abort() })
+  await page.goto("/?revisions&new-objective&staging-quote&chat=managed")
+  await expect.poll(() => reads).toBeGreaterThan(0)
+  await expect(page.getByRole("form", { name: "Plan a new objective" })).toHaveCount(0)
+  await expect(page.getByText("Chat is unavailable.", { exact: true })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Check status", exact: true })).toHaveCount(0)
+  await page.getByRole("textbox", { name: "Message" }).fill("My next question")
+  settled = true
+  await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled({ timeout: 12000 })
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("My next question")
+  expect(sends).toBe(0)
 })

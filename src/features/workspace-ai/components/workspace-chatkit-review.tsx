@@ -13,7 +13,7 @@ export function WorkspaceChatKitReview({ runId, userId, target, disabled, onProp
   onStatus: (id: string, status: string) => void
   onBusy: (busy: boolean) => void
 }) {
-  return <WorkspaceResearch restoreRunId={runId} target={target} userId={userId} stale={disabled}
+  return <WorkspaceResearch backgroundReview restoreRunId={runId} target={target} userId={userId} stale={disabled}
     onProposal={onProposal && (async (result, draft, placement) => {
       const applied = await onProposal(result, draft, placement)
       if (applied) onStatus(runId, "applied")

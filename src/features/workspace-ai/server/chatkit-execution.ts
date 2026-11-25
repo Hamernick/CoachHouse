@@ -54,7 +54,7 @@ export async function executeChatKitTurn(request: Request, addFundingToWork?: Ad
           const response = await executeWorkspaceResearch(research, phase => emit({ activity: researchPhaseLabels[phase] }), delta => emit({ delta }), addFundingToWork,
             turn.uploadedBudget && { ...turn.uploadedBudget, root: turn.root, actorId: turn.actor })
           const result = await response.json()
-          if (!response.ok && result.reserved === false && ["credits_unavailable", "usage_limit", "sources_changed", "conversation_changed"].includes(result.failure?.code)) {
+          if (!response.ok && result.reserved === false && ["credits_unavailable", "usage_limit", "staging_capacity_busy", "sources_changed", "conversation_changed"].includes(result.failure?.code)) {
             emit({ admissionDenied: result.failure.code })
             return
           }
