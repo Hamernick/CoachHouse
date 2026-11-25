@@ -2,7 +2,8 @@
 
 import { useCanvasDocumentSource } from "@/components/workspace/workspace-canvas-source-context"
 
-import { useCallback, useState, type RefObject } from "react"
+import { useCallback, useEffect, useState, type RefObject } from "react"
+import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -17,7 +18,39 @@ import { useDocumentPreviewUrl } from "../hooks/use-document-preview-url"
 import type { LibraryItem } from "./documents-library-items"
 import { DocumentPdfViewer } from "./document-pdf-viewer"
 
-function DocumentPreviewContent({ item, organizationId }: { item: LibraryItem; organizationId?: string }) {
+function DocumentTextPreview({ url }: { url: string }) {
+  const [text, setText] = useState<string>()
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    void (async () => {
+      try {
+        const response = await fetch(url, { cache: "no-store", signal: controller.signal })
+        if (!response.ok || !response.body) throw new Error("Preview unavailable")
+        const reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        let content = "", remaining = 1_000_000
+        try {
+          while (remaining > 0) {
+            const { done, value } = await reader.read()
+            if (done) break
+            content += decoder.decode(value.subarray(0, remaining), { stream: true })
+            remaining -= value.byteLength
+          }
+        } finally { await reader.cancel().catch(() => undefined) }
+        if (!controller.signal.aborted) setText(content + decoder.decode() + (remaining <= 0 ? "\n\nPreview truncated. Open the original to read the entire file." : ""))
+      } catch {
+        if (!controller.signal.aborted) setError(true)
+      }
+    })()
+    return () => controller.abort()
+  }, [url])
+  if (error) return <p role="alert" className="p-4 text-sm">This preview could not be displayed.</p>
+  if (text === undefined) return <Skeleton className="size-full" aria-label="Loading document preview" />
+  return <pre className="size-full overflow-auto whitespace-pre-wrap break-words p-4 text-sm">{text}</pre>
+}
+
+function DocumentPreviewContent({ item, organizationId, fullScreen }: { item: LibraryItem; organizationId?: string; fullScreen: boolean }) {
   useCanvasDocumentSource("file", item.uploadedFile?.id)
   const driveThumbnail = Boolean(item.driveDocument)
   const preview = useDocumentPreviewUrl(
@@ -27,6 +60,9 @@ function DocumentPreviewContent({ item, organizationId }: { item: LibraryItem; o
     { organizationId, imageResponse: driveThumbnail, revalidate: true },
   )
   const originalUrl = preview.url ? (item.driveDocument?.webViewLink ?? preview.url) : null
+  const mime = item.uploadedFile?.mimeType ??
+    (item.row?.source === "upload" ? item.row.document?.mime : item.row?.source === "policy" ? item.row.policy.document?.mime : null)
+  const textPreview = fullScreen && mime?.startsWith("text/")
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const onPreviewError = useCallback(
     () => setFailedUrl(preview.url),
@@ -45,7 +81,7 @@ function DocumentPreviewContent({ item, organizationId }: { item: LibraryItem; o
           {driveThumbnail ? "Google Drive thumbnail preview" : "Document preview"}
         </DialogDescription>
       </DialogHeader>
-      <div className="bg-muted/40 flex h-[65dvh] min-h-0 items-center justify-center overflow-hidden rounded-lg">
+      <div className={cn("bg-muted/40 flex min-h-0 items-center justify-center overflow-hidden rounded-lg", fullScreen ? "flex-1" : "h-[65dvh]")}>
         {error ? (
           <div className="flex flex-col items-center gap-2 p-4">
             <p role="alert" className="text-sm">
@@ -77,14 +113,16 @@ function DocumentPreviewContent({ item, organizationId }: { item: LibraryItem; o
             className="size-full object-contain"
             onError={() => setFailedUrl(preview.url)}
           />
-        ) : (
+        ) : textPreview ? (
+          <DocumentTextPreview key={preview.url} url={preview.url} />
+        ) : !fullScreen || item.fileType === "pdf" ? (
           <DocumentPdfViewer
             key={preview.url}
             url={preview.url}
             name={item.name}
             onError={onPreviewError}
           />
-        )}
+        ) : <p className="p-4 text-sm text-muted-foreground">Open the original to view this file type.</p>}
       </div>
       {originalUrl ? (
         <div className="flex justify-end">
@@ -104,11 +142,13 @@ export function DocumentPreviewDialog({
   organizationId,
   onClose,
   returnFocusRef,
+  fullScreen = false,
 }: {
   item: LibraryItem | null
   organizationId?: string
   onClose: () => void
   returnFocusRef: RefObject<HTMLButtonElement | null>
+  fullScreen?: boolean
 }) {
   return (
     <Dialog
@@ -119,7 +159,9 @@ export function DocumentPreviewDialog({
     >
       <DialogContent
 
-        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-3xl"
+        className={fullScreen
+          ? "inset-0 flex h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col rounded-none border-0 p-4 sm:max-w-none sm:p-6"
+          : "max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-3xl"}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           returnFocusRef.current?.focus()
@@ -130,6 +172,7 @@ export function DocumentPreviewDialog({
             key={`${item.id}:${item.previewVersion}`}
             item={item}
             organizationId={organizationId}
+            fullScreen={fullScreen}
           />
         ) : null}
       </DialogContent>

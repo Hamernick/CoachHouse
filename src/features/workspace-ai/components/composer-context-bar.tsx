@@ -1,10 +1,10 @@
 "use client"
 
-import { useContext, useEffect, useId, useRef, useState } from "react"
-import { FileText, Files, FolderOpen, LayoutGrid, List, Plus, Search, Upload } from "lucide-react"
+import { useContext, useEffect, useId, useRef, useState, type KeyboardEvent } from "react"
+import dynamic from "next/dynamic"
+import { FileText, Files, FolderOpen, LayoutGrid, List, Maximize2, Plus, Search, Upload } from "lucide-react"
 import { chatComposerContextClass } from "@/components/workspace/workspace-chat-loading"
 import { Button } from "@/components/ui/button"
-import { Command, CommandInput, CommandItem, CommandList } from "@/components/ui/command"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -16,6 +16,10 @@ import { cn } from "@/lib/utils"
 import { composerFileReference, matchesComposerFile, useComposerFileContentMatches, useComposerFileLibrary } from "./composer-file-library"
 import { restoreWorkspaceComposerSources } from "../context-actions"
 import type { NewObjectiveTarget } from "../research-types"
+import type { LibraryItem } from "@/components/organization/org-profile-card/tabs/documents-tab/components/documents-library-items"
+
+const FilePreview = dynamic(() => import("@/components/organization/org-profile-card/tabs/documents-tab/components/document-preview-dialog").then(module => module.DocumentPreviewDialog))
+const NotePreview = dynamic(() => import("@/features/workspace-particles/client").then(module => module.ParticleNoteDocumentDialog))
 
 type Props = {
   disabled: boolean
@@ -151,8 +155,8 @@ function FileBrowserEmpty({ state, onAction, action }: {
   </div>
 }
 
-type FilesSurface = "quick" | "browse" | null
-type FileChoice = { id: string; title: string; updatedAt?: string | null; reference?: ComposerContextReference; source?: ComposerContextItem }
+type FilesSurface = "quick" | "browse" | "viewer" | null
+type FileChoice = { id: string; title: string; updatedAt?: string | null; reference?: ComposerContextReference; source?: ComposerContextItem; item?: LibraryItem }
 type FilePickerProps = Props & { surface: FilesSurface; setSurface: React.Dispatch<React.SetStateAction<FilesSurface>> }
 
 function FileUpdated({ updatedAt }: { updatedAt?: string | null }) {
@@ -175,23 +179,26 @@ function FilesPicker(props: Props) {
 function DocumentsFilesPicker({ scope, ...props }: FilePickerProps & { scope: ComposerFileLibraryScope }) {
   const library = useComposerFileLibrary(scope)
   const scopeKey = JSON.stringify([scope.userId, scope.organizationId, props.target.canvasId])
-  return <FilesPickerContent key={scopeKey} {...props} library={library} scopeKey={scopeKey} openDocuments={scope.openDocuments} />
+  return <FilesPickerContent key={scopeKey} {...props} library={library} scopeKey={scopeKey} libraryOrganizationId={scope.organizationId} openDocuments={scope.openDocuments} />
 }
 
-function FilesPickerContent({ disabled, mode, target, search, attach, upload, focusMessage, surface, setSurface, library, scopeKey = "", openDocuments }: FilePickerProps & {
+function FilesPickerContent({ disabled, mode, target, search, attach, upload, focusMessage, surface, setSurface, library, scopeKey = "", libraryOrganizationId, openDocuments }: FilePickerProps & {
   library?: ReturnType<typeof useComposerFileLibrary>
   scopeKey?: string
+  libraryOrganizationId?: string
   openDocuments?: () => void
 }) {
   const [query, setQuery] = useState("")
   const [grid, setGrid] = useState(false)
   const [selectionError, setSelectionError] = useState("")
   const [retry, setRetry] = useState(0)
+  const [preview, setPreview] = useState<LibraryItem | null>(null)
   const [checkingId, setCheckingId] = useState<string | null>(null)
   const [result, setResult] = useState<{ search: Props["search"]; mode: Props["mode"]; query: string; files: ComposerContextItem[]; failed: boolean }>()
   const trigger = useRef<HTMLButtonElement>(null)
   const browserSearch = useRef<HTMLInputElement>(null)
-  const closeAction = useRef<"browse" | "attach" | "documents" | null>(null)
+  const closeAction = useRef<"browse" | "attach" | "documents" | "viewer" | null>(null)
+  const quickList = useRef<HTMLUListElement>(null)
   const selection = useRef<symbol | null>(null)
   const live = useRef({ surface, disabled, mode, attach, library })
   live.current = { surface, disabled, mode, attach, library }
@@ -201,7 +208,7 @@ function FilesPickerContent({ disabled, mode, target, search, attach, upload, fo
   const term = query.trim()
   const queryText = term.toLocaleLowerCase().replace(/\s+/g, " ")
   const { hits, searching } = useComposerFileContentMatches(target, scopeKey, queryText,
-    surface !== null && queryText.length >= 3 && Boolean(library?.items.some(item => item.uploadedFile)))
+    (surface === "quick" || surface === "browse") && queryText.length >= 3 && Boolean(library?.items.some(item => item.uploadedFile)))
 
   useEffect(() => {
     if (!enabled) return
@@ -220,7 +227,7 @@ function FilesPickerContent({ disabled, mode, target, search, attach, upload, fo
   const current = enabled && result?.search === search && result.mode === mode && result.query === term ? result : null
   const files: FileChoice[] = library
     ? library.items.filter(item => matchesComposerFile(item, queryText, hits))
-      .map(item => ({ id: item.id, title: item.name, updatedAt: item.updatedAt, reference: composerFileReference(item) }))
+      .map(item => ({ id: item.id, title: item.name, updatedAt: item.updatedAt, reference: composerFileReference(item), item }))
     : (current?.files ?? []).map(source => ({ id: source.id, title: source.title, source }))
   const browsing = syncedLibrary || mode !== "none"
   const state = !browsing ? "unavailable" :
@@ -253,12 +260,53 @@ function FilesPickerContent({ disabled, mode, target, search, attach, upload, fo
     closeFiles()
     openDocuments()
   }
+  function unavailable() {
+    if (live.current.surface === "quick") setSelectionError("This file can’t be added to this chat.")
+    else openLibrary()
+  }
+  function openPreview(item?: LibraryItem) {
+    if (!item) return
+    if (item.href) {
+      try {
+        const address = new URL(item.href, window.location.origin)
+        if (address.protocol !== "https:" && (address.protocol !== "http:" || address.origin !== window.location.origin))
+          throw new Error("Invalid document address")
+        window.open(address.href, "_blank", "noopener,noreferrer")
+        closeFiles()
+      } catch {
+        setSelectionError("This file could not be opened.")
+      }
+      return
+    }
+    selection.current = null
+    setCheckingId(null)
+    closeAction.current = "viewer"
+    setPreview(item)
+    setSurface("viewer")
+  }
+  function closePreview() {
+    setPreview(null)
+    closeFiles()
+  }
+  function navigateQuickFiles(event: KeyboardEvent<HTMLElement>) {
+    const searchFocused = event.target instanceof HTMLInputElement
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && !(searchFocused && event.key === "Enter")) return
+    const buttons = Array.from(quickList.current?.querySelectorAll<HTMLButtonElement>("[data-file-context]:enabled") ?? [])
+    if (!buttons.length) return
+    const current = buttons.findIndex(button => button === event.target)
+    if (current < 0 && !searchFocused) return
+    event.preventDefault()
+    if (event.key === "Enter") { buttons[0].click(); return }
+    const next = current < 0 ? (event.key === "ArrowDown" ? 0 : buttons.length - 1) :
+      (current + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length
+    buttons[next].focus()
+  }
   async function choose(file: FileChoice) {
     if (disabled || checkingId === file.id) return
     if (file.source) { addSource(file.source); return }
     const reference = file.reference
     if (!reference || mode === "none" || (mode === "native" && !reference.id.startsWith("document:"))) {
-      openLibrary()
+      unavailable()
       return
     }
     const request = Symbol()
@@ -274,7 +322,7 @@ function FilesPickerContent({ disabled, mode, target, search, attach, upload, fo
         return
       }
       if (authorized) addSource({ ...authorized, group: "Documents", available: true })
-      else openLibrary()
+      else unavailable()
     } catch {
       if (selection.current === request) setSelectionError("Could not check this file. Try again.")
     } finally {
@@ -310,23 +358,36 @@ function FilesPickerContent({ disabled, mode, target, search, attach, upload, fo
           const action = closeAction.current
           if (!action) return
           event.preventDefault()
-          if (action === "browse") return
+          if (action === "browse" || action === "viewer") return
           closeAction.current = null
           if (action === "attach") focusMessage()
         }}>
-        <Command shouldFilter={false}>
-          {browsing && <CommandInput aria-label="Search workspace files" placeholder="Search workspace files…" value={query} onValueChange={changeQuery} />}
-          <CommandList>
-            {!files.length && <p role="status" className="px-3 py-4 text-sm text-muted-foreground">{fileStatus[state].title}</p>}
-            {files.slice(0, 6).map(file => <CommandItem key={file.id} value={file.id} className={rowClass}
-              disabled={checkingId === file.id} aria-busy={checkingId === file.id}
-              onSelect={() => void choose(file)}><FileText aria-hidden /><span className="min-w-0 flex-1">
-                <span className="block truncate">{file.title}</span>
-                <FileUpdated updatedAt={file.updatedAt} />
-              </span>
-            </CommandItem>)}
-          </CommandList>
-        </Command>
+        <div onKeyDown={navigateQuickFiles}>
+          {browsing && <div className="relative border-b">
+            <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input type="search" aria-label="Search workspace files" placeholder="Search workspace files…" value={query}
+              className="h-10 rounded-none border-0 ps-9 shadow-none focus-visible:ring-inset"
+              onChange={event => changeQuery(event.target.value)} />
+          </div>}
+          <ul ref={quickList} aria-label="Files" className="max-h-[300px] overflow-y-auto overscroll-contain p-1">
+            {!files.length && <li><p role="status" className="px-3 py-4 text-sm text-muted-foreground">{fileStatus[state].title}</p></li>}
+            {files.slice(0, 6).map(file => <li key={file.id} className="group/file flex min-w-0 items-center rounded-lg focus-within:bg-accent hover:bg-accent">
+              <Button type="button" variant="ghost" size="sm" data-file-context
+                className={cn(rowClass, "h-auto min-w-0 flex-1 justify-start whitespace-normal py-1.5 text-left font-normal")}
+                disabled={checkingId === file.id} aria-busy={checkingId === file.id}
+                onClick={() => void choose(file)}><FileText aria-hidden className="text-muted-foreground" /><span className="min-w-0 flex-1">
+                  <span className="block truncate">{file.title}</span>
+                  <FileUpdated updatedAt={file.updatedAt} />
+                </span>
+              </Button>
+              {file.item && (file.item.href || file.item.note || file.item.previewPath) && <Button
+                type="button" variant="ghost" size="icon" className="size-8 shrink-0 touch-manipulation [@media(pointer:coarse)]:size-11"
+                aria-label={`Open ${file.title} full screen`} title="Open full screen" onClick={() => openPreview(file.item)}>
+                <Maximize2 aria-hidden />
+              </Button>}
+            </li>)}
+          </ul>
+        </div>
         {selectionError && <p role="alert" className="px-3 pb-2 text-sm text-destructive">{selectionError}</p>}
         {(browsing || upload) && <div className="flex justify-between gap-1 border-t p-1">
           {browsing && <Button type="button" variant="ghost" size="sm" onClick={() => {
@@ -388,6 +449,9 @@ function FilesPickerContent({ disabled, mode, target, search, attach, upload, fo
         </div>
       </DialogContent>
     </Dialog>
+    {surface === "viewer" && (preview?.note
+      ? <NotePreview note={preview.note} organizationId={libraryOrganizationId ?? target.organizationId} editable={false} fullScreen onClose={closePreview} returnFocusRef={trigger} />
+      : <FilePreview item={preview} organizationId={libraryOrganizationId} fullScreen onClose={closePreview} returnFocusRef={trigger} />)}
   </>
 }
 
