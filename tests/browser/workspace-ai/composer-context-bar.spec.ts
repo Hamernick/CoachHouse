@@ -35,7 +35,11 @@ test("choose an objective and add a file from the list or grid browser", async (
   const bar = page.locator("[data-composer-context-bar]")
   const message = page.getByRole("textbox", { name: "Message" })
   await expect(bar).toBeVisible()
-  const composerSurface = (await page.locator("[data-composer-surface]").boundingBox())!
+  const composer = page.locator("[data-composer-surface]")
+  await expect(bar).toHaveCSS("border-top-width", "0px")
+  await expect(bar).not.toHaveCSS("border-top-left-radius", "0px")
+  await expect(composer).toHaveCSS("border-bottom-color", "rgba(0, 0, 0, 0)")
+  const composerSurface = (await composer.boundingBox())!
   const shelf = (await bar.boundingBox())!
   expect(shelf.x).toBeGreaterThan(composerSurface.x)
   expect(shelf.width).toBeLessThan(composerSurface.width)

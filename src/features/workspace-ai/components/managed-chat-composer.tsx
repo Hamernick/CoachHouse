@@ -257,7 +257,7 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
     onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation() } }}
     onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); void upload(event.dataTransfer.files) } }}
     onPaste={event => { if (event.clipboardData.files.length) { event.preventDefault(); void upload(event.clipboardData.files) } }}>
-    <div data-composer-surface className={`${chatComposerClass} z-10`}>
+    <div data-composer-surface className={`${chatComposerClass} z-10 ${work ? "border-b-transparent" : ""}`}>
       {(items.length > 0 || pickerKind) && <div className="absolute inset-x-0 bottom-full z-20 max-h-52 overflow-auto rounded-lg border bg-popover p-1 text-popover-foreground">
         {pickerKind && <input ref={filter} type="search" aria-label={pickerKind === "@" ? "Search workspace sources" : "Search commands"}
           placeholder={pickerKind === "@" ? "Search workspace sources…" : "Search commands…"} value={pickerQuery}

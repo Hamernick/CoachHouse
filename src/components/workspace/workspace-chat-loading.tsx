@@ -4,12 +4,12 @@ import ArrowUp from "lucide-react/dist/esm/icons/arrow-up"
 export const chatPanelClass = "flex h-[var(--workspace-chat-panel-height,min(34rem,60dvh))] min-w-0 flex-col"
 export const chatComposerClass = "nodrag nopan nowheel relative flex min-w-0 flex-col gap-1 rounded-2xl border border-border bg-background p-2 shadow-none"
 export const chatComposerFrameClass = "nodrag nopan nowheel relative isolate min-w-0"
-export const chatComposerContextClass = "relative mx-3 -mt-2 flex min-w-0 items-center gap-1 rounded-b-xl border border-t-0 bg-muted px-2 pt-3 pb-1 sm:mx-4"
+export const chatComposerContextClass = "relative mx-3 -mt-3 flex min-w-0 items-center gap-1 rounded-2xl bg-muted px-2 pt-4 pb-1 sm:mx-4"
 
 export function ChatComposerPlaceholder({ unavailable = false, contextBar = false }: { unavailable?: boolean; contextBar?: boolean }) {
   return <div className={chatComposerFrameClass} data-managed-composer data-chat-placeholder
     role="group" aria-label={unavailable ? "Chat composer unavailable" : "Loading chat composer"} aria-busy={!unavailable}>
-    <div data-composer-surface className={`${chatComposerClass} z-10`}>
+    <div data-composer-surface className={`${chatComposerClass} z-10 ${contextBar ? "border-b-transparent" : ""}`}>
       <div aria-hidden className="flex min-h-11 items-start px-1 pt-1.5">
         <div className="h-2.5 w-24 rounded-full bg-muted" />
       </div>
