@@ -191,7 +191,7 @@ function WorkspaceAiComposerContent({children,sourceScope,organizationName}:Prop
     className="h-8 min-h-8 w-full justify-start gap-1.5 rounded-lg px-2 has-[>svg]:px-2 text-sm font-normal shadow-none transition-none [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:min-h-11"
     onClick={() => setActive(!active)}><FileTextIcon aria-hidden />{active ? "Return to planning" : "Work on a document…"}</Button> : null
   const panel = <>
-    {(active || error || usage) && <section aria-label={usage ? "Usage" : "AI document assistance"} className="nodrag nopan nowheel flex min-w-0 flex-col gap-2 p-3 text-sm [&_button]:touch-manipulation [@media(pointer:coarse)]:[&_button]:min-h-11">
+    {(active || error || usage) && <section data-workspace-document-assistance aria-label={usage ? "Usage" : "AI document assistance"} className="nodrag nopan nowheel flex min-w-0 flex-col gap-2 p-3 text-sm [&_button]:touch-manipulation [@media(pointer:coarse)]:[&_button]:min-h-11">
       {active ? <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <DocumentContextPicker editors={editors} selected={bridge} organizationName={organizationName} disabled={pending} onSelect={setSelectedId} />
         <Button variant="ghost" size="sm" className="h-7 rounded-full text-xs" onClick={() => setUsage(!usage)}>{quote ? `${quote.maximumCredits} credits maximum · Usage` : "Usage"}</Button>

@@ -335,7 +335,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     {conversation.error !== chatRoleRequired && (financialReason || error) && <p role="status" className="rounded-xl border bg-card px-3 py-2 text-sm text-card-foreground">{financialReason || error}</p>}
     {(!quote?.billingMode && (quote || financialReason)) && <ManagedChatCreditStatus organizationId={organizationId} maximum={quote?.maximumCredits ?? 0} reason={reason} onRefresh={() => void refreshQuote()} />}
     {quote?.embedding && !sending && !awaiting && <ChatKitDocumentConsent key={JSON.stringify([parent, revision, quote.tariffVersion])} target={target} parent={parent} approved={approved} onApprove={setApproval} />}
-    {empty && <div role="region" aria-label="Chat conversation" className="px-4 pb-5 text-center">
+    {empty && <div role="region" aria-label="Chat conversation" data-chat-welcome className="px-4 pb-5 text-center">
       <p className="text-xl font-medium">{invitation}</p>
     </div>}
     <PlanningComposerSlot inlineObjective={Boolean(verified && draft)} disabled={disabled || sending || reviewBusy}>

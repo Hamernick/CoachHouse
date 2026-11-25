@@ -4,6 +4,51 @@ import { expect, test } from "@playwright/test"
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: "dark" })
 
+test("touch drags pan the canvas through the clear chat area", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
+  await page.route("**/__fixture/quote", route => route.fulfill({ json: { maximumCredits: 10, availableCredits: 30, tariffVersion: "fixture-v1" } }))
+  await page.goto("/?revisions&new-objective&staging-quote&chat=managed&visible-placement")
+  const editor = page.getByRole("textbox", { name: "Message" })
+  await editor.fill("Keep this draft")
+  const camera = () => page.locator(".react-flow__viewport").evaluate(el => {
+    const matrix = new DOMMatrixReadOnly(getComputedStyle(el).transform)
+    return { x: matrix.e, y: matrix.f, zoom: matrix.a }
+  })
+  const input = await page.context().newCDPSession(page)
+  async function swipe(x: number, y: number) {
+    await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+    for (const distance of [12, 24, 40, 56]) {
+      await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + distance, y: y + distance }] })
+    }
+    await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+  }
+
+  const start = await camera()
+  await swipe(250, 120)
+  await expect.poll(async () => (await camera()).x).toBeCloseTo(start.x + 56, 0)
+  const welcome = await page.getByRole("region", { name: "Chat conversation" }).boundingBox()
+  if (!welcome) throw new Error("The chat welcome area is missing.")
+  const beforeChatDrag = await camera()
+  await swipe(welcome.x + 18, welcome.y + welcome.height / 2)
+  await expect.poll(() => camera()).toEqual({
+    x: beforeChatDrag.x + 56, y: beforeChatDrag.y + 56, zoom: beforeChatDrag.zoom,
+  })
+  await expect(editor).toHaveValue("Keep this draft")
+  await page.getByRole("button", { name: "Add files and more" }).tap()
+  await expect(page.getByRole("menuitem", { name: "Attach a file" })).toBeVisible()
+  await page.keyboard.press("Escape")
+
+  const beforePinch = await camera()
+  const pinch = (radius: number) => [{ id: 0, x: 210 - radius, y: 120 }, { id: 1, x: 210 + radius, y: 120 }]
+  await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: pinch(28) })
+  for (const radius of [36, 44, 56]) {
+    await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: pinch(radius) })
+  }
+  await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+  await expect.poll(async () => (await camera()).zoom).toBeGreaterThan(beforePinch.zoom)
+})
+
 test("narrow touch composer supports IME, multiline and command dismissal in an empty chat", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" })
   let sends = 0

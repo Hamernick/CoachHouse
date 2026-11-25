@@ -550,6 +550,18 @@ html body:has([data-public-home-landing]) {
   touch-action: none;
 }
 
+@media (pointer: coarse) {
+  /* Keep the clear space around the anchored chat available for canvas gestures. */
+  [data-workspace-canvas-chat]:has([data-workspace-chat-session]:not([hidden] *)) {
+    pointer-events: none;
+  }
+
+  [data-workspace-canvas-chat] [data-workspace-chat-session] > :not([data-chat-welcome], [aria-hidden="true"]),
+  [data-workspace-canvas-chat] [data-workspace-document-assistance] {
+    pointer-events: auto;
+  }
+}
+
 /* React Flow's explicit pointer-events must not bypass a modal menu's
    outside-click lock and activate nodes behind the nonmodal drawer. */
 body[style*="pointer-events: none"] .workspace-flow,
