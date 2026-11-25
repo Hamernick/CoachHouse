@@ -7,6 +7,8 @@ import { usePlanningComposer } from "./planning-composer-context"
 export const WorkComposerContext = createContext<{
   toolbarRef?: RefCallback<HTMLDivElement>
   createObjective?: (title: string) => Promise<boolean>
+  objectives?: readonly { id: string; title: string }[]
+  openObjective?: (id: string) => boolean
 } | null>(null)
 
 export function useWorkObjectiveCommand() {

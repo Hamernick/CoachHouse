@@ -3,6 +3,7 @@
 import { useContext, useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react"
 import { objectiveCommand, objectiveTitleLimit, readObjectiveCommand, type ComposerCommands } from "@/lib/workspace/composer-commands"
 import { ComposerAddMenu } from "./composer-add-menu"
+import { ComposerContextBar } from "./composer-context-bar"
 import ArrowUp from "lucide-react/dist/esm/icons/arrow-up"
 import Square from "lucide-react/dist/esm/icons/square"
 import { Button } from "@/components/ui/button"
@@ -155,6 +156,28 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
     }
   }
   const locked = frozen || Boolean(draft.attempt) || Boolean(draft.parts) || savingObjective
+  function attachWorkspaceFile(file: ComposerContextItem) {
+    const nativeDocument = file.id.startsWith("document:")
+    if (locked || busy || objectiveMode || sources === "none" || (sources === "native" && !nativeDocument))
+      return "This file is unavailable for this chat."
+    const current = draft.refs.filter(ref => text.includes(ref.token))
+    if (current.some(ref => ref.id === file.id)) return null
+    if (sources === "native" && current.length) return "Remove the selected document before adding another."
+    try {
+      const fileRef = context.control.select(file)
+      const separator = text && !/\s$/.test(text) ? " " : ""
+      const next = text + separator + fileRef.token + " "
+      if (next.length > 2000) {
+        context.control.remove(fileRef.id)
+        return "Shorten your message before adding this file."
+      }
+      setDismissed(next)
+      change({ text: next, refs: [...current, fileRef] })
+      return null
+    } catch (cause) {
+      return cause instanceof Error ? cause.message : "This file could not be added."
+    }
+  }
   function edit(value: string) {
     setPickerKind(null)
     setDismissed(null)
@@ -274,5 +297,8 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
           aria-label={objectiveMode ? "Add objective" : "Send message"}
           disabled={locked || busy || (objectiveMode ? !objectiveReady : !text.trim() || sendDisabled || context.control.access?.checking)}><ArrowUp aria-hidden /></Button>}
     </div>
+    {work && <ComposerContextBar disabled={locked || busy || objectiveMode} mode={sources} search={search}
+      attach={attachWorkspaceFile} focusMessage={() => field.current?.focus({ preventScroll: true })}
+      upload={draft.attachment ? undefined : () => picker.current?.click()} />}
   </form>
 }

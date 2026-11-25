@@ -2,7 +2,7 @@
 
 import { chatRoleRequired } from "../lib/research-conversation"
 
-import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ComponentProps } from "react"
+import { useCallback, useContext, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ComponentProps } from "react"
 import { z } from "zod"
 import styles from "./managed-chat-session.module.css"
 import type { ComposerCommands } from "@/lib/workspace/composer-commands"
@@ -11,6 +11,7 @@ import Maximize2 from "lucide-react/dist/esm/icons/maximize-2"
 import { Button } from "@/components/ui/button"
 import { subscribeWorkspaceAccessChanged } from "@/lib/workspace/access-events"
 import type { ComposerContextSelection } from "@/lib/workspace/composer-context"
+import { WorkComposerContext } from "@/components/workspace/work-composer-context"
 import { getWorkspaceConversation } from "../conversation-actions"
 import { quoteWorkspaceResearch, stopWorkspaceResearch } from "../research-actions"
 import { COMPOSER_SIGNED_OUT_EVENT, readConversationSelection, writeConversationSelection } from "../lib/conversation-composer-draft"
@@ -73,6 +74,7 @@ function renderPrompt(prompt: string) {
 }
 
 export function ManagedChatSession({ userId, organizationId, canvasId, revision, disabled, commands, openDocument, onOpenPlan, onWorkAdded, onProposal }: Props) {
+  const workComposer = useContext(WorkComposerContext)
   const scope = useMemo(() => ({ userId, organizationId, canvasId }), [userId, organizationId, canvasId])
   const target = useMemo(() => ({ mode: "new_objective" as const, organizationId, canvasId, revision }), [organizationId, canvasId, revision])
   const panelId = useId()
@@ -338,7 +340,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     {verified && draft ? <ManagedChatComposer placeholder={minimized && empty ? invitation : "Let's get to work..."} field={composerField} key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
       commands={commands} openDocument={openDocument} frozen={disabled || sending || reviewBusy || !verified}
       sources={quote?.billingMode ? (quote.nativeContext ? "native" : "none") : "all"} sendDisabled={!quote || !approved || Boolean(financialReason) || Boolean(awaiting)}
-      running={sending} stopping={stopping} sourcePickerVersion={sourcePickerVersion} onStop={() => void stop()} onSend={refs => void send(refs)} error={setError} /> : <ChatComposerPlaceholder unavailable={Boolean(historyError)} />}
+      running={sending} stopping={stopping} sourcePickerVersion={sourcePickerVersion} onStop={() => void stop()} onSend={refs => void send(refs)} error={setError} /> : <ChatComposerPlaceholder unavailable={Boolean(historyError)} contextBar={Boolean(workComposer)} />}
     </PlanningComposerSlot>
   </div>
 }

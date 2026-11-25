@@ -10,7 +10,7 @@ import {
   type ParticleLibraryTool,
   type useParticleFlow,
 } from "@/features/workspace-particles/client"
-import { WorkSidebar, toggleWork, reorderWorkOperations, type WorkParticleView } from "@/features/workspace-objectives/client"
+import { WorkSidebar, toggleWork, orderedObjectives, reorderWorkOperations, type WorkParticleView } from "@/features/workspace-objectives/client"
 import { WorkspaceCanvasChatContext } from "./workspace-canvas-chat"
 import { WorkspaceCanvasOverlayDrawer } from "./workspace-canvas-overlay-drawer"
 import type { WorkspaceOverlayDrawerProps } from "./workspace-overlay-drawer-props"
@@ -39,12 +39,14 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
   const management = useWorkspaceManagement()
   const [workToolbar, setWorkToolbar] = useState<HTMLDivElement | null>(null)
   const showWork = anchored && Boolean(particles.graph) && !particles.error
-  const { canEdit, editable, create } = particles
+  const { canEdit, editable, create, graph, select } = particles
   const workComposer = useMemo(() => showWork ? {
     toolbarRef: setWorkToolbar,
     createObjective: canEdit && editable ? (title: string) =>
       create("objective", title, undefined, { fromChat: true, fromWork: true, inspect: false }) : undefined,
-  } : null, [showWork, canEdit, editable, create])
+    objectives: orderedObjectives(graph?.particles ?? []).filter(item => item.status !== "done"),
+    openObjective: (id: string) => select(id, { view: "details" }),
+  } : null, [showWork, canEdit, editable, create, graph, select])
   function workAnchor(id: string, row?: HTMLElement) {
     const flow = particles.flow.current
     const sidebar = row?.closest("[data-work-sidebar]") ?? document.querySelector("[data-work-sidebar]")

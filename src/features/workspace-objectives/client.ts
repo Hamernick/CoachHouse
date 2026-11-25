@@ -12,7 +12,7 @@ export { PlanningSidebarSurface } from "./components/planning-sidebar-surface"
 
 export { WorkSidebar } from "./components/work-sidebar"
 export { closedWorkView, toggleWork, projectWorkParticles, type WorkParticleView } from "./lib/work-particle-view"
-export { reorderWorkOperations } from "./lib/particle-objective-order"
+export { orderedObjectives, reorderWorkOperations } from "./lib/particle-objective-order"
 
 export { useWorkParticleMotion } from "./hooks/use-work-particle-motion"
 export { useWorkParticleReveal } from "./hooks/use-work-particle-reveal"

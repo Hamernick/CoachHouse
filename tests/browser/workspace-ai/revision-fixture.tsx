@@ -69,6 +69,7 @@ function RevisionSession() {
   const [dropCanvas, setDropCanvas] = useState<HTMLDivElement | null>(null)
   const [graph,setGraph]=useState<ParticleGraph>(()=>JSON.parse(localStorage.getItem("revision-graph") ?? JSON.stringify(initialGraph())))
   const [browse,setBrowse]=useState("")
+  const [openedObjective, setOpenedObjective] = useState("")
   const [plannerEnabled,setPlannerEnabled]=useState(true)
   const [error,setError]=useState<string|null>(null),[owner,setOwner]=useState(true)
   const current=useRef(graph);current.current=graph
@@ -110,13 +111,17 @@ function RevisionSession() {
   }
   const canvas = <div ref={setDropCanvas} className={visiblePlacement ? "absolute inset-0" : "fixed left-0 top-0 h-[400px] w-[240px]"} data-testid="research-drop-canvas" data-workspace-canvas-flow-frame={visiblePlacement ? "true" : undefined}><ReactFlow nodeTypes={placementNodeTypes} nodes={visiblePlacement ? graph.particles.map(item => ({ id: item.id, type: "particle", position: item.position, data: { particle: item, editable: false, onOpen: () => {}, onEdit: () => {} }, style: { width: particlePlacementBounds(item, true).width, height: particlePlacementBounds(item, true).height } })) : []} defaultViewport={{x:40,y:30,zoom:0.5}} /></div>
   if (["chatkit", "managed"].includes(params.get("chat") ?? "")) {
-    const composer = <><PlanningComposerProvider><WorkComposerContext value={params.has("work-objective-command") ? {
+    const showContextPickers = params.has("context-pickers")
+    const composer = <><PlanningComposerProvider><WorkComposerContext value={showContextPickers || params.has("work-objective-command") ? {
       createObjective: title => create("objective", title, undefined, { fromChat: true, fromWork: true, inspect: false }),
+      objectives: graph.particles.filter(item => item.type === "objective"),
+      openObjective: id => { setOpenedObjective(id); return true },
     } : null}><ParticleChatManualCreation onBrowse={query => setBrowse(query || "All Particles")}
     onCreate={(type,title) => create(type,title,undefined,{fromChat:true,inspect:false})}>
     {commands => <WorkspaceChatKit onOpenPlan={params.has("review-handoff") ? undefined : id => controls.focusCanvas(id)} onProposal={params.has("review-handoff") ? undefined : applyProposal} {...scope} {...(params.get("chat") === "managed" ? { organizationId: params.get("ledger-owner") ?? creditOrg, userId: params.has("staff") ? scope.userId : (params.get("ledger-owner") ?? creditOrg) } : {})} canvasId={null} revision={graph.revision} disabled={false} commands={commands} />}
     </ParticleChatManualCreation>
     {params.has("work-objective-command") && <WorkObjectiveShortcutFixture />}
+    {showContextPickers && <output data-testid="opened-objective">{openedObjective}</output>}
     </WorkComposerContext></PlanningComposerProvider><output data-testid="composer-search">{browse}</output></>
     if (!visiblePlacement) return composer
     return <ThemeProvider><div className="workspace-layout-surface relative h-screen w-screen">

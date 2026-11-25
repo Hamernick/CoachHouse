@@ -1,0 +1,82 @@
+import { expect, test } from "@playwright/test"
+
+const documents = Array.from({ length: 8 }, (_, index) => ({
+  id: `document:source-${index + 1}`,
+  revision: "1",
+  title: `Workshop notes ${index + 1}`,
+  group: "Documents",
+  available: true,
+}))
+const uploaded = {
+  id: "file:budget", revision: "1", title: "Budget.csv", group: "Documents", available: true,
+}
+
+async function openComposer(page: import("@playwright/test").Page, native = false) {
+  await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
+  await page.route("**/__fixture/quote", route => route.fulfill({ json: {
+    maximumCredits: 10, availableCredits: 0, tariffVersion: "fixture-v1",
+    ...(native ? { billingMode: "staging_allowance", nativeContext: true } : {}),
+  } }))
+  await page.route("**/__fixture/composer-context", route => {
+    const { query } = route.request().postDataJSON()
+    return route.fulfill({ json: {
+      items: [...documents, uploaded].filter(item => item.title.toLowerCase().includes(query)),
+      unavailable: [],
+    } })
+  })
+  await page.route("**/__fixture/composer-context-check", route => route.fulfill({ json: route.request().postDataJSON().references }))
+  await page.goto("/?revisions&staging-quote&chat=managed&visible-placement&context-pickers")
+}
+
+test("choose an objective and add a file from the list or grid browser", async ({ page }) => {
+  let sends = 0
+  await page.route("**/api/workspace-ai/chatkit", route => { sends++; return route.abort() })
+  await openComposer(page)
+  const bar = page.locator("[data-composer-context-bar]")
+  const message = page.getByRole("textbox", { name: "Message" })
+  await message.fill("Keep this draft")
+  await bar.getByRole("button", { name: "Objectives" }).click()
+  await page.getByRole("combobox", { name: "Search objectives" }).fill("workshop")
+  await page.getByRole("option", { name: "Community workshop" }).click()
+  await expect(page.getByTestId("opened-objective")).toHaveText("00000000-0000-4000-8000-000000000101")
+  await bar.getByRole("button", { name: "Objectives" }).click()
+  await page.getByRole("option", { name: "New objective" }).click()
+  await expect(message).toHaveValue("/objective ")
+  await message.press("Escape")
+  await expect(message).toHaveValue("Keep this draft")
+
+  await bar.getByRole("button", { name: "Files" }).click()
+  await expect(page.getByRole("option", { name: "Workshop notes 1", exact: true })).toBeVisible()
+  await expect(page.getByRole("option", { name: "Workshop notes 8", exact: true })).toHaveCount(0)
+  await page.getByRole("button", { name: "Browse all" }).click()
+  const dialog = page.getByRole("dialog", { name: "Workspace files" })
+  await expect(dialog.getByRole("button", { name: "Workshop notes 8" })).toBeVisible()
+  await dialog.getByRole("button", { name: "Grid view" }).click()
+  await expect(dialog.getByRole("button", { name: "Grid view" })).toHaveAttribute("aria-pressed", "true")
+  await dialog.getByRole("searchbox", { name: "Search workspace files" }).fill("budget")
+  await dialog.getByRole("button", { name: "Budget.csv" }).click()
+  await expect(dialog).toBeHidden()
+  await expect(message).toBeFocused()
+  await expect(message).toHaveValue("Keep this draft @{Budget.csv} ")
+  await bar.getByRole("button", { name: "Files" }).click()
+  const chooser = page.waitForEvent("filechooser")
+  await page.getByRole("button", { name: "Upload file" }).click()
+  await chooser
+  expect(sends).toBe(0)
+})
+
+test("native document mode only offers permitted files and keeps its one-document limit", async ({ page }) => {
+  await openComposer(page, true)
+  const files = page.getByRole("button", { name: "Files", exact: true })
+  await files.click()
+  const search = page.getByRole("combobox", { name: "Search workspace files" })
+  await search.fill("budget")
+  await expect(page.getByText("No matching files.", { exact: true })).toBeVisible()
+  await search.fill("workshop notes 1")
+  await page.getByRole("option", { name: "Workshop notes 1" }).click()
+  await files.click()
+  await search.fill("workshop notes 2")
+  await page.getByRole("option", { name: "Workshop notes 2" }).click()
+  await expect(page.getByRole("alert")).toContainText("Remove the selected document")
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("@{Workshop notes 1} ")
+})
