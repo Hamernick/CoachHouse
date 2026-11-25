@@ -1,6 +1,6 @@
 "use client"
 
-import { useContext, useEffect, useRef, useState } from "react"
+import { useContext, useEffect, useId, useRef, useState } from "react"
 import { FileText, Files, Folder, FolderOpen, FolderPlus, LayoutGrid, List, Search, Upload } from "lucide-react"
 import { chatComposerContextClass } from "@/components/workspace/workspace-chat-loading"
 import { Button } from "@/components/ui/button"
@@ -28,6 +28,8 @@ const rowClass = "min-h-8 gap-2 [@media(pointer:coarse)]:min-h-11"
 function ObjectivePicker({ disabled, focusMessage }: Pick<Props, "disabled" | "focusMessage">) {
   const work = useContext(WorkComposerContext)
   const startObjective = useWorkObjectiveCommand()
+  const countId = useId()
+  const count = work?.objectives?.length ?? 0
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   const startAfterClose = useRef(false)
@@ -36,8 +38,13 @@ function ObjectivePicker({ disabled, focusMessage }: Pick<Props, "disabled" | "f
     setOpen(next)
   }}>
     <PopoverTrigger asChild>
-      <Button type="button" variant="ghost" size="sm" disabled={disabled} className={actionClass}>
-        <Folder aria-hidden /> Objectives
+      <Button type="button" variant="ghost" size="sm" disabled={disabled} aria-label="Objectives" aria-describedby={countId}
+        className={cn(actionClass, "group justify-start hover:bg-foreground/10 aria-expanded:bg-foreground/10")}>
+        <span aria-hidden className="size-3 shrink-0 rounded-full border-[3px] border-muted-foreground" />
+        <span>Objectives</span>
+        <span id={countId} className="ms-2 grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-foreground/10 px-1 text-xs tabular-nums text-foreground group-hover:bg-foreground/15">
+          {count}<span className="sr-only"> active {count === 1 ? "objective" : "objectives"}</span>
+        </span>
       </Button>
     </PopoverTrigger>
     <PopoverContent aria-label="Choose objective" side="bottom" align="start" className={popoverClass}
