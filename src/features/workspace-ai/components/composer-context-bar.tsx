@@ -68,7 +68,7 @@ function ObjectivePicker({ disabled, focusMessage }: Pick<Props, "disabled" | "f
     <PopoverTrigger asChild>
       <Button type="button" variant="ghost" size="sm" disabled={disabled} aria-label="Objectives" aria-describedby={countId}
         className={cn(actionClass, "group justify-start hover:bg-foreground/10 aria-expanded:bg-foreground/10")}>
-        <span aria-hidden className="size-3 shrink-0 rounded-full border-[3px] border-muted-foreground" />
+        <span aria-hidden className="size-3 shrink-0 rounded-full border-[3px] border-emerald-600 dark:border-emerald-400" />
         <span>Objectives</span>
         <span id={countId} className="ms-2 grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-foreground/10 px-1 text-xs tabular-nums text-foreground group-hover:bg-foreground/15">
           {count}<span className="sr-only"> active {count === 1 ? "objective" : "objectives"}</span>
