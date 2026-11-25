@@ -12,7 +12,8 @@ import type { NewObjectiveTarget } from "../research-types"
 import { draftSegments, privateAttachment, sourceParts, type ManagedChatDraft } from "../lib/managed-chat-draft"
 import { restoreWorkspaceComposerSources } from "../context-actions"
 import { chatComposerClass } from "@/components/workspace/workspace-chat-loading"
-import { WorkComposerToolbarContext } from "@/components/workspace/work-composer-toolbar"
+import { usePlanningComposer } from "@/components/workspace/planning-composer-context"
+import { WorkComposerContext, useWorkObjectiveCommand } from "@/components/workspace/work-composer-context"
 import { useComposerContext } from "./use-composer-context"
 
 type Props = {
@@ -25,8 +26,15 @@ type Props = {
 }
 type MenuItem = { id: string; label: string; choose: () => void }
 
+function readObjectiveCommand(text: string) {
+  const match = /^\/objective(?:\s+([\s\S]*))?$/i.exec(text)
+  return match ? match[1] ?? "" : null
+}
+
 export function ManagedChatComposer({ placeholder, field, target, root, draft, change, commands, openDocument, sources, frozen, sendDisabled, running, stopping, sourcePickerVersion, onSend, onStop, error }: Props) {
-  const workToolbar = useContext(WorkComposerToolbarContext)
+  const workToolbar = useContext(WorkComposerContext)?.toolbarRef
+  const planning = usePlanningComposer()
+  const startObjective = useWorkObjectiveCommand()
   const picker = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [restoreVersion, retryRestore] = useState(0), [restoreError, setRestoreError] = useState(false)
@@ -138,7 +146,20 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
     }
   }
   const locked = frozen || Boolean(draft.attempt) || Boolean(draft.parts)
+  const objectiveCommand = Boolean(startObjective && readObjectiveCommand(text) !== null)
+  function openObjectiveCommand(value: string, clearText: boolean) {
+    const title = readObjectiveCommand(value)
+    if (title === null || !startObjective || locked || busy) return false
+    if (clearText) {
+      context.retain("")
+      change({ text: "", refs: [] })
+    }
+    setPickerKind(null)
+    startObjective(title)
+    return true
+  }
   function submit() {
+    if (objectiveCommand) { openObjectiveCommand(text, true); return }
     if (sendDisabled || frozen || draft.parts || busy || !draft.text.trim() || context.control.access?.checking) return
     const selected = context.control.selected.filter(item => draft.text.includes(item.token) && context.control.access?.allows(item))
     onSend(selected)
@@ -160,7 +181,12 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
     if (items.length && ["ArrowDown", "ArrowUp"].includes(event.key)) {
       event.preventDefault(); setIndex(i => (i + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length); return
     }
-    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (items.length) choose(items[index]); else if (!pickerKind) submit() }
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault()
+      if (objectiveCommand && !pickerKind) submit()
+      else if (items.length) choose(items[index])
+      else if (!pickerKind) submit()
+    }
   }
   return <form onBlur={event => {
     if (pickerKind && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setPickerKind(null)
@@ -191,7 +217,15 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
     <ParticleTextarea ref={field} rows={1} autoResize maxRows={7} maxLength={2000} placeholder={placeholder} aria-label="Message"
       aria-controls={items.length ? menuId : undefined} aria-activedescendant={items.length ? menuId + index : undefined}
       className="min-w-0 border-0 bg-transparent shadow-none" value={draft.text} readOnly={locked}
-      onChange={event => { const value = event.target.value; setPickerKind(null); context.retain(value); change({ text: value, refs: draft.refs.filter(ref => value.includes(ref.token)) }); setDismissed(null) }}
+      onChange={event => {
+        const value = event.target.value
+        if (!(event.nativeEvent as InputEvent).isComposing && /^\/objective\s/i.test(value) &&
+          openObjectiveCommand(value, "/objective".startsWith(text.toLowerCase()))) return
+        setPickerKind(null)
+        context.retain(value)
+        change({ text: value, refs: draft.refs.filter(ref => value.includes(ref.token)) })
+        setDismissed(null)
+      }}
       onKeyDown={onFieldKeyDown} />
     <div data-composer-toolbar className="flex items-center justify-between">
       <input ref={picker} type="file" hidden accept=".txt,.md,.csv" onChange={event => { void upload(event.target.files); event.target.value = "" }} />
@@ -199,12 +233,13 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
         <ComposerAddMenu disabled={busy || locked} hasAttachment={Boolean(draft.attachment)}
           upload={() => picker.current?.click()} context={sources === "none" ? undefined : () => openPicker("@")}
           commands={commands ? () => openPicker("/") : undefined} document={openDocument} />
-        {workToolbar && <div ref={workToolbar} data-work-toolbar />}
+        {workToolbar && !planning?.intent && <div ref={workToolbar} data-work-toolbar />}
       </div>
       {busy && <span role="status" className="text-xs text-muted-foreground">Uploading…</span>}
       {running ? <Button type="button" size="icon" className="size-9 rounded-full [@media(pointer:coarse)]:size-11" aria-label="Stop response" disabled={stopping} onClick={onStop}><Square aria-hidden /></Button>
-        : <Button size="icon" type="submit" className="size-9 rounded-full [@media(pointer:coarse)]:size-11" aria-label="Send message"
-          disabled={sendDisabled || frozen || Boolean(draft.parts) || busy || !draft.text.trim() || context.control.access?.checking}><ArrowUp aria-hidden /></Button>}
+        : <Button size="icon" type="submit" className="size-9 rounded-full [@media(pointer:coarse)]:size-11"
+          aria-label={objectiveCommand ? "Start objective" : "Send message"}
+          disabled={locked || busy || !draft.text.trim() || (!objectiveCommand && (sendDisabled || context.control.access?.checking))}><ArrowUp aria-hidden /></Button>}
     </div>
   </form>
 }

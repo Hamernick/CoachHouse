@@ -1,15 +1,17 @@
 "use client"
 
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import ArrowUp from "lucide-react/dist/esm/icons/arrow-up"
 import { Button } from "@/components/ui/button"
 import { ParticleTextarea } from "@/components/ui/particle-ui"
 import { usePlanningComposer } from "@/components/workspace/planning-composer-context"
+import { WorkComposerContext } from "@/components/workspace/work-composer-context"
 
 import { chatComposerClass } from "@/components/workspace/workspace-chat-loading"
 
 export function PlanningComposerSlot({ children, disabled }: { children: ReactNode; disabled: boolean }) {
   const planning = usePlanningComposer()
+  const workToolbar = useContext(WorkComposerContext)?.toolbarRef
   const intent = planning?.intent
   const title = useRef<HTMLTextAreaElement>(null)
   const slot = useRef<HTMLDivElement>(null)
@@ -43,9 +45,13 @@ export function PlanningComposerSlot({ children, disabled }: { children: ReactNo
             event.preventDefault(); event.currentTarget.form?.requestSubmit()
           }
         }} />
-      <div className="flex items-center justify-between">
-        <Button type="button" variant="ghost" size="sm" aria-label={`Remove /${intent.kind} command`}
-          disabled={planning.pending} onClick={planning.clear}>/{intent.kind} ×</Button>
+      <div data-composer-toolbar className="flex items-center justify-between">
+        <div className="flex min-w-0 items-center gap-1">
+          <Button type="button" variant="ghost" size="sm" aria-label={`Remove /${intent.kind} command`}
+            className="text-blue-700 hover:text-blue-800 dark:text-blue-300 dark:hover:text-blue-200"
+            disabled={planning.pending} onClick={planning.clear}>/{intent.kind} ×</Button>
+          {workToolbar && <div ref={workToolbar} data-work-toolbar />}
+        </div>
         <Button type="submit" size="icon" aria-label={`Add ${intent.kind}`} className="size-9 rounded-full [@media(pointer:coarse)]:size-11"
           disabled={disabled || planning.pending || !planning.draft.trim() || planning.draft.trim().length > intent.maxLength}><ArrowUp aria-hidden /></Button>
       </div>

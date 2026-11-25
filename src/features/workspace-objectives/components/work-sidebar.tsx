@@ -11,6 +11,7 @@ import { DndContext, closestCenter, KeyboardSensor, MouseSensor, TouchSensor, us
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { Button } from "@/components/ui/button"
+import { useWorkObjectiveCommand } from "@/components/workspace/work-composer-context"
 import type { Particle } from "@/features/workspace-particles/client"
 import { orderedWorkItems } from "../lib/particle-objective-order"
 import styles from "./work-sidebar.module.css"
@@ -19,7 +20,6 @@ type Props = {
   particles: readonly Particle[]
   toolbar?: HTMLElement | null
   itemActions?: (item: Extract<Particle, { type: "objective" }>) => WorkItemActions
-  onCreate?: (title: string) => Promise<boolean>
   pending?: boolean
   openIds: string[]
   onToggle: (id: string, row?: HTMLElement) => void
@@ -52,7 +52,8 @@ function WorkRow({ id, title, kind, active, disabled, onPreview, onToggle, onSte
     </>}
   </SidebarMenuSubItem>
 }
-export function WorkSidebar({ particles, toolbar, itemActions, onCreate, pending = false, openIds, onToggle, onPreview, onMove }: Props) {
+export function WorkSidebar({ particles, toolbar, itemActions, pending = false, openIds, onToggle, onPreview, onMove }: Props) {
+  const startObjective = useWorkObjectiveCommand()
   const listId = useId()
   const sidebar = useRef<HTMLElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
@@ -60,12 +61,11 @@ export function WorkSidebar({ particles, toolbar, itemActions, onCreate, pending
   const compactHeading = useRef<HTMLButtonElement>(null)
   const [expanded, setExpanded] = useState(true)
   const [compactExpanded, setCompactExpanded] = useState(false)
-  const [adding, setAdding] = useState(false)
-  const addButton = useRef<HTMLButtonElement>(null)
   const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates, keyboardCodes: { start: ["Space"], end: ["Space"], cancel: ["Escape"] } }))
   const workItems = useMemo(() => orderedWorkItems(particles).filter(item => item.status !== "done"), [particles])
+  const objectiveCount = workItems.filter(item => item.type === "objective").length
 
   useLayoutEffect(() => {
     const panel = sidebar.current
@@ -86,7 +86,7 @@ export function WorkSidebar({ particles, toolbar, itemActions, onCreate, pending
   }, [toolbar])
 
   useEffect(() => {
-    if (compactExpanded) compactHeading.current?.focus({ preventScroll: true })
+    if (compactExpanded) sidebar.current?.focus({ preventScroll: true })
   }, [compactExpanded])
 
   function toggleCompact() {
@@ -100,12 +100,12 @@ export function WorkSidebar({ particles, toolbar, itemActions, onCreate, pending
   return <>
     {toolbar && createPortal(<Button {...compactToggleProps} ref={toolbarToggle} variant="ghost" size="sm"
       className={`${styles.heading} ${styles.toolbarToggle}`}>{compactToggleLabel}</Button>, toolbar)}
-    <aside ref={sidebar} aria-label="Work" className={styles.sidebar} data-work-sidebar data-expanded={expanded} data-compact-expanded={compactExpanded}
+    <aside ref={sidebar} aria-label="Work" tabIndex={-1} className={styles.sidebar} data-work-sidebar data-expanded={expanded} data-compact-expanded={compactExpanded}
       onKeyDown={event => {
         if (event.key !== "Escape" || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return
         const last = openIds.at(-1)
         if (last) onToggle(last)
-        if (compactHeading.current?.getClientRects().length) {
+        if (toolbarToggle.current?.getClientRects().length || compactHeading.current?.getClientRects().length) {
           if (compactExpanded) toggleCompact()
           return
         }
@@ -117,22 +117,20 @@ export function WorkSidebar({ particles, toolbar, itemActions, onCreate, pending
           aria-expanded={expanded} aria-controls={listId} onClick={() => { setExpanded(!expanded); onPreview(null) }}>
           Work <ChevronRight aria-hidden className={expanded ? "rotate-90" : undefined} />
         </Button>
-        <Button {...compactToggleProps} ref={compactHeading} variant="ghost" size="sm" aria-label={compactExpanded ? "Close Work" : undefined}
+        <Button {...compactToggleProps} ref={compactHeading} variant="ghost" size="sm"
           className={`${styles.heading} ${styles.compactHeading}`}>{compactToggleLabel}</Button>
-        {onCreate && <Button ref={addButton} variant="ghost" size="icon" className={styles.add} disabled={pending}
-          aria-label="Add work item" title="Add work item" onClick={() => {
-            setExpanded(true); onPreview(null); setAdding(true)
-            if (adding) document.getElementById(listId)?.querySelector("input")?.focus()
+        <span className={styles.summary}>{objectiveCount} active {objectiveCount === 1 ? "objective" : "objectives"}</span>
+        {startObjective && <Button type="button" variant="ghost" size="icon" className={styles.add} disabled={pending}
+          aria-label="Add objective" title="Add objective" onClick={() => {
+            setExpanded(true)
+            onPreview(null)
+            startObjective()
           }}><Plus aria-hidden /></Button>}
       </div>
       <div id={listId} className={styles.list}>
-        {(workItems.length > 0 || adding) && <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={() => onPreview(null)}
+        {workItems.length > 0 && <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={() => onPreview(null)}
           onDragEnd={({ active, over }) => { if (over && over.id !== active.id) onMove?.(String(active.id), String(over.id)) }}>
         <SortableContext items={workItems.map(item => item.id)} strategy={verticalListSortingStrategy}><SidebarMenuSub>
-        {adding && onCreate && <SidebarMenuSubItem>
-          <ObjectiveInlineTitle initial="" label="Work item name" placeholder="Add" compact pending={pending} onSave={onCreate}
-            onCancel={() => { setAdding(false); addButton.current?.focus() }} />
-        </SidebarMenuSubItem>}
         {workItems.map((item, index) => <WorkRow key={item.id} id={item.id} title={item.title} kind={item.type === "objective" ? "objective" : "opportunity"}
           actions={item.type === "objective" ? itemActions?.(item) : undefined} active={openIds.includes(item.id)}
           onStep={offset => { const target = workItems[index + offset]; if (target) onMove?.(item.id, target.id) }}

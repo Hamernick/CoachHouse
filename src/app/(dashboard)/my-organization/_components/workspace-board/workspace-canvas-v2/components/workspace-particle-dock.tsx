@@ -2,10 +2,10 @@
 
 import { moveWorkObjective } from "../../../../_lib/move-work-objective"
 import { useWorkspaceManagement } from "@/features/workspace-management/client"
-import { memo, useContext, useState } from "react"
-import { WorkComposerToolbarContext } from "@/components/workspace/work-composer-toolbar"
+import { memo, useContext, useMemo, useState } from "react"
+import { WorkComposerContext } from "@/components/workspace/work-composer-context"
 import {
-  createParticle, ParticleDiscardDialog,
+  ParticleDiscardDialog,
   particleInspectorMaxWidth,
   type ParticleLibraryTool,
   type useParticleFlow,
@@ -38,7 +38,13 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
   const anchored = useContext(WorkspaceCanvasChatContext)
   const management = useWorkspaceManagement()
   const [workToolbar, setWorkToolbar] = useState<HTMLDivElement | null>(null)
-  const showWork = anchored && particles.graph && !particles.error
+  const showWork = anchored && Boolean(particles.graph) && !particles.error
+  const { canEdit, editable, create } = particles
+  const workComposer = useMemo(() => showWork ? {
+    toolbarRef: setWorkToolbar,
+    createObjective: canEdit && editable ? (title: string) =>
+      create("objective", title, undefined, { fromChat: true, fromWork: true, inspect: false }) : undefined,
+  } : null, [showWork, canEdit, editable, create])
   function workAnchor(id: string, row?: HTMLElement) {
     const flow = particles.flow.current
     const sidebar = row?.closest("[data-work-sidebar]") ?? document.querySelector("[data-work-sidebar]")
@@ -84,9 +90,8 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
       particleComposer={
         !tutorialActive ? (
           <div data-work-chat-host className="relative">
-            <WorkComposerToolbarContext value={showWork ? setWorkToolbar : null}>
+            <WorkComposerContext value={workComposer}>
               <WorkspaceParticleComposerSlot workspaceCanvasId={props.uiPreferencesScope.workspaceCanvasId} session={particles} sourceScope={{userId:props.viewerId,organizationId:props.uiPreferencesScope.orgId}} organizationName={props.organizationEditorData.initialProfile.name ?? undefined} />
-            </WorkComposerToolbarContext>
             {anchored && particles.graph && !particles.error && (
               <WorkSidebar
                 key={JSON.stringify([props.viewerId, props.uiPreferencesScope.orgId, props.uiPreferencesScope.workspaceCanvasId])}
@@ -107,15 +112,6 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
                   },
                   remove: () => particles.deleteObjective(item.id),
                 }) : undefined}
-                onCreate={particles.canEdit && particles.editable ? async title => {
-                  const graph = particles.getCurrentGraph()
-                  if (!graph) return false
-                  const item = createParticle("objective", { id: crypto.randomUUID(), workspaceId: graph.workspaceId, title, now: new Date().toISOString() })
-                  const saved = await particles.create("objective", title, item, { fromChat: true, fromWork: true, inspect: false })
-                  const anchor = saved && workAnchor(item.id)
-                  if (anchor) onWorkView(current => toggleWork(current, anchor))
-                  return saved
-                } : undefined}
                 openIds={workView.open.map(anchor => anchor.id)}
                 onPreview={(id, row) => {
                   const hover = id && !workView.open.some(a => a.id === id) ? workAnchor(id, row) : null
@@ -131,6 +127,7 @@ export const WorkspaceParticleDock = memo(function WorkspaceParticleDock({
                 } : undefined}
               />
             )}
+            </WorkComposerContext>
           </div>
         ) : null
       }

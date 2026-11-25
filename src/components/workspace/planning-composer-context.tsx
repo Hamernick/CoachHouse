@@ -4,7 +4,7 @@ import { createContext, useContext, useRef, useState, type ReactNode } from "rea
 type Intent = { kind: "objective" | "activity" | "resource" | "opportunity"; submit: (title: string) => Promise<boolean>; maxLength: number }
 type PlanningComposer = {
   intent: Intent | null; draft: string; pending: boolean; focusVersion: number
-  choose: (intent: Intent) => void; clear: () => void; setDraft: (value: string) => void
+  choose: (intent: Intent, title?: string) => void; clear: () => void; setDraft: (value: string) => void
   submit: () => Promise<boolean>
 }
 const Context = createContext<PlanningComposer | null>(null)
@@ -18,7 +18,12 @@ export function PlanningComposerProvider({ children }: { children: ReactNode }) 
   const [focusVersion, setFocusVersion] = useState(0)
   const busy = useRef(false)
   const clear = () => { if (!busy.current) { setIntent(null); setDraft(""); setFocusVersion(value => value + 1) } }
-  const choose = (next: Intent) => { if (!busy.current) { setIntent(next); setFocusVersion(value => value + 1) } }
+  const choose = (next: Intent, title?: string) => {
+    if (busy.current) return
+    if (title !== undefined) setDraft(title)
+    setIntent(next)
+    setFocusVersion(value => value + 1)
+  }
   const submit = async () => {
     const title = draft.trim()
     if (busy.current || !intent || !title || title.length > intent.maxLength) return false
