@@ -1,7 +1,9 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { ParticleButton } from "@/components/ui/particle-ui"
+import CheckIcon from "lucide-react/dist/esm/icons/check"
+import FileCheckIcon from "lucide-react/dist/esm/icons/file-check"
+import { ReplyAction, ReplyActions } from "./reply-actions"
 import { applyManagedFormRevision, inspectManagedFormRevision } from "../managed-form-revision-actions"
 import { usePlanFormCanvas } from "./research-board-drop"
 
@@ -32,11 +34,13 @@ export function ManagedFormQuestionRevision({ organizationId, canvasId, runId, q
     } catch { setError("Reopen the form to confirm this change.") }
     finally { setBusy(false) }
   }
-  return <section aria-label="Form revision" className="space-y-2 rounded-xl border bg-background p-3 text-sm">
+  return <><section aria-label="Form revision" className="space-y-2 rounded-xl border bg-background p-3 text-sm">
     {review?.title && <strong>{review.title}</strong>}<p>{question}</p>
-    <ParticleButton type="button" color="primary" disabled={!canvas?.editable || !review?.revision || busy || applied} onClick={() => void apply()}>
-      {applied ? "Applied" : "Apply revision"}
-    </ParticleButton>
     {(error || review?.error) && <p role="status">{error || review?.error}</p>}
   </section>
+  <ReplyActions text={[review?.title, question].filter(Boolean).join("\n")}>
+    <ReplyAction label={applied ? "Applied" : "Apply revision"} disabled={!canvas?.editable || !review?.revision || busy || applied} onClick={() => void apply()}>
+      {applied ? <CheckIcon aria-hidden /> : <FileCheckIcon aria-hidden />}
+    </ReplyAction>
+  </ReplyActions></>
 }

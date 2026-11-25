@@ -960,6 +960,7 @@ describe("production normal-message adapter with controlled ports", () => {
       expect(await runManagedNormalChatTurn(both.input)).toMatchObject({
         state: "recorded", snapshot: { result: { summary: JSON.stringify(form) } },
       })
+      expect(both.http[0].body).toMatchObject({ agent: { instructions: expect.stringContaining("same title and options") } })
     } finally { vi.unstubAllEnvs() }
   })
 

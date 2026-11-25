@@ -88,10 +88,12 @@ test("budget previews save edited cells by keyboard Add and pointer drag, then r
 
     const firstCard = await enterAndEdit(first, "425.75")
     expect(database.sql("select count(*) from public.organization_data_tables")).toBe("0")
-    const add = firstCard.getByRole("button", { name: "Add to canvas", exact: true })
+    const actions = conversation.getByRole("group", { name: "Response actions" })
+    await expect(firstCard.getByRole("button", { name: "Add to canvas" })).toHaveCount(0)
+    const add = actions.getByRole("button", { name: "Add to canvas", exact: true })
     await expect(add).toHaveAccessibleDescription("Organization members can read the saved table.")
     await add.press("Enter")
-    await expect(firstCard.getByText("Added to canvas", { exact: true })).toBeVisible()
+    await expect(actions.getByRole("button", { name: "Added to canvas", exact: true })).toBeVisible()
     await expect(nativeTable(first).getByRole("row").filter({ hasText: "Supplies" })).toContainText("425.75")
     expect(placements).toHaveLength(1)
     expect(placements[0]).toMatchObject({ runId: entries[0].id, audienceConfirmed: true, positionMode: "managed", draft: {
@@ -118,8 +120,8 @@ test("budget previews save edited cells by keyboard Add and pointer drag, then r
     await expect(nativeTable(second).getByRole("row").filter({ hasText: "Printing" })).toContainText("232.19")
     await expect(secondCard.getByText(/232\.19/)).toBeVisible()
 
-    await secondCard.getByRole("button", { name: "Add to canvas", exact: true }).press("Enter")
-    await expect(secondCard.getByText("Added to canvas", { exact: true })).toBeVisible()
+    await actions.getByRole("button", { name: "Add to canvas", exact: true }).press("Enter")
+    await expect(actions.getByRole("button", { name: "Added to canvas", exact: true })).toBeVisible()
     expect(placements).toHaveLength(3)
     expect(placements[2]).toEqual(drag)
     const placementsBefore = database.graph().particles

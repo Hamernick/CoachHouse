@@ -1,6 +1,8 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
+import { ReplyAction, ReplyActions } from "./reply-actions"
+import SaveIcon from "lucide-react/dist/esm/icons/save"
 import LoaderCircle from "lucide-react/dist/esm/icons/loader-circle"
 import { Button } from "@/components/ui/button"
 import { getWorkspaceRoadmapDrawerPath } from "@/lib/workspace/routes"
@@ -53,10 +55,10 @@ export function ManagedDocumentCard({ draft, organizationId, canvasId, runId, di
     finally { if (current.current) setPending(null) }
   }
 
-  return <section aria-label={saved?.title ?? draft.title} aria-busy={Boolean(pending)} className="space-y-3 rounded-xl border bg-background p-3 text-sm">
+  return <><section aria-label={saved?.title ?? draft.title} aria-busy={Boolean(pending)} className="space-y-3 rounded-xl border bg-background p-3 text-sm">
     <strong className="block break-words">{saved?.title ?? draft.title}</strong>
     {!saved && <p className="whitespace-pre-wrap break-words">{draft.body}</p>}
-    {saved ? (
+    {saved && (
       <div className="flex flex-wrap gap-2">
         <Button asChild variant="outline" size="sm" className="touch-manipulation [@media(pointer:coarse)]:min-h-[var(--workspace-chat-touch-target,44px)]">
           <a href={getWorkspaceRoadmapDrawerPath(saved.id)}>Open document</a>
@@ -67,11 +69,12 @@ export function ManagedDocumentCard({ draft, organizationId, canvasId, runId, di
           Download HTML
         </Button>
       </div>
-    ) : <Button type="button" variant="outline" size="sm"
-      disabled={disabled || Boolean(pending)} onClick={() => void save()}>
-      {(pending === "check" || pending === "save") && <LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none" />}
-      Save document
-    </Button>}
+    )}
     {error && <p role="alert" className="text-destructive">{error}</p>}
   </section>
+  <ReplyActions text={saved ? saved.title : [draft.title, draft.body].join("\n\n")}>
+    {!saved && <ReplyAction label="Save document" disabled={disabled || Boolean(pending)} onClick={() => void save()}>
+      {pending ? <LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none" /> : <SaveIcon aria-hidden />}
+    </ReplyAction>}
+  </ReplyActions></>
 }

@@ -2,6 +2,9 @@
 
 import { useEffect, useId, useRef, useState } from "react"
 import { useReactFlow } from "@xyflow/react"
+import { ReplyAction, ReplyActions } from "./reply-actions"
+import SquarePlusIcon from "lucide-react/dist/esm/icons/square-plus"
+import CheckIcon from "lucide-react/dist/esm/icons/check"
 import LoaderCircle from "lucide-react/dist/esm/icons/loader-circle"
 import { z } from "zod"
 import { ParticleButton, ParticleInput } from "@/components/ui/particle-ui"
@@ -21,12 +24,16 @@ type SavedDraft = z.infer<typeof savedDraftSchema>
 type Props = { draft: ManagedBudgetTable; organizationId: string; canvasId: string | null; runId: string }
 type Board = NonNullable<ReturnType<typeof usePlanFormCanvas>>
 
+function budgetText(draft: ManagedBudgetTable) {
+  return [draft.title, "Category\tAmount (USD)", ...draft.rows.map(row => [row.category, row.amount].join("\t"))].join("\n")
+}
+
 export function ManagedBudgetTablePreview(props: Props) {
   const canvas = usePlanFormCanvas()
-  if (!canvas?.placeBudgetTable) return <section aria-label={props.draft.title} className="min-w-0 space-y-2 rounded-xl border bg-background p-3 text-sm">
+  if (!canvas?.placeBudgetTable) return <><section aria-label={props.draft.title} className="min-w-0 space-y-2 rounded-xl border bg-background p-3 text-sm">
     <strong className="break-words">{props.draft.title}</strong>
     <BudgetRows draft={props.draft} />
-  </section>
+  </section><ReplyActions text={budgetText(props.draft)} /></>
   return <EditableBudgetPreview key={JSON.stringify([canvas.actorId, props.organizationId, props.canvasId, props.runId])}
     {...props} canvas={canvas} />
 }
@@ -100,7 +107,7 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
 
   const drag = useResearchBoardDrag(place, !canPlace || !parsed.success || pending || editing || placed)
   const actionClass = "touch-manipulation [@media(pointer:coarse)]:min-h-11"
-  return <section aria-label={draft.title} aria-busy={pending} aria-describedby={canPlace && !placed ? audienceId : undefined} className="nodrag nopan min-w-0 space-y-2 rounded-xl border bg-background p-3 text-sm" {...drag}>
+  return <><section aria-label={draft.title} aria-busy={pending} aria-describedby={canPlace && !placed ? audienceId : undefined} className="nodrag nopan min-w-0 space-y-2 rounded-xl border bg-background p-3 text-sm" {...drag}>
     <div className="flex items-center justify-between gap-2">
       <strong className="min-w-0 break-words">{draft.title}</strong>
       {canPlace && !placed && !attempt && <ParticleButton type="button" color="secondary" variant="ghost" size="sm"
@@ -112,14 +119,15 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
     </div>
     <BudgetRows draft={draft} onEdit={editing && canPlace ? editCell : undefined} />
     {canPlace && !placed && <p id={audienceId} className="text-xs text-muted-foreground">Organization members can read the saved table.</p>}
-    {(canPlace || placed) && <ParticleButton type="button" color="primary" size="sm" className={actionClass}
-      aria-describedby={canPlace && !placed ? audienceId : undefined} title={drag.draggable ? "Add to canvas or drag onto the canvas" : undefined}
-      disabled={!canPlace || editing || pending || placed} onClick={() => void place()}>
-      {pending && <LoaderCircle aria-hidden className="size-4 animate-spin motion-reduce:animate-none" />}
-      {placed ? "Added to canvas" : "Add to canvas"}
-    </ParticleButton>}
     {message && <p role="status" className="text-muted-foreground">{message}</p>}
   </section>
+  <ReplyActions text={budgetText(draft)}>
+    {(canPlace || placed) && <ReplyAction label={placed ? "Added to canvas" : "Add to canvas"}
+      aria-describedby={canPlace && !placed ? audienceId : undefined}
+      disabled={!canPlace || editing || pending || placed} onClick={() => void place()}>
+      {pending ? <LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none" /> : placed ? <CheckIcon aria-hidden /> : <SquarePlusIcon aria-hidden />}
+    </ReplyAction>}
+  </ReplyActions></>
 }
 
 function BudgetRows({ draft, onEdit }: { draft: ManagedBudgetTable; onEdit?: (index: number, column: "category" | "amount", value: string) => void }) {

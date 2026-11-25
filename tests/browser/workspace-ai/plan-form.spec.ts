@@ -236,13 +236,17 @@ for (const inputMethod of ["keyboard", "drag"] as const) {
       await chat.getByRole("textbox", { name: "Form title" }).fill("Volunteer signup")
       await chat.getByRole("button", { name: "Done", exact: true }).click()
       const preview = chat.getByRole("region", { name: "Volunteer signup", exact: true })
-      await preview.getByRole("button", { name: "Save", exact: true }).click()
-      await expect(preview.getByRole("button", { name: "Saved", exact: true })).toBeVisible()
+      const actions = chat.getByRole("group", { name: "Response actions" })
+      await expect(actions.getByRole("button", { name: "Copy response" })).toBeVisible()
+      await expect(preview.getByRole("button", { name: "Save", exact: true })).toHaveCount(0)
+      await expect(preview.getByRole("button", { name: "Add to canvas", exact: true })).toHaveCount(0)
+      await actions.getByRole("button", { name: "Save", exact: true }).click()
+      await expect(actions.getByRole("button", { name: "Saved", exact: true })).toBeVisible()
       const originalForm = db.sql(`select id from public.organization_forms where org_id='${db.org}'`)
       expect(db.sql(`select count(*) from public.organization_workspace_placements where org_id='${db.org}'`)).toBe("0")
 
       const canvas = page.getByRole("region", { name: "Workspace canvas" })
-      const add = preview.getByRole("button", { name: "Add to canvas", exact: true })
+      const add = actions.getByRole("button", { name: "Add to canvas", exact: true })
       const point = { x: 130, y: 90 }
       if (inputMethod === "keyboard") await add.press("Enter")
       else await preview.dragTo(canvas.locator(".react-flow__pane"), { sourcePosition: { x: 5, y: 5 }, targetPosition: point })
@@ -267,7 +271,7 @@ for (const inputMethod of ["keyboard", "drag"] as const) {
         await preview.getByRole("button", { name: "Edit", exact: true }).click()
         await preview.getByRole("textbox", { name: "Question", exact: true }).fill("Which shift works for you?")
         await preview.getByRole("button", { name: "Done", exact: true }).click()
-        await preview.getByRole("button", { name: "Save", exact: true }).click()
+        await actions.getByRole("button", { name: "Save", exact: true }).click()
         await expect(particle).toContainText("Which shift works for you?")
         await page.reload()
         await expect(particle).toContainText("Which shift works for you?")
@@ -283,3 +287,38 @@ for (const inputMethod of ["keyboard", "drag"] as const) {
     }
   })
 }
+
+test("a revision has its own Copy and Apply controls outside the generated card", async ({ page }) => {
+  const owner = "a0000000-0000-4000-8000-000000000001"
+  const root = "a0000000-0000-4000-8000-000000000002"
+  const child = "a0000000-0000-4000-8000-000000000003"
+  const question = "Which sample shift can you attend?"
+  const original = { id: root, rootId: root, prompt: "Create an editable form.", summary: JSON.stringify(generated),
+    status: "succeeded", turn: 1, unavailable: false }
+  const revision = { ...original, id: child, turn: 2, prompt: "Revise only the question.", summary: JSON.stringify({ ...generated, question }) }
+  let applied = false
+  await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [revision],
+    ...(route.request().postDataJSON().rootId ? { turns: [original, revision] } : {}) } }))
+  await page.route("**/fixture/plan-form/*", route => {
+    const path = new URL(route.request().url()).pathname.split("/").pop()
+    if (path === "board") return route.fulfill({ json: { workspaceId: owner, revision: 1, particles: [] } })
+    if (path === "read") return route.fulfill({ json: { saved: null } })
+    if (path === "inspect-revision") return route.fulfill({ json: {
+      title: generated.title, question, current: applied ? question : generated.question, revision: "a".repeat(64),
+    } })
+    expect(path).toBe("apply-revision")
+    expect(route.request().postDataJSON()).toEqual({ organizationId: owner, canvasId: null, runId: child, expectedRevision: "a".repeat(64) })
+    applied = true
+    return route.fulfill({ json: { applied: true } })
+  })
+  await page.goto("/plan-form.html?staging-quote&chat=managed")
+  const card = page.getByRole("region", { name: "Form revision" })
+  await expect(card.getByText(question)).toBeVisible()
+  await expect(card.getByRole("button")).toHaveCount(0)
+  const turn = page.getByRole("listitem").filter({ has: card })
+  const actions = turn.getByRole("group", { name: "Response actions" })
+  await expect(actions.getByRole("button", { name: "Copy response" })).toBeVisible()
+  await actions.getByRole("button", { name: "Apply revision" }).press("Enter")
+  await expect(actions.getByRole("button", { name: "Applied" })).toBeDisabled()
+  expect(applied).toBe(true)
+})

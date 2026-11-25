@@ -1,6 +1,10 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { ReplyAction, ReplyActions } from "./reply-actions"
+import SaveIcon from "lucide-react/dist/esm/icons/save"
+import SquarePlusIcon from "lucide-react/dist/esm/icons/square-plus"
+import CheckIcon from "lucide-react/dist/esm/icons/check"
 import { z } from "zod"
 import { useReactFlow } from "@xyflow/react"
 import { ParticleButton, ParticleInput, ParticleSelect } from "@/components/ui/particle-ui"
@@ -34,15 +38,19 @@ const attemptSchema = z.strictObject({
 const previewStateSchema = z.strictObject({
   draft: managedPlanFormConfigSchema, baseRevision: z.string().nullable().optional(), step: z.string().max(120), routes:z.array(z.string().max(48)).max(6), attempt:attemptSchema.nullable(),
 })
+function formText(form: ManagedPlanFormConfig) {
+  return [form.title, form.question, ...form.options].join("\n")
+}
+
 type Props = { runId: string; organizationId: string; canvasId: string | null; summary: string }
 export function ManagedPlanFormPreview(props: Props) {
   const generated = useMemo(() => parseManagedPlanFormPreview(props.summary), [props.summary])
   const canvas = usePlanFormCanvas()
   if (!generated) return null
-  if (!canvas?.editable) return <section aria-label={generated.title} className="space-y-1 rounded-xl border bg-background p-3 text-sm">
+  if (!canvas?.editable) return <><section aria-label={generated.title} className="space-y-1 rounded-xl border bg-background p-3 text-sm">
     <strong>{generated.title}</strong><p>{generated.question}</p>
     <ul className="list-inside list-disc">{generated.options.map(option => <li key={option}>{option}</li>)}</ul>
-  </section>
+  </section><ReplyActions text={formText(generated)} /></>
   return <FormPreview key={[canvas.actorId,props.organizationId,props.canvasId,props.runId].join("/")}
     {...props} generated={generated} canvas={canvas} />
 }
@@ -190,8 +198,9 @@ function FormPreview({ runId, organizationId, canvasId, generated, canvas }: Pro
     } catch { setMessage("Unable to confirm placement. Retry this draft.") }
     finally { busy.current = false; setPending(false) }
   }
+  const placementLabel = selected ? { action: "Add to plan", completed: "Added to plan" } : { action: "Add to canvas", completed: "Added to canvas" }
   const drag = useResearchBoardDrag(place, !valid || pending || placed || editing)
-  return <section aria-label={draft.title} className="nodrag nopan space-y-2 rounded-xl border bg-background p-3 text-sm" {...drag}>
+  return <><section aria-label={draft.title} className="nodrag nopan space-y-2 rounded-xl border bg-background p-3 text-sm" {...drag}>
     <div className="flex items-center justify-between gap-2">
       <strong className="min-w-0 break-words">{draft.title}</strong>
       <ParticleButton color="secondary" type="button" disabled={!ready || pending} size="sm" variant="ghost" onClick={() => setEditing(!editing)}>{editing ? "Done" : "Edit"}</ParticleButton>
@@ -201,23 +210,24 @@ function FormPreview({ runId, organizationId, canvasId, generated, canvas }: Pro
       <label>Question<ParticleInput value={draft.question} maxLength={100} onChange={e => update({ ...draft, question: e.target.value })} /></label>
       {draft.options.map((answer, i) => <label key={i}>Answer {i+1}<ParticleInput value={answer} maxLength={60} onChange={e => update({ ...draft, options: draft.options.map((v,j) => i===j ? e.target.value : v) })} /></label>)}
     </fieldset> : <div><p>{draft.question}</p><ul className="list-inside list-disc">{draft.options.map((item,i) => <li key={i}>{item}</li>)}</ul></div>}
-    {canvas.editable && <fieldset className="space-y-2" disabled={!ready || pending}>
-      {choices.length > 0 && <label>Plan step<ParticleSelect aria-label="Plan step" value={step} onChange={e => {setStep(e.target.value);setRoutes([]);setMessage("")}}>
+    {choices.length > 0 && <fieldset className="space-y-2" disabled={!ready || pending}>
+      <label>Plan step<ParticleSelect aria-label="Plan step" value={step} onChange={e => {setStep(e.target.value);setRoutes([]);setMessage("")}}>
         <option value="">Canvas only</option>{choices.map(item => <option key={item.key} value={item.key}>{item.title}</option>)}
-      </ParticleSelect></label>}
+      </ParticleSelect></label>
       {selected && draft.options.map((answer,i) => <label key={i}>Next step for {answer}
         <ParticleSelect aria-label={`Next step for ${answer}`} value={routeKeys[i] ?? ""} onChange={e => { const keys = [...routeKeys]; keys[i] = e.target.value; setRoutes(keys) }}>
           <option value="">Choose a route</option>{selected.edges.map(edge => <option key={edge.outcome} value={edge.outcome}>{edge.label} — {edge.title}</option>)}
         </ParticleSelect></label>)}
-      <div className="flex flex-wrap items-center gap-2">
-        <ParticleButton type="button" color="secondary" variant="outline" disabled={!ready || !parsed.success || pending || saved} onClick={() => void save()}>
-          {saved ? "Saved" : "Save"}
-        </ParticleButton>
-        {(selected || canvas.placeManagedForm) && <ParticleButton type="button" color="primary" disabled={!valid || pending || placed} onClick={() => void place()}>
-          {selected ? "Add to plan" : placed ? "Added to canvas" : "Add to canvas"}
-        </ParticleButton>}
-      </div>
     </fieldset>}
-    <p role="status">{message}</p>
+    {message && <p role="status">{message}</p>}
   </section>
+  <ReplyActions text={formText(draft)}>
+    <ReplyAction label={saved ? "Saved" : "Save"} disabled={!ready || !parsed.success || pending || saved} onClick={() => void save()}>
+      {saved ? <CheckIcon aria-hidden /> : <SaveIcon aria-hidden />}
+    </ReplyAction>
+    {(selected || canvas.placeManagedForm) && <ReplyAction label={placed ? placementLabel.completed : placementLabel.action}
+      disabled={!valid || pending || placed} onClick={() => void place()}>
+      {placed ? <CheckIcon aria-hidden /> : <SquarePlusIcon aria-hidden />}
+    </ReplyAction>}
+  </ReplyActions></>
 }
