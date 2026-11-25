@@ -49,4 +49,5 @@ export type WorkspaceDrawerTabsProps = {
   particleLibrary?: WorkspaceParticleLibraryContent
   windowState?: WorkspaceContentWindowState
   composerMode?: boolean
+  topRailZoom?: ReactNode
 }

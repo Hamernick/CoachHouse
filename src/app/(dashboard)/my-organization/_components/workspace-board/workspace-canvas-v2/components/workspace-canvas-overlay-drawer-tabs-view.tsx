@@ -4,7 +4,7 @@ import { Tabs } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
 import { WorkspacePlanningSidebar } from "./workspace-planning-sidebar"
 import { WorkspaceCanvasOrganizationButton } from "./workspace-canvas-organization-button"
-import { WorkspaceCanvasTopTabs } from "./workspace-canvas-top-tabs"
+import { WorkspaceCanvasTopRail, WorkspaceCanvasTopTabs } from "./workspace-canvas-top-tabs"
 import { WorkspaceDrawerNavigation } from "./workspace-drawer-navigation-view"
 import { WorkspaceContentWindow } from "./workspace-content-window"
 import { WorkspaceDrawerContent } from "./workspace-drawer-content"
@@ -39,6 +39,7 @@ export function WorkspaceDrawerTabs(props: WorkspaceDrawerTabsProps) {
   const visibleBody = drawerCollapsed
     ? lastVisible.bodyOverride
     : props.bodyOverride
+  const compactOrganization = Boolean(props.windowState?.organizationTopInset)
   return (
     <Tabs
       value={showSelectedTab ? tab : ""}
@@ -52,13 +53,21 @@ export function WorkspaceDrawerTabs(props: WorkspaceDrawerTabsProps) {
           : "overflow-hidden"
       )}
     >
-      {props.composerMode ? props.planningSidebar ? (
-        <WorkspacePlanningSidebar restoreFocus={drawerCollapsed} hidden={tab === "organization" && !props.bodyOverride && !drawerCollapsed}
+      {props.composerMode ? <WorkspaceCanvasTopRail zoom={props.topRailZoom} organization={
+        props.planningSidebar ? <WorkspacePlanningSidebar
+          restoreFocus={drawerCollapsed}
+          hidden={tab === "organization" && !props.bodyOverride && !drawerCollapsed}
           header={<WorkspaceCanvasOrganizationButton {...props} embedded triggerRef={organizationTriggerRef} />}>
           {null}
-        </WorkspacePlanningSidebar>
-      ) : <WorkspaceCanvasOrganizationButton {...props} triggerRef={organizationTriggerRef} /> : null}
-      {props.composerMode ? <WorkspaceCanvasTopTabs {...props} /> : <WorkspaceDrawerNavigation
+        </WorkspacePlanningSidebar> :
+          <WorkspaceCanvasOrganizationButton {...props} inTopRail keepVisible={compactOrganization}
+            triggerRef={organizationTriggerRef}
+            handleTabChange={compactOrganization && tab === "organization"
+              ? () => props.handleTabOpen("organization", true)
+              : handleTabChange} />
+      }>
+        <WorkspaceCanvasTopTabs {...props} />
+      </WorkspaceCanvasTopRail> : <WorkspaceDrawerNavigation
         {...props}
         tabIndicator={{
           ...props.tabIndicator,

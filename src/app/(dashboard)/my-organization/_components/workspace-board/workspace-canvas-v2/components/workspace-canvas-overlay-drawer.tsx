@@ -71,6 +71,7 @@ export const WorkspaceCanvasOverlayDrawer = memo(
     particleLibrary,
     planningSidebar,
     particleComposer,
+    topRailZoom,
     particleSelectionId,
     particleSelectionKey,
     onCloseParticleInspector,
@@ -152,7 +153,7 @@ export const WorkspaceCanvasOverlayDrawer = memo(
       ? (tab === "organization" && !particleInspector ? composerHeight + 60 : windowDockHeight)
       : chrome.total + composerHeight
     const windowState = useWorkspaceContentWindow({
-      enabled: Boolean(particleComposer),
+      enabled: Boolean(particleComposer) && preferencesReady,
       tab: particleInspector ? undefined : tab,
       canvasWidth,
       canvasHeight,
@@ -303,6 +304,7 @@ export const WorkspaceCanvasOverlayDrawer = memo(
               key={`${uiPreferencesScope.orgId}:${uiPreferencesScope.viewerId}`}
               windowState={windowState}
               composerMode={Boolean(particleComposer)}
+              topRailZoom={topRailZoom}
               bodyOverride={particleInspector}
               particleInspectorTitle={particleInspectorTitle}
               particleInspectorMaxWidth={particleInspectorMaxWidth}

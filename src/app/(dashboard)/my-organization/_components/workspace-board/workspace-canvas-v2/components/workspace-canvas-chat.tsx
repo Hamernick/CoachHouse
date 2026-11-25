@@ -83,7 +83,7 @@ function AnchoredChat({ children }: { children: ReactNode }) {
       setSize(old => old.x === nextSize.x && old.y === nextSize.y ? old : nextSize)
       setHeight(chat.current?.offsetHeight ?? 72)
       setChatKit(Boolean(chat.current?.querySelector("[data-workspace-chatkit]")))
-      const navigation = surface.querySelector("[data-workspace-top-navigation]")
+      const navigation = surface.querySelector("[data-workspace-top-rail], [data-workspace-top-navigation]")
       setNavigationBottom(navigation ? Math.ceil(navigation.getBoundingClientRect().bottom - bounds.top) + GAP : 56)
       const planning = chat.current?.querySelector<HTMLElement>("[data-workspace-chat-planning]") ?? null
       if (planning !== observedPlanning) {

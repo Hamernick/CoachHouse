@@ -592,6 +592,19 @@ describe("responsive content window geometry", () => {
     }
   })
 
+  it("clears the joined rail when the organization sidebar is open", () => {
+    const organizationTopInset = 70
+    const geometry = resolveWorkspaceContentWindowGeometry({
+      canvasWidth: 390, canvasHeight: 700, dockHeight: 60, organizationTopInset, tab: "organization", maximized: false,
+    })!
+    expect(geometry).toEqual({ width: 374, height: 554 })
+    const markup = renderToStaticMarkup(createElement(WorkspaceContentWindow, {
+      title: "Organization", collapsed: false,
+      windowState: { geometry, organizationTopInset, presentation: "sidebar", maximized: false, onClose() {}, onMinimize() {}, onToggleMaximize() {} },
+    }))
+    expect(markup).toContain("top:70px")
+  })
+
   it("keeps narrow and short canvases in the same window presentation", () => {
     for (const canvasWidth of [320, 390, 899, 1200]) {
       for (const canvasHeight of [360, 483, 900]) {

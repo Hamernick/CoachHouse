@@ -375,6 +375,63 @@ test("combined sidebar switches organization and planning without losing drafts"
 })
 
 
+test("canvas controls join into one row as the canvas narrows", async ({ page }) => {
+  await page.getByRole("button", { name: "Show overlay samples" }).click()
+  await page.getByRole("button", { name: "Show top rail" }).click()
+  const rail = page.getByRole("group", { name: "Workspace controls" })
+  const organization = rail.getByRole("button", { name: /^Open organization:/ })
+  const tabs = rail.getByRole("tablist", { name: "Workspace panels" })
+  const zoom = rail.locator("[data-workspace-canvas-viewport-controls]")
+  const read = () => rail.evaluate(element => {
+    const rect = (node: Element) => node.getBoundingClientRect().toJSON() as { x: number; y: number; width: number; height: number; right: number }
+    return {
+      rail: rect(element),
+      organization: rect(element.querySelector("[data-workspace-organization-trigger]")!),
+      tabs: rect(element.querySelector("[data-workspace-top-navigation]")!),
+      zoom: rect(element.querySelector("[data-workspace-canvas-viewport-controls]")!),
+      surfaceOpacity: getComputedStyle(element, "::before").opacity,
+      joined: getComputedStyle(element).getPropertyValue("--workspace-rail-joined").trim(),
+    }
+  })
+
+  for (const width of [1100, 840, 839, 600, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    const joined = width < 840
+    await expect.poll(async () => (await read()).joined).toBe(joined ? "1" : "0")
+    await expect.poll(async () => (await read()).surfaceOpacity).toBe(joined ? "1" : "0")
+    const bounds = await read()
+    const centerY = (rect: { y: number; height: number }) => rect.y + rect.height / 2
+    expect(Math.abs(centerY(bounds.organization) - centerY(bounds.tabs))).toBeLessThan(1)
+    expect(Math.abs(centerY(bounds.zoom) - centerY(bounds.tabs))).toBeLessThan(1)
+    expect(bounds.organization.right).toBeLessThanOrEqual(bounds.tabs.x)
+    expect(bounds.tabs.right).toBeLessThanOrEqual(bounds.zoom.x)
+    expect(bounds.zoom.right).toBeLessThanOrEqual(bounds.rail.right + 1)
+    if (joined) {
+      await expect(organization.getByText("Example organization with a long name")).toBeHidden()
+    } else {
+      await expect(organization.getByText("Example organization with a long name")).toBeVisible()
+    }
+    if (width < 560) {
+      await expect(tabs.getByText("Documents")).toBeHidden()
+      expect((await tabs.getByRole("tab", { name: "Documents" }).boundingBox())?.width).toBeGreaterThanOrEqual(44)
+      expect((await zoom.getByRole("button", { name: "Zoom in" }).boundingBox())?.height).toBeGreaterThanOrEqual(44)
+    } else await expect(tabs.getByText("Documents")).toBeVisible()
+  }
+
+  await organization.click()
+  await expect(page.getByTestId("rail-actions")).toHaveText("organization · 0")
+  await tabs.getByRole("tab", { name: "People" }).focus()
+  await page.keyboard.press("ArrowRight")
+  await expect(tabs.getByRole("tab", { name: "Documents" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(page.getByTestId("rail-actions")).toHaveText("documents · 0")
+  await zoom.getByRole("button", { name: "Zoom in" }).click()
+  await expect(page.getByTestId("rail-actions")).toHaveText("documents · 1")
+  await zoom.getByRole("button", { name: "Zoom out" }).click()
+  await expect(page.getByTestId("rail-actions")).toHaveText("documents · 0")
+})
+
+
 test("canvas overlays share dock glass with accessible solid fallback", async ({ page }, testInfo) => {
   await page.getByRole("button", { name: "Show overlay samples" }).click()
   const surfaces = page.locator(".canvas-glass")

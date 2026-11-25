@@ -17,6 +17,7 @@ import styles from "./workspace-dock.module.css"
 export type WorkspaceContentWindowState = {
   geometry: WorkspaceContentWindowGeometry | null
   topInset?: number
+  organizationTopInset?: number
   resolvePreferredGeometry?: (width: number) => WorkspaceContentWindowGeometry | null
   presentation?: "window" | "sidebar"
   maximized: boolean
@@ -140,7 +141,9 @@ function WorkspaceContentWindowSurface({
           paintedGeometry
             ? {
                 willChange,
-                top: !windowState?.maximized && !sidebar ? windowState?.topInset : undefined,
+                top: windowState?.maximized ? undefined
+                  : sidebar ? (collapsed ? undefined : windowState?.organizationTopInset)
+                  : windowState?.topInset,
                 width: sidebar && collapsed ? triggerSize.width : paintedGeometry.width,
                 height: sidebar && collapsed ? triggerSize.height : paintedGeometry.height,
                 borderRadius: sidebar && collapsed ? triggerSize.unified ? 18 : triggerSize.height / 2 : windowState?.maximized ? 0 : 20,

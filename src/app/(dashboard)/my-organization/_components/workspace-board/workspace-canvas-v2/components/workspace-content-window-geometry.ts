@@ -9,6 +9,7 @@ export function resolveWorkspaceContentWindowGeometry({
   canvasHeight,
   dockHeight,
   topInset = 8,
+  organizationTopInset = 8,
   maximized,
   tab,
   preferredWidth = 440,
@@ -17,13 +18,14 @@ export function resolveWorkspaceContentWindowGeometry({
   canvasHeight: number
   dockHeight: number
   topInset?: number
+  organizationTopInset?: number
   maximized: boolean
   tab?: WorkspaceCanvasDrawerTab
   preferredWidth?: number
 }): WorkspaceContentWindowGeometry | null {
   if (
-    ![canvasWidth, canvasHeight, dockHeight, topInset].every(Number.isFinite) ||
-    topInset < 0 || dockHeight < 0 || canvasWidth <= 16 || canvasHeight <= 0
+    ![canvasWidth, canvasHeight, dockHeight, topInset, organizationTopInset].every(Number.isFinite) ||
+    topInset < 0 || organizationTopInset < 0 || dockHeight < 0 || canvasWidth <= 16 || canvasHeight <= 0
   )
     return null
   // Fullscreen owns the canvas; the dock stays layered above its padded body.
@@ -33,8 +35,7 @@ export function resolveWorkspaceContentWindowGeometry({
     // On narrower canvases the centered dock intersects the sidebar width.
     const width = Number.isFinite(preferredWidth) ? Math.max(440, preferredWidth) : 440
     const bottom = canvasWidth < 1424 + 2 * (width - 440) ? dockHeight + 16 : 8
-    // The sidebar replaces its top trigger; only centered windows clear the tabs.
-    const height = canvasHeight - 8 - bottom
+    const height = canvasHeight - organizationTopInset - bottom
     if (canvasWidth <= 16 || height <= 0) return null
     return {
       width: Math.min(width, canvasWidth - 16),

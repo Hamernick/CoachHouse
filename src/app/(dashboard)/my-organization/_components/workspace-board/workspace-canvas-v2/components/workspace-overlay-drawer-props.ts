@@ -32,6 +32,7 @@ export type WorkspaceOverlayDrawerProps = {
   planningSidebar?: ReactNode
   particleLibrary?: WorkspaceParticleLibraryContent
   particleComposer?: ReactNode
+  topRailZoom?: ReactNode
   particleSelectionId?: string | null
   particleSelectionKey?: number
   onCloseParticleInspector?: (onAccepted?: () => void) => boolean

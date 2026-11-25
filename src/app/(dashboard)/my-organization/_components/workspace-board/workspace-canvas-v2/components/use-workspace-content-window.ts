@@ -31,10 +31,11 @@ export function useWorkspaceContentWindow({
   leaveParticle: (onAccepted?: () => void) => boolean
   tabsListRef: RefObject<HTMLDivElement | null>
 }) {
-  const [topInset, setTopInset] = useState(8)
+  const [{ topInset, organizationTopInset }, setNavigationInsets] = useState<{ topInset: number; organizationTopInset?: number }>({ topInset: 8 })
   useLayoutEffect(() => {
     if (!enabled) return
-    const navigation = tabsListRef.current?.closest<HTMLElement>("[data-workspace-top-navigation]")
+    const tabShell = tabsListRef.current?.closest<HTMLElement>("[data-workspace-top-navigation]")
+    const navigation = tabShell?.closest<HTMLElement>("[data-workspace-top-rail]") ?? tabShell
     const surface = navigation?.closest<HTMLElement>(".workspace-layout-surface")
     if (!navigation || !surface) return
     const measure = () => {
@@ -42,7 +43,10 @@ export function useWorkspaceContentWindow({
       // Keep the last visible measurement while fullscreen hides navigation.
       if (!bounds.height) return
       const bottom = bounds.bottom - surface.getBoundingClientRect().top
-      setTopInset(Math.max(8, Math.ceil(bottom) + 8))
+      const nextTop = Math.max(8, Math.ceil(bottom) + 8)
+      const nextOrganizationTop = getComputedStyle(navigation).getPropertyValue("--workspace-rail-joined").trim() === "1" ? nextTop : undefined
+      setNavigationInsets(previous => previous.topInset === nextTop && previous.organizationTopInset === nextOrganizationTop
+        ? previous : { topInset: nextTop, organizationTopInset: nextOrganizationTop })
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -57,6 +61,7 @@ export function useWorkspaceContentWindow({
         canvasHeight,
         dockHeight,
         topInset,
+        organizationTopInset,
         maximized,
         tab,
       })
@@ -99,8 +104,9 @@ export function useWorkspaceContentWindow({
   return {
     geometry,
     topInset,
+    organizationTopInset,
     resolvePreferredGeometry: (preferredWidth: number) => enabled
-      ? resolveWorkspaceContentWindowGeometry({ canvasWidth, canvasHeight, dockHeight, topInset, maximized, tab, preferredWidth })
+      ? resolveWorkspaceContentWindowGeometry({ canvasWidth, canvasHeight, dockHeight, topInset, organizationTopInset, maximized, tab, preferredWidth })
       : null,
     presentation: tab === "organization" ? "sidebar" as const : "window" as const,
     getAnchorRect,

@@ -1,7 +1,7 @@
 import { useRef, useState, type ComponentProps } from "react"
 import { Tabs } from "@/components/ui/tabs"
 import { ParticleComposer } from "@/features/workspace-particles/components/particle-composer"
-import { WorkspaceCanvasTopTabs } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-canvas-top-tabs"
+import { WorkspaceCanvasTopRail, WorkspaceCanvasTopTabs } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-canvas-top-tabs"
 import { WorkspaceCanvasOrganizationButton } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-canvas-organization-button"
 import { WorkspaceCanvasSurfaceV2ViewportControls } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-canvas-surface-v2-viewport-controls-panel"
 import { PlanningSidebarSurface, PlanningFeedSection } from "@/features/workspace-objectives/components/planning-sidebar-surface"
@@ -12,6 +12,7 @@ import dock from "@/app/(dashboard)/my-organization/_components/workspace-board/
 
 export function OverlayFixture() {
   const [morph, setMorph] = useState(false)
+  const [showRail, setShowRail] = useState(false)
   const [tab, setTab] = useState<ComponentProps<typeof WorkspaceCanvasTopTabs>["tab"]>("people")
   const changeTab = (value: string) => {
     if (value === "people" || value === "documents" || value === "tools" || value === "accelerator" || value === "organization") setTab(value)
@@ -19,9 +20,11 @@ export function OverlayFixture() {
   const tabsListRef = useRef<HTMLDivElement>(null)
   const organizationEditorData = { initialProfile: { name: "Example organization", logoUrl: null } } as ComponentProps<typeof WorkspaceCanvasOrganizationButton>["organizationEditorData"]
   if (morph) return <OrganizationMorphFixture />
+  if (showRail) return <TopRailFixture />
   return <main style={{ height: "100dvh", position: "relative", padding: 16, color: "var(--foreground)", background: "radial-gradient(circle at 25% 45%, #9ac7ca 0, transparent 40%), radial-gradient(circle at 80% 50%, #dbb09c 0, transparent 40%), var(--background)" }}>
     <button onClick={() => document.documentElement.classList.toggle("dark")}>Toggle theme</button>
     <button onClick={() => setMorph(true)}>Show organization morph</button>
+    <button onClick={() => setShowRail(true)}>Show top rail</button>
     <div style={{ position: "relative", height: 70, marginTop: 12 }}>
       <WorkspaceCanvasOrganizationButton organizationEditorData={organizationEditorData} tab={tab} drawerCollapsed bodyOverride={null} handleTabChange={changeTab} />
       <WorkspaceCanvasSurfaceV2ViewportControls onZoomIn={() => {}} onZoomOut={() => {}} />
@@ -37,6 +40,28 @@ export function OverlayFixture() {
     </Tabs>
     <div style={{ position: "absolute", bottom: 12, left: 200, right: 200 }}>
       <ParticleComposer disabled={false} pending={false} error={null} saved={false} onCreate={async () => true} onRetry={() => {}} />
+    </div>
+  </main>
+}
+
+function TopRailFixture() {
+  const [tab, setTab] = useState("people")
+  const [zoom, setZoom] = useState(0)
+  const tabs = useRef<HTMLDivElement>(null)
+  const organizationEditorData = { initialProfile: { name: "Example organization with a long name", logoUrl: null } } as ComponentProps<typeof WorkspaceCanvasOrganizationButton>["organizationEditorData"]
+  return <main className="relative h-dvh">
+    <div className={dock.dockHost}>
+      <Tabs className="contents" value={tab} onValueChange={setTab} activationMode="manual">
+        <WorkspaceCanvasTopRail
+          organization={<WorkspaceCanvasOrganizationButton organizationEditorData={organizationEditorData}
+            tab="organization" drawerCollapsed bodyOverride={null} handleTabChange={setTab} inTopRail />}
+          zoom={<WorkspaceCanvasSurfaceV2ViewportControls inTopRail
+            onZoomIn={() => setZoom(value => value + 1)} onZoomOut={() => setZoom(value => value - 1)} />}
+        >
+          <WorkspaceCanvasTopTabs tab="people" drawerCollapsed handleTabOpen={setTab} handleTabChange={setTab} tabsListRef={tabs} />
+        </WorkspaceCanvasTopRail>
+      </Tabs>
+      <output className="absolute top-24" data-testid="rail-actions">{tab} · {zoom}</output>
     </div>
   </main>
 }

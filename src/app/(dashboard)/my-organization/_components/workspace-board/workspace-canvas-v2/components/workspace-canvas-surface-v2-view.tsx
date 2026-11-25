@@ -283,6 +283,16 @@ export function WorkspaceCanvasSurfaceV2View({
 
   useWorkspaceCanvasSurfaceGestureGuards({ surfaceContainer })
 
+  const viewportControls = useMemo(() => (
+    <WorkspaceCanvasSurfaceV2ViewportControls
+      tutorialCalendarButtonCallout={tutorialCalendarButtonCallout}
+      onTutorialCalendarButtonComplete={onTutorialCalendarButtonComplete}
+      onZoomOut={onZoomOut}
+      onZoomIn={onZoomIn}
+      inTopRail={!tutorialActive}
+    />
+  ), [onTutorialCalendarButtonComplete, onZoomIn, onZoomOut, tutorialActive, tutorialCalendarButtonCallout])
+
   return (
     <WorkspaceCanvasErrorBoundary>
       <div
@@ -313,6 +323,7 @@ export function WorkspaceCanvasSurfaceV2View({
                 particles={particles.controls}
                 tools={library.tools}
                 tutorialActive={tutorialActive}
+                topRailZoom={tutorialActive ? undefined : viewportControls}
                 people={workspaceDataDrawerPeople}
                 placedPersonIds={placedWorkspacePersonIds}
                 viewerId={workspaceDataDrawerViewerId}
@@ -332,14 +343,7 @@ export function WorkspaceCanvasSurfaceV2View({
               />
             }
           />
-          <WorkspaceCanvasSurfaceV2ViewportControls
-            tutorialCalendarButtonCallout={
-              tutorialCalendarButtonCallout ?? null
-            }
-            onTutorialCalendarButtonComplete={onTutorialCalendarButtonComplete}
-            onZoomOut={onZoomOut}
-            onZoomIn={onZoomIn}
-          />
+          {tutorialActive ? viewportControls : null}
           <div
             ref={setFlowFrameContainer}
             data-workspace-canvas-flow-frame="true"
