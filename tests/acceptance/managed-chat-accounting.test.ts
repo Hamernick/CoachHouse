@@ -165,6 +165,18 @@ describe("reusable internal staging policy is authoritative, scoped and default 
     expect(rpc).toHaveBeenCalledWith("read_workspace_ai_staging_managed_policy", { p_org_id: identity.organizationId, p_actor_id: identity.actorId,
       p_policy_id: binding.policyId, p_environment: "staging", p_provider_project_id: binding.providerProjectId })
   })
+  it("accepts a standing localhost profile only for its workspace owner and without trial limits", async () => {
+    const personal = { state: "ready", binding, personalProfileHash: "e".repeat(64), activeNewTurns: 0, memberMaxCredits: 0,
+      maximumProviderExposureMicrodollars: null, providerExpenseState: "unknown", dispatch: false }
+    const owner = { ...readinessInput, actorId: readinessInput.organizationId }
+    rpc.mockResolvedValue({ data: personal, error: null })
+    expect(await readManagedChatStagingPolicy(owner)).toEqual(personal)
+    expect(await readManagedChatStagingPolicy(readinessInput)).toMatchObject({ state: "unknown" })
+    for (const change of [{ remainingSubmissions: 20 }, { activeNewTurns: 1 }, { personalProfileHash: "invalid" }, { nativeContextProfileHash: "f".repeat(64) }]) {
+      rpc.mockResolvedValueOnce({ data: { ...personal, ...change }, error: null })
+      expect(await readManagedChatStagingPolicy(owner)).toMatchObject({ state: "unknown" })
+    }
+  })
   it.each([{ remainingSubmissions: 20 }, { activeNewTurns: 1 }, { maximumProviderExposureMicrodollars: 0 }, { dispatch: true },
     { expiresAt: "2000-01-01T00:00:00Z" }, { allowanceMicrodollars: null }, { binding: { ...binding, providerProjectId: "proj_other" } }])(
     "fails closed on inconsistent or stale readiness %j", async patch => {

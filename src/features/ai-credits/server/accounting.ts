@@ -324,20 +324,25 @@ export async function readManagedChatStagingPolicy(input: ManagedChatStagingRead
       p_org_id: input.organizationId, p_actor_id: input.actorId, p_policy_id: input.policyId, p_environment: input.environment, p_provider_project_id: input.providerProjectId,
     })
     if (error) return unknown
-    const result = z.discriminatedUnion("state", [
-      z.object({ state: z.literal("ready"), binding: chatStagingBinding, expiresAt: z.string().datetime({ offset: true }), allowanceMicrodollars: chatAmount.positive(),
-        submissionsUsed: chatAmount.max(20), remainingSubmissions: chatAmount.max(20), activeNewTurns: chatAmount.max(1), memberMaxCredits: z.literal(0),
-        questionProfileHash: chatHash.nullable().optional(),
-        nativeContextProfileHash: chatHash.nullable().optional(),
-        maximumProviderExposureMicrodollars: z.null(), providerExpenseState: z.literal("unknown"), dispatch: z.literal(false) }).strict(),
+    const ready = z.object({
+      state: z.literal("ready"), binding: chatStagingBinding, activeNewTurns: z.literal(0), memberMaxCredits: z.literal(0),
+      questionProfileHash: chatHash.nullable().optional(), nativeContextProfileHash: chatHash.nullable().optional(),
+      maximumProviderExposureMicrodollars: z.null(), providerExpenseState: z.literal("unknown"), dispatch: z.literal(false),
+    })
+    const result = z.union([
+      ready.extend({ expiresAt: z.string().datetime({ offset: true }), allowanceMicrodollars: chatAmount.positive(),
+        submissionsUsed: chatAmount.max(20), remainingSubmissions: chatAmount.max(20) }).strict(),
+      ready.extend({ personalProfileHash: chatHash }).strict(),
       z.object({ state: z.literal("denied"), policyId: z.uuid(), reason: z.enum(["staging_disabled", "staging_not_authorized", "staging_expired", "staging_quota_exhausted",
         "staging_capacity_busy", "staging_allowance_unapproved", "staging_allowance_observed_exhausted"]), dispatch: z.literal(false) }).strict(),
       z.object({ state: z.literal("unknown"), policyId: z.uuid(), reason: z.literal("accounting_unavailable"), dispatch: z.literal(false) }).strict(),
     ]).parse(data)
     if (result.state === "ready") {
-      if (result.binding.policyId !== input.policyId || result.binding.providerProjectId !== input.providerProjectId || result.binding.environment !== input.environment
-        || result.submissionsUsed + result.remainingSubmissions !== stagingSubmissionLimit(input.policyId) || result.remainingSubmissions === 0 || result.activeNewTurns !== 0
-        || Date.parse(result.expiresAt) <= Date.now()) return unknown
+      if (result.binding.policyId !== input.policyId || result.binding.providerProjectId !== input.providerProjectId || result.binding.environment !== input.environment) return unknown
+      if ("personalProfileHash" in result) {
+        if (input.organizationId !== input.actorId || result.questionProfileHash || result.nativeContextProfileHash) return unknown
+      } else if (result.submissionsUsed + result.remainingSubmissions !== stagingSubmissionLimit(input.policyId)
+        || result.remainingSubmissions === 0 || Date.parse(result.expiresAt) <= Date.now()) return unknown
     } else if (result.policyId !== input.policyId) return unknown
     return result
   } catch { return unknown }

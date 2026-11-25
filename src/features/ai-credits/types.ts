@@ -197,12 +197,14 @@ export type ManagedChatStagingReadinessInput = ManagedChatStagingBinding & { org
 export type ManagedChatStagingDenial = "staging_disabled" | "staging_not_authorized" | "staging_expired"
   | "staging_quota_exhausted" | "staging_capacity_busy" | "staging_allowance_unapproved" | "staging_allowance_observed_exhausted"
 export type ManagedChatStagingReadiness =
-  | { state: "ready"; binding: ManagedChatStagingBinding; expiresAt: string; allowanceMicrodollars: number
-      submissionsUsed: number; remainingSubmissions: number; activeNewTurns: number; memberMaxCredits: 0
+  | ({ state: "ready"; binding: ManagedChatStagingBinding; activeNewTurns: number; memberMaxCredits: 0
       /** Optional for compatibility with the old plain readiness RPC. */
       questionProfileHash?: string | null
       /** SQL emits only with native policy/processing approval; not source access. */
       nativeContextProfileHash?: string | null
-      maximumProviderExposureMicrodollars: null; providerExpenseState: "unknown"; dispatch: false }
+      maximumProviderExposureMicrodollars: null; providerExpenseState: "unknown"; dispatch: false } & (
+      | { personalProfileHash: string }
+      | { expiresAt: string; allowanceMicrodollars: number; submissionsUsed: number; remainingSubmissions: number }
+    ))
   | { state: "denied"; policyId: string; reason: ManagedChatStagingDenial; dispatch: false }
   | { state: "unknown"; policyId: string; reason: "accounting_unavailable"; dispatch: false }

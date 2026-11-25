@@ -77,11 +77,13 @@ export async function quoteWorkspaceResearch(target:ResearchTarget, publicBrief?
         || policy.binding.providerProjectId !== managed.providerProjectId) return unavailable("admission_unavailable")
       if (managed.questionsEnabled && policy.questionProfileHash !== managed.configuration.configurationHash) return unavailable("staging_not_authorized")
       if (managed.nativeContextEnabled && policy.nativeContextProfileHash !== managed.configuration.configurationHash) return unavailable("staging_not_authorized")
+      if ("personalProfileHash" in policy && (!managed.localApproved || policy.personalProfileHash !== managed.configuration.configurationHash))
+        return unavailable("staging_not_authorized")
       const quote: ManagedStagingChatQuote = { billingMode: "staging_allowance", maximumCredits: 0,
         tariffVersion: managed.configuration.tariff.version, provider: "OpenAI", model: MANAGED_CHAT_STAGING_LIMITS.model,
         ...(managed.nativeContextEnabled ? { nativeContext: { sourceKind: "native_document" as const, maximumSources: 1 as const, maximumCharacters: 6000 as const } } : {}),
-        stagingAllowance: { maximumSubmissions: stagingSubmissionLimit(binding.policyId),
-          remainingSubmissions: policy.remainingSubmissions, expiresAt: policy.expiresAt, memberBilling: "disabled" } }
+        ...("remainingSubmissions" in policy ? { stagingAllowance: { maximumSubmissions: stagingSubmissionLimit(binding.policyId),
+          remainingSubmissions: policy.remainingSubmissions, expiresAt: policy.expiresAt, memberBilling: "disabled" } } : {}) }
       return quote
     }
     const approved = publicBrief === undefined ? undefined : researchPublicBriefSchema.parse(publicBrief)
