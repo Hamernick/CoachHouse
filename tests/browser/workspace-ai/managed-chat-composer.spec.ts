@@ -95,29 +95,41 @@ test.describe("desktop composer", () => {
   })
 })
 
-test("a typed objective command saves through Work with zero AI credits", async ({ page }) => {
+test("inline objectives use the same chat field and save with zero AI credits", async ({ page }) => {
   let sends = 0
   await page.route("**/api/workspace-ai/chatkit", route => { sends++; return route.abort() })
   await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
   await page.route("**/__fixture/quote", route => route.fulfill({ json: { maximumCredits: 10, availableCredits: 0, tariffVersion: "fixture-v1" } }))
   await page.goto("/?revisions&new-objective&staging-quote&chat=managed&work-objective-command")
   const message = page.getByRole("textbox", { name: "Message" })
-  const title = page.getByRole("textbox", { name: "objective title" })
+  const fieldId = await message.getAttribute("id")
+  const normalColor = await message.evaluate(field => getComputedStyle(field).color)
   await message.fill("/objective")
   await message.press("Enter")
-  await expect(title).toBeFocused()
-  await title.press("Escape")
   await expect(message).toBeFocused()
+  await expect(message).toHaveValue("/objective ")
+  await expect.poll(() => message.evaluate(field => getComputedStyle(field).color)).not.toBe(normalColor)
+  await message.press("Escape")
   await expect(message).toHaveValue("")
 
   await message.fill("Keep this chat draft")
-  await message.fill("/objective Plan the spring workshop")
-  await expect(title).toHaveValue("Plan the spring workshop")
-  await expect(page.getByRole("button", { name: "Remove /objective command" })).toHaveText("/objective ×")
-  await title.press("Enter")
+  await page.getByRole("button", { name: "Start Work objective" }).click()
   await expect(message).toBeFocused()
+  await expect(message).toHaveValue("/objective ")
+  await expect(message).toHaveAttribute("id", fieldId!)
+  await expect(page.getByRole("button", { name: "Remove /objective command" })).toHaveCount(0)
+  await message.fill("/objective Plan the spring workshop")
+  await message.press("Enter")
   await expect(message).toHaveValue("Keep this chat draft")
+
+  await message.fill("/objective Publish the spring schedule")
+  await expect(message).toHaveValue("/objective Publish the spring schedule")
+  await message.press("Enter")
+  await expect(message).toHaveValue("")
   const objectives = await page.evaluate(() => JSON.parse(localStorage.getItem("revision-graph") ?? "{}").particles)
-  expect(objectives).toMatchObject([{ type: "objective", title: "Plan the spring workshop" }])
+  expect(objectives).toMatchObject([
+    { type: "objective", title: "Plan the spring workshop" },
+    { type: "objective", title: "Publish the spring schedule" },
+  ])
   expect(sends).toBe(0)
 })

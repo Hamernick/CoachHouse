@@ -15,7 +15,7 @@ import { useParticleCreate } from "../../../src/features/workspace-particles/hoo
 import { AiUsageProvider } from "../../../src/features/ai-credits/client"
 import { ParticleChatManualCreation } from "../../../src/features/workspace-particles/components/particle-chat-manual-creation"
 import { PlanningComposerProvider } from "../../../src/components/workspace/planning-composer-context"
-import { WorkComposerContext } from "../../../src/components/workspace/work-composer-context"
+import { WorkComposerContext, useWorkObjectiveCommand } from "../../../src/components/workspace/work-composer-context"
 import { WorkspaceChatKit } from "../../../src/features/workspace-ai/components/workspace-chatkit"
 import { WorkspaceNewPlan } from "../../../src/features/workspace-ai/components/workspace-new-plan"
 import { useRef, useState } from "react"
@@ -54,6 +54,10 @@ export function RevisionFixture() {
   const content = <SidebarProvider><WorkspaceChatNavigationProvider><aside className="fixed left-0 top-0 z-30 w-48 bg-background" aria-label="App sidebar"><WorkspaceChatSidebarSlot /></aside><ReactFlowProvider><RevisionSession /></ReactFlowProvider></WorkspaceChatNavigationProvider></SidebarProvider>
   return new URLSearchParams(location.search).has("usage-provider")
     ? <AiUsageProvider enabled scope="conversation-fixture">{content}</AiUsageProvider> : content
+}
+function WorkObjectiveShortcutFixture() {
+  const startObjective = useWorkObjectiveCommand()
+  return <Button type="button" onClick={startObjective}>Start Work objective</Button>
 }
 function RevisionSession() {
   const visiblePlacement = new URLSearchParams(window.location.search).has("visible-placement")
@@ -111,7 +115,9 @@ function RevisionSession() {
     } : null}><ParticleChatManualCreation onBrowse={query => setBrowse(query || "All Particles")}
     onCreate={(type,title) => create(type,title,undefined,{fromChat:true,inspect:false})}>
     {commands => <WorkspaceChatKit onOpenPlan={params.has("review-handoff") ? undefined : id => controls.focusCanvas(id)} onProposal={params.has("review-handoff") ? undefined : applyProposal} {...scope} {...(params.get("chat") === "managed" ? { organizationId: params.get("ledger-owner") ?? creditOrg, userId: params.has("staff") ? scope.userId : (params.get("ledger-owner") ?? creditOrg) } : {})} canvasId={null} revision={graph.revision} disabled={false} commands={commands} />}
-    </ParticleChatManualCreation></WorkComposerContext></PlanningComposerProvider><output data-testid="composer-search">{browse}</output></>
+    </ParticleChatManualCreation>
+    {params.has("work-objective-command") && <WorkObjectiveShortcutFixture />}
+    </WorkComposerContext></PlanningComposerProvider><output data-testid="composer-search">{browse}</output></>
     if (!visiblePlacement) return composer
     return <ThemeProvider><div className="workspace-layout-surface relative h-screen w-screen">
       {canvas}

@@ -332,7 +332,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     {conversation.error !== chatRoleRequired && (financialReason || error) && <p role="status" className="rounded-xl border bg-card px-3 py-2 text-sm text-card-foreground">{financialReason || error}</p>}
     {(!quote?.billingMode && (quote || financialReason)) && <ManagedChatCreditStatus organizationId={organizationId} maximum={quote?.maximumCredits ?? 0} reason={reason} onRefresh={() => void refreshQuote()} />}
     {quote?.embedding && !sending && !awaiting && <ChatKitDocumentConsent key={JSON.stringify([parent, revision, quote.tariffVersion])} target={target} parent={parent} approved={approved} onApprove={setApproval} />}
-    <PlanningComposerSlot disabled={disabled || sending || reviewBusy}>
+    <PlanningComposerSlot inlineObjective={Boolean(verified && draft)} disabled={disabled || sending || reviewBusy}>
     {verified && draft ? <ManagedChatComposer placeholder={minimized && empty ? invitation : "Let's get to work..."} field={composerField} key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
       commands={commands} openDocument={openDocument} frozen={disabled || sending || reviewBusy || !verified}
       sources={quote?.billingMode ? (quote.nativeContext ? "native" : "none") : "all"} sendDisabled={!quote || !approved || Boolean(financialReason) || Boolean(awaiting)}

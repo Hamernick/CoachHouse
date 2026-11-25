@@ -1,7 +1,7 @@
 "use client"
 
 import { useContext, useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react"
-import type { ComposerCommands } from "@/lib/workspace/composer-commands"
+import { objectiveCommand, objectiveTitleLimit, readObjectiveCommand, type ComposerCommands } from "@/lib/workspace/composer-commands"
 import { ComposerAddMenu } from "./composer-add-menu"
 import ArrowUp from "lucide-react/dist/esm/icons/arrow-up"
 import Square from "lucide-react/dist/esm/icons/square"
@@ -13,7 +13,7 @@ import { draftSegments, privateAttachment, sourceParts, type ManagedChatDraft } 
 import { restoreWorkspaceComposerSources } from "../context-actions"
 import { chatComposerClass } from "@/components/workspace/workspace-chat-loading"
 import { usePlanningComposer } from "@/components/workspace/planning-composer-context"
-import { WorkComposerContext, useWorkObjectiveCommand } from "@/components/workspace/work-composer-context"
+import { WorkComposerContext } from "@/components/workspace/work-composer-context"
 import { useComposerContext } from "./use-composer-context"
 
 type Props = {
@@ -26,15 +26,25 @@ type Props = {
 }
 type MenuItem = { id: string; label: string; choose: () => void }
 
-function readObjectiveCommand(text: string) {
-  const match = /^\/objective(?:\s+([\s\S]*))?$/i.exec(text)
-  return match ? match[1] ?? "" : null
-}
-
 export function ManagedChatComposer({ placeholder, field, target, root, draft, change, commands, openDocument, sources, frozen, sendDisabled, running, stopping, sourcePickerVersion, onSend, onStop, error }: Props) {
-  const workToolbar = useContext(WorkComposerContext)?.toolbarRef
+  const work = useContext(WorkComposerContext)
   const planning = usePlanningComposer()
-  const startObjective = useWorkObjectiveCommand()
+  const inlineObjective = planning?.intent?.command === objectiveCommand
+  const text = inlineObjective ? planning.draft : draft.text
+  const objectiveTitle = readObjectiveCommand(text)
+  const objectiveMode = inlineObjective || Boolean(work && objectiveTitle !== null)
+  const objectiveReady = Boolean(work?.createObjective && objectiveTitle && objectiveTitle.length <= objectiveTitleLimit)
+  const savingObjectiveRef = useRef(false)
+  const [savingObjective, setSavingObjective] = useState(false)
+  const [objectiveError, setObjectiveError] = useState("")
+  useEffect(() => () => { savingObjectiveRef.current = false }, [])
+  const focusVersion = planning?.focusVersion
+  useEffect(() => {
+    if (!inlineObjective) return
+    const input = field.current
+    input?.focus({ preventScroll: true })
+    if (input) input.setSelectionRange(input.value.length, input.value.length)
+  }, [field, focusVersion, inlineObjective])
   const picker = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [restoreVersion, retryRestore] = useState(0), [restoreError, setRestoreError] = useState(false)
@@ -56,13 +66,12 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
     pickerVersion.current = sourcePickerVersion
     resetSourcePicker()
   }, [sourcePickerVersion])
-  const match = /(?:^|\s)([@/])([^@/\n{}]*)$/.exec(draft.text)
+  const match = objectiveMode ? null : /(?:^|\s)([@/])([^@/\n{}]*)$/.exec(text)
   const [pickerKind, setPickerKind] = useState<"@" | "/" | null>(null)
   const [pickerQuery, setPickerQuery] = useState("")
   const filter = useRef<HTMLInputElement>(null)
   const symbol = pickerKind ?? match?.[1], query = pickerKind ? pickerQuery : match?.[2] ?? ""
   useEffect(() => { if (pickerKind) filter.current?.focus({ preventScroll: true }) }, [pickerKind])
-  const text = draft.text
   const live = useRef({ context, change, commands, openDocument, error, text, frozen })
   live.current = { context, change, commands, openDocument, error, text, frozen }
   const search = context.control.search
@@ -122,7 +131,7 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
   }, [text, symbol, query, pickerKind, dismissed, sources, search, frozen, draft.refs, field])
   useEffect(() => () => { uploading.current?.abort() }, [])
   async function upload(files: FileList | null) {
-    if (!files?.length || frozen || draft.attempt || uploading.current) return
+    if (!files?.length || objectiveMode || frozen || draft.attempt || uploading.current) return
     if (files.length !== 1 || draft.attachment) return error("Attach one file at a time.")
     const file = files[0]
     if (!/\.(txt|md|csv)$/i.test(file.name) || file.size > 8000 || !file.size)
@@ -145,21 +154,45 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
       uploading.current = null
     }
   }
-  const locked = frozen || Boolean(draft.attempt) || Boolean(draft.parts)
-  const objectiveCommand = Boolean(startObjective && readObjectiveCommand(text) !== null)
-  function openObjectiveCommand(value: string, clearText: boolean) {
-    const title = readObjectiveCommand(value)
-    if (title === null || !startObjective || locked || busy) return false
-    if (clearText) {
-      context.retain("")
-      change({ text: "", refs: [] })
-    }
+  const locked = frozen || Boolean(draft.attempt) || Boolean(draft.parts) || savingObjective
+  function edit(value: string) {
     setPickerKind(null)
-    startObjective(title)
-    return true
+    setDismissed(null)
+    setObjectiveError("")
+    if (inlineObjective) {
+      if (!value) planning.clear()
+      else planning.setDraft(value)
+      return
+    }
+    context.retain(value)
+    change({ text: value, refs: draft.refs.filter(ref => value.includes(ref.token)) })
+  }
+  async function saveObjective() {
+    if (locked || busy || savingObjectiveRef.current || !work?.createObjective) return
+    if (!objectiveTitle) {
+      if (text.toLowerCase() === objectiveCommand) edit(text + " ")
+      return
+    }
+    if (!objectiveReady) return
+    savingObjectiveRef.current = true
+    setSavingObjective(true)
+    setObjectiveError("")
+    try {
+      const saved = await (inlineObjective ? planning.submit() : work.createObjective(objectiveTitle))
+      if (!savingObjectiveRef.current) return
+      if (!saved) setObjectiveError("Objective could not be saved. Try again.")
+      else if (!inlineObjective) edit("")
+    } catch {
+      if (savingObjectiveRef.current) setObjectiveError("Objective could not be saved. Try again.")
+    } finally {
+      if (savingObjectiveRef.current) {
+        savingObjectiveRef.current = false
+        setSavingObjective(false)
+      }
+    }
   }
   function submit() {
-    if (objectiveCommand) { openObjectiveCommand(text, true); return }
+    if (objectiveMode) { void saveObjective(); return }
     if (sendDisabled || frozen || draft.parts || busy || !draft.text.trim() || context.control.access?.checking) return
     const selected = context.control.selected.filter(item => draft.text.includes(item.token) && context.control.access?.allows(item))
     onSend(selected)
@@ -178,12 +211,18 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
   function onFieldKeyDown(event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
     if (event.key === "Escape" && (items.length || pickerKind)) { event.preventDefault(); event.stopPropagation(); setPickerKind(null); setDismissed(text); field.current?.focus({ preventScroll: true }); return }
+    if (event.key === "Escape" && objectiveMode && !locked) {
+      event.preventDefault()
+      event.stopPropagation()
+      edit("")
+      return
+    }
     if (items.length && ["ArrowDown", "ArrowUp"].includes(event.key)) {
       event.preventDefault(); setIndex(i => (i + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length); return
     }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault()
-      if (objectiveCommand && !pickerKind) submit()
+      if (objectiveMode && !pickerKind) submit()
       else if (items.length) choose(items[index])
       else if (!pickerKind) submit()
     }
@@ -216,30 +255,24 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
     </Button>}
     <ParticleTextarea ref={field} rows={1} autoResize maxRows={7} maxLength={2000} placeholder={placeholder} aria-label="Message"
       aria-controls={items.length ? menuId : undefined} aria-activedescendant={items.length ? menuId + index : undefined}
-      className="min-w-0 border-0 bg-transparent shadow-none" value={draft.text} readOnly={locked}
-      onChange={event => {
-        const value = event.target.value
-        if (!(event.nativeEvent as InputEvent).isComposing && /^\/objective\s/i.test(value) &&
-          openObjectiveCommand(value, "/objective".startsWith(text.toLowerCase()))) return
-        setPickerKind(null)
-        context.retain(value)
-        change({ text: value, refs: draft.refs.filter(ref => value.includes(ref.token)) })
-        setDismissed(null)
-      }}
+      className={`min-w-0 border-0 bg-transparent shadow-none ${objectiveTitle !== null && objectiveMode ? "text-blue-700 dark:text-blue-300" : ""}`}
+      value={text} readOnly={locked} onChange={event => edit(event.target.value)}
       onKeyDown={onFieldKeyDown} />
+    {objectiveMode && (objectiveError || (objectiveTitle?.length ?? 0) > objectiveTitleLimit) &&
+      <p role="status" className="px-1 text-xs text-muted-foreground">{objectiveError || `Keep the title to ${objectiveTitleLimit} characters.`}</p>}
     <div data-composer-toolbar className="flex items-center justify-between">
       <input ref={picker} type="file" hidden accept=".txt,.md,.csv" onChange={event => { void upload(event.target.files); event.target.value = "" }} />
       <div data-composer-start className="flex min-w-0 items-center gap-1">
-        <ComposerAddMenu disabled={busy || locked} hasAttachment={Boolean(draft.attachment)}
+        <ComposerAddMenu disabled={busy || locked || objectiveMode} hasAttachment={Boolean(draft.attachment)}
           upload={() => picker.current?.click()} context={sources === "none" ? undefined : () => openPicker("@")}
           commands={commands ? () => openPicker("/") : undefined} document={openDocument} />
-        {workToolbar && !planning?.intent && <div ref={workToolbar} data-work-toolbar />}
+        {work?.toolbarRef && (!planning?.intent || inlineObjective) && <div ref={work.toolbarRef} data-work-toolbar />}
       </div>
       {busy && <span role="status" className="text-xs text-muted-foreground">Uploading…</span>}
       {running ? <Button type="button" size="icon" className="size-9 rounded-full [@media(pointer:coarse)]:size-11" aria-label="Stop response" disabled={stopping} onClick={onStop}><Square aria-hidden /></Button>
         : <Button size="icon" type="submit" className="size-9 rounded-full [@media(pointer:coarse)]:size-11"
-          aria-label={objectiveCommand ? "Start objective" : "Send message"}
-          disabled={locked || busy || !draft.text.trim() || (!objectiveCommand && (sendDisabled || context.control.access?.checking))}><ArrowUp aria-hidden /></Button>}
+          aria-label={objectiveMode ? "Add objective" : "Send message"}
+          disabled={locked || busy || (objectiveMode ? !objectiveReady : !text.trim() || sendDisabled || context.control.access?.checking)}><ArrowUp aria-hidden /></Button>}
     </div>
   </form>
 }

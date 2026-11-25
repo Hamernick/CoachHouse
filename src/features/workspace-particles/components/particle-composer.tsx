@@ -1,6 +1,6 @@
 "use client"
 
-import { usePlanningComposer } from "@/components/workspace/planning-composer-context"
+import { planningTitle, usePlanningComposer } from "@/components/workspace/planning-composer-context"
 import { Button as CommandButton } from "@/components/ui/button"
 import { composerMenuIcon } from "./particle-composer-menu-icons"
 import { cn } from "@/lib/utils"
@@ -62,8 +62,10 @@ export function ParticleComposer({
   const [menuOpen, setMenuOpen] = useState(false)
   const [localInput, setLocalInput] = useState("")
   const input = command?.intent ? command.draft : assistant?.active ? documentInput : planner?.request?.prompt ?? planner?.input ?? localInput
+  const title = planningTitle(input, command?.intent)
   const setInput = (value: string) => {
-    if (command?.intent) command.setDraft(value)
+    if (command?.intent?.command && !value) command.clear()
+    else if (command?.intent) command.setDraft(value)
     else if (assistant?.active) setDocumentInput(value)
     else if (planner?.request) planner.request.onChange(value)
     else if (planner?.onInputChange) planner.onInputChange(value)
@@ -72,7 +74,7 @@ export function ParticleComposer({
   useEffect(() => { if (planner?.focusVersion) inputRef.current?.focus({ preventScroll: true }) }, [planner?.focusVersion])
   const inputDisabled = disabled || pending || Boolean(assistant?.pending) || Boolean(command?.pending) || Boolean(planner?.request?.inputDisabled)
   const contextChecking = Boolean(planner?.context?.access?.checking)
-  const submitDisabled = inputDisabled || (command?.intent ? false : contextChecking || Boolean(planner?.request?.submitDisabled)) || !input.trim()
+  const submitDisabled = inputDisabled || (command?.intent ? false : contextChecking || Boolean(planner?.request?.submitDisabled)) || !title
   const picker = useParticleComposerMenu({input,setInput,inputRef,context:planner?.context,onBrowse,disabled:inputDisabled || contextChecking || Boolean(command?.intent),actions:assistant?.controls})
   const closeCommandPicker = useEffectEvent(() => picker.close())
   useEffect(() => { if (command?.focusVersion) { closeCommandPicker(); inputRef.current?.focus({ preventScroll: true }) } }, [command?.focusVersion])
@@ -81,7 +83,7 @@ export function ParticleComposer({
   const submit = async () => {
     if (submitDisabled) return
     if (command?.intent) {
-      if (input.trim().length > command.intent.maxLength) { setHint(`Keep the title under ${command.intent.maxLength} characters.`); return }
+      if (title.length > command.intent.maxLength) { setHint(`Keep the title under ${command.intent.maxLength} characters.`); return }
       try { if (!await command.submit()) setHint("Not saved. Your draft is kept."); else setHint(null) }
       catch { setHint("Not saved. Your draft is kept.") }
       return
@@ -130,7 +132,14 @@ export function ParticleComposer({
         </div>}
       </div>}
       <form
-        onKeyDownCapture={event => { if (command?.intent && event.key === "Backspace" && !input && !command.pending) { event.preventDefault(); command.clear() } }}
+        onKeyDownCapture={event => {
+          if (!command?.intent || command.pending || event.nativeEvent.isComposing) return
+          if ((event.key === "Backspace" && !input) || (event.key === "Escape" && command.intent.command)) {
+            event.preventDefault()
+            event.stopPropagation()
+            command.clear()
+          }
+        }}
         className={cn("flex w-full items-end gap-1 p-1 focus-within:border-ring transition-colors duration-150 motion-reduce:transition-none", planner?.request ? "rounded-[24px] group-data-[state=open]/conversation:rounded-t-none group-data-[state=open]/conversation:rounded-b-2xl" : "canvas-glass canvas-planning-material rounded-[24px] border")}
         onSubmit={(event) => {
           event.preventDefault()
@@ -199,7 +208,7 @@ export function ParticleComposer({
                 <div onClick={() => setMenuOpen(false)}>{assistant?.controls}</div>
               </Popover.Content>
             </Popover>)}
-          {command?.intent && <CommandButton type="button" variant="ghost" size="sm" aria-label={`Remove /${command.intent.kind} command`} title="Remove command" disabled={command.pending}
+          {command?.intent && !command.intent.command && <CommandButton type="button" variant="ghost" size="sm" aria-label={`Remove /${command.intent.kind} command`} title="Remove command" disabled={command.pending}
             onClick={() => command.clear()} className="h-9 self-start shrink-0 gap-1 rounded-full px-1.5 font-normal text-blue-600 dark:text-blue-400">
             {(() => { const { Icon, color } = composerMenuIcon(command.intent.kind === "objective" ? "objective" : "finance"); return <Icon aria-hidden className={cn("size-4", color)} /> })()}
             /{command.intent.kind}
@@ -225,7 +234,8 @@ export function ParticleComposer({
             value={input}
             disabled={inputDisabled}
             rows={1}
-            className="max-h-32 min-h-9 min-w-0 flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-1.5 text-base leading-6 shadow-none focus-visible:ring-0 focus-visible:outline-none md:text-sm dark:bg-transparent [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:py-2.5"
+            className={cn("max-h-32 min-h-9 min-w-0 flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-1.5 text-base leading-6 shadow-none focus-visible:ring-0 focus-visible:outline-none md:text-sm dark:bg-transparent [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:py-2.5",
+              command?.intent?.command && "text-blue-700 dark:text-blue-300")}
             onChange={(event) => {
               const value = event.target.value
               setInput(value)

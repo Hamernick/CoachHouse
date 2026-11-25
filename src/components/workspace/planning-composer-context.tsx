@@ -1,7 +1,8 @@
 "use client"
 import { createContext, useContext, useRef, useState, type ReactNode } from "react"
+import { objectiveCommand, readObjectiveCommand } from "@/lib/workspace/composer-commands"
 
-type Intent = { kind: "objective" | "activity" | "resource" | "opportunity"; submit: (title: string) => Promise<boolean>; maxLength: number }
+type Intent = { kind: "objective" | "activity" | "resource" | "opportunity"; submit: (title: string) => Promise<boolean>; maxLength: number; command?: typeof objectiveCommand }
 type PlanningComposer = {
   intent: Intent | null; draft: string; pending: boolean; focusVersion: number
   choose: (intent: Intent, title?: string) => void; clear: () => void; setDraft: (value: string) => void
@@ -9,6 +10,7 @@ type PlanningComposer = {
 }
 const Context = createContext<PlanningComposer | null>(null)
 export const usePlanningComposer = () => useContext(Context)
+export const planningTitle = (draft: string, intent?: Intent | null) => intent?.command ? readObjectiveCommand(draft) ?? "" : draft.trim()
 
 /** Local command draft; existing feature owners retain all creation authority. */
 export function PlanningComposerProvider({ children }: { children: ReactNode }) {
@@ -25,7 +27,7 @@ export function PlanningComposerProvider({ children }: { children: ReactNode }) 
     setFocusVersion(value => value + 1)
   }
   const submit = async () => {
-    const title = draft.trim()
+    const title = planningTitle(draft, intent)
     if (busy.current || !intent || !title || title.length > intent.maxLength) return false
     busy.current = true; setPending(true)
     try {

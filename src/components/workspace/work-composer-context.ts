@@ -1,6 +1,7 @@
 "use client"
 
 import { createContext, useContext, type RefCallback } from "react"
+import { objectiveCommand, objectiveTitleLimit } from "@/lib/workspace/composer-commands"
 import { usePlanningComposer } from "./planning-composer-context"
 
 export const WorkComposerContext = createContext<{
@@ -12,8 +13,8 @@ export function useWorkObjectiveCommand() {
   const createObjective = useContext(WorkComposerContext)?.createObjective
   const planning = usePlanningComposer()
   if (!createObjective || !planning) return
-  return (title?: string) => planning.choose(
-    { kind: "objective", maxLength: 240, submit: createObjective },
-    title ?? (planning.intent?.kind === "objective" ? undefined : ""),
+  return () => planning.choose(
+    { kind: "objective", command: objectiveCommand, maxLength: objectiveTitleLimit, submit: createObjective },
+    planning.intent?.command === objectiveCommand ? undefined : objectiveCommand + " ",
   )
 }
