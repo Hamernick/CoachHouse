@@ -102,7 +102,7 @@ test("loading retains the composer footprint and empty chats invite input in bot
   expect(readyBounds!.height).toBeCloseTo(loadingBounds!.height, 0)
   await page.getByRole("button", { name: "New chat", exact: true }).click()
   await expect(page.getByText(invitation, { exact: true })).toBeVisible()
-  await expect(editor).toHaveAttribute("placeholder", "Add your objectives...")
+  await expect(editor).toHaveAttribute("placeholder", "Let's get to work...")
   await page.getByRole("button", { name: "Minimize chat" }).click()
   await expect(editor).toHaveAttribute("placeholder", invitation)
   await editor.fill("Draft from the primary workspace")
