@@ -12,7 +12,7 @@ function section(source, start, end) {
   return source.slice(from, to)
 }
 
-export async function verifyBoundedResponses({ sql, postgresDirectory, socketDirectory, port }) {
+function installBoundedResponses(sql) {
   // This dedicated fixture extends the canonical isolated commercial ledger.
   // Install the real current admission and canvas functions, with synthetic
   // actors and scoped schema prerequisites for those functions.
@@ -29,10 +29,44 @@ export async function verifyBoundedResponses({ sql, postgresDirectory, socketDir
   sql(migration("20261107230000_workspace_ai_dispatch_canvas"))
   sql(migration("20261107230100_workspace_ai_reservation_replay_scope"))
   sql(migration("20261124190000_bounded_responses_chat"))
+}
 
-  const ids = (kind, n) => `b7${kind}0000-0000-4000-8000-${String(n).padStart(12, "0")}`
+const ids = (kind, n) => `b7${kind}0000-0000-4000-8000-${String(n).padStart(12, "0")}`
+const actor = n => ids("a1", n)
+const session = actorId => `set local request.jwt.claim.role='service_role';set local request.jwt.claims='{"role":"service_role"}';
+  set local request.headers='${actorId ? JSON.stringify({ "x-coach-house-actor-id": actorId }) : "{}"}';set local role service_role;`
+
+function seedBoundedResponsesWallets(sql, wallets) {
+  sql(`insert into public.ai_credit_allowance_rules(key,mode,price_id,label,credits,amount,currency,enabled)
+      values('bounded-responses','test','price_bounded_responses','Synthetic fixture month',1000,2000,'usd',true);`)
+  for (const n of wallets) {
+    sql(`insert into auth.users(id) values('${actor(n)}');
+      insert into public.profiles(id) values('${actor(n)}');
+      insert into public.organizations(user_id) values('${actor(n)}');
+      insert into public.organization_workspace_boards(org_id,state) values('${actor(n)}','{}');
+      insert into public.ai_credit_wallets(org_id,enabled) values('${actor(n)}',true);
+      insert into public.subscriptions(user_id,stripe_subscription_id,stripe_customer_id,status,metadata)
+        values('${actor(n)}','sub_bounded_${n}','cus_bounded_${n}','active','{"stripe_mode":"test","plan_tier":"organization"}');
+      begin;${session(actor(n))}
+      select public.bind_ai_credit_subscription('${actor(n)}','${actor(n)}','test','sub_bounded_${n}','cus_bounded_${n}',gen_random_uuid());
+      select public.grant_ai_credit_allowance('test','sub_bounded_${n}','cus_bounded_${n}','bounded-responses',
+        'in_bounded_${n}',now()-interval '14 days',now()+interval '16 days');
+      commit;`)
+  }
+}
+
+export function prepareBoundedResponsesPilotBaseline(sql) {
+  installBoundedResponses(sql)
+  seedBoundedResponsesWallets(sql, [1])
+  sql(`update public.ai_credit_policy set enabled=false, bounded_responses_profile=null,
+    daily_provider_microdollars=72096, org_daily_provider_microdollars=72096 where id;`)
+  return actor(1)
+}
+
+export async function verifyBoundedResponses({ sql, postgresDirectory, socketDirectory, port }) {
+  installBoundedResponses(sql)
+
   const project = "proj_bounded_responses_fixture"
-  const actor = n => ids("a1", n)
   const run = n => ids("b1", n)
   const nonce = n => ids("c1", n)
   const requestHash = "a".repeat(64)
@@ -47,8 +81,6 @@ export async function verifyBoundedResponses({ sql, postgresDirectory, socketDir
       userId: actor(n), canvasId: null, revision: 0, conversation: { id: parent ?? run(n), parentId: parent, turn: parent ? 2 : 1, draftRevision: 0 } },
   })
   const provider = n => ({ requestHash, correlationNonce: nonce(n), providerProjectId: project, providerResponseId: `resp_fixture_${n}` })
-  const session = actorId => `set local request.jwt.claim.role='service_role';set local request.jwt.claims='{"role":"service_role"}';
-    set local request.headers='${actorId ? JSON.stringify({ "x-coach-house-actor-id": actorId }) : "{}"}';set local role service_role;`
   const call = (action, n, payload = {}, actorId = actor(n)) => `select public.manage_workspace_bounded_chat('${action}','${run(n)}',
     ${actorId ? `'${actorId}','${actorId}'` : "null,null"},'${JSON.stringify(payload)}'::jsonb);`
   const rpc = (action, n, payload = {}, actorId = actor(n)) => JSON.parse(sql(`begin;${session(actorId)}${call(action, n, payload, actorId)}commit;`))
@@ -65,23 +97,8 @@ export async function verifyBoundedResponses({ sql, postgresDirectory, socketDir
     'runRows',(select count(*) from public.workspace_ai_runs where id='${run(n)}')); `))
   const expose = () => Number(sql("select public.workspace_ai_provider_exposure(null);"))
 
-  sql(`update public.ai_credit_policy set enabled=true, daily_provider_microdollars=72096, org_daily_provider_microdollars=1000000 where id;
-    insert into public.ai_credit_allowance_rules(key,mode,price_id,label,credits,amount,currency,enabled)
-      values('bounded-responses','test','price_bounded_responses','Synthetic fixture month',1000,2000,'usd',true);`)
-  for (const n of [1, 2]) {
-    sql(`insert into auth.users(id) values('${actor(n)}');
-      insert into public.profiles(id) values('${actor(n)}');
-      insert into public.organizations(user_id) values('${actor(n)}');
-      insert into public.organization_workspace_boards(org_id,state) values('${actor(n)}','{}');
-      insert into public.ai_credit_wallets(org_id,enabled) values('${actor(n)}',true);
-      insert into public.subscriptions(user_id,stripe_subscription_id,stripe_customer_id,status,metadata)
-        values('${actor(n)}','sub_bounded_${n}','cus_bounded_${n}','active','{"stripe_mode":"test","plan_tier":"organization"}');
-      begin;${session(actor(n))}
-      select public.bind_ai_credit_subscription('${actor(n)}','${actor(n)}','test','sub_bounded_${n}','cus_bounded_${n}',gen_random_uuid());
-      select public.grant_ai_credit_allowance('test','sub_bounded_${n}','cus_bounded_${n}','bounded-responses',
-        'in_bounded_${n}',now()-interval '14 days',now()+interval '16 days');
-      commit;`)
-  }
+  sql("update public.ai_credit_policy set enabled=true, daily_provider_microdollars=72096, org_daily_provider_microdollars=1000000 where id;")
+  seedBoundedResponsesWallets(sql, [1, 2])
   assert.deepEqual(rpc("reserve", 1, quote(1)), { state: "denied", runId: run(1), dispatch: false, reason: "ai_disabled" })
   assert.deepEqual(orgFacts(1), { available: 1000, hold: 0, allocation: 0, debitRows: 0, debit: 0, receiptRows: 0, runRows: 0 })
   assert.equal(expose(), 0)

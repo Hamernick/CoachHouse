@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { execFile, execFileSync, spawnSync, spawn } from "node:child_process"
-import { accessSync, constants, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { accessSync, closeSync, constants, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -231,8 +231,42 @@ async function verifyConcurrentManagedCreditCap(sql) {
   if ((await admit(denied[0].runId)).state !== "reserved") throw new Error("Failure did not reopen the member's cap")
 }
 
+async function saveBoundedResponsesPilotBaseline(sql, output) {
+  if (!output) throw new Error("Supply a new path for the disposable pilot baseline.")
+  const { prepareBoundedResponsesPilotBaseline } = await import("./workspace-ai-bounded-responses.mjs")
+  const actor = prepareBoundedResponsesPilotBaseline(sql)
+  const connect = ["-h", socketDirectory, "-p", port, "-U", "postgres"]
+  const backup = openSync(output, "wx", 0o600)
+  try {
+    run("pg_dump", [...connect, "-d", "commercial_ai", "--format=custom"], { stdio: ["ignore", backup, "pipe"] })
+  } finally {
+    closeSync(backup)
+  }
+  run("psql", [...connect, "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c",
+    "create database bounded_pilot_restore template template0"])
+  run("pg_restore", [...connect, "-d", "bounded_pilot_restore", "--exit-on-error", output])
+  const restored = run("psql", [...connect, "-d", "bounded_pilot_restore", "-XAtq", "-v", "ON_ERROR_STOP=1",
+    "-v", "actor=" + actor], { input: `select jsonb_build_object(
+      'walletCredits',(select sum(credits) from public.ai_credit_lots where org_id=:'actor'),
+      'runs',(select count(*) from public.workspace_ai_runs),
+      'debits',(select count(*) from public.ai_credit_entries),
+      'activeHolds',(select count(*) from public.ai_credit_reservations),
+      'providerExposure',public.workspace_ai_provider_exposure(null),
+      'platformCeiling',daily_provider_microdollars,'workspaceCeiling',org_daily_provider_microdollars,
+      'enabled',enabled,'profileConfigured',bounded_responses_profile is not null)
+      from public.ai_credit_policy where id` }).stdout.trim()
+  const evidence = JSON.parse(restored)
+  if (evidence.walletCredits !== 1000 || evidence.runs !== 0 || evidence.debits !== 0 || evidence.activeHolds !== 0
+    || evidence.providerExposure !== 0 || evidence.platformCeiling !== 72096 || evidence.workspaceCeiling !== 72096
+    || evidence.enabled !== false || evidence.profileConfigured !== false)
+    throw new Error("Restored bounded pilot baseline failed independent readback.")
+  console.log("[bounded-pilot] Restored disabled synthetic ledger", JSON.stringify({ actor, ...evidence }))
+}
+
 async function verify() {
   const commercialSql = startCommercialDatabase()
+  const pilotBaseline = process.argv.indexOf("--bounded-pilot-baseline")
+  if (pilotBaseline !== -1) return saveBoundedResponsesPilotBaseline(commercialSql, process.argv[pilotBaseline + 1])
   if (process.argv.includes("--bounded-responses-only")) {
     const { verifyBoundedResponses } = await import("./workspace-ai-bounded-responses.mjs")
     await verifyBoundedResponses({ sql: commercialSql, postgresDirectory, socketDirectory, port })
