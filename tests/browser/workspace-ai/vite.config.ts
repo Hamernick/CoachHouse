@@ -96,7 +96,13 @@ export function workspaceAiFixtureConfig(workDemo = false) {
       if (id === "\0fixture-usage-summary") return `import {creditAccount, creditOrg} from ${JSON.stringify(resolve(__dirname, "credit-actions.ts"))}; export async function loadCurrentAiUsage(){return {organizationId:creditOrg,account:creditAccount}}`
       if (id === "\0fixture-opportunity-preview") return 'export function WorkspaceOpportunityPreview(){throw new Error("Opportunity preview outside this controlled fixture")}'
       if (id === "\0fixture-research-source-actions") return 'export async function readWorkspaceResearchSourceEffects(){throw new Error("Source receipt outside this controlled fixture")} export async function applyWorkspaceResearchSourceEffects(){throw new Error("Source effects outside this controlled fixture")}'
-      if (id === "\0fixture-data-view-actions") return 'export async function runDataViewCommand(){throw new Error("Data view command outside this controlled fixture")} export async function exportNativeTableCsv(){throw new Error("Data view export outside this controlled fixture")}'
+      if (id === "\0fixture-data-view-actions") return `export async function runDataViewCommand(input){
+        if (location.pathname !== "/budget-table.html" || input.action !== "read") throw new Error("Data view command outside this controlled fixture")
+        const response = await fetch("/__fixture/budget-table/read",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input)})
+        if (!response.ok) throw new Error("Data view fixture request failed")
+        return response.json()
+      }
+      export async function exportNativeTableCsv(){throw new Error("Data view export outside this controlled fixture")}`
       if (id === "\0fixture-note-actions") return 'export async function workspacePageNoteAction(){throw new Error("Note operation outside this controlled fixture")}'
       if (id === "\0fixture-organization-note-actions") return 'export async function executeNoteSourceAction(command){const response=await fetch("/__fixture/organization-note",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(command)});return response.json()}'
       if (id === "\0fixture-personal-note-actions") return 'export async function loadPersonalNote(){throw new Error("Personal note outside this controlled fixture")} export async function writePersonalNote(){throw new Error("Personal note outside this controlled fixture")}'

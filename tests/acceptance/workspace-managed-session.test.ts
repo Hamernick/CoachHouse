@@ -816,6 +816,9 @@ describe("bounded commercial managed chat", () => {
 })
 
 describe("production normal-message adapter with controlled ports", () => {
+  const sampleBudget = { kind: "budget_table", title: "Workshop budget",
+    rows: [{ category: "Supplies", amount: "14.75" }, { category: "Outreach", amount: "21.00" }] }
+
   it("saves the verified CSV answer and never streams the model's guessed amount", async () => {
     const f = normalChatFixture()
     const budgetReply = '{"kind":"uploaded_csv_budget","name":"budget.csv","category":"Outreach","total":"870.03","rows":[[2,13,28]]}'
@@ -834,6 +837,90 @@ describe("production normal-message adapter with controlled ports", () => {
     f.reply('{"kind":"uploaded_csv_budget","name":"budget.csv","category":"Outreach","total":"999.99","rows":[[2,13,28]]}')
     await runManagedNormalChatTurn(f.input)
     expect(f.port.complete).toHaveBeenCalledWith(expect.objectContaining({ outcome: "failed", summary: null }))
+  })
+
+  it("negotiates a narrow JSON schema and persists one canonical budget table only after a terminal event", async () => {
+    const priorHash = managedNormalChatConfigurationHash("proj_normal_fixture")
+    vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    try {
+      const f = normalChatFixture(), onAnswerDelta = vi.fn()
+      const prompt = "Draft a standalone sample budget for a workshop."
+      f.reply(JSON.stringify({ result: { ...sampleBudget, title: "  Workshop budget  " } }))
+      expect(f.port.identity.configurationHash).not.toBe(priorHash)
+      expect(await runManagedNormalChatTurn({ ...f.input, port: { ...f.port, prompt }, onAnswerDelta })).toMatchObject({
+        state: "recorded", snapshot: { result: { summary: JSON.stringify(sampleBudget) } },
+      })
+      expect(f.http).toHaveLength(1)
+      expect(f.http[0].body).toMatchObject({
+        input: prompt,
+        agent: { tools: [], instructions: expect.stringContaining("Use budget_table"), text: { format: {
+          type: "json_schema", schema: { properties: { result: { anyOf: [
+            { properties: { kind: { const: "message" }, text: expect.any(Object) } },
+            { additionalProperties: false, properties: { kind: { const: "budget_table" },
+              rows: { maxItems: 8, items: { additionalProperties: false, required: ["category", "amount"],
+                properties: { amount: { type: "string", pattern: expect.any(String) } } } } } },
+          ] } } },
+        } } },
+      })
+      expect(onAnswerDelta).not.toHaveBeenCalled()
+      expect(f.port.complete).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        outcome: "succeeded", replyKind: "answer", summary: JSON.stringify(sampleBudget),
+      }))
+
+      const ordinary = normalChatFixture(true)
+      ordinary.reply(JSON.stringify({ result: { kind: "message", text: "A plain follow-up" } }))
+      expect(await runManagedNormalChatTurn(ordinary.input)).toMatchObject({
+        state: "recorded", snapshot: { result: { summary: "A plain follow-up" } },
+      })
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it.each([
+    { name: "raw JSON without the envelope", reply: sampleBudget },
+    { name: "forged as message text", reply: { result: { kind: "message", text: JSON.stringify(sampleBudget) } } },
+    { name: "provider-assigned action", reply: { result: { ...sampleBudget, save: true } } },
+    { name: "formula cell", reply: { result: { ...sampleBudget, rows: [{ category: "Outreach", amount: "=1+2" }] } } },
+    { name: "fractional cents", reply: { result: { ...sampleBudget, rows: [{ category: "Outreach", amount: "3.005" }] } } },
+    { name: "placeholder with no rows", reply: { result: { ...sampleBudget, rows: [] } } },
+  ])("refuses a malformed budget reply ($name)", async ({ reply }) => {
+    vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    try {
+      const f = normalChatFixture()
+      f.reply(JSON.stringify(reply))
+      expect(await runManagedNormalChatTurn(f.input)).toMatchObject({
+        state: "recorded", snapshot: { status: "failed", result: null },
+      })
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it("rejects a table from an attachment-bearing turn or an existing provider session", async () => {
+    vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    try {
+      const attached = normalChatFixture(), continued = normalChatFixture(true)
+      const prompt = JSON.stringify({ message: "Draft a budget.", attachedText: { name: "private.txt", content: "Private figures" } })
+      attached.reply(JSON.stringify({ result: sampleBudget }))
+      continued.reply(JSON.stringify({ result: sampleBudget }))
+      for (const input of [{ ...attached.input, port: { ...attached.port, prompt } }, continued.input]) {
+        expect(await runManagedNormalChatTurn(input)).toMatchObject({ state: "recorded", snapshot: { status: "failed", result: null } })
+      }
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it("keeps the budget artifact closed without both release flags", async () => {
+    vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "")
+    try {
+      const f = normalChatFixture()
+      f.reply(JSON.stringify(sampleBudget))
+      expect(await runManagedNormalChatTurn(f.input)).toMatchObject({
+        state: "recorded", snapshot: { status: "failed", result: null },
+      })
+      expect(f.http[0].body).toMatchObject({ agent: { text: { verbosity: "low" } } })
+      expect(f.http[0].body).not.toHaveProperty("agent.text.format")
+    } finally { vi.unstubAllEnvs() }
   })
 
   it("uses the Managed Agents JSON Schema format for a private document draft", async () => {

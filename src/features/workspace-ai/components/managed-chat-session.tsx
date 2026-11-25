@@ -21,6 +21,7 @@ import { parseUploadedCsvBudgetReply } from "../lib/uploaded-csv-budget"
 import type { ResearchConversationTurn } from "../lib/research-conversation"
 import { parseManagedFundingReply } from "../lib/managed-funding-reply"
 import { parseManagedDocumentDraft } from "../lib/managed-document-draft"
+import { parseManagedBudgetTable } from "../lib/managed-budget-table"
 import { parseManagedPlanFormPreview } from "../lib/managed-plan-form-preview"
 import type { NewObjectiveTarget } from "../research-types"
 import { ChatKitDocumentConsent, type DocumentProcessingApproval } from "./chatkit-document-consent"
@@ -30,6 +31,7 @@ import { PlanningComposerSlot } from "./planning-composer-slot"
 import { ManagedChatComposer } from "./managed-chat-composer"
 import { ManagedChatCreditStatus } from "./managed-chat-credit-status"
 import { ManagedDocumentCard } from "./managed-document-card"
+import { ManagedBudgetTablePreview } from "./managed-budget-table-preview"
 import { ManagedPlanFormPreview } from "./managed-plan-form-preview"
 import { ResearchChatReply } from "./research-chat-response"
 import { ResearchConversationView } from "./research-conversation-view"
@@ -361,6 +363,8 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
             const summary = turn.summary ?? ""
             const budget = budgetReceipt(turn, readSubmittedFile(turn.prompt))
             if (budget) return <UploadedCsvBudgetReply runId={turn.id} receipt={budget} />
+            const budgetTable = parseManagedBudgetTable(summary)
+            if (budgetTable) return <ManagedBudgetTablePreview draft={budgetTable} organizationId={organizationId} canvasId={canvasId} runId={turn.id} />
             const funding = parseManagedFundingReply(summary)
             if (funding) return <ResearchChatReply text={funding.text} />
             const documentDraft = parseManagedDocumentDraft(summary)

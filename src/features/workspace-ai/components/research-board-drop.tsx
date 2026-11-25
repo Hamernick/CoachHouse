@@ -4,10 +4,13 @@ import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode, 
 import { ParticleButton } from "@/components/ui/particle-ui"
 import { useReactFlow } from "@xyflow/react"
 import type { ResearchPlacement } from "../lib/research-placement"
+import type { ManagedBudgetTablePlacementInput, ManagedBudgetTablePlacementResult } from "../lib/managed-budget-table-placement"
 
 import type { ParticleGraph } from "@/features/workspace-particles"
+type PlaceBudgetTable = (input: ManagedBudgetTablePlacementInput) => Promise<ManagedBudgetTablePlacementResult>
 type PlanFormCanvas = { graph: ParticleGraph | null; owner: boolean; refresh: () => Promise<boolean>; actorId: string }
-const PlanFormCanvasContext = createContext<PlanFormCanvas | null>(null)
+type ResearchBoardCanvas = PlanFormCanvas & { editable: boolean; placeBudgetTable?: PlaceBudgetTable }
+const PlanFormCanvasContext = createContext<ResearchBoardCanvas | null>(null)
 export const usePlanFormCanvas = () => useContext(PlanFormCanvasContext)
 
 const MIME = "application/x-coach-house-research"
@@ -15,8 +18,9 @@ type Drag = { id: string; place: (position: ResearchPlacement) => Promise<void> 
 const DropContext = createContext<{ begin: (drag: Drag) => void; cancel: () => void } | null>(null)
 
 /** Drag carries only an ephemeral identity; the live review owns the authorized save. */
-export function ResearchBoardDropProvider({ children, canvas, enabled, planForms }: {
+export function ResearchBoardDropProvider({ children, canvas, enabled, planForms, placeBudgetTable }: {
   children: ReactNode; canvas: HTMLElement | null; enabled: boolean; planForms?: PlanFormCanvas
+  placeBudgetTable?: PlaceBudgetTable
 }) {
   const flow = useReactFlow()
   const active = useRef<Drag | null>(null)
@@ -45,7 +49,7 @@ export function ResearchBoardDropProvider({ children, canvas, enabled, planForms
     }
   }, [canvas, enabled, flow])
   const value = useMemo(() => ({ begin: (drag: Drag) => { active.current = drag }, cancel: () => { active.current = null } }), [])
-  return <PlanFormCanvasContext.Provider value={planForms ? (enabled ? planForms : { ...planForms, owner: false }) : null}><DropContext.Provider value={value}>{children}</DropContext.Provider></PlanFormCanvasContext.Provider>
+  return <PlanFormCanvasContext.Provider value={planForms ? { ...planForms, owner: enabled && planForms.owner, editable: enabled, placeBudgetTable } : null}><DropContext.Provider value={value}>{children}</DropContext.Provider></PlanFormCanvasContext.Provider>
 }
 
 export function useResearchBoardDrag(place: (position: ResearchPlacement) => Promise<void>, disabled: boolean) {

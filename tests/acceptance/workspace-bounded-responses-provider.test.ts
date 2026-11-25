@@ -107,6 +107,16 @@ describe("bounded paid Responses plain chat", () => {
     expect(allowed.url).toBe(`https://api.openai.com/v1/responses/${responseId}/cancel`)
   })
 
+  it("keeps the bounded profile plain when a reply claims to be a budget table", async () => {
+    const text = JSON.stringify({ kind: "budget_table", title: "Draft budget", rows: [{ category: "Outreach", amount: "22.75" }] })
+    const intercepted = vi.fn<typeof globalThis.fetch>(async () => Response.json({
+      ...receipt, output: [{ ...receipt.output[0], content: [{ type: "output_text", text, annotations: [] }] }],
+    }))
+    await expect(retrieveBoundedResponses(sdk(intercepted), project, responseId)).resolves.toMatchObject({
+      state: "terminal", providerStatus: "completed", replyText: null,
+    })
+  })
+
   it("forwards a consistent output cap breach to the ledger", async () => {
     const overrun = { ...receipt.usage, output_tokens: 2049, total_tokens: 3049 }
     const intercepted = vi.fn<typeof globalThis.fetch>()

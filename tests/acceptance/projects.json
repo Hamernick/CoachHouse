@@ -704,6 +704,7 @@
       "tests/acceptance/workspace-board-write-concurrency.test.ts",
       "tests/acceptance/workspace-bounded-responses-provider.test.ts",
       "tests/acceptance/workspace-brand-kit.test.ts",
+      "tests/acceptance/workspace-budget-table-placement.test.ts",
       "tests/acceptance/workspace-calendar-realtime.test.ts",
       "tests/acceptance/workspace-canvas-card-readiness.test.ts",
       "tests/acceptance/workspace-canvas-connections-runtime.test.ts",

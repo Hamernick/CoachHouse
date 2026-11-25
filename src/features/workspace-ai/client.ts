@@ -16,6 +16,7 @@ export { ResearchDependencyVisualFixture } from "./components/research-dependenc
 
 export { ResearchBoardDropProvider } from "./components/research-board-drop"
 export type { ResearchPlacement } from "./lib/research-placement"
+export type { ManagedBudgetTablePlacementInput, ManagedBudgetTablePlacementResult } from "./lib/managed-budget-table-placement"
 
 export { WorkspaceChatNavigationProvider, WorkspaceChatSidebarSlot } from "./components/chat-sidebar"
 export { ManagedPlanFormAnswer } from "./components/managed-plan-form-answer"

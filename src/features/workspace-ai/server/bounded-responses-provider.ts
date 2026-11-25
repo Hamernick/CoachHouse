@@ -6,6 +6,7 @@ import type { ResponseCreateParamsNonStreaming } from "openai/resources/response
 import { z } from "zod"
 import { priceAiUsage } from "@/features/ai-credits"
 import type { AiRateCard } from "@/features/ai-credits"
+import { parseManagedBudgetTable } from "../lib/managed-budget-table"
 import { parseManagedDocumentDraft } from "../lib/managed-document-draft"
 import { parseManagedFundingReply } from "../lib/managed-funding-reply"
 import { parseManagedPlanFormPreview } from "../lib/managed-plan-form-preview"
@@ -167,7 +168,7 @@ function recoverBoundedResponses(response: OpenAI.Responses.Response, responseId
     ...identity,
     state: "terminal" as const,
     providerStatus,
-    replyText: reply && !parseManagedDocumentDraft(reply) && !parseManagedFundingReply(reply)
+    replyText: reply && !parseManagedBudgetTable(reply) && !parseManagedDocumentDraft(reply) && !parseManagedFundingReply(reply)
       && !parseManagedPlanFormPreview(reply) ? reply : null,
     usage: usage.success ? {
       inputTokens: usage.data.input_tokens,
