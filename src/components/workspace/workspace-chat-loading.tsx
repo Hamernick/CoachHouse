@@ -4,7 +4,7 @@ import ArrowUp from "lucide-react/dist/esm/icons/arrow-up"
 export const chatPanelClass = "flex h-[var(--workspace-chat-panel-height,min(34rem,60dvh))] min-w-0 flex-col"
 export const chatComposerClass = "nodrag nopan nowheel relative flex min-w-0 flex-col gap-1 rounded-2xl border border-border bg-background p-2 shadow-none"
 export const chatComposerFrameClass = "nodrag nopan nowheel relative isolate min-w-0"
-export const chatComposerContextClass = "relative mx-3 -mt-3 flex min-w-0 items-center gap-1 rounded-2xl bg-muted px-2 pt-4 pb-1 sm:mx-4"
+export const chatComposerContextClass = "relative mx-3 -mt-3 flex min-w-0 items-center gap-1 rounded-2xl bg-muted px-2 pt-4 pb-1 sm:mx-4 dark:ring-1 dark:ring-inset dark:ring-neutral-300/70"
 
 export function ChatComposerPlaceholder({ unavailable = false, contextBar = false }: { unavailable?: boolean; contextBar?: boolean }) {
   return <div className={chatComposerFrameClass} data-managed-composer data-chat-placeholder
