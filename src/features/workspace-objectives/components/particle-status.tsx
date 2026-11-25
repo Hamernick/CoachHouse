@@ -30,7 +30,14 @@ export function ParticleStatusMark({ particle, particles }: { particle: Particle
   return <span aria-hidden="true" className={`flex size-[18px] shrink-0 items-center justify-center rounded-full border-2 border-muted-foreground/30 ${particle.status === "in_progress" ? "border-r-emerald-500" : ""}`} />
 }
 
-export function ParticleStatusLabel({ particle, particles, visuallyHidden = false }: { particle: Particle; particles?: readonly Particle[]; visuallyHidden?: boolean }) {
+export function ParticleStatusLabel({ particle, particles, visuallyHidden = false, hideNotStarted = false }: {
+  particle: Particle
+  particles?: readonly Particle[]
+  visuallyHidden?: boolean
+  hideNotStarted?: boolean
+}) {
   const now = useParticleProgressClock(particle.type === "objective" && ["time", "both"].includes(particle.data.progress?.mode ?? ""))
-  return <span className={visuallyHidden ? "sr-only" : "ml-auto shrink-0 whitespace-nowrap pl-2 text-right text-xs font-normal tabular-nums text-muted-foreground"}>{statusOf(particle, particles, now).label}</span>
+  const { label } = statusOf(particle, particles, now)
+  const hidden = visuallyHidden || (hideNotStarted && label === "Not started")
+  return <span className={hidden ? "sr-only" : "ml-auto shrink-0 whitespace-nowrap pl-2 text-right text-xs font-normal tabular-nums text-muted-foreground"}>{label}</span>
 }

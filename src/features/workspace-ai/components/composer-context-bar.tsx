@@ -44,7 +44,7 @@ function ObjectiveChoice({ objective, work, onOpen }: {
         onClick={onOpen}>
         <ParticleStatusMark particle={objective} particles={work.particles} />
         <span className="truncate">{objective.title}</span>
-        <ParticleStatusLabel particle={objective} particles={work.particles} />
+        <ParticleStatusLabel particle={objective} particles={work.particles} hideNotStarted />
       </Button>
       {actions && <WorkItemMenu title={objective.title} actions={actions} pending={pending} rename={() => setRenaming(true)} />}
     </>}
