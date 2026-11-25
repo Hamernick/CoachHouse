@@ -34,7 +34,7 @@ export function ManagedFormQuestionRevision({ organizationId, canvasId, runId, q
   }
   return <section aria-label="Form revision" className="space-y-2 rounded-xl border bg-background p-3 text-sm">
     {review?.title && <strong>{review.title}</strong>}<p>{question}</p>
-    <ParticleButton type="button" disabled={!canvas?.editable || !review?.revision || busy || applied} onClick={() => void apply()}>
+    <ParticleButton type="button" color="primary" disabled={!canvas?.editable || !review?.revision || busy || applied} onClick={() => void apply()}>
       {applied ? "Applied" : "Apply revision"}
     </ParticleButton>
     {(error || review?.error) && <p role="status">{error || review?.error}</p>}
