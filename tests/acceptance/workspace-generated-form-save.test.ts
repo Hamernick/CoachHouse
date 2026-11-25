@@ -2,14 +2,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { readManagedPlanForm, saveManagedPlanForm } from "@/features/workspace-ai/managed-plan-form-actions"
 import { placeManagedForm } from "@/features/workspace-ai/managed-form-canvas-action"
 
+import { inspectManagedFormRevision, applyManagedFormRevision } from "@/features/workspace-ai/managed-form-revision-actions"
+import { isManagedFormQuestionEdit } from "@/features/workspace-ai/lib/managed-plan-form-preview"
+import { stableId } from "@/features/workspace-ai/server/managed-plan-form-source"
+
 const boundary = vi.hoisted(() => ({
-  actor: vi.fn(), enabled: vi.fn(), readRun: vi.fn(), form: vi.fn(),
+  record: vi.fn(), actor: vi.fn(), enabled: vi.fn(), readRun: vi.fn(), form: vi.fn(),
 }))
 vi.mock("server-only", () => ({}))
 vi.mock("@/lib/auth/request-context", () => ({ resolveAuthenticatedAppContext: boundary.actor }))
 vi.mock("@/features/organization-forms/server", () => ({ runFormSource: boundary.form }))
 vi.mock("@/features/workspace-ai/server/research-output-config", () => ({ researchFormOutputsEnabled: boundary.enabled }))
-vi.mock("@/features/workspace-ai/server/research-run", () => ({ readResearchRun: boundary.readRun }))
+vi.mock("@/features/ai-credits", () => ({ readAiRun: boundary.record }))
+vi.mock("@/features/workspace-ai/server/research-run", () => ({ readResearchRun: boundary.readRun, researchRunSchema: { parse: (row: unknown) => row } }))
 
 const actorId = "a0000000-0000-4000-8000-000000000001"
 const address = { runId: "a0000000-0000-4000-8000-000000000002", organizationId: actorId, canvasId: null }
@@ -61,5 +66,53 @@ describe("authorization and revision checks for chat form saves", () => {
       expectedRevision: oldRevision,
       content: { title: "Changed", description: "Owner instructions", definition: { questions: [expect.objectContaining({ required: false })] } },
     }))
+  })
+})
+
+describe("a question revision from the same managed conversation", () => {
+  const parentId = "a0000000-0000-4000-8000-000000000011"
+  const proposed = "Which sample shift can you attend?"
+  const revision = "a".repeat(64)
+  const sourceId = stableId(["plan-form", actorId, actorId, parentId])
+  const questionId = stableId(["question", actorId, actorId, parentId])
+
+  it("uses the stored parent, preserves native fields, rejects stale edits and replays without writing", async () => {
+    const original = { label: "Which shift?", id: questionId, type: "single_choice", options: ["Night", "Day"], required: false }
+    let source = { formId: sourceId, title: "Owner title", description: "Retained", revision, definition: { questions: [original] } }
+    const writes: unknown[] = []
+    boundary.record.mockResolvedValue({ id: address.runId, target: { conversation: { parentId } }, prompt: "Revise only the question on that form." })
+    boundary.readRun.mockImplementation(async (id) => ({ status: "succeeded", result: { responseKind: "answer",
+      summary: JSON.stringify(id === parentId ? config : { ...config, question: proposed }) } }))
+    boundary.form.mockImplementation(async (_actor, command) => {
+      expect(command.formId).toBe(sourceId)
+      if (command.action === "read_form_source") return source
+      expect(command.action).toBe("save_form_source")
+      expect(command.expectedRevision).toBe(revision)
+      writes.push(command)
+      source = { ...source, ...command.content, revision: "b".repeat(64) }
+      return source
+    })
+    expect(await inspectManagedFormRevision(address)).toEqual({ title: "Owner title", current: original.label, question: proposed, revision })
+    expect(await applyManagedFormRevision({ ...address, expectedRevision: "c".repeat(64) })).toHaveProperty("error")
+    expect(writes).toHaveLength(0)
+    for (let attempt = 0; attempt < 2; attempt++)
+      expect(await applyManagedFormRevision({ ...address, expectedRevision: revision })).toEqual({ applied: true })
+    expect(writes).toHaveLength(1)
+    expect(source).toMatchObject({ title: "Owner title", description: "Retained", definition: { questions: [{ ...original, label: proposed }] } })
+    expect(await inspectManagedFormRevision(address)).toMatchObject({ current: proposed, revision: "b".repeat(64) })
+  })
+
+  it("requires the saved parent and current authority for it", async () => {
+    boundary.record.mockResolvedValue({ id: address.runId, target: { conversation: {} }, prompt: "Change the question" })
+    expect(await applyManagedFormRevision({ ...address, expectedRevision: revision })).toHaveProperty("error")
+    boundary.record.mockResolvedValue({ id: address.runId, target: { conversation: { parentId } }, prompt: "Change the question" })
+    boundary.readRun.mockImplementation(async id => {
+      if (id === parentId) throw new Error("Revoked")
+      return { status: "succeeded", result: { responseKind: "answer", summary: JSON.stringify(config) } }
+    })
+    expect(await inspectManagedFormRevision(address)).toHaveProperty("error")
+    expect(boundary.form).not.toHaveBeenCalled()
+    expect(isManagedFormQuestionEdit("Do not change the question")).toBe(false)
+    expect(isManagedFormQuestionEdit("Create a new form and change its question")).toBe(false)
   })
 })

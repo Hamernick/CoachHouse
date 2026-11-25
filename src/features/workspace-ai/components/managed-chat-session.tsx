@@ -22,7 +22,8 @@ import type { ResearchConversationTurn } from "../lib/research-conversation"
 import { parseManagedFundingReply } from "../lib/managed-funding-reply"
 import { parseManagedDocumentDraft } from "../lib/managed-document-draft"
 import { parseManagedBudgetTable } from "../lib/managed-budget-table"
-import { parseManagedPlanFormPreview } from "../lib/managed-plan-form-preview"
+import { ManagedFormQuestionRevision } from "./managed-form-question-revision"
+import { isManagedFormQuestionEdit, parseManagedPlanFormPreview } from "../lib/managed-plan-form-preview"
 import type { NewObjectiveTarget } from "../research-types"
 import { ChatKitDocumentConsent, type DocumentProcessingApproval } from "./chatkit-document-consent"
 import { WorkspaceChatSidebar } from "./chat-sidebar"
@@ -370,7 +371,10 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
             const documentDraft = parseManagedDocumentDraft(summary)
             if (documentDraft) return <ManagedDocumentCard key={turn.id} runId={turn.id} organizationId={organizationId}
               canvasId={canvasId} draft={documentDraft} disabled={disabled || sending} />
-            if (parseManagedPlanFormPreview(summary))
+            const form = parseManagedPlanFormPreview(summary)
+            if (form && turn.turn > 1 && isManagedFormQuestionEdit(turn.prompt))
+              return <ManagedFormQuestionRevision key={turn.id} runId={turn.id} organizationId={organizationId} canvasId={canvasId} question={form.question} />
+            if (form)
               return <ManagedPlanFormPreview runId={turn.id} organizationId={organizationId} canvasId={canvasId} summary={summary} />
             return <ResearchChatReply text={summary} sources={turn.sources} />
           }}

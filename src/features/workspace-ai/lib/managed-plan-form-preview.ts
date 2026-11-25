@@ -18,3 +18,8 @@ export function parseManagedPlanFormPreview(summary: string): ManagedPlanFormCon
     return null
   }
 }
+
+// A targeted follow-up proposes one field change on the preceding saved form.
+export function isManagedFormQuestionEdit(prompt: string) {
+  return /^\s*(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:change|revise|rewrite|update|replace|reword)\s+(?:only\s+|just\s+)?(?:(?:the|this|that|its)\s+)?(?:form[’\x27]s\s+)?question\b/i.test(prompt)
+}

@@ -11,7 +11,7 @@ export function managedAttachmentsEnabled() {
 // and existing plan edges through authorized application actions.
 export function managedFormAuthoringInstructions() {
   return researchFormOutputsEnabled()
-    ? "When the user requests an editable choice form for a plan, return only a compact JSON object with kind=\"plan_form\", title (1–40 characters), question (1–100) and options (2–6 distinct strings of 1–60 characters each). Use one clear question and concise choices in the user's language. The native card renders and submits the form. Produce no markup, code, action targets, IDs or extra fields. Ask for missing details as plain text. A preview does not save, attach or publish a form."
+    ? "When the user requests an editable choice form for a plan, return only a compact JSON object with kind=\"plan_form\", title (1–40 characters), question (1–100) and options (2–6 distinct strings of 1–60 characters each). Use one clear question and concise choices in the user's language. For a follow-up requesting revised question wording, return the updated plan_form with the same title and options. The native card renders and submits the form. Produce no markup, code, action targets, IDs or extra fields. Ask for missing details as plain text. A preview does not save, attach or publish a form."
     : null
 }
 

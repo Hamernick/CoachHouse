@@ -36,7 +36,7 @@ export function workspaceAiFixtureConfig(workDemo = false) {
       if (source === "../../_lib/workspace-actions" && importer?.includes("/workspace-board/workspace-board-canvas-")) return resolve(__dirname, "board-save-actions.ts")
       if (source === "../managed-document-actions") return actions
       if (source === "./managed-form-canvas-action" && importer?.endsWith("/workspace-ai/client.ts")) return "\0fixture-managed-plan-form-actions"
-      if (source === "../managed-plan-form-actions") return "\0fixture-managed-plan-form-actions"
+      if (source === "../managed-form-revision-actions" || source === "../managed-plan-form-actions") return "\0fixture-managed-plan-form-actions"
       if (source === "../memory-actions" && importer?.includes("workspace-ai/components/")) return resolve(__dirname, "memory-actions.ts")
       if ((source === "@/features/workspace-objectives/client" || source === resolve(repo, "src/features/workspace-objectives/client")) && importer?.endsWith("composer-context-bar.tsx")) return "\0fixture-work-objective-components"
       if ((source === "@/features/workspace-objectives/client" || source === resolve(repo, "src/features/workspace-objectives/client")) && importer?.endsWith("workspace-chat-planning.tsx")) return resolve(repo, "src/features/workspace-objectives/components/planning-sidebar-surface.tsx")
@@ -90,6 +90,8 @@ export function workspaceAiFixtureConfig(workDemo = false) {
         if (!response.ok) throw new Error("Plan form fixture request failed")
         return response.json()
       }
+      export const inspectManagedFormRevision = input => call("inspect-revision", input)
+      export const applyManagedFormRevision = input => call("apply-revision", input)
       export const placeManagedForm = input => call("place", input)
       export const readManagedPlanForm = input => call("read", input)
       export const saveManagedPlanForm = input => call("save", input)
