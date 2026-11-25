@@ -4,7 +4,8 @@ import { PlanningFeedSection } from "../../../src/features/workspace-objectives/
 import { ReactFlow, ReactFlowProvider, applyNodeChanges, type Node } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
 import { useWorkspaceCanvasSurfaceGestureGuards } from "../../../src/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-canvas-surface-v2-gesture-effect"
-import { AiUsageProvider, useAiUsage } from "../../../src/features/ai-credits/client"
+import { Sidebar, SidebarProvider, SidebarTrigger } from "../../../src/components/ui/sidebar"
+import { AiUsageProvider, AiUsageSidebar, useAiUsage } from "../../../src/features/ai-credits/client"
 import { FolderLibraryFixture } from "./folder-library-fixture"
 import { FolderAccessFixture } from "./folder-access-fixture"
 import { WorkspaceAccessFixture } from "./workspace-access-fixture"
@@ -136,7 +137,13 @@ function CanvasSelectionFixture() {
   </div></>
 }
 function UsageDock() {
-  return <AiUsageProvider enabled scope="fixture"><UsageDockContent /></AiUsageProvider>
+  const sidebar = new URLSearchParams(location.search).get("usage-dock") === "sidebar"
+  return <AiUsageProvider enabled scope="fixture">
+    {sidebar ? <SidebarProvider defaultOpen>
+      <Sidebar collapsible="icon"><AiUsageSidebar /></Sidebar>
+      <SidebarTrigger />
+    </SidebarProvider> : <UsageDockContent />}
+  </AiUsageProvider>
 }
 function UsageDockContent() {
   const usage = useAiUsage()

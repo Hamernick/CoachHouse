@@ -77,3 +77,31 @@ test("usage sits beside the input, appears on hover and stays usable through its
   await expect(usage).toBeFocused()
   await expect(usage.locator("..")).toHaveCSS("opacity", "1")
 })
+
+
+test("credits show a right-side tooltip with an arrow only in the collapsed sidebar", async ({ page }) => {
+  await page.goto("/?usage-dock=sidebar")
+  const usage = page.getByRole("button", { name: "AI usage: 100 credits left" })
+  const label = usage.getByText("100 credits left")
+  const tooltip = page.locator('[data-slot="tooltip-content"]').filter({ hasText: "100 credits left" })
+  const toggle = page.getByRole("button", { name: "Toggle Sidebar" })
+  await expect(label).toBeVisible()
+  await usage.focus()
+  await expect(usage).toBeFocused()
+  await expect(tooltip).toHaveCount(0)
+
+  await toggle.click()
+  await expect(label).toBeHidden()
+  await usage.hover()
+  await expect(tooltip).toBeVisible()
+  await expect(tooltip).toHaveAttribute("data-side", "right")
+  await expect(tooltip.locator('[data-slot="tooltip-arrow"]')).toBeVisible()
+
+  await usage.click()
+  await expect(page.getByRole("dialog", { name: "AI usage", exact: true })).toBeVisible()
+  await expect(tooltip).toBeHidden()
+  await page.keyboard.press("Escape")
+  await toggle.click()
+  await expect(label).toBeVisible()
+  await expect(tooltip).toBeHidden()
+})
