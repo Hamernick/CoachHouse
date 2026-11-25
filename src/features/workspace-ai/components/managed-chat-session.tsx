@@ -292,7 +292,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     ? <p role="status" className="px-3 py-2 text-sm">{chatRoleRequired}</p>
     : conversation.error ? <Button variant="link" type="button" onClick={() => void conversation.retry()}>Retry chat history</Button>
     : unavailable && <p role="status" className="text-sm text-muted-foreground">Chat unavailable.</p>
-  const invitation = "What should we work on?"
+  const invitation = "Let's get started"
   if (signedOut) return null
   return <div data-workspace-chatkit data-workspace-chat-session="true" className={`${styles.session} nodrag nopan nowheel flex w-full min-w-0 flex-col gap-2`}>
     <WorkspaceChatSidebar conversation={conversation} disabled={disabled || sending || reviewBusy || conversation.error === chatRoleRequired}
@@ -333,7 +333,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     {(!quote?.billingMode && (quote || financialReason)) && <ManagedChatCreditStatus organizationId={organizationId} maximum={quote?.maximumCredits ?? 0} reason={reason} onRefresh={() => void refreshQuote()} />}
     {quote?.embedding && !sending && !awaiting && <ChatKitDocumentConsent key={JSON.stringify([parent, revision, quote.tariffVersion])} target={target} parent={parent} approved={approved} onApprove={setApproval} />}
     <PlanningComposerSlot disabled={disabled || sending || reviewBusy}>
-    {verified && draft ? <ManagedChatComposer placeholder={minimized && empty ? invitation : "Plan anything…"} field={composerField} key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
+    {verified && draft ? <ManagedChatComposer placeholder={minimized && empty ? invitation : "Add your objectives..."} field={composerField} key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
       commands={commands} openDocument={openDocument} frozen={disabled || sending || reviewBusy || !verified}
       sources={quote?.billingMode ? (quote.nativeContext ? "native" : "none") : "all"} sendDisabled={!quote || !approved || Boolean(financialReason) || Boolean(awaiting)}
       running={sending} stopping={stopping} sourcePickerVersion={sourcePickerVersion} onStop={() => void stop()} onSend={refs => void send(refs)} error={setError} /> : <ChatComposerPlaceholder unavailable={Boolean(historyError)} />}
