@@ -14,10 +14,11 @@ describe("mobile navigation", () => {
     expect(isMobileNavigationPathActive("/workspace", "/")).toBe(false)
   })
 
-  it("hides the dock only on the admin dashboard and descendants", () => {
+  it("hides the dock on the workspace canvas and admin dashboard", () => {
     expect(shouldShowMobileNavigation("/admin/dashboard")).toBe(false)
     expect(shouldShowMobileNavigation("/admin/dashboard/activity")).toBe(false)
     expect(shouldShowMobileNavigation("/admin/people")).toBe(true)
-    expect(shouldShowMobileNavigation("/workspace")).toBe(true)
+    expect(shouldShowMobileNavigation("/workspace")).toBe(false)
+    expect(shouldShowMobileNavigation("/workspace/roadmap")).toBe(true)
   })
 })
