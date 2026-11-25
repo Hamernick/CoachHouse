@@ -11,6 +11,10 @@
   color: var(--card-foreground);
   pointer-events: auto;
 }
+/* The graph can arrive before chat history has mounted the composer. */
+:global([data-work-chat-host]):has(:global([data-chat-placeholder][aria-busy="true"]:not([hidden] *, [inert] *))) > .sidebar {
+  display: none;
+}
 .sidebar[data-expanded="false"] { width: fit-content; }
 .sidebar[data-expanded="false"] .list,
 .toolbarToggle,
@@ -41,7 +45,7 @@
   .sidebar[data-compact-expanded="false"] { width: fit-content; }
   .sidebar[data-compact-expanded="true"] .list { display: block; }
   .sidebar[data-compact-expanded="false"] :is(.list, .add) { display: none; }
-  :global([data-work-chat-host]):has(:global([data-work-toolbar] > button:not([hidden] *, [inert] *))) > .sidebar {
+  :global([data-work-chat-host]):has(:global([data-work-toolbar]:not([hidden] *, [inert] *))) > .sidebar {
     bottom: calc(var(--work-composer-height, 5rem) + 6px);
     & .compactHeading { display: none; }
     & .summary {
@@ -52,7 +56,7 @@
       font-variant-numeric: tabular-nums;
     }
   }
-  :global([data-work-chat-host]):has(:global([data-work-toolbar] > button:not([hidden] *, [inert] *))) > .sidebar[data-compact-expanded="false"] {
+  :global([data-work-chat-host]):has(:global([data-work-toolbar]:not([hidden] *, [inert] *))) > .sidebar[data-compact-expanded="false"] {
     display: none;
   }
 }

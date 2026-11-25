@@ -8,6 +8,7 @@ import { useWorkParticleMotion } from "@/features/workspace-objectives/hooks/use
 import { closedWorkView, projectWorkParticles, toggleWork } from "@/features/workspace-objectives/lib/work-particle-view"
 import { WorkSidebar } from "@/features/workspace-objectives/components/work-sidebar"
 import { PlanningComposerProvider, usePlanningComposer } from "@/components/workspace/planning-composer-context"
+import { ChatComposerPlaceholder } from "@/components/workspace/workspace-chat-loading"
 import { WorkComposerContext } from "@/components/workspace/work-composer-context"
 import { PlanningComposerSlot } from "@/features/workspace-ai/components/planning-composer-slot"
 
@@ -53,6 +54,7 @@ function FixtureComposer() {
 
 function Fixture() {
   const [open, setOpen] = useState(true)
+  const [loadingChat, setLoadingChat] = useState(false)
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null)
   const [view, setView] = useState(closedWorkView)
   const [records, setRecords] = useState([workshop, invite])
@@ -71,7 +73,8 @@ function Fixture() {
     <button data-chatkit-disclosure aria-expanded={open} onClick={() => setOpen(!open)}>Toggle chat</button>
     <button onClick={() => setRecords(items => items.some(item => item.id === opportunity.id) ? items : [...items, opportunity])}>Load saved opportunity</button>
     <div hidden={!open} style={{ height: 280 }}>Chat</div>
-    <FixtureComposer />
+    <button onClick={() => setLoadingChat(value => !value)}>{loadingChat ? "Finish chat loading" : "Load chat"}</button>
+    {loadingChat ? <ChatComposerPlaceholder contextBar /> : <FixtureComposer />}
     <WorkSidebar toolbar={toolbar} particles={records} openIds={view.open.map(item => item.id)} onPreview={id => setView(v => ({ ...v, hover: id ? { id, position: { x: 0, y: 0 } } : null }))}
       itemActions={item => ({
         rename: async title => { setRecords(items => items.map(value => value.id === item.id ? { ...item, title } : value)); return true },

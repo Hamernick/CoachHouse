@@ -124,6 +124,34 @@ test("compact Work opens beside the plus and stays available when chat is minimi
   await expect(work.getByText("2 active objectives", { exact: true })).toBeVisible()
 })
 
+test("Work waits for the composer and opens from the compact toolbar", async ({ page }) => {
+  const work = page.getByRole("complementary", { name: "Work", exact: true })
+  const load = page.getByRole("button", { name: "Load chat", exact: true })
+  const finish = page.getByRole("button", { name: "Finish chat loading", exact: true })
+  const skeleton = page.getByRole("group", { name: "Loading chat composer" })
+  const row = work.getByRole("button", { name: "Community workshop", exact: true })
+  await expect(row).toBeVisible()
+  await load.click()
+  await expect(skeleton).toBeVisible()
+  await expect(work).toBeHidden()
+  await finish.click()
+  await expect(row).toBeVisible()
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await load.click()
+  await expect(skeleton).toBeVisible()
+  await expect(work).toBeHidden()
+  await expect(page.getByRole("button", { name: "Work", exact: true })).toHaveCount(0)
+  await finish.click()
+
+  const composer = page.getByRole("form", { name: "Chat composer" })
+  const toggle = composer.getByRole("button", { name: "Work", exact: true })
+  await expect(toggle).toBeVisible()
+  await expect(work).toBeHidden()
+  await toggle.click()
+  await expect(row).toBeVisible()
+})
+
 test("pin keeps the exact hover position when saved board coordinates are offscreen", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" })
   const row = page.getByRole("button", { name: "Community workshop", exact: true })
