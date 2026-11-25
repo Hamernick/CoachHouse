@@ -4,7 +4,7 @@ import { expect, test } from "@playwright/test"
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: "dark" })
 
-test("narrow touch composer supports IME, multiline, command dismissal and minimize", async ({ page }) => {
+test("narrow touch composer supports IME, multiline and command dismissal in an empty chat", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" })
   let sends = 0
   await page.route("**/api/workspace-ai/chatkit", route => { sends++; return route.abort() })
@@ -53,10 +53,10 @@ test("narrow touch composer supports IME, multiline, command dismissal and minim
   await chooser
   const composer = page.getByRole("form", { name: "Chat composer" })
   expect(await composer.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
-  await page.getByRole("button", { name: "Minimize chat" }).tap()
-  await expect(page.getByRole("region", { name: "Chat conversation" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Minimize chat" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Open chat" })).toHaveCount(0)
+  await expect(page.getByRole("region", { name: "Chat conversation" })).toContainText("What should we work on?")
   await expect(editor).toBeInViewport({ ratio: .98 })
-  await page.getByRole("button", { name: "Open chat" }).tap()
   await expect(editor).toHaveValue("Plan our next grant\nKeep the existing draft.")
   expect(sends).toBe(0)
   const destination = resolve(".tmp/unified-delivery")

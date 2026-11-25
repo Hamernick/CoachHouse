@@ -40,7 +40,11 @@ for (const existing of [false, true]) test(`the managed composer opens document 
 
 test("canvas Return restores keyboard focus to the managed composer through the old ChatKit URL", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" })
-  await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
+  const id = "00000000-0000-4000-8000-000000000976"
+  const turn = { id, rootId: id, turn: 1, createdAt: "2026-11-19T12:00:00Z", status: "succeeded",
+    responseKind: "answer", title: "Saved chat", prompt: "Earlier question", summary: "Earlier answer", unavailable: false }
+  await page.route("**/__fixture/conversation", route => route.fulfill({ json: route.request().postDataJSON().rootId
+    ? { entries: [turn], turns: [turn] } : { entries: [turn] } }))
   await page.goto("/?revisions&chat=chatkit&visible-placement")
   const minimize = page.getByRole("button", { name: "Minimize chat" })
   const editor = page.getByRole("textbox", { name: "Message" })

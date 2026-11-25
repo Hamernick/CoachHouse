@@ -140,6 +140,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
   const revalidateAccess = useEffectEvent(refreshAccess)
   useEffect(() => subscribeWorkspaceAccessChanged(organizationId, () => { void revalidateAccess() }), [organizationId])
   function select(thread: string | null) {
+    if (thread === null) minimize(false)
     writeConversationSelection(scope, thread)
     if (thread !== selection) { draftRef.current = null; setDraft(null) }
     setSelection(thread); setApproval(null); setPartial(""); setActivity(""); setError("")
@@ -289,6 +290,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     finally { if (alive.current && run.current === active) setStopping(false) }
   }
   const empty = verified && !selection && !conversation.turns.length && !sending && !draft?.attempt
+  const hasTranscript = sending || (verified && selection !== null)
   const unavailable = !verified && conversation.entriesLoaded && !conversation.loading && !checkingAccess
   const historyError = conversation.error === chatRoleRequired
     ? <p role="status" className="px-3 py-2 text-sm">{chatRoleRequired}</p>
@@ -299,13 +301,13 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
   return <div data-workspace-chatkit data-workspace-chat-session="true" className={`${styles.session} nodrag nopan nowheel flex w-full min-w-0 flex-col gap-2`}>
     <WorkspaceChatSidebar conversation={conversation} disabled={disabled || sending || reviewBusy || conversation.error === chatRoleRequired}
       onNew={() => { conversation.clear(); select(null) }} onDeleted={() => { removeManagedChatDraft(scope, selection); conversation.clear(); select(null) }} />
-    <Button type="button" variant="ghost" size="icon" className="size-7 self-end rounded-full [@media(pointer:coarse)]:size-11" data-chatkit-disclosure
+    {hasTranscript && <Button type="button" variant="ghost" size="icon" className="size-7 self-end rounded-full [@media(pointer:coarse)]:size-11" data-chatkit-disclosure
       aria-label={minimized ? "Open chat" : "Minimize chat"} aria-controls={panelId} aria-expanded={!minimized} onClick={() => minimize(value => !value)}>
       {minimized ? <Maximize2 aria-hidden /> : <Minus aria-hidden />}
-    </Button>
-    <div id={empty ? undefined : panelId} className="border border-transparent text-foreground" hidden={minimized}>
+    </Button>}
+    {(hasTranscript || !verified) && <div id={panelId} className="border border-transparent text-foreground" hidden={minimized}>
       <div className={chatPanelClass}>
-        {!empty && (checkingAccess || conversation.error || (!verified && !sending) ? <div className="grid h-full place-items-center" aria-busy={!historyError}>
+        {checkingAccess || conversation.error || (!verified && !sending) ? <div className="grid h-full place-items-center" aria-busy={!historyError}>
             {historyError || <span role="status" className="text-sm text-muted-foreground">Loading chat…</span>}
           </div> : (
         <ResearchConversationView conversation={conversation} currentPrompt={draft?.text ?? ""} pending={sending} onOpenPlan={onOpenPlan} renderPrompt={renderPrompt}
@@ -321,11 +323,11 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
             return <ResearchChatReply text={summary} sources={turn.sources} />
           }}
           panel={sending && <>{activity && <p role="status" className="text-xs text-muted-foreground">{activity}</p>}
-            {partial && !partial.trimStart().startsWith("{") && <ResearchChatReply text={partial} />}</>} />))}
+            {partial && !partial.trimStart().startsWith("{") && <ResearchChatReply text={partial} />}</>} />)}
         {verified && !sending && usable && (awaiting || reviewed) && <WorkspaceChatKitReview key={usable.id} userId={userId} runId={usable.id} target={usable.target ?? target}
           disabled={disabled} onBusy={setReviewBusy} onProposal={onProposal} onStatus={(id, status) => { if (status !== usable.status) void conversation.record(id, status) }} />}
       </div>
-    </div>
+    </div>}
     {minimized && historyError}
     {draft?.attempt && !sending && !financialReason && <p className="rounded-xl border bg-card px-3 py-2 text-sm text-card-foreground" role="status">
       This message has no confirmed receipt yet. <Button type="button" variant="link" onClick={() => void conversation.retry()}>Check saved chat</Button>
@@ -333,11 +335,11 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     {conversation.error !== chatRoleRequired && (financialReason || error) && <p role="status" className="rounded-xl border bg-card px-3 py-2 text-sm text-card-foreground">{financialReason || error}</p>}
     {(!quote?.billingMode && (quote || financialReason)) && <ManagedChatCreditStatus organizationId={organizationId} maximum={quote?.maximumCredits ?? 0} reason={reason} onRefresh={() => void refreshQuote()} />}
     {quote?.embedding && !sending && !awaiting && <ChatKitDocumentConsent key={JSON.stringify([parent, revision, quote.tariffVersion])} target={target} parent={parent} approved={approved} onApprove={setApproval} />}
-    {empty && <div id={panelId} role="region" aria-label="Chat conversation" className="px-4 pb-5 text-center" hidden={minimized}>
+    {empty && <div role="region" aria-label="Chat conversation" className="px-4 pb-5 text-center">
       <p className="text-xl font-medium">{invitation}</p>
     </div>}
     <PlanningComposerSlot inlineObjective={Boolean(verified && draft)} disabled={disabled || sending || reviewBusy}>
-    {verified && draft ? <ManagedChatComposer placeholder={minimized && empty ? invitation : "Let's get to work..."} field={composerField} key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
+    {verified && draft ? <ManagedChatComposer placeholder="Let's get to work..." field={composerField} key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
       commands={commands} openDocument={openDocument} frozen={disabled || sending || reviewBusy || !verified}
       sources={quote?.billingMode ? (quote.nativeContext ? "native" : "none") : "all"} sendDisabled={!quote || !approved || Boolean(financialReason) || Boolean(awaiting)}
       running={sending} stopping={stopping} sourcePickerVersion={sourcePickerVersion} onStop={() => void stop()} onSend={refs => void send(refs)} error={setError} /> : <ChatComposerPlaceholder unavailable={Boolean(historyError)} contextBar={Boolean(workComposer)} />}

@@ -81,7 +81,7 @@ test("draft recovery isolates actors and skips a revoked chat on reload", async 
   expect(history.sends()).toBe(0)
 })
 
-test("loading retains the composer footprint and empty chats invite input in both sizes", async ({ page }) => {
+test("loading retains the composer footprint and new chats have no disclosure", async ({ page }) => {
   await serveChats(page)
   const invitation = "What should we work on?"
   let release!: () => void
@@ -100,6 +100,12 @@ test("loading retains the composer footprint and empty chats invite input in bot
   await expect(editor).toBeEditable()
   const readyBounds = await page.getByRole("form", { name: "Chat composer" }).boundingBox()
   expect(readyBounds!.height).toBeCloseTo(loadingBounds!.height, 0)
+  const minimize = page.getByRole("button", { name: "Minimize chat", exact: true })
+  const open = page.getByRole("button", { name: "Open chat", exact: true })
+  await page.getByRole("button", { name: "Garden", exact: true }).click()
+  await expect(page.getByText("Saved reply", { exact: true })).toBeVisible()
+  await minimize.click()
+  await expect(open).toBeVisible()
   await page.getByRole("button", { name: "New chat", exact: true }).click()
   const prompt = page.getByText(invitation, { exact: true })
   await expect(prompt).toBeVisible()
@@ -109,14 +115,18 @@ test("loading retains the composer footprint and empty chats invite input in bot
   expect(gap).toBeGreaterThan(0)
   expect(gap).toBeLessThan(40)
   await expect(editor).toHaveAttribute("placeholder", "Let's get to work...")
-  await page.getByRole("button", { name: "Minimize chat" }).click()
-  await expect(editor).toHaveAttribute("placeholder", invitation)
+  await expect(minimize).toHaveCount(0)
+  await expect(open).toHaveCount(0)
   await editor.fill("Draft from the primary workspace")
+  await expect(prompt).toBeVisible()
+  await expect(minimize).toHaveCount(0)
   gate = new Promise<void>(resolve => { release = resolve })
   await page.getByRole("button", { name: "Secondary workspace" }).click()
   await expect(shell).toBeVisible()
   await expect(editor).toHaveCount(0)
   release()
   await expect(editor).toHaveValue("")
-  await expect(page.getByText(invitation, { exact: true })).toBeVisible()
+  await expect(prompt).toBeVisible()
+  await expect(minimize).toHaveCount(0)
+  await expect(open).toHaveCount(0)
 })
