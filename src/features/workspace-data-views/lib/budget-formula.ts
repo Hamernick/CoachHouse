@@ -40,7 +40,7 @@ export function budgetColumnAddress(index: number): string {
   return result
 }
 
-export function calculateBudgetFormula(formula: string, columns: readonly { key: string }[], rows: readonly Record<string, string | undefined>[]) {
+export function calculateBudgetFormula(formula: string, columns: readonly { key: string }[], rows: readonly Record<string, string | undefined>[], rowOffset = 0) {
   if (!formula.startsWith("=") || formula.length > 512) throw new Error("Enter a formula of up to 512 characters beginning with =.")
   const tokens = formula.slice(1).toUpperCase().match(/[A-Z]+[0-9]*|(?:\d+(?:\.\d*)?|\.\d+)|[^\s]/g) ?? []
   let pos = 0
@@ -52,8 +52,8 @@ export function calculateBudgetFormula(formula: string, columns: readonly { key:
     const match = address.exec(token)
     if (!match) throw new Error("Expected a cell reference such as B2.")
     const col = [...match[1]].reduce((n, letter) => n * 26 + letter.charCodeAt(0) - 64, 0) - 1
-    const row = Number(match[2]) - 1
-    if (col >= columns.length || row >= rows.length) throw new Error("Reference is outside the displayed rows or columns.")
+    const row = Number(match[2]) - 1 - rowOffset
+    if (col >= columns.length || row < 0 || row >= rows.length) throw new Error("Reference is outside the displayed rows or columns.")
     return { row, col }
   }
   function read(row: number, col: number) {

@@ -1,88 +1,69 @@
 "use client"
 
 import { useState } from "react"
-import Columns3 from "lucide-react/dist/esm/icons/columns-3"
-import Rows3 from "lucide-react/dist/esm/icons/rows-3"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { budgetColumnAddress, calculateBudgetFormula } from "../lib/budget-formula"
-import type { BudgetSheetProps, BudgetSheetColumn } from "./budget-sheet"
+import ArrowRightToLine from "lucide-react/dist/esm/icons/arrow-right-to-line"
+import MoveRight from "lucide-react/dist/esm/icons/move-right"
+import WrapText from "lucide-react/dist/esm/icons/wrap-text"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import type { BudgetSheetLayout } from "./budget-sheet"
 
-const compact = "h-7 gap-1.5 rounded px-2 text-xs"
-const selectClass = "h-7 rounded border border-input bg-background px-1.5 text-xs"
+const modes = [
+  { value: "overflow", label: "Overflow text", Icon: MoveRight },
+  { value: "wrap", label: "Wrap text", Icon: WrapText },
+  { value: "clip", label: "Clip text", Icon: ArrowRightToLine },
+] as const
 
-function AddColumn({ disabled, onAdd }: {
-  disabled: boolean; onAdd: (label: string, type: BudgetSheetColumn["type"]) => void
-}) {
-  const [open, setOpen] = useState(false)
-  const [name, setName] = useState("")
-  const [type, setType] = useState<BudgetSheetColumn["type"]>("text")
-  return <Popover open={open} onOpenChange={next => { setOpen(next); if (next) { setName(""); setType("text") } }}>
-    <PopoverTrigger asChild><Button type="button" variant="ghost" size="sm" className={compact} disabled={disabled} title="Add column" aria-label="Add column">
-      <Columns3 aria-hidden className="size-3.5" />Column
-    </Button></PopoverTrigger>
-    <PopoverContent align="start" className="nodrag nopan w-56 space-y-2 p-3">
-      <label className="block space-y-1 text-xs">Column name
-        <Input value={name} maxLength={80} className="h-8" onChange={e => setName(e.target.value)}
-          onKeyDown={e => { if (e.key === "Enter" && name.trim() && !disabled) { e.preventDefault(); onAdd(name.trim(), type); setOpen(false) } }} />
-      </label>
-      <div className="flex items-center justify-between gap-2">
-        <select aria-label="Column type" value={type} className={selectClass} onChange={e => setType(e.target.value === "number" ? "number" : "text")}>
-          <option value="text">Text</option><option value="number">Number</option>
-        </select>
-        <Button type="button" size="sm" className={compact} disabled={!name.trim() || disabled}
-          onClick={() => { onAdd(name.trim(), type); setOpen(false) }}>Add column</Button>
-      </div>
-    </PopoverContent>
-  </Popover>
+type Props = {
+  address: string; value: string; busy?: boolean; layout: BudgetSheetLayout
+  onLayoutChange?: (layout: BudgetSheetLayout) => void
+  evaluate: (formula: string) => string
+  apply?: (value: string) => boolean | void | Promise<boolean | void>
 }
 
-type ToolbarProps = BudgetSheetProps & { columns: readonly BudgetSheetColumn[]; row: number; col: number }
-
-export function BudgetSheetToolbar({ rows, columns, row, col, layout, onLayoutChange, onAddColumn, onAddRow, canAddRow = true,
-  canAddColumn = true, busy = false, onCellCommit }: ToolbarProps) {
-  const column = columns[col]
-  const value = rows[row]?.[column?.key] ?? ""
-  return <>
-    {(onAddRow || onAddColumn || onLayoutChange) && <div role="group" aria-label="Table tools" className="flex flex-wrap items-center gap-1 border-b border-border px-1.5 py-1">
-      {onAddRow && <Button type="button" variant="ghost" size="sm" className={compact} disabled={busy || !canAddRow} title="Add row" aria-label="Add row" onClick={onAddRow}>
-        <Rows3 aria-hidden className="size-3.5" />Row
-      </Button>}
-      {onAddColumn && <AddColumn disabled={busy || !canAddColumn} onAdd={onAddColumn} />}
-      {onLayoutChange && layout && <select aria-label="Text display" disabled={busy} value={layout.overflow} className={selectClass + " ml-auto max-w-full"}
-        onChange={e => onLayoutChange({ ...layout, overflow: e.target.value as typeof layout.overflow })}>
-        <option value="wrap">Wrap text</option><option value="clip">Clip text</option><option value="overflow">Overflow text</option>
-      </select>}
-    </div>}
-    {onCellCommit && <FormulaBar key={JSON.stringify([rows[row]?.id ?? row, column?.key])} value={value} disabled={busy || !rows[row] || !column}
-      cellAddress={column && rows[row] ? budgetColumnAddress(col) + (row + 1) : "—"}
-      evaluate={formula => calculateBudgetFormula(formula, columns, rows)} apply={next => onCellCommit(row, column.key, next)} />}
-  </>
+export function BudgetSheetToolbar({ layout, onLayoutChange, busy, apply, ...cell }: Props) {
+  if (!onLayoutChange && !apply) return null
+  return <div className="flex min-h-8 items-center border-b border-border bg-muted/30 px-1">
+    {onLayoutChange && <TooltipProvider><ToggleGroup type="single" aria-label="Text display" value={layout.overflow}
+      disabled={busy} onValueChange={value => {
+        if (value) onLayoutChange({ ...layout, overflow: value as BudgetSheetLayout["overflow"] })
+      }}>
+      {modes.map(({ value, label, Icon }) => <Tooltip key={value}><TooltipTrigger asChild>
+        <ToggleGroupItem value={value} aria-label={label} className="size-7 min-w-7 rounded p-0 text-muted-foreground hover:text-foreground data-[state=on]:bg-accent data-[state=on]:text-accent-foreground">
+          <Icon aria-hidden className="size-4" />
+        </ToggleGroupItem>
+      </TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>)}
+    </ToggleGroup></TooltipProvider>}
+    {apply && <FormulaBar key={cell.address} {...cell} apply={apply} disabled={Boolean(busy)} />}
+  </div>
 }
 
-function FormulaBar({ cellAddress, value, disabled, evaluate, apply }: {
-  cellAddress: string; value: string; disabled: boolean; evaluate: (formula: string) => string; apply: (value: string) => void
+function FormulaBar({ address, value, disabled, evaluate, apply }: Omit<Props, "busy" | "layout" | "onLayoutChange"> & {
+  disabled: boolean; apply: NonNullable<Props["apply"]>
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   const [error, setError] = useState("")
+  const [saving, setSaving] = useState(false)
   const hint = "Enter a value or formula, such as =SUM(B1:B3). Enter writes the result once using the displayed cells."
-  return <><div className="flex h-8 items-center border-b border-border text-xs">
-    <span className="flex h-full min-w-12 items-center justify-center border-r border-border px-1 font-mono text-muted-foreground">{cellAddress}</span>
-    <span aria-hidden className="px-2 font-serif text-sm italic text-muted-foreground" title={hint}>ƒx</span>
-    <input aria-label={`Formula bar, ${cellAddress}`} title={hint} value={draft ?? value} disabled={disabled} aria-invalid={Boolean(error)}
-      className="h-full min-w-0 flex-1 bg-transparent pr-2 font-mono outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+  return <div className="ms-1 flex min-w-0 flex-1 flex-wrap items-center border-s border-border text-xs">
+    <span className="shrink-0 px-2 font-mono text-muted-foreground">{address}</span>
+    <span aria-hidden className="font-serif text-sm italic text-muted-foreground" title={hint}>ƒx</span>
+    <input aria-label={`Formula bar, ${address}`} title={hint} value={draft ?? value} readOnly={disabled || saving} aria-invalid={Boolean(error)}
+      className="h-7 min-w-0 flex-1 bg-transparent px-2 font-mono outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       onChange={e => { setDraft(e.target.value); setError("") }}
-      onKeyDown={e => {
+      onKeyDown={async e => {
+        if (e.nativeEvent.isComposing) return
         if (e.key === "Escape") { setDraft(null); setError(""); return }
-        if (e.key !== "Enter" || draft === null || e.nativeEvent.isComposing) return
+        if (e.key !== "Enter" || draft === null || disabled || saving) return
         e.preventDefault()
         try {
           const next = draft.startsWith("=") ? evaluate(draft) : draft
-          apply(next)
-          setDraft(null)
-          setError("")
+          setSaving(true)
+          if (await apply(next) === false) { setError("Could not save this cell."); return }
+          setDraft(null); setError("")
         } catch (reason) { setError(reason instanceof Error ? reason.message : "Check formula syntax.") }
+        finally { setSaving(false) }
       }} />
-  </div>{error && <p role="alert" className="border-b border-border px-2 py-1 text-xs text-destructive">{error}</p>}</>
+    {error && <span role="alert" className="w-full px-2 py-1 text-xs text-destructive">{error}</span>}
+  </div>
 }

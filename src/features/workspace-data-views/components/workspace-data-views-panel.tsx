@@ -27,7 +27,7 @@ function WorkspaceDataViewsEditor({ organizationId, viewId, canvasId, editable =
   const [dirty, setDirty] = useState<Record<string, boolean>>({})
   const hasDrafts = Object.values(dirty).some(Boolean)
   const hasCellDrafts = Object.entries(dirty).some(([key, value]) => key !== "settings" && value)
-  const controller = useWorkspaceDataViewsController(organizationId, viewId, hasDrafts)
+  const controller = useWorkspaceDataViewsController(organizationId, viewId, hasDrafts, { canvasId })
   const { data, pending: sourcePending, error, uncertain, mutate, load, page, setPage, setError } = controller
   const view = data?.view
   const [exporting, setExporting] = useState(false)

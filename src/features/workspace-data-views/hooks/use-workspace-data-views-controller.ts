@@ -1,17 +1,20 @@
 "use client"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useRef, useState } from "react"
+import { DataViewCanvasContext } from "./data-view-canvas-context"
 import { subscribeWorkspaceAccessChanged } from "@/lib/workspace/access-events"
 import { dataViewPageSchema, type DataViewCommand, type DataViewPage } from "../lib/schema"
 import { runDataViewCommand } from "../source-actions"
 
 const DATA_VIEW_CHANGED = "coach-house:data-view-changed"
 
-export function useWorkspaceDataViewsController(organizationId: string, viewId: string, pauseRefresh = false) {
+export function useWorkspaceDataViewsController(organizationId: string, viewId: string, pauseRefresh = false, grid?: { canvasId?: string }) {
   const [data, setData] = useState<DataViewPage | null>(null)
   const [page, setPage] = useState(0)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [uncertain, setUncertain] = useState<DataViewCommand | null>(null)
+  const activeCanvas = useContext(DataViewCanvasContext)
+  const budgetGrid = Boolean(grid), canvasId = grid?.canvasId ?? activeCanvas
   const generation = useRef(0)
   const busy = useRef(false)
   const sheetRevision = useRef<{ scope: string; revision: string } | undefined>(undefined)
@@ -19,7 +22,7 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
     const current = ++generation.current
     const scope = `${organizationId}:${viewId}`
     if (clear) { setData(null); setError(null) }
-    const command = { action: "read" as const, organizationId, viewId, page, ...(page > 0 && sheetRevision.current?.scope === scope ? { sourceRevision: sheetRevision.current.revision } : {}) }
+    const command = { action: "read" as const, organizationId, viewId, page, ...(budgetGrid ? { budgetGrid: true as const, ...(canvasId ? { canvasId } : {}) } : {}), ...(page > 0 && sheetRevision.current?.scope === scope ? { sourceRevision: sheetRevision.current.revision } : {}) }
     const read = () => runDataViewCommand(command).catch(() => ({
       ok: false as const, code: "unavailable" as const, error: "Unable to load saved view.",
     }))
@@ -45,7 +48,7 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
     setData(parsed.data)
     if (!keepError) setError(null)
     return true
-  }, [organizationId, viewId, page])
+  }, [organizationId, viewId, page, budgetGrid, canvasId])
   useEffect(() => { const ticket = generation; void load(); return () => { ticket.current++ } }, [load])
   useEffect(() => {
     const unsubscribe = subscribeWorkspaceAccessChanged(organizationId, () => { void load({ clear: true }) })
@@ -87,7 +90,7 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
       else await load()
       return true
     } catch (cause) {
-      if (command.action === "edit_cell" || command.action === "edit_table_column" || command.action === "add_row") {
+      if (command.action === "write_budget_grid" || command.action === "edit_cell" || command.action === "edit_table_column" || command.action === "add_row") {
         setUncertain(command)
         setError("Unable to confirm the table change.")
         return false
@@ -100,5 +103,5 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
       return false
     } finally { busy.current = false; setPending(false) }
   }, [load, page])
-  return { data, page, setPage, pending, error, setError, uncertain, load, mutate }
+  return { data, canvasId, page, setPage, pending, error, setError, uncertain, load, mutate }
 }

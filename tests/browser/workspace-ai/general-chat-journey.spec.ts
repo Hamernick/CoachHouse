@@ -9,7 +9,7 @@ test("a factual question and no-save planning retain only the private conversati
   const factualPrompt = "How many minutes are in two hours?"
   const factualAnswer = "There are 120 minutes in two hours."
   const planningPrompt = "Help plan a two-hour volunteer orientation. Keep the ideas in chat."
-  const planningAnswer = "Use 30 minutes for introductions, 60 for practice, and 30 for questions."
+  const planningAnswer = "Orientation plan\n\n| Activity | Minutes |\n| --- | ---: |\n| Introductions | 30 |\n| Practice | 60 |\n| Questions | 30 |"
   const sent: string[] = []
   try {
     await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1"
@@ -54,11 +54,13 @@ test("a factual question and no-save planning retain only the private conversati
     await expect(editor).toHaveValue("")
     await editor.fill(planningPrompt)
     await send.click()
-    await expect(transcript.getByText(planningAnswer, { exact: true })).toBeVisible()
+    await expect(transcript.getByRole("columnheader", { name: "Minutes" })).toHaveCSS("text-align", "right")
+    await expect(transcript.getByRole("row", { name: "Practice 60" })).toBeVisible()
 
     await page.reload()
     await expect(transcript.getByText(factualAnswer, { exact: true })).toBeVisible()
-    await expect(transcript.getByText(planningAnswer, { exact: true })).toBeVisible()
+    await expect(transcript.getByRole("columnheader", { name: "Minutes" })).toHaveCSS("text-align", "right")
+    await expect(transcript.getByRole("row", { name: "Practice 60" })).toBeVisible()
     await expect(page.getByRole("region", { name: "Planning review" })).toHaveCount(0)
     await expect(page.getByTestId("research-drop-canvas").locator(".react-flow__node")).toHaveCount(0)
     expect(await page.evaluate(() => localStorage.getItem("revision-graph"))).toBeNull()

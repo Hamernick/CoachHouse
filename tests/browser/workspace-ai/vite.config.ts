@@ -103,7 +103,7 @@ export function workspaceAiFixtureConfig(workDemo = false) {
       if (id === "\0fixture-opportunity-preview") return 'export function WorkspaceOpportunityPreview(){throw new Error("Opportunity preview outside this controlled fixture")}'
       if (id === "\0fixture-research-source-actions") return 'export async function readWorkspaceResearchSourceEffects(){throw new Error("Source receipt outside this controlled fixture")} export async function applyWorkspaceResearchSourceEffects(){throw new Error("Source effects outside this controlled fixture")}'
       if (id === "\0fixture-data-view-actions") return `export async function runDataViewCommand(input){
-        if (location.pathname !== "/budget-table.html" || !["read","edit_cell","edit_table_column","add_row"].includes(input.action)) throw new Error("Data view command outside this controlled fixture")
+        if (location.pathname !== "/budget-table.html" || !["read","edit_cell","edit_table_column","add_row","write_budget_grid"].includes(input.action)) throw new Error("Data view command outside this controlled fixture")
         const response = await fetch("/__fixture/budget-table/read",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input)})
         if (!response.ok) throw new Error("Data view fixture request failed")
         return response.json()

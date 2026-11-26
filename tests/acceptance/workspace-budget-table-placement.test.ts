@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { applyParticleBatch, emptyParticleGraph } from "@/features/workspace-particles"
 import type { DataViewCommand } from "@/features/workspace-data-views"
+import { editBlankBudgetSlot } from "@/features/workspace-ai/lib/managed-budget-draft-grid"
 import { managedBudgetTablePlacementInputSchema, type ManagedBudgetTablePlacementInput } from "@/features/workspace-ai/lib/managed-budget-table-placement"
 import { placeManagedBudgetTable } from "../../src/app/(dashboard)/my-organization/_lib/workspace-budget-table-actions"
 
@@ -103,6 +104,31 @@ describe("placing a generated chat budget", () => {
     expect(await placeManagedBudgetTable({ ...request, draft: { ...draft, rows: [{ column_1: "eleven" }] } }))
       .toMatchObject({ ok: false, code: "invalid" })
     expect(boundary.write).toHaveBeenCalledOnce()
+  })
+
+  it("materializes distant grid slots in order and preserves identifiers and inferred numbers on placement", async () => {
+    const named = editBlankBudgetSlot(edited, 3, { label: "Grant code" })!
+    expect(named.rows).toEqual(edited.rows)
+    const withCode = editBlankBudgetSlot(named, 4, { rowIndex: 4, value: "0012" })!
+    const withNumber = editBlankBudgetSlot(withCode, 5, { rowIndex: 2, value: "27.50" })!
+    const recovered = managedBudgetTablePlacementInputSchema.parse({ ...request, draft: JSON.parse(JSON.stringify(withNumber)) })
+    expect(await placeManagedBudgetTable(recovered)).toMatchObject({ ok: true })
+    const { source } = boundary.dataView.mock.calls[0][0]
+    expect(source.columns.slice(2)).toEqual([
+      { key: "column_1", label: "Column C", type: "text", writable: true, options: [] },
+      { key: "column_2", label: "Grant code", type: "text", writable: true, options: [] },
+      { key: "column_3", label: "Column E", type: "text", writable: true, options: [] },
+      { key: "column_4", label: "Column F", type: "number", writable: true, options: [] },
+    ])
+    expect(source.rows).toHaveLength(5)
+    expect(source.rows[0]).toMatchObject({ category: "Space", amount: 520.17 })
+    expect(source.rows[1]).toMatchObject({ category: "", amount: null, column_3: "", column_4: null })
+    expect(source.rows[2]).toMatchObject({ column_4: 27.5 })
+    expect(source.rows[4]).toMatchObject({ column_3: "0012" })
+    expect(editBlankBudgetSlot(edited, 2, { rowIndex: 10, value: "" })).toBe(edited)
+    expect(editBlankBudgetSlot(edited, 2, { rowIndex: 500, value: "x" })).toBeNull()
+    expect(editBlankBudgetSlot(edited, 12, { label: "Outside" })).toBeNull()
+    expect(editBlankBudgetSlot(edited, 1, { rowIndex: 3, value: "book" })).toBeNull()
   })
 
   it("rejects an oversized editable draft before transport and accepts the shortened draft", async () => {

@@ -5,6 +5,7 @@ import { ReplyActions } from "./reply-actions"
 import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
 import { researchPhaseLabels, type ResearchPhase } from "../lib/research-phase"
 import type { ResearchSource } from "../research-types"
@@ -17,7 +18,14 @@ export function ResearchChatReply({ text, sources = [] }: { text: string; source
         img: () => null,
         a: ({ href, children }) => href && /^(https?:\/\/|\/(?![\/\\]))/i.test(href)
           ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <>{children}</>,
-        table: ({ children }) => <div className="max-w-full overflow-x-auto"><table>{children}</table></div>,
+        table: ({ children }) => <div className="not-prose nodrag nopan nowheel my-2 min-w-0 max-w-full overflow-hidden rounded-lg border bg-card text-card-foreground">
+          <Table className="border-collapse text-[13px] leading-5">{children}</Table>
+        </div>,
+        thead: ({ children }) => <TableHeader className="bg-muted">{children}</TableHeader>,
+        tbody: ({ children }) => <TableBody>{children}</TableBody>,
+        tr: ({ children }) => <TableRow>{children}</TableRow>,
+        th: ({ children, style }) => <TableHead scope="col" style={style} className="h-8 border-r px-3 py-1 text-xs font-semibold whitespace-normal last:border-r-0">{children}</TableHead>,
+        td: ({ children, style }) => <TableCell style={style} className="border-r px-3 py-1 whitespace-normal last:border-r-0">{children}</TableCell>,
         pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
       }}>{text}</Markdown>
     </BubbleContent></Bubble>

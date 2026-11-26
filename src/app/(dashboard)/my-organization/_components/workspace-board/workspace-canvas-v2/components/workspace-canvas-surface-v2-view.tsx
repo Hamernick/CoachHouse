@@ -308,6 +308,7 @@ export function WorkspaceCanvasSurfaceV2View({
         <ResearchBoardDropProvider key={`${workspaceDataDrawerViewerId}:${uiPreferencesScope.orgId}:${guideParams.get("workspace") ?? "default"}`} canvas={flowFrameContainer} placeBudgetTable={placeManagedBudgetTable} placeManagedForm={placeManagedForm} planForms={{ graph: particles.graph, acceptPlacementGraph: particles.controls.acceptPlacementGraph, refresh: particles.controls.refresh, actorId: workspaceDataDrawerViewerId, owner: Boolean(particles.controls.planningAccess?.isOrganizationOwner) }} enabled={allowEditing && !tutorialActive && particles.editable}>
         <WorkspaceCanvasChatContext.Provider value={!tutorialActive && !presentationMode}>
         <WorkspaceParticleCanvasProviders
+          canvasId={uiPreferencesScope.workspaceCanvasId ?? "default"}
           workspaceId={uiPreferencesScope.orgId}
           scopeKey={JSON.stringify([uiPreferencesScope.viewerId, uiPreferencesScope.orgId, uiPreferencesScope.workspaceCanvasId ?? null])}
           canPlaceParticles={

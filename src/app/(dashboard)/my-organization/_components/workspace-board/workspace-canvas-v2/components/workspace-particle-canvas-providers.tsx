@@ -2,6 +2,7 @@
 
 import { useMemo, type ComponentProps } from "react"
 import { useParticleFlow, personPlacements, ParticleLibraryDragProvider, ParticleTeamProvider } from "@/features/workspace-particles/client"
+import { DataViewCanvasContext } from "@/features/workspace-data-views/client"
 import { getWorkspaceCanvasPersonNodeId } from "./workspace-canvas-person-node-model"
 import { useObjectivePlanningAccess } from "@/features/workspace-objectives/client"
 import { WorkspaceCanvasOverlayDrawerContainerProvider } from "./workspace-canvas-overlay-drawer-container"
@@ -12,12 +13,14 @@ export function WorkspaceParticleCanvasProviders({
   onPlaceParticle,
   workspaceId,
   scopeKey,
+  canvasId,
   canPlaceParticles,
   ...props
 }: ComponentProps<typeof WorkspaceCanvasOverlayDrawerContainerProvider> & {
   onPlaceParticle: ComponentProps<typeof ParticleLibraryDragProvider>["onPlace"]
   workspaceId: string
   scopeKey: string
+  canvasId: string
   canPlaceParticles: boolean
 }) {
   return (
@@ -32,7 +35,9 @@ export function WorkspaceParticleCanvasProviders({
         container={container}
         {...props}
       >
-        <ParticleTeamProvider workspaceId={workspaceId}>{children}</ParticleTeamProvider>
+        <DataViewCanvasContext.Provider value={canvasId}>
+          <ParticleTeamProvider workspaceId={workspaceId}>{children}</ParticleTeamProvider>
+        </DataViewCanvasContext.Provider>
       </WorkspaceCanvasOverlayDrawerContainerProvider>
     </ParticleLibraryDragProvider>
   )

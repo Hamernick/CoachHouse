@@ -47,7 +47,7 @@ export const nativeTableViewDirectorySchema = z.strictObject({
 export type NativeTableViewDirectory = z.infer<typeof nativeTableViewDirectorySchema>
 export const dataViewCommandSchema = z.discriminatedUnion("action", [
   responseViewEditCommandSchema, responseViewDirectoryCommandSchema, nativeTableViewDirectoryCommandSchema,
-  z.strictObject({ ...target, action: z.literal("read"), page: z.number().int().min(0).max(400).default(0), sourceRevision: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
+  z.strictObject({ ...target, action: z.literal("read"), budgetGrid: z.literal(true).optional(), canvasId: z.string().min(1).max(128).optional(), page: z.number().int().min(0).max(400).default(0), sourceRevision: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
   z.strictObject({ ...target, action: z.literal("sources") }),
   z.strictObject({ ...mutation, action: z.literal("create_view"), name: z.string().trim().min(1).max(100),
     source: z.discriminatedUnion("kind", [
@@ -62,7 +62,12 @@ export const dataViewCommandSchema = z.discriminatedUnion("action", [
     ]),
   }),
   z.strictObject({ ...mutation, action: z.literal("save_view"), revision: z.number().int().positive(), config: dataViewConfigSchema }),
-  z.strictObject({ ...mutation, action: z.literal("edit_cell"), rowId: z.uuid(), revision: z.string().min(1).max(80), column: key, value: dataCellSchema }),
+  z.strictObject({ ...mutation, action: z.literal("edit_cell"), canvasId: z.string().min(1).max(128).optional(), rowId: z.uuid(), revision: z.string().min(1).max(80), column: key, value: dataCellSchema }),
+  z.strictObject({ ...mutation, action: z.literal("write_budget_grid"), canvasId: z.string().min(1).max(128).optional(),
+    revision: z.int().positive(), mode: z.enum(["cell", "header"]), row: z.int().min(1).max(500).nullable(),
+    columnIndex: z.int().min(1).max(12), rowId: z.uuid().nullable(), rowRevision: z.string().max(80).nullable(),
+    type: z.enum(["text", "number"]), value: z.union([z.string().max(4000), z.number().finite(), z.null()]),
+  }),
   z.strictObject({ ...mutation, action: z.literal("edit_table_column"), canvasId: z.string().min(1).max(128).optional(), revision: z.int().positive().max(2_147_483_647),
     column: key, label: z.string().trim().min(1).max(80), type: z.enum(["text", "number"]), mode: z.enum(["add", "rename"]),
   }),
@@ -71,8 +76,8 @@ export const dataViewCommandSchema = z.discriminatedUnion("action", [
 export const dataViewPageSchema = z.strictObject({
   view: z.strictObject({ id: z.uuid(), name: z.string(), revision: z.number().int().positive(), source: z.enum(["projects", "table", "responses", "sheets"]), tableId: z.uuid().nullable(), config: dataViewConfigSchema }).nullable(),
   columns: z.array(dataColumnSchema),
-  rows: z.array(z.strictObject({ id: z.uuid(), revision: z.string(), values: dataRowValuesSchema })).max(25),
-  total: z.number().int().nonnegative(), page: z.number().int().nonnegative(), canEdit: z.boolean(),
+  rows: z.array(z.strictObject({ id: z.uuid(), revision: z.string(), gridPosition: z.int().min(1).max(500).optional(), values: dataRowValuesSchema })).max(25),
+  gridExtent: z.int().min(0).max(500).optional(), total: z.number().int().nonnegative(), page: z.number().int().nonnegative(), canEdit: z.boolean(),
   provenance: z.record(z.string(), z.unknown()).nullable(),
   responseSource: responseViewPayloadSchema.optional(),
   sheetSource: z.strictObject({ title: z.string(), sheetTitle: z.string(), email: z.string(), url: z.url(), range: googleSheetRangeSchema, revision: z.string() }).optional(),

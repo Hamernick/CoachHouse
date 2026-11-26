@@ -8,12 +8,13 @@ import CheckIcon from "lucide-react/dist/esm/icons/check"
 import LoaderCircle from "lucide-react/dist/esm/icons/loader-circle"
 import { z } from "zod"
 import { BudgetCellInput } from "./budget-cell-input"
-import { BudgetSheet, budgetFrame, budgetTitle, useBudgetSheetLayout } from "@/features/workspace-data-views/client"
+import { BudgetSheet, budgetFrame, budgetTitle, tableClipboardText, useBudgetSheetLayout } from "@/features/workspace-data-views/client"
 import { createParticle } from "@/features/workspace-particles"
 import { placeParticleBesideChat } from "@/features/workspace-particles/client"
 import type { ManagedBudgetTable } from "../lib/managed-budget-table"
+import { editBlankBudgetSlot } from "../lib/managed-budget-draft-grid"
 import { SavedBudgetReply } from "./saved-budget-reply"
-import { budgetIdentity, defaultBudgetColumns, editableBudgetDraftSchema, managedBudgetTablePlacementInputSchema, validBudgetCell, type BudgetDraftColumn, type EditableBudgetDraft } from "../lib/managed-budget-table-placement"
+import { budgetIdentity, defaultBudgetColumns, editableBudgetDraftSchema, managedBudgetTablePlacementInputSchema, validBudgetCell, type EditableBudgetDraft } from "../lib/managed-budget-table-placement"
 import { researchPlacementSchema, type ResearchPlacement } from "../lib/research-placement"
 import { usePlanFormCanvas, useResearchBoardDrag } from "./research-board-drop"
 
@@ -29,8 +30,7 @@ type Board = NonNullable<ReturnType<typeof usePlanFormCanvas>>
 function budgetText(draft: EditableBudgetDraft) {
   const columns = draft.columns ?? defaultBudgetColumns
   const lines = [columns.map(column => column.label), ...draft.rows.map(row => columns.map(column => row[column.key] ?? ""))]
-  return [draft.title, ...lines.map(cells => cells.map(value =>
-    /[\t\n\r"]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value).join("\t"))].join("\n")
+  return tableClipboardText([[draft.title], ...lines])
 }
 
 export function ManagedBudgetTablePreview(props: Props) {
@@ -54,7 +54,6 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
   const busy = useRef(false)
   const mounted = useRef(false)
   const { draft, attempt, particleId } = savedDraft
-  const columns = draft.columns ?? defaultBudgetColumns
   const [layout, setLayout] = useBudgetSheetLayout(organizationId, source?.viewId ?? null)
   const parsed = editableBudgetDraftSchema.safeParse(draft)
   const canPlace = Boolean(ready && canvas.editable && canvas.graph && canvas.placeBudgetTable)
@@ -91,16 +90,17 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
   }
 
   const editHeader = (key: string, label: string) => {
-    remember({ draft: { ...draft, columns: columns.map(column => column.key === key ? { ...column, label } : column) } })
+    remember({ draft: { ...draft, columns: (draft.columns ?? defaultBudgetColumns).map(column => column.key === key ? { ...column, label } : column) } })
   }
-  const addColumn = (label: string, type: BudgetDraftColumn["type"]) => {
-    if (columns.length >= 12) return
-    let n = 1
-    while (columns.some(column => column.key === `column_${n}`)) n++
-    remember({ draft: { ...draft, columns: [...columns, { key: `column_${n}`, label, type }] } })
-  }
-  const addRow = () => {
-    if (draft.rows.length < 500) remember({ draft: { ...draft, rows: [...draft.rows, {}] } })
+  const editBlank = (columnIndex: number, edit: Parameters<typeof editBlankBudgetSlot>[2]) => {
+    const next = editBlankBudgetSlot(draft, columnIndex, edit)
+    if (!next) {
+      setMessage("Check the cell value or column name.")
+      return false
+    }
+    setMessage("")
+    if (next !== draft) remember({ draft: next })
+    return true
   }
 
   const place = async (position?: ResearchPlacement) => {
@@ -162,8 +162,9 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
         if (card && !event.defaultPrevented) event.dataTransfer.setDragImage(card, 0, 0)
       }} title={drag.draggable ? "Drag to add to the organization canvas" : undefined}>{draft.title}</strong>
     <BudgetRows draft={draft} onEdit={canEdit ? editCell : undefined}
-      onHeaderChange={canEdit ? editHeader : undefined} onAddColumn={canEdit ? addColumn : undefined}
-      onAddRow={canEdit ? addRow : undefined} canAddRow={draft.rows.length < 500} canAddColumn={columns.length < 12}
+      onHeaderChange={canEdit ? editHeader : undefined}
+      onBlankCommit={canEdit ? (rowIndex, columnIndex, value) => editBlank(columnIndex, { rowIndex, value }) : undefined}
+      onBlankHeaderCommit={canEdit ? (columnIndex, label) => editBlank(columnIndex, { label }) : undefined}
       layout={layout} onLayoutChange={canEdit ? setLayout : undefined} busy={pending} />
     {message && <p role="status" className="text-muted-foreground">{message}</p>}
   </section>
@@ -177,12 +178,13 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
 }
 
 type BudgetRowsOptions = Pick<ComponentProps<typeof BudgetSheet>,
-  "layout" | "onLayoutChange" | "onHeaderChange" | "onAddColumn" | "onAddRow" | "canAddRow" | "canAddColumn" | "busy">
+  "layout" | "onLayoutChange" | "onHeaderChange" | "onBlankCommit" | "onBlankHeaderCommit" | "busy">
 function BudgetRows({ draft, onEdit, ...sheet }: BudgetRowsOptions & {
   draft: EditableBudgetDraft
   onEdit?: (index: number, key: string, value: string) => void
 }) {
   const columns = draft.columns ?? defaultBudgetColumns
+  const original = useRef<{ index: number; key: string; value: string } | null>(null)
   return <BudgetSheet {...sheet} title={draft.title} rows={draft.rows} columns={columns} onCellCommit={onEdit}
     renderCell={onEdit ? (row, key, index) => {
       const column = columns.find(column => column.key === key)!
@@ -190,6 +192,16 @@ function BudgetRows({ draft, onEdit, ...sheet }: BudgetRowsOptions & {
       return <BudgetCellInput aria-label={`${column.label}, row ${index + 1}`}
         inputMode={column.type === "number" ? "decimal" : "text"} value={value} currency={key === "amount"}
         aria-invalid={!validBudgetCell(value, column.type)} maxLength={4000}
+        onFocus={() => { original.current = { index, key, value } }}
+        onBlur={() => { original.current = null }}
+        onKeyDown={event => {
+          const start = original.current
+          if (event.key === "Escape" && start?.index === index && start.key === key && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            onEdit(index, key, start.value)
+            event.currentTarget.blur()
+          }
+        }}
         onChange={event => onEdit(index, key, event.target.value)} />
     } : undefined} />
 }

@@ -4,6 +4,8 @@ import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import type { useWorkspaceDataViewsController } from "../hooks/use-workspace-data-views-controller"
 import { useBudgetSheetLayout } from "../hooks/use-budget-sheet-layout"
+import { budgetGridPageRows } from "../lib/budget-grid-page"
+import { inferBudgetBlankType } from "../lib/budget-blank-value"
 import { parseDataCell } from "../lib/import"
 import type { DataColumn, DataViewPage } from "../lib/schema"
 import { BudgetSheet, budgetCellDisplay } from "./budget-sheet"
@@ -49,11 +51,12 @@ function SavedCell({ column, index, value, revision, pending, save }: {
   </>
 }
 
-export function NativeBudgetSheet({ organizationId, viewId, canvasId, editable, blocked = false, controller }: {
+export function NativeBudgetSheet({ organizationId, viewId, canvasId: suppliedCanvas, editable, blocked = false, controller }: {
   organizationId: string; viewId: string; canvasId?: string; editable: boolean; blocked?: boolean
   controller: ReturnType<typeof useWorkspaceDataViewsController>
 }) {
   const { data, mutate, pending, uncertain, setError, page, setPage } = controller
+  const canvasId = suppliedCanvas ?? controller.canvasId
   const [layout, setLayout] = useBudgetSheetLayout(organizationId, viewId)
   useEffect(() => {
     if (!uncertain || !("viewId" in uncertain) || uncertain.viewId !== viewId || uncertain.organizationId !== organizationId) return
@@ -65,51 +68,69 @@ export function NativeBudgetSheet({ organizationId, viewId, canvasId, editable, 
   const view = data?.view
   if (!data || !view) return null
   const columns = budgetViewColumns(data)
-  const rows = data.rows.map(row => Object.fromEntries([
+  const offset = data.page * 25
+  const extent = data.gridExtent
+  const grid = extent !== undefined
+  const sortedRows = budgetGridPageRows(data)
+  const rows = sortedRows.map(row => row ? Object.fromEntries([
     ...columns.map(c => [c.key, String(row.values[c.key] ?? "")]), ["id", row.id],
-  ]))
+  ]) : {})
   const busy = pending || blocked || Boolean(uncertain) || data.page !== page
   const writable = editable && data.canEdit
   const base = { organizationId, viewId }
-  function renameOrAdd(mode: "rename" | "add", key: string, label: string, type: SheetColumn["type"]) {
+  const totalPages = grid && writable ? Math.min(20, Math.max(1, Math.ceil((extent + 2) / 25))) : Math.ceil((extent ?? data.total) / 25)
+  function rename(key: string, label: string, type: SheetColumn["type"]) {
     if (!writable || busy || !view) return
-    void mutate({ ...base, action: "edit_table_column", ...(canvasId ? { canvasId } : {}), mode, revision: view.revision, column: key,
-      label, type, requestId: crypto.randomUUID() })
+    void mutate({ ...base, action: "edit_table_column", ...(canvasId ? { canvasId } : {}),
+      mode: "rename", revision: view.revision, column: key, label, type, requestId: crypto.randomUUID() })
   }
   async function saveCell(index: number, key: string, value: string, revision?: string) {
-    const row = data?.rows[index], column = columns.find(c => c.key === key)
+    const row = sortedRows[index], column = columns.find(c => c.key === key)
     if (!writable || busy || !row || !column?.writable) return false
     try {
       const next = parseDataCell(column, value)
       if (next === (row.values[key] ?? null)) return true
-      return await mutate({ ...base, action: "edit_cell", requestId: crypto.randomUUID(), column: key,
+      if (grid && typeof next !== "boolean") return await mutate({ ...base, action: "write_budget_grid", ...(canvasId ? { canvasId } : {}),
+        requestId: crypto.randomUUID(), revision: view!.revision, mode: "cell", row: offset + index + 1,
+        columnIndex: columns.indexOf(column) + 1, type: column.type, rowId: row.id, rowRevision: revision ?? row.revision, value: next })
+      return await mutate({ ...base, action: "edit_cell", ...(canvasId ? { canvasId } : {}), requestId: crypto.randomUUID(), column: key,
         rowId: row.id, revision: revision ?? row.revision, value: next })
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to edit this cell."); return false }
   }
-  async function addRow() {
-    if (!writable || busy || !data || !view) return
-    const added = await mutate({ ...base, action: "add_row", requestId: crypto.randomUUID(), values: {} })
-    if (added && !view.config.filter && data.total >= 25) setPage(Math.min(400, Math.floor(data.total / 25)))
+  async function commitBlank(rowIndex: number | null, colIndex: number, input: string) {
+    if (!input.trim()) return true
+    if (!grid || !view || !writable || busy || colIndex < 0 || colIndex >= 12) return false
+    const column = columns[colIndex], row = rowIndex === null ? undefined : sortedRows[rowIndex]
+    if (rowIndex !== null && column && !column.writable) return false
+    const type = rowIndex === null ? "text" : column?.type ?? inferBudgetBlankType(input)
+    const value = type === "number" ? Number(input) : input
+    if (typeof value === "number" && !Number.isFinite(value)) { setError("Enter a finite number."); return false }
+    return await mutate({ ...base, action: "write_budget_grid", ...(canvasId ? { canvasId } : {}), requestId: crypto.randomUUID(),
+      mode: rowIndex === null ? "header" : "cell", revision: view.revision, columnIndex: colIndex + 1,
+      row: rowIndex === null ? null : offset + rowIndex + 1, rowId: row?.id ?? null, rowRevision: row?.revision ?? null, type, value })
   }
   return <><BudgetSheet title={view.name} columns={columns} rows={rows} layout={layout} onLayoutChange={setLayout} busy={busy}
-    canAddColumn={data.columns.length < 12}
-    onAddRow={writable && !view.config.filter ? addRow : undefined}
-    onAddColumn={writable ? (label, type) => renameOrAdd("add", "col_" + crypto.randomUUID().replaceAll("-", ""), label, type) : undefined}
+    maxRows={grid ? 25 : rows.length} maxColumns={grid ? 12 : columns.length} rowOffset={offset}
+    isBlankRow={grid ? index => !sortedRows[index] : undefined}
+    onBlankCommit={writable && grid ? commitBlank : undefined}
+    onBlankHeaderCommit={writable && grid ? (index, value) => commitBlank(null, index, value) : undefined}
     onHeaderChange={writable ? (key, label) => {
       const column = columns.find(c => c.key === key)
-      if (column && column.label !== label) renameOrAdd("rename", key, label, column.type)
+      if (column && column.label !== label) rename(key, label, column.type)
     } : undefined}
-    onCellCommit={writable ? (index, key, value) => { void saveCell(index, key, value) } : undefined}
+    onCellCommit={writable ? saveCell : undefined}
     renderCell={(row, key, index) => {
       const column = columns.find(c => c.key === key)!
-      return writable && column.writable ? <SavedCell column={column} index={index} value={row[key] ?? ""}
-        revision={data.rows[index].revision} pending={busy} save={(value, revision) => saveCell(index, key, value, revision)} />
+      const savedRow = sortedRows[index]
+      if (!savedRow) return null
+      return writable && column.writable ? <SavedCell column={column} index={offset + index} value={row[key] ?? ""}
+        revision={savedRow.revision} pending={busy} save={(value, revision) => saveCell(index, key, value, revision)} />
         : budgetCellDisplay(row[key] ?? "", key === "amount")
     }} />
-    {data.total > 25 && <nav aria-label="Table pages" className="flex items-center justify-end gap-2 border-t px-2 py-1 text-xs">
+    {totalPages > 1 && <nav aria-label="Table pages" className="flex items-center justify-end gap-2 border-t px-2 py-1 text-xs">
       <Button size="sm" variant="ghost" disabled={busy || !data.page} onClick={() => setPage(page - 1)}>Previous</Button>
-      {data.page + 1} / {Math.ceil(data.total / 25)}
-      <Button size="sm" variant="ghost" disabled={busy || (page + 1) * 25 >= data.total} onClick={() => setPage(page + 1)}>Next</Button>
+      {data.page + 1} / {totalPages}
+      <Button size="sm" variant="ghost" disabled={busy || page + 1 >= totalPages} onClick={() => setPage(page + 1)}>Next</Button>
     </nav>}
   </>
 }

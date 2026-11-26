@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Locator } from "@playwright/test"
 import type { ManagedBudgetTable } from "../../../src/features/workspace-ai/lib/managed-budget-table"
 import type { ManagedBudgetTablePlacementInput } from "../../../src/features/workspace-ai/lib/managed-budget-table-placement"
 import type { ResearchConversationTurn } from "../../../src/features/workspace-ai/lib/research-conversation"
@@ -14,6 +14,43 @@ const samples = [
     rows: [{ category: "Printing", amount: "200.00" }, { category: "Transport", amount: "150.00" }],
   } },
 ] satisfies { prompt: string; draft: ManagedBudgetTable }[]
+
+async function verifySheetSelection(card: Locator) {
+  const cell = (row: number, column: number) => card.locator(`[data-sheet-cell="${row}:${column}"] input`)
+  const selected = card.locator('[data-sheet-cell][data-selected="true"]')
+  const rows = await card.getByRole("button", { name: /^Select row \d+$/ }).count()
+  const cols = await card.getByRole("button", { name: /^Select column [A-Z]+$/ }).count()
+  expect(rows).toBeGreaterThanOrEqual(12)
+  expect(cols).toBeGreaterThanOrEqual(6)
+  await cell(0, 0).click()
+  await expect(selected).toHaveCount(1)
+  await cell(1, 2).click({ modifiers: ["Shift"] })
+  await expect(selected).toHaveCount(6)
+  await cell(0, 1).click({ modifiers: ["Control"] })
+  await expect(selected).toHaveCount(5)
+  await expect(card.locator('[data-sheet-cell="0:1"]')).not.toHaveAttribute("data-selected", "true")
+  await cell(2, 3).click({ modifiers: ["Control"] })
+  await expect(selected).toHaveCount(6)
+  await card.getByRole("button", { name: "Select row 2", exact: true }).click()
+  await expect(selected).toHaveCount(cols)
+  await card.getByRole("button", { name: "Select row 4", exact: true }).click({ modifiers: ["Control"] })
+  await expect(selected).toHaveCount(2 * cols)
+  await card.getByRole("button", { name: "Select column C", exact: true }).click()
+  await expect(selected).toHaveCount(rows)
+  await card.getByRole("button", { name: "Select column E", exact: true }).click({ modifiers: ["Shift"] })
+  await expect(selected).toHaveCount(3 * rows)
+  await cell(0, 0).click()
+  await cell(0, 0).press("Shift+ArrowRight")
+  await cell(0, 1).press("Shift+ArrowDown")
+  await expect(selected).toHaveCount(4)
+  await expect(card.locator('[data-sheet-cell="1:1"]')).toHaveAttribute("data-selected", "true")
+  const copied = await cell(1, 1).evaluate(input => {
+    const clipboard = new DataTransfer()
+    input.dispatchEvent(new ClipboardEvent("copy", { clipboardData: clipboard, bubbles: true, cancelable: true }))
+    return clipboard.getData("text/plain")
+  })
+  expect(copied).toBe("Supplies\t425.75\nVenue\t125.00")
+}
 
 test("budget previews save edited cells by keyboard Add and pointer drag, then replay without duplicates", async ({ page }) => {
   test.skip(process.env.CH_BUDGET_TABLE_POSTGRES !== "1", "Set CH_BUDGET_TABLE_POSTGRES=1 with local PostgreSQL binaries installed.")
@@ -93,19 +130,16 @@ test("budget previews save edited cells by keyboard Add and pointer drag, then r
       await cell.fill("invalid")
       await expect(cell).toHaveAttribute("aria-invalid", "true")
       await expect(conversation.getByRole("button", { name: "Add to canvas", exact: true })).toBeDisabled()
+      await cell.press("Escape")
+      await expect(cell).toHaveValue(sample.draft.rows[0].amount)
       await cell.fill(amount)
       return card
     }
 
     const firstCard = await enterAndEdit(first, "425.75")
-    const addColumn = async (label: string, type: "text" | "number") => {
-      await firstCard.getByRole("button", { name: "Add column" }).click()
-      const popover = page.getByRole("dialog").filter({ has: page.getByRole("textbox", { name: "Column name" }) })
-      await popover.getByRole("textbox", { name: "Column name" }).fill(label)
-      await popover.getByRole("combobox", { name: "Column type" }).selectOption(type)
-      await popover.getByRole("button", { name: "Add column" }).click()
-      await expect(firstCard.getByRole("columnheader", { name: label, exact: true })).toBeVisible()
-    }
+    await expect(firstCard.getByRole("button", { name: /Add row|Add column/ })).toHaveCount(0)
+    await verifySheetSelection(firstCard)
+    const blank = (address: string) => firstCard.getByRole("textbox", { name: "Cell " + address, exact: true })
     const rename = async (from: string, to: string) => {
       const field = firstCard.getByRole("textbox", { name: "Rename " + from, exact: true })
       await field.fill(to)
@@ -113,22 +147,32 @@ test("budget previews save edited cells by keyboard Add and pointer drag, then r
       await expect(firstCard.getByRole("columnheader", { name: to, exact: true })).toBeVisible()
     }
     await rename("Category", "Expense")
-    await addColumn("Units", "number")
-    await firstCard.getByRole("button", { name: "Add row" }).click()
+    await blank("C3").fill("10")
+    await blank("C3").press("Enter")
+    await expect(firstCard.getByRole("columnheader", { name: "Column C", exact: true })).toBeVisible()
+    await rename("Column C", "Units")
     await firstCard.getByRole("textbox", { name: "Expense, row 3" }).fill("Water")
     await firstCard.getByRole("textbox", { name: "Units, row 3" }).focus()
     const formula = firstCard.getByRole("textbox", { name: "Formula bar, C3" })
     await formula.fill("=SUM(B1:B2)")
     await formula.press("Enter")
     await expect(firstCard.getByRole("textbox", { name: "Units, row 3" })).toHaveValue("550.75")
+    await blank("E5").fill("0012")
+    await blank("E5").press("Tab")
+    await expect(firstCard.getByRole("textbox", { name: "Column E, row 5" })).toHaveValue("0012")
+    const newHeader = firstCard.getByRole("textbox", { name: "Name column G" })
+    await newHeader.fill("Cancelled header")
+    await newHeader.press("Escape")
+    await expect(newHeader).toHaveValue("")
     const resize = firstCard.getByRole("separator", { name: "Resize Expense" })
     await resize.press("Home")
     await expect(resize).toHaveAttribute("aria-valuenow", "72")
     await resize.press("ArrowRight")
     const width = await resize.getAttribute("aria-valuenow")
     expect(Number(width)).toBeGreaterThan(72)
-    const display = firstCard.getByRole("combobox", { name: "Text display" })
-    await display.selectOption("overflow")
+    const mode = (name: string) => firstCard.getByRole("radio", { name })
+    await mode("Overflow text").click()
+    await expect(mode("Overflow text")).toBeChecked()
     expect(database.sql("select count(*) from public.organization_data_tables")).toBe("0")
     const actions = conversation.getByRole("group", { name: "Response actions" })
     await expect(firstCard.getByRole("button", { name: "Add to canvas" })).toHaveCount(0)
@@ -155,7 +199,8 @@ test("budget previews save edited cells by keyboard Add and pointer drag, then r
     for (const gap of Object.values(geometry)) expect(Math.abs(gap)).toBeLessThanOrEqual(1)
     expect(boardReads).toBe(readsBeforeAdd)
     await expect(firstCard.getByRole("columnheader", { name: "Amount (USD)" })).toHaveCSS("text-align", "right")
-    await expect(firstCard.getByRole("rowheader", { name: "1" })).toBeVisible()
+    await expect(firstCard.locator('[data-sheet-cell="0:1"]')).toHaveCSS("text-align", "right")
+    await expect(firstCard.getByRole("button", { name: "Select row 1", exact: true })).toBeVisible()
     await expect(firstCard.getByRole("table")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
     const headerStyle = (el: HTMLElement) => {
       const css = getComputedStyle(el)
@@ -165,44 +210,70 @@ test("budget previews save edited cells by keyboard Add and pointer drag, then r
       await nativeTable(first).getByRole("columnheader").first().evaluate(headerStyle))
     expect(placements).toHaveLength(1)
     expect(placements[0]).toMatchObject({ runId: entries[0].id, audienceConfirmed: true, positionMode: "managed", draft: {
-      columns: [{ key: "category", label: "Expense" }, { key: "amount" }, { key: "column_1", label: "Units", type: "number" }],
-      rows: [{ category: "Supplies", amount: "425.75" }, { category: "Venue", amount: "125.00" }, { category: "Water", column_1: "550.75" }],
+      columns: [{ key: "category", label: "Expense" }, { key: "amount" }, { key: "column_1", label: "Units", type: "number" },
+        { key: "column_2", label: "Column D" }, { key: "column_3", label: "Column E", type: "text" }],
+      rows: [{ category: "Supplies", amount: "425.75" }, { category: "Venue", amount: "125.00" }, { category: "Water", column_1: "550.75" },
+        {}, { column_3: "0012" }],
     } })
     const supplies = firstCard.getByRole("row").filter({ has: page.locator('input[value="Supplies"]') })
     const savedAmount = supplies.getByRole("textbox", { name: /Amount/ })
     await savedAmount.fill("480.25")
     await savedAmount.press("Enter")
     await expect(nativeTable(first).getByRole("row").filter({ hasText: "Supplies" })).toContainText("480.25")
-    await expect(display).toHaveValue("overflow")
+    await expect(mode("Overflow text")).toBeChecked()
     await expect(resize).toHaveAttribute("aria-valuenow", width!)
     await rename("Expense", "Budget item")
-    await addColumn("Vendor", "text")
-    await firstCard.getByRole("button", { name: "Add row" }).click()
-    await expect(nativeTable(first).getByRole("row")).toHaveCount(5)
-    const vendor = supplies.getByRole("textbox", { name: /Vendor/ })
-    await vendor.fill("Local supplier")
-    await vendor.press("Enter")
-    await expect(nativeTable(first).getByRole("row").filter({ hasText: "Supplies" })).toContainText("Local supplier")
-    await display.selectOption("clip")
+    const nativeCounts = () => database.sql("select (select count(*) from public.organization_data_rows), (select count(*) from public.organization_data_view_receipts)")
+    const beforeTyping = nativeCounts()
+    await blank("F12").fill("Cancelled value")
+    expect(nativeCounts()).toBe(beforeTyping)
+    await blank("F12").press("Escape")
+    await expect(blank("F12")).toHaveValue("")
+    expect(nativeCounts()).toBe(beforeTyping)
+    await blank("F12").fill("Local supplier")
+    await firstCard.getByRole("button", { name: "Select column A", exact: true }).focus()
+    await expect(firstCard.locator('[data-sheet-cell="11:5"] input')).toHaveValue("Local supplier")
+    const readback = "select count(*) from public.organization_data_rows where values::text like '%Local supplier%'"
+    expect(database.sql(readback)).toBe("1")
+    const vendor = firstCard.locator('[data-sheet-cell="11:5"] input')
+    await newHeader.fill("Reviewer")
+    await newHeader.press("Enter")
+    await expect(firstCard.getByRole("columnheader", { name: "Reviewer", exact: true })).toBeVisible()
+    await mode("Clip text").click()
+    // An existing sparse sheet can have a later page even with fewer than 25 stored records.
+    const existing = database.sql("select id,revision from public.organization_data_views").split("|")
+    const laterPage = await database.runDataViewCommand({ action: "write_budget_grid", organizationId: database.organizationId,
+      viewId: existing[0], requestId: crypto.randomUUID(), revision: Number(existing[1]), canvasId: "default",
+      mode: "cell", row: 26, columnIndex: 1, rowId: null, rowRevision: null, type: "text", value: "Closing balance" })
+    expect(laterPage).toMatchObject({ ok: true })
     await page.evaluate(() => {
       for (const key of Object.keys(sessionStorage)) if (key.includes("ch:budget-table")) sessionStorage.removeItem(key)
     })
     await page.reload()
     await expect(firstCard.getByRole("separator", { name: "Resize Budget item" })).toHaveAttribute("aria-valuenow", width!)
-    await expect(display).toHaveValue("clip")
+    await expect(mode("Clip text")).toBeChecked()
     await expect(nativeTable(first).getByRole("row").filter({ hasText: "Water" })).toContainText("550.75")
     await expect(nativeTable(first).getByRole("columnheader", { name: "Budget item" })).toHaveCSS("width", width + "px")
-    const boardVendor = nativeTable(first).getByRole("cell", { name: "Local supplier" })
+    const boardVendor = nativeTable(first).locator("tbody tr").nth(11).getByRole("cell").nth(5)
     await expect(boardVendor).toHaveCSS("white-space", "nowrap")
-    await display.selectOption("wrap")
+    await mode("Wrap text").click()
     await expect(boardVendor).toHaveCSS("white-space", "normal")
     await expect(vendor).toHaveValue("Local supplier")
+    const pages = firstCard.getByRole("navigation", { name: "Table pages" })
+    await pages.getByRole("button", { name: "Next" }).click()
+    await expect(firstCard.getByRole("button", { name: "Select row 26", exact: true })).toBeVisible()
+    await expect(firstCard.locator('[data-sheet-cell="0:0"] input')).toHaveValue("Closing balance")
+    await pages.getByRole("button", { name: "Previous" }).click()
     await expect(savedAmount).toHaveValue("480.25")
     await expect(supplies).toContainText("$480.25")
     await expect(nativeTable(first).getByRole("row").filter({ hasText: "Supplies" })).toContainText("480.25")
 
     await page.getByRole("button", { name: "New chat", exact: true }).click()
     const secondCard = await enterAndEdit(second, "232.19")
+    const draftF12 = secondCard.getByRole("textbox", { name: "Cell F12", exact: true })
+    await draftF12.fill("0007")
+    await draftF12.press("Enter")
+    await expect(secondCard.locator('[data-sheet-cell="11:5"] input')).toHaveValue("0007")
     expect(database.sql("select count(*) from public.organization_data_tables")).toBe("1")
     const pane = canvas.locator(".react-flow__pane")
     const drop = { x: 230, y: 350 }
@@ -231,12 +302,15 @@ test("budget previews save edited cells by keyboard Add and pointer drag, then r
     expect(placements).toHaveLength(2)
     const drag = placements[1]
     expect(drag).toMatchObject({ runId: entries[1].id, audienceConfirmed: true, positionMode: "manual", draft: {
-      rows: [{ category: "Printing", amount: "232.19" }, { category: "Transport", amount: "150.00" }],
+      columns: expect.arrayContaining([{ key: "column_4", label: "Column F", type: "text" }]),
     } })
+    expect(drag.draft.rows).toHaveLength(12)
+    expect(drag.draft.rows[11]).toEqual({ column_4: "0007" })
     expect(drag.position.x).toBeCloseTo(drop.x, 0)
     expect(drag.position.y).toBeCloseTo(drop.y, 0)
     await page.reload()
     await expect(nativeTable(second).getByRole("row").filter({ hasText: "Printing" })).toContainText("232.19")
+    await expect(nativeTable(second).locator("tbody tr").nth(11).getByRole("cell").nth(5)).toContainText("0007")
     await expect(secondCard.getByText(/232\.19/)).toBeVisible()
 
     await actions.getByRole("button", { name: "Add to canvas", exact: true }).press("Enter")
@@ -254,8 +328,11 @@ test("budget previews save edited cells by keyboard Add and pointer drag, then r
     expect(database.graph().particles).toHaveLength(2)
     expect(database.sql("select count(*) from public.organization_data_tables")).toBe("2")
     expect(database.sql("select count(*) from public.organization_data_views")).toBe("2")
-    expect(database.sql("select command->>'action', count(*) from public.organization_data_view_receipts group by 1 order by 1")).toBe("add_row|1\ncreate_view|2\nedit_cell|2\nedit_table_column|2")
-    expect(database.sql("select count(*) from public.organization_data_rows")).toBe("6")
+    expect(database.sql(readback)).toBe("1")
+    expect(database.sql("select count(*) from public.organization_data_rows")).toBe("9")
+    expect(database.sql("select grid_position from public.organization_data_rows where values->>'column_3'='0012'")).toBe("5")
+    expect(database.sql("select grid_position from public.organization_data_rows where values->>'column_4'='0007'")).toBe("12")
+    expect(database.sql("select count(*) from public.organization_data_view_receipts where command->>'action'='create_view'")).toBe("2")
     expect(database.sql("select values->>'amount' from public.organization_data_rows where values->>'category'='Printing'")).toBe("232.19")
     expect(database.sql("select values->>'amount' from public.organization_data_rows where values->>'category'='Supplies'")).toBe("480.25")
     await expect(nativeTable(second)).toHaveCount(1)

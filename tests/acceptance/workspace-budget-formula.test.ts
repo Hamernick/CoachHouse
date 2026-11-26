@@ -31,5 +31,10 @@ describe("budget sheet formula entry", () => {
     "=2 2", "=SUM(B1:B2", "=fetch('anything')", "=1+unknown", "=1e3", "=2 +", "=SUM(B1:B2)++", "="])
   ("rejects %s without writing", input => expect(() => calc(input)).toThrow())
 
+  it("addresses rows by their sheet position on subsequent pages", () => {
+    expect(calculateBudgetFormula("=SUM(B26:B27)", columns, rows, 25)).toBe("30.75")
+    expect(() => calculateBudgetFormula("=B1", columns, rows, 25)).toThrow("outside the displayed rows")
+  })
+
   it("uses worksheet addresses after Z", () => expect(budgetColumnAddress(26)).toBe("AA"))
 })

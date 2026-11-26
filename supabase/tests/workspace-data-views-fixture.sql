@@ -142,6 +142,7 @@ grant execute on function public.can_write_member_workspace_org(text) to authent
 
 \ir ../migrations/20261102230000_workspace_data_views.sql
 \ir ../migrations/20261125200000_native_table_columns.sql
+\ir ../migrations/20261125210000_native_budget_grid.sql
 create function public.fixture_data_views() returns void language plpgsql as $$
 begin
  perform public.fixture_closure_project_tasks();

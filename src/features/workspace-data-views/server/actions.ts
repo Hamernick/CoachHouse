@@ -35,13 +35,20 @@ export async function runDataViewCommand(input: unknown): Promise<DataViewResult
     if (parsed.data.action === "response_views" || parsed.data.action === "edit_response_cell" || (parsed.data.action === "create_view" && parsed.data.source.kind === "responses")) {
       return await runResponseDataView(auth.user.id, parsed.data) ?? { ok: false, code: "denied", error: "Response source unavailable." }
     }
-    const name = parsed.data.action === "edit_table_column" ? "workspace_edit_table_column" : "workspace_data_view_command"
+    const createBudget = parsed.data.action === "create_view" && parsed.data.source.kind === "new_table"
+      && parsed.data.source.columns.some(c => c.key === "category" && c.type === "text")
+      && parsed.data.source.columns.some(c => c.key === "amount" && c.type === "number")
+    const name = createBudget ? "workspace_create_budget_grid" : parsed.data.action === "write_budget_grid" || (parsed.data.action === "edit_cell" && parsed.data.canvasId) || (parsed.data.action === "read" && parsed.data.budgetGrid)
+      ? "workspace_budget_grid" : parsed.data.action === "edit_table_column" ? "workspace_edit_table_column" : "workspace_data_view_command"
     const { data, error } = await client.rpc(name, { p_command: parsed.data as Json }).abortSignal(AbortSignal.timeout(10_000))
     if (!error) return { ok: true, data }
     if (error.code === "42501" && ["read", "save_view"].includes(parsed.data.action)) {
-      const sheet = await runSheetDataView(auth.user.id, parsed.data)
+      const fallback = parsed.data.action === "read"
+        ? { action: parsed.data.action, viewId: parsed.data.viewId, organizationId: parsed.data.organizationId, page: parsed.data.page,
+          ...(parsed.data.sourceRevision ? { sourceRevision: parsed.data.sourceRevision } : {}) } : parsed.data
+      const sheet = await runSheetDataView(auth.user.id, fallback)
       if (sheet) return sheet
-      const native = await runResponseDataView(auth.user.id, parsed.data)
+      const native = await runResponseDataView(auth.user.id, fallback)
       if (native) return native
     }
     if (error.message.includes("Project source access required")) return { ok: false, code: "denied", error: "Projects access is required for this source. Choose a workspace table or manage your plan." }

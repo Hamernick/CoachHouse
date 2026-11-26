@@ -17,7 +17,10 @@ const read = { ...target, action: "read", page: 0 }
 const quote = (value: unknown) => `'${JSON.stringify(value).replaceAll("'", "''")}'::jsonb`
 const auth = (actor = 1) => `set role authenticated; set request.jwt.claim.sub='${id(actor)}';`
 const call = (command: unknown) => {
-  const rpc = (command as { action?: string })?.action === "edit_table_column" ? "workspace_edit_table_column" : "workspace_data_view_command"
+  const input = command as { action?: string; budgetGrid?: boolean; source?: { kind?: string; columns?: { key: string }[] } }
+  const rpc = input.action === "edit_table_column" ? "workspace_edit_table_column"
+    : input.action === "write_budget_grid" || input.budgetGrid ? "workspace_budget_grid"
+    : input.source?.kind === "new_table" && input.source.columns?.some(c => c.key === "amount") ? "workspace_create_budget_grid" : "workspace_data_view_command"
   return `select public.${rpc}(${quote(command)})`
 }
 
@@ -131,6 +134,52 @@ describe.skipIf(!databaseUrl)("saved-view actual SQL and independent sessions", 
     expect(row?.values.actual).toBe(71)
     const receipts = await db.query("select count(*) from public.organization_data_view_receipts where command->>'action'='edit_table_column'")
     expect(receipts.stdout.trim()).toBe("2")
+  })
+  it("retains sparse budget coordinates across reload, paginates by position and atomically replays grid writes", async () => {
+    const budget = { ...create(), source: { ...create().source,
+      columns: [{ ...column(), key: "category", label: "Category" }, { ...column("number"), key: "amount", label: "Amount" }],
+      rows: [{ category: "Z", amount: 3 }, {}, { category: "A", amount: 1 }], provenance: { kind: "new", filename: null, rowCount: 3 },
+    } }
+    await execute(budget)
+    const gridRead = { ...read, budgetGrid: true }
+    const initial = dataViewPageSchema.parse(await execute(gridRead))
+    expect(initial.rows.map(r => [r.gridPosition, r.values.category])).toEqual([[1, "Z"], [3, "A"]])
+    expect(initial.total).toBe(2)
+    const edit = { ...target, action: "write_budget_grid", revision: 1, mode: "cell", row: 12, columnIndex: 6,
+      rowId: null, rowRevision: null, type: "number", value: 42, requestId: id(2124) }
+    expect(dataViewCommandSchema.safeParse(edit).success).toBe(true)
+    await db.query(`insert into public.organization_memberships(org_id,member_id,role) values('${id(1)}','${id(18)}','member')`)
+    await denied(edit,18,"Dataset editing required")
+    const release = await db.hold(`${auth()} ${call(edit)}`)
+    try { await denied({ ...edit, requestId: id(2128) },1,"Budget rows are changing") } finally { await release() }
+    const settled = await execute(edit)
+    expect(await execute(edit)).toEqual(settled)
+    await denied({ ...edit, value: 50 },1,"Request identity reused")
+    const reopened = dataViewPageSchema.parse(await execute(gridRead))
+    expect(reopened.columns.map(c => c.label)).toEqual(["Category","Amount","Column C","Column D","Column E","Column F"])
+    expect(reopened.rows.map(r => r.gridPosition)).toEqual([1,3,12])
+    expect(reopened.total).toBe(3)
+    expect(reopened.rows[2].values[reopened.columns[5].key]).toBe(42)
+    expect(reopened.gridExtent).toBe(12)
+    const second = await execute({ ...edit, row: 30, columnIndex: 2, value: 7, revision: 5, requestId: id(2125) })
+    expect(second.rowId).toBeTruthy()
+    const page = dataViewPageSchema.parse(await execute({ ...gridRead, page: 1 }))
+    expect(page.gridExtent).toBe(30); expect(page.rows.map(r => r.gridPosition)).toEqual([30])
+    await denied({ ...edit, columnIndex: 7, revision: 5, row: 12, requestId: id(2126) },1,"Worksheet cell changed")
+    const after = dataViewPageSchema.parse(await execute(gridRead))
+    expect(after.columns).toHaveLength(6)
+    await execute(budget)
+    expect(dataViewPageSchema.parse(await execute(gridRead)).total).toBe(4)
+    await execute({ ...edit, mode: "header", row: null, revision: 5, columnIndex: 8, type: "text", value: "Vendor", requestId: id(2127) })
+    expect(dataViewPageSchema.parse(await execute(gridRead)).columns.at(-1)?.label).toBe("Vendor")
+    const generic = dataViewPageSchema.parse(await execute(read))
+    expect(generic.gridExtent).toBeUndefined()
+    expect(generic.rows[0].values.category).toBe("A")
+    await db.query(`update public.organization_data_rows set grid_position=null where values?'category';`)
+    const legacy = dataViewPageSchema.parse(await execute(gridRead))
+    expect(legacy.rows[0].values.category).toBe("A")
+    await execute({ ...edit, row: 1, columnIndex: 1, revision: 7, type: "text", value: "ZZ", rowId: legacy.rows[0].id, rowRevision: legacy.rows[0].revision, requestId: id(2129) })
+    expect(dataViewPageSchema.parse(await execute(gridRead)).rows[0].values.category).toBe("ZZ")
   })
   it("keeps query counts, bounded pages and tie ordering consistent with canonical rows", async () => {
     const command = create(); command.source.rows = Array.from({ length: 57 }, (_, index) => ({ name: `Row ${index}`, score: index % 2 }))
