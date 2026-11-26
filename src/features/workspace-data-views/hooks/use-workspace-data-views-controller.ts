@@ -68,7 +68,7 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
       window.removeEventListener(DATA_VIEW_CHANGED, onSaved)
     }
   }, [pauseRefresh, organizationId, viewId, load])
-  const mutate = useCallback(async (command: DataViewCommand) => {
+  const mutate = useCallback(async (command: DataViewCommand, onReceipt?: (receipt: unknown) => void) => {
     if (busy.current) return false
     busy.current = true; setPending(true); setError(null)
     const epoch = generation.current
@@ -82,6 +82,7 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
         if (result.code === "conflict") await load({ background: true, keepError: true })
         return false
       }
+      onReceipt?.(result.data)
       setUncertain(null)
       if ("viewId" in command) window.dispatchEvent(new CustomEvent(DATA_VIEW_CHANGED, {
         detail: { organizationId: command.organizationId, viewId: command.viewId },

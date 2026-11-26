@@ -30,6 +30,7 @@ export function BudgetSheetBlankInput({ label, header, busy, maxLength, commit, 
     className={header
       ? "absolute inset-y-0 right-1 w-[calc(50%-0.5rem)] min-w-0 bg-transparent text-xs outline-none focus:z-10 focus:left-0 focus:right-0 focus:w-full focus:bg-muted focus:px-2 focus:ring-1 focus:ring-inset focus:ring-ring"
       : "absolute inset-0 size-full min-w-0 bg-transparent px-2 text-inherit outline-none"}
+    style={header ? undefined : { textAlign: "inherit", fontWeight: "inherit" }}
     onFocus={() => { cancelled.current = false }}
     onChange={event => { cancelled.current = false; setDraft(event.target.value); setFailed(false) }}
     onBlur={() => { void save() }}

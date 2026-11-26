@@ -8,7 +8,7 @@ import CheckIcon from "lucide-react/dist/esm/icons/check"
 import LoaderCircle from "lucide-react/dist/esm/icons/loader-circle"
 import { z } from "zod"
 import { BudgetCellInput } from "./budget-cell-input"
-import { BudgetSheet, budgetFrame, budgetTitle, tableClipboardText, useBudgetSheetLayout } from "@/features/workspace-data-views/client"
+import { BudgetSheet, budgetFrame, budgetTitle, tableClipboardText, useBudgetSheetHistory, useBudgetSheetLayout } from "@/features/workspace-data-views/client"
 import { createParticle } from "@/features/workspace-particles"
 import { placeParticleBesideChat } from "@/features/workspace-particles/client"
 import type { ManagedBudgetTable } from "../lib/managed-budget-table"
@@ -47,6 +47,9 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
   const flow = useReactFlow()
   const cacheKey = JSON.stringify(["ch:budget-table", canvas.actorId, organizationId, canvasId, runId])
   const [savedDraft, setSavedDraft] = useState<SavedDraft>({ draft: generated })
+  const current = useRef<SavedDraft>({ draft: generated })
+  const typing = useRef<{ before: EditableBudgetDraft; index: number; key: string } | null>(null)
+  const [typingActive, setTypingActive] = useState(false)
   const [source, setSource] = useState<{ particleId: string; viewId: string } | null>(null)
   const [ready, setReady] = useState(false)
   const [pending, setPending] = useState(false)
@@ -66,7 +69,7 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
     mounted.current = true
     try {
       const cached = savedDraftSchema.safeParse(JSON.parse(sessionStorage.getItem(cacheKey) ?? "null"))
-      if (cached.success) setSavedDraft(cached.data)
+      if (cached.success) { current.current = cached.data; setSavedDraft(cached.data) }
     } catch { /* Draft recovery is optional when browser storage is unavailable. */ }
     void Promise.all([budgetIdentity("particle", organizationId, runId), budgetIdentity("view", organizationId, runId)])
       .then(([particleId, viewId]) => {
@@ -77,6 +80,7 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
   }, [cacheKey, organizationId, runId])
 
   const remember = (next: SavedDraft) => {
+    current.current = next
     setSavedDraft(next)
     const cached = savedDraftSchema.safeParse(next)
     if (!cached.success) return
@@ -84,22 +88,53 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
     catch { /* The server still guarantees one placement per saved reply. */ }
   }
 
-  const editCell = (index: number, column: string, value: string) => {
-    setMessage("")
-    remember({ draft: { ...draft, rows: draft.rows.map((row, i) => i === index ? { ...row, [column]: value } : row) } })
-  }
-
-  const editHeader = (key: string, label: string) => {
-    remember({ draft: { ...draft, columns: (draft.columns ?? defaultBudgetColumns).map(column => column.key === key ? { ...column, label } : column) } })
-  }
-  const editBlank = (columnIndex: number, edit: Parameters<typeof editBlankBudgetSlot>[2]) => {
-    const next = editBlankBudgetSlot(draft, columnIndex, edit)
-    if (!next) {
-      setMessage("Check the cell value or column name.")
-      return false
+  const canEdit = canPlace && !pending && !placed && !attempt
+  const history = useBudgetSheetHistory(!canEdit)
+  function recordChange(before: EditableBudgetDraft, after: EditableBudgetDraft) {
+    function restore(expected: EditableBudgetDraft, next: EditableBudgetDraft) {
+      if (!mounted.current || busy.current || current.current.attempt || current.current.particleId || current.current.draft !== expected) return false
+      remember({ draft: next })
+      setMessage("")
+      return true
     }
+    history.record({ undo: () => restore(after, before), redo: () => restore(before, after) })
+  }
+  function changeDraft(next: EditableBudgetDraft, liveTyping = false) {
+    const before = current.current.draft
+    if (!canEdit || busy.current || before === next) return
     setMessage("")
-    if (next !== draft) remember({ draft: next })
+    remember({ draft: next })
+    if (!liveTyping) recordChange(before, next)
+  }
+  function finishTyping(canceled: boolean) {
+    const active = typing.current
+    if (!active) return
+    typing.current = null
+    setTypingActive(false)
+    const { before, index, key } = active
+    if (canceled || (before.rows[index]?.[key] ?? "") === (current.current.draft.rows[index]?.[key] ?? "")) remember({ draft: before })
+    else recordChange(before, current.current.draft)
+  }
+  function editCell(index: number, column: string, value: string, liveTyping = false) {
+    const before = current.current.draft
+    if ((before.rows[index]?.[column] ?? "") === value) return
+    if (liveTyping && !typing.current) {
+      typing.current = { before, index, key: column }
+      setTypingActive(true)
+    }
+    changeDraft({ ...before, rows: before.rows.map((row, i) => i === index ? { ...row, [column]: value } : row) }, liveTyping)
+  }
+  function editHeader(key: string, label: string) {
+    const before = current.current.draft
+    const columns = before.columns ?? defaultBudgetColumns
+    if (columns.some(column => column.key === key && column.label !== label)) {
+      changeDraft({ ...before, columns: columns.map(column => column.key === key ? { ...column, label } : column) })
+    }
+  }
+  function editBlank(columnIndex: number, edit: Parameters<typeof editBlankBudgetSlot>[2]) {
+    const next = editBlankBudgetSlot(current.current.draft, columnIndex, edit)
+    if (!next) { setMessage("Check the cell value or column name."); return false }
+    changeDraft(next)
     return true
   }
 
@@ -122,12 +157,12 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
     busy.current = true
     setPending(true)
     setMessage("")
-    remember({ draft: parsed.data, attempt: placement })
+    remember({ draft, attempt: placement })
     try {
       const result = await canvas.placeBudgetTable(command.data)
       if (!result.ok) {
         if (mounted.current) {
-          if (result.draftEditable) remember({ draft: parsed.data })
+          if (result.draftEditable) remember({ draft })
           setMessage(result.error)
         }
         return
@@ -145,7 +180,6 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
     }
   }
 
-  const canEdit = canPlace && !pending && !placed && !attempt
   const drag = useResearchBoardDrag(place, !canPlace || !parsed.success || pending || placed)
   if (placed && liveView) return <SavedBudgetReply canvasId={canvasId ?? "default"} organizationId={organizationId} viewId={liveView} editable={canvas.editable} />
   return <>{pending && attempt && !liveView && <ViewportPortal>
@@ -161,7 +195,9 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
         const card = event.currentTarget.closest("section")
         if (card && !event.defaultPrevented) event.dataTransfer.setDragImage(card, 0, 0)
       }} title={drag.draggable ? "Drag to add to the organization canvas" : undefined}>{draft.title}</strong>
-    <BudgetRows draft={draft} onEdit={canEdit ? editCell : undefined}
+    <BudgetRows draft={draft} history={typingActive ? { ...history, canUndo: canEdit, canRedo: false,
+      record: entry => { finishTyping(false); history.record(entry) },
+      undo: () => { finishTyping(false); return history.undo() } } : history} onEdit={canEdit ? editCell : undefined} onFinishTyping={finishTyping}
       onHeaderChange={canEdit ? editHeader : undefined}
       onBlankCommit={canEdit ? (rowIndex, columnIndex, value) => editBlank(columnIndex, { rowIndex, value }) : undefined}
       onBlankHeaderCommit={canEdit ? (columnIndex, label) => editBlank(columnIndex, { label }) : undefined}
@@ -178,30 +214,28 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
 }
 
 type BudgetRowsOptions = Pick<ComponentProps<typeof BudgetSheet>,
-  "layout" | "onLayoutChange" | "onHeaderChange" | "onBlankCommit" | "onBlankHeaderCommit" | "busy">
-function BudgetRows({ draft, onEdit, ...sheet }: BudgetRowsOptions & {
+  "layout" | "onLayoutChange" | "onHeaderChange" | "onBlankCommit" | "onBlankHeaderCommit" | "busy" | "history">
+function BudgetRows({ draft, onEdit, onFinishTyping, ...sheet }: BudgetRowsOptions & {
   draft: EditableBudgetDraft
-  onEdit?: (index: number, key: string, value: string) => void
+  onEdit?: (index: number, key: string, value: string, liveTyping?: boolean) => void
+  onFinishTyping?: (canceled: boolean) => void
 }) {
   const columns = draft.columns ?? defaultBudgetColumns
-  const original = useRef<{ index: number; key: string; value: string } | null>(null)
   return <BudgetSheet {...sheet} title={draft.title} rows={draft.rows} columns={columns} onCellCommit={onEdit}
-    renderCell={onEdit ? (row, key, index) => {
+    renderCell={onEdit ? (row, key, index, display) => {
       const column = columns.find(column => column.key === key)!
       const value = row[key] ?? ""
       return <BudgetCellInput aria-label={`${column.label}, row ${index + 1}`}
-        inputMode={column.type === "number" ? "decimal" : "text"} value={value} currency={key === "amount"}
+        inputMode={column.type === "number" ? "decimal" : "text"} value={value} display={display} currency={key === "amount"}
         aria-invalid={!validBudgetCell(value, column.type)} maxLength={4000}
-        onFocus={() => { original.current = { index, key, value } }}
-        onBlur={() => { original.current = null }}
+        onBlur={() => onFinishTyping?.(false)}
         onKeyDown={event => {
-          const start = original.current
-          if (event.key === "Escape" && start?.index === index && start.key === key && !event.nativeEvent.isComposing) {
+          if (event.key === "Escape" && !event.nativeEvent.isComposing) {
             event.preventDefault()
-            onEdit(index, key, start.value)
+            onFinishTyping?.(true)
             event.currentTarget.blur()
           }
         }}
-        onChange={event => onEdit(index, key, event.target.value)} />
+        onChange={event => onEdit(index, key, event.target.value, true)} />
     } : undefined} />
 }

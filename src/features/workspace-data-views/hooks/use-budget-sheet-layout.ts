@@ -3,6 +3,8 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react"
 import { defaultBudgetSheetLayout, type BudgetSheetLayout } from "../components/budget-sheet"
 
+import { parseCellFormats } from "../lib/budget-cell-format"
+
 const eventName = "coach-house:budget-sheet-layout"
 const fallback = new Map<string, string>()
 const serverSnapshot = () => ""
@@ -26,7 +28,7 @@ function parseLayout(value: string): BudgetSheetLayout {
         widths[key] = Math.max(72, Math.min(640, Math.round(width)))
       }
     }
-    return { widths, overflow: parsed.overflow }
+    return { widths, overflow: parsed.overflow, cells: parseCellFormats(parsed.cells) }
   } catch { return defaultBudgetSheetLayout }
 }
 

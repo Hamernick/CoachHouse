@@ -11,27 +11,31 @@ import { BudgetSheetToolbar } from "./budget-sheet-toolbar"
 import { useBudgetSheetWidths } from "./use-budget-sheet-widths"
 import { useSheetSelection } from "./use-sheet-selection"
 
+import { useBudgetCellFormat } from "./use-budget-cell-format"
+import { formattedBudgetValue, type BudgetSheetLayout } from "../lib/budget-cell-format"
+import type { BudgetSheetHistory } from "../hooks/use-budget-sheet-history"
+
+export type { BudgetSheetLayout } from "../lib/budget-cell-format"
 export type BudgetSheetColumn = { key: string; label: string; type: "text" | "number" }
 export type BudgetSheetRow = { id?: string; [key: string]: string | undefined }
-export type BudgetSheetLayout = { widths: Record<string, number>; overflow: "wrap" | "clip" | "overflow" }
 export type BudgetSheetProps = {
   title: string; rows: BudgetSheetRow[]; columns?: readonly BudgetSheetColumn[]
-  renderCell?: (row: BudgetSheetRow, key: string, index: number) => ReactNode
+  renderCell?: (row: BudgetSheetRow, key: string, index: number, display: string) => ReactNode
   onHeaderChange?: (key: string, label: string) => void
   onCellCommit?: (index: number, key: string, value: string) => void | boolean | Promise<boolean | void>
   onBlankCommit?: (rowIndex: number, colIndex: number, value: string) => Promise<boolean> | boolean
   onBlankHeaderCommit?: (colIndex: number, label: string) => Promise<boolean> | boolean
   isBlankRow?: (index: number) => boolean; rowOffset?: number
+  history?: BudgetSheetHistory
   busy?: boolean; maxRows?: number; maxColumns?: number
   layout?: BudgetSheetLayout; onLayoutChange?: (layout: BudgetSheetLayout) => void
 }
 
 export const budgetColumns = [{ key: "category", label: "Category", type: "text" }, { key: "amount", label: "Amount (USD)", type: "number" }] as const
 export const defaultBudgetSheetLayout: BudgetSheetLayout = { widths: {}, overflow: "wrap" }
-const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" })
 
 export function budgetCellDisplay(value: string, numeric: boolean) {
-  return numeric && value.trim() && Number.isFinite(Number(value)) ? dollars.format(Number(value)) : value
+  return formattedBudgetValue(value, numeric ? "currency" : "plain")
 }
 
 export const budgetFrame = "nodrag nopan min-w-0 overflow-hidden rounded-lg border border-border bg-card text-card-foreground"
@@ -54,6 +58,7 @@ export function BudgetSheet(props: BudgetSheetProps) {
   const interactive = Boolean(onCellCommit || onBlankCommit || props.onHeaderChange || onLayoutChange)
   const valueAt = (r: number, c: number) => rows[r]?.[sheetColumns[c]?.key] ?? ""
   const selection = useSheetSelection(rowCount, colCount, valueAt)
+  const formatting = useBudgetCellFormat({ rowCount, rowOffset, columns: sheetColumns, selection, layout, save: onLayoutChange, history: props.history })
   const { row, col } = selection
   const virtual = (r: number, c: number) => r >= rows.length || c >= columns.length || Boolean(isBlankRow?.(r))
   const blank = virtual(row, col)
@@ -90,7 +95,8 @@ export function BudgetSheet(props: BudgetSheetProps) {
   }
   return <>
     <BudgetSheetToolbar address={budgetColumnAddress(col) + (rowOffset + row + 1)} value={valueAt(row,col)} busy={props.busy}
-      layout={layout} onLayoutChange={onLayoutChange} evaluate={text => calculateBudgetFormula(text, sheetColumns, sheetRows, rowOffset)} apply={apply} />
+      layout={{ ...layout, overflow: formatting.overflow }} tools={formatting.tools}
+      onLayoutChange={onLayoutChange && (next => formatting.setOverflow(next.overflow))} evaluate={text => calculateBudgetFormula(text, sheetColumns, sheetRows, rowOffset)} apply={apply} />
     <div ref={viewport} data-budget-viewport="" className="nowheel max-h-80 min-h-0 max-w-full overflow-auto overscroll-contain">
       <table aria-label={title} style={{ width: total }} onKeyDown={navigate} className="table-fixed border-separate border-spacing-0 bg-card text-xs leading-4 text-card-foreground">
         <colgroup><col style={{ width: gutter }} />{sheetColumns.map((column, i) => <col key={column.key} style={{ width: sizes[i] }} />)}</colgroup>
@@ -107,7 +113,7 @@ export function BudgetSheet(props: BudgetSheetProps) {
               placeholder={placeholder} selected={interactive && selection.isColumnSelected(i)} buttonProps={interactive ? selection.columnProps(i) : undefined}
               onBlankHeader={onBlankHeaderCommit && (name => onBlankHeaderCommit(i, name))} busy={props.busy} onHeaderChange={props.onHeaderChange}
               preview={width => setResizing(width === null ? null : { key, width })}
-              resize={onLayoutChange && (width => onLayoutChange({ ...layout, widths: { ...layout.widths, [key]: width } }))} />
+              resize={onLayoutChange && (width => formatting.resize(key, width))} />
           })}
         </TableRow></TableHeader>
         <TableBody>{table.getRowModel().rows.map(item => <TableRow key={item.id} className="hover:bg-transparent">
@@ -120,20 +126,33 @@ export function BudgetSheet(props: BudgetSheetProps) {
             const column = sheetColumns[i]
             const value = valueAt(item.index, i)
             const isBlank = virtual(item.index, i)
-            let spill = 0
-            if (layout.overflow === "overflow" && value && column.type === "text") {
-              for (let c = i + 1; c < colCount && !valueAt(item.index, c); c++) spill += sizes[c]
+            const format = formatting.formatAt(item.index, i)
+            const display = formattedBudgetValue(value, format.number)
+            let left = 0, right = 0
+            if (format.overflow === "overflow" && value && column.type === "text") {
+              if (format.align !== "right") {
+                for (let c = i + 1; c < colCount && !valueAt(item.index, c); c++) right += sizes[c]
+              }
+              if (format.align !== "left") {
+                for (let c = i - 1; c >= 0 && !valueAt(item.index, c); c--) left += sizes[c]
+              }
             }
-            const textStyle = layout.overflow === "wrap" ? "whitespace-normal break-words" : "overflow-hidden whitespace-nowrap"
+            const spill = Boolean(left || right)
+            const textStyle = format.overflow === "wrap" ? "whitespace-normal break-words" : "overflow-hidden whitespace-nowrap"
             return <TableCell key={cell.id} {...(interactive ? selection.cellProps(item.index, i) : {})} data-blank={isBlank || undefined} tabIndex={interactive ? -1 : undefined}
+              style={{ textAlign: format.align, fontWeight: format.bold ? 700 : undefined }}
               className={`relative h-7 border-r border-b border-border px-2 py-0.5 align-middle data-[selected=true]:bg-accent/60 focus-within:z-1 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring ${spill ? "group/spill whitespace-nowrap" : textStyle} ${column.type === "number" ? "text-right tabular-nums" : ""}`}>
-              {spill > 0 && <span aria-hidden className="pointer-events-none absolute inset-y-0 left-2 z-1 content-center overflow-hidden whitespace-nowrap group-focus-within/spill:hidden"
-                style={{ right: 8 - spill }}>{value}</span>}
+              {spill && <span aria-hidden className="pointer-events-none absolute inset-y-0 z-1 overflow-hidden whitespace-nowrap group-focus-within/spill:hidden"
+                style={{ left: 8 - left, right: 8 - right }}>
+                <span className="absolute top-1/2 w-max -translate-y-1/2" style={format.align === "center"
+                  ? { left: left + sizes[i] / 2 - 8, transform: "translateX(-50%)" }
+                  : format.align === "right" ? { right } : { left }}>{display}</span>
+              </span>}
               {isBlank ? onBlankCommit && <BudgetSheetBlankInput label={`Cell ${budgetColumnAddress(i)}${rowOffset + item.index + 1}`} busy={props.busy} maxLength={4000}
                 commit={next => onBlankCommit(item.index, i, next)} move={direction => move(item.index,i,direction)}
                 canMove={direction => Boolean(destination(item.index,i,direction))} />
                 : <span className={spill ? "block overflow-hidden text-transparent focus-within:text-foreground" : "contents"}>
-                  {renderCell ? renderCell(item.original, column.key, item.index) : budgetCellDisplay(value, column.key === "amount" && column.type === "number")}
+                  {renderCell ? renderCell(item.original, column.key, item.index, display) : display}
                 </span>}
             </TableCell>
           })}
