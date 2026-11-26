@@ -5,7 +5,7 @@ import { SidebarProvider } from "@/components/ui/sidebar"
 import { WorkspaceChatNavigationProvider, WorkspaceChatSidebarSlot } from "@/features/workspace-ai/components/chat-sidebar"
 import { ManagedChatSession } from "@/features/workspace-ai/components/managed-chat-session"
 import { ResearchBoardDropProvider } from "@/features/workspace-ai/components/research-board-drop"
-import { ParticleWidgetPreview } from "@/features/workspace-particles/components/particle-widget-preview"
+import { ParticleCard } from "@/features/workspace-particles/components/particle-card"
 import { useParticleSession } from "@/features/workspace-particles/hooks/use-particle-session"
 import type { Particle, ParticleGraph, ParticleResult } from "@/features/workspace-particles"
 import type { ComponentProps } from "react"
@@ -14,10 +14,9 @@ import "@xyflow/react/dist/style.css"
 
 type BudgetNode = Node<{ particle: Particle }, "budget">
 const nodeTypes = {
-  budget: ({ data }: NodeProps<BudgetNode>) => <article aria-label={data.particle.title} className="w-56 rounded-lg border bg-card p-3">
-    <h2 className="mb-2 text-sm font-semibold">{data.particle.title}</h2>
-    <ParticleWidgetPreview particle={data.particle} editable={false} onEdit={() => {}} onOpen={() => {}} />
-  </article>,
+  budget: ({ data }: NodeProps<BudgetNode>) => <div data-particle-size={data.particle.size ?? "medium"} className="h-60 w-56">
+    <ParticleCard controls={false} data={{ particle: data.particle, editable: false, onEdit() {}, onOpen() {} }} />
+  </div>,
 }
 
 type Place = NonNullable<ComponentProps<typeof ResearchBoardDropProvider>["placeBudgetTable"]>

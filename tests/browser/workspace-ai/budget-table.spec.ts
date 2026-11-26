@@ -139,6 +139,20 @@ test("budget previews save edited cells by keyboard Add and pointer drag, then r
     await add.press("Enter")
     await expect(actions.getByRole("button", { name: "Added to canvas", exact: true })).toBeVisible()
     await expect(nativeTable(first).getByRole("row").filter({ hasText: "Supplies" })).toContainText("425.75")
+    const geometry = await nativeTable(first).evaluate(table => {
+      const frame = table.closest<HTMLElement>('[data-workspace-node-part="root"]')!
+      const body = table.closest<HTMLElement>('[data-workspace-node-part="body"]')!
+      const header = frame.querySelector('[data-workspace-node-part="header"]')!.getBoundingClientRect()
+      const grid = table.getBoundingClientRect()
+      const bounds = frame.getBoundingClientRect()
+      return {
+        left: grid.left - bounds.left - frame.clientLeft,
+        top: grid.top - header.bottom,
+        remainingWidth: Math.max(0, frame.clientWidth - grid.width),
+        bottom: Math.max(0, body.getBoundingClientRect().bottom - grid.bottom),
+      }
+    })
+    for (const gap of Object.values(geometry)) expect(Math.abs(gap)).toBeLessThanOrEqual(1)
     expect(boardReads).toBe(readsBeforeAdd)
     await expect(firstCard.getByRole("columnheader", { name: "Amount (USD)" })).toHaveCSS("text-align", "right")
     await expect(firstCard.getByRole("rowheader", { name: "1" })).toBeVisible()
