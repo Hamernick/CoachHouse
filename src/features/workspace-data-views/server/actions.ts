@@ -1,6 +1,5 @@
 "use server"
 
-import type { PostgrestSingleResponse } from "@supabase/supabase-js"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import { runResponseDataView } from "./response-source"
 import { runSheetDataView } from "./sheet-source"
@@ -32,13 +31,12 @@ export async function runDataViewCommand(input: unknown): Promise<DataViewResult
     }
     return { ok: true, data: directory.data }
   }
-  // New RPC has a local typed boundary until generated Supabase types are refreshed.
-  const rpc = client.rpc.bind(client) as unknown as (name: "workspace_data_view_command", args: { p_command: Json }) => { abortSignal: (signal: AbortSignal) => PromiseLike<PostgrestSingleResponse<Json>> }
     if (parsed.data.action === "create_view" && parsed.data.source.kind === "sheets") return await runSheetDataView(auth.user.id, parsed.data) ?? { ok: false, code: "denied", error: "Sheet source unavailable." }
     if (parsed.data.action === "response_views" || parsed.data.action === "edit_response_cell" || (parsed.data.action === "create_view" && parsed.data.source.kind === "responses")) {
       return await runResponseDataView(auth.user.id, parsed.data) ?? { ok: false, code: "denied", error: "Response source unavailable." }
     }
-    const { data, error } = await rpc("workspace_data_view_command", { p_command: parsed.data as Json }).abortSignal(AbortSignal.timeout(10_000))
+    const name = parsed.data.action === "edit_table_column" ? "workspace_edit_table_column" : "workspace_data_view_command"
+    const { data, error } = await client.rpc(name, { p_command: parsed.data as Json }).abortSignal(AbortSignal.timeout(10_000))
     if (!error) return { ok: true, data }
     if (error.code === "42501" && ["read", "save_view"].includes(parsed.data.action)) {
       const sheet = await runSheetDataView(auth.user.id, parsed.data)

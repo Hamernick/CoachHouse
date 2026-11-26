@@ -1,2 +1,6 @@
 export { useWorkspaceDataViewsController } from "./hooks/use-workspace-data-views-controller"
 export { BudgetSheet, budgetColumns, budgetCellDisplay, budgetFrame, budgetTitle } from "./components/budget-sheet"
+export { useBudgetSheetLayout } from "./hooks/use-budget-sheet-layout"
+export type { BudgetSheetColumn, BudgetSheetRow, BudgetSheetLayout } from "./components/budget-sheet"
+export { NativeBudgetSheet, budgetViewColumns } from "./components/native-budget-sheet"
+export { BudgetCellInput } from "./components/budget-cell-input"

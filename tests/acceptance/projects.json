@@ -189,6 +189,7 @@
       "tests/acceptance/workspace-board-team-access.test.ts",
       "tests/acceptance/workspace-board-ui-preferences.test.ts",
       "tests/acceptance/workspace-board-vault-card.test.ts",
+      "tests/acceptance/workspace-budget-formula.test.ts",
       "tests/acceptance/workspace-canvas-card-contract.test.ts",
       "tests/acceptance/workspace-canvas-connection-contract.test.ts",
       "tests/acceptance/workspace-canvas-motion-spec.test.ts",

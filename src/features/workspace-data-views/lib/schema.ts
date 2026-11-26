@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { withinDataViewSizeLimit } from "@/lib/data-view-size-limit"
 import { googleSheetRangeSchema } from "@/features/google-drive/client"
 import { responseViewSourceSchema, responseViewPayloadSchema, responseViewEditCommandSchema, responseViewDirectoryCommandSchema } from "./response-source"
 
@@ -62,8 +63,11 @@ export const dataViewCommandSchema = z.discriminatedUnion("action", [
   }),
   z.strictObject({ ...mutation, action: z.literal("save_view"), revision: z.number().int().positive(), config: dataViewConfigSchema }),
   z.strictObject({ ...mutation, action: z.literal("edit_cell"), rowId: z.uuid(), revision: z.string().min(1).max(80), column: key, value: dataCellSchema }),
+  z.strictObject({ ...mutation, action: z.literal("edit_table_column"), canvasId: z.string().min(1).max(128).optional(), revision: z.int().positive().max(2_147_483_647),
+    column: key, label: z.string().trim().min(1).max(80), type: z.enum(["text", "number"]), mode: z.enum(["add", "rename"]),
+  }),
   z.strictObject({ ...mutation, action: z.literal("add_row"), values: dataRowValuesSchema }),
-]).refine(command => new TextEncoder().encode(JSON.stringify(command, null, 1)).byteLength <= 1_000_000, "This request exceeds 1 MB. Split the import into a smaller file.")
+]).refine(withinDataViewSizeLimit, "This request exceeds 1 MB. Split the import into a smaller file.")
 export const dataViewPageSchema = z.strictObject({
   view: z.strictObject({ id: z.uuid(), name: z.string(), revision: z.number().int().positive(), source: z.enum(["projects", "table", "responses", "sheets"]), tableId: z.uuid().nullable(), config: dataViewConfigSchema }).nullable(),
   columns: z.array(dataColumnSchema),

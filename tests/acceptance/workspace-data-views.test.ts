@@ -16,7 +16,10 @@ const create = (request = 2100) => ({ ...target, action: "create_view", requestI
 const read = { ...target, action: "read", page: 0 }
 const quote = (value: unknown) => `'${JSON.stringify(value).replaceAll("'", "''")}'::jsonb`
 const auth = (actor = 1) => `set role authenticated; set request.jwt.claim.sub='${id(actor)}';`
-const call = (command: unknown) => `select public.workspace_data_view_command(${quote(command)})`
+const call = (command: unknown) => {
+  const rpc = (command as { action?: string })?.action === "edit_table_column" ? "workspace_edit_table_column" : "workspace_data_view_command"
+  return `select public.${rpc}(${quote(command)})`
+}
 
 describe("saved source-backed view contracts", () => {
   it("imports quoted CSV as an explicit text copy without evaluating formulas", () => {
@@ -92,6 +95,42 @@ describe.skipIf(!databaseUrl)("saved-view actual SQL and independent sessions", 
     await denied({ ...target, action: "save_view", requestId: id(2105), revision: 1, config }, 1, "View changed")
     await denied({ ...edit, requestId: id(2106), column: "org_id", value: id(2) }, 1, "Field is read only")
     await denied({ ...edit, requestId: id(2107), column: "score", value: "bad" }, 1, "Invalid cell")
+  })
+  it("adds a shared native column, renames by stable key, and fences stale edits across views", async () => {
+    await execute(create())
+    const first = dataViewPageSchema.parse(await execute(read))
+    const second = { ...target, viewId: id(2002) }
+    await execute({ ...create(2120), ...second, source: { kind: "table", tableId: first.view!.tableId } })
+    const add = { ...target, action: "edit_table_column", mode: "add", type: "number", label: "Actual", column: "actual", revision: 1, requestId: id(2121) }
+    expect(dataViewCommandSchema.safeParse(add).success).toBe(true)
+    await denied(add, 14, "Dataset editing required")
+    await denied({ ...add, organizationId: id(2) }, 2, "Native table unavailable")
+    const concurrent = { ...add, ...second, mode: "rename", column: "score", label: "Points", requestId: id(2122) }
+    const release = await db.hold(`${auth()} ${call(add)}`)
+    try {
+      await denied(concurrent, 1, "lock")
+    } finally {
+      await release()
+    }
+    expect(await execute(add)).toEqual({ viewId: target.viewId, revision: 2 })
+    await denied(concurrent, 1, "View changed")
+    await denied({ ...add, label: "Duplicate request" }, 1, "Request identity reused")
+    const current = dataViewPageSchema.parse(await execute(read))
+    const other = dataViewPageSchema.parse(await execute({ ...read, ...second }))
+    expect(current.view?.config.columns).toEqual(["name", "score", "actual"])
+    expect(other.view?.config.columns).toEqual(["name", "score"])
+    expect(other.columns).toEqual(current.columns)
+    expect(other.view?.revision).toBe(2)
+    expect(await execute({ ...concurrent, revision: 2 })).toEqual({ viewId: second.viewId, revision: 3 })
+    const renamed = dataViewPageSchema.parse(await execute(read))
+    expect(renamed.columns.find(item => item.key === "score")).toMatchObject({ label: "Points", type: "number" })
+    expect(renamed.rows).toEqual(first.rows)
+    expect(renamed.view?.revision).toBe(3)
+    const addedRow = await execute({ ...target, action: "add_row", requestId: id(2123), values: { name: "Third", actual: 71 } })
+    const row = dataViewPageSchema.parse(await execute(read)).rows.find(item => item.id === addedRow.rowId)
+    expect(row?.values.actual).toBe(71)
+    const receipts = await db.query("select count(*) from public.organization_data_view_receipts where command->>'action'='edit_table_column'")
+    expect(receipts.stdout.trim()).toBe("2")
   })
   it("keeps query counts, bounded pages and tie ordering consistent with canonical rows", async () => {
     const command = create(); command.source.rows = Array.from({ length: 57 }, (_, index) => ({ name: `Row ${index}`, score: index % 2 }))

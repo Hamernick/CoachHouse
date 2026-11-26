@@ -40,6 +40,11 @@ export async function budgetTableDatabase() {
     run("createdb", [...conn, database])
     run("psql", [...psql, "-f", join(root, "supabase/tests/workspace-data-views-fixture.sql")])
     sql("select public.fixture_data_views()")
+    // This fixture models the owner's default canvas. Named canvases have no grants.
+    sql(`create function public.workspace_canvas_actor_can(org uuid, canvas text, actor uuid, capability text)
+      returns boolean language sql stable as $$
+        select canvas='default' and actor=org and actor=auth.uid() and capability in ('view','edit')
+      $$`)
     const organizationId = sql("select public.fixture_form_id(1)")
     const org = quote(organizationId)
     const graph = () => JSON.parse(sql(`select state->'particleGraph' from public.organization_workspace_boards where org_id=${org}`)) as ParticleGraph
@@ -51,11 +56,11 @@ export async function budgetTableDatabase() {
     const supabase = {
       auth: { getUser: () => ({ data: { user: { id: organizationId } }, error: null }) },
       rpc(name: string, args: { p_command: unknown }) {
-        if (name !== "workspace_data_view_command") throw new Error("Unexpected fixture RPC")
+        if (name !== "workspace_data_view_command" && name !== "workspace_edit_table_column") throw new Error("Unexpected fixture RPC")
         return { abortSignal() {
           try {
             const data = JSON.parse(sql(`begin; set local role authenticated; set local request.jwt.claim.sub=${org};
-              select public.workspace_data_view_command(${quote(JSON.stringify(args.p_command))}::jsonb); commit;`))
+              select public.${name}(${quote(JSON.stringify(args.p_command))}::jsonb); commit;`))
             return { data, error: null }
           } catch (cause) {
             const message = String((cause as { stderr?: string }).stderr ?? cause)
@@ -94,7 +99,7 @@ export async function budgetTableDatabase() {
       "@/lib/supabase/server": "export function createSupabaseServerClient(){return globalThis.budgetTableFixture.supabase}",
       "@/lib/organization/particle-board-read": "export function readWorkspaceBoardForProjection(){return globalThis.budgetTableFixture.board()}",
       "@/lib/organization/workspace-canvas-access": "export function assertWorkspaceCanvasAccess() {}",
-      "@/features/workspace-ai/server": `export {budgetIdentity, managedBudgetTablePlacementInputSchema} from ${JSON.stringify(budgetPlacement)};
+      "@/features/workspace-ai/server": `export {budgetIdentity, createBudgetViewCommand, managedBudgetTablePlacementInputSchema} from ${JSON.stringify(budgetPlacement)};
         export function readAuthorizedManagedBudgetTable(...args){return globalThis.budgetTableFixture.getAuthorizedDraft(...args)}`,
       "@/features/workspace-data-views": `export * from ${JSON.stringify(dataViewLib)}`,
       "@/features/workspace-data-views/server": `export {runDataViewCommand} from ${JSON.stringify(dataView)}`,

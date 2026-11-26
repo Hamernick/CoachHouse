@@ -4,6 +4,8 @@ import type { OrganizationWorkspaceObjectiveGroupsTable } from "./tables/organiz
 
 export type WorkspaceFunctions = {
   private_chat_attachment: { Args: { p_org: string; p_actor: string; p_canvas: string | null; p_conversation: string; p_existing: boolean; p_file: Json; p_reference: Json }; Returns: Json }
+  workspace_edit_table_column: { Args: { p_command: Json }; Returns: Json }
+  workspace_data_view_command: { Args: { p_command: Json }; Returns: Json }
   list_native_table_views: { Args: { p_org: string; p_after: string | null }; Returns: Json }
   organization_note_source_command: { Args: { p_actor_id: string; p_command: Json }; Returns: Json }
   organization_note_placement_command: { Args: { p_actor_id: string; p_command: Json }; Returns: Json }

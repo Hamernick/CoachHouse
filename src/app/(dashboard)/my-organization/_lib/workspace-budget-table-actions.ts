@@ -1,9 +1,9 @@
 "use server"
 
 import { z } from "zod"
-import { budgetIdentity, managedBudgetTablePlacementInputSchema, readAuthorizedManagedBudgetTable } from "@/features/workspace-ai/server"
+import { budgetIdentity, createBudgetViewCommand, managedBudgetTablePlacementInputSchema, readAuthorizedManagedBudgetTable } from "@/features/workspace-ai/server"
 import type { ManagedBudgetTablePlacementResult } from "@/features/workspace-ai/client"
-import { dataViewCreateReceiptSchema, type DataViewCommand } from "@/features/workspace-data-views"
+import { dataViewCreateReceiptSchema } from "@/features/workspace-data-views"
 import { runDataViewCommand } from "@/features/workspace-data-views/server"
 import { selectWorkspaceState } from "@/features/workspace-management"
 import { createParticle, readParticleGraph } from "@/features/workspace-particles"
@@ -18,8 +18,8 @@ const savedTableSchema = z.object({ view: z.object({ id: z.uuid(), source: z.lit
 
 export async function placeManagedBudgetTable(input: unknown): Promise<ManagedBudgetTablePlacementResult> {
   const command = managedBudgetTablePlacementInputSchema.safeParse(input)
-  if (!command.success) return { ok: false, code: "invalid", error: "Check the table and its amounts before adding it." }
-  const { organizationId, canvasId, runId, draft, position, positionMode, audienceConfirmed } = command.data
+  if (!command.success) return { ok: false, code: "invalid", draftEditable: true, error: command.error.issues[0]?.message ?? "Check the table before adding it." }
+  const { organizationId, canvasId, runId, draft, position, positionMode } = command.data
   const workspaceCanvasId = canvasId ?? undefined
   const unavailable = { ok: false as const, code: "unavailable" as const, error: "Unable to confirm this table. Retry to recover the same placement." }
   try {
@@ -42,21 +42,12 @@ export async function placeManagedBudgetTable(input: unknown): Promise<ManagedBu
 
     // The native create receipt binds the same view, actor and edited rows.
     // If board placement fails after creation, a retry cannot fork the view.
-    const create: DataViewCommand = {
-      action: "create_view", organizationId, viewId, name: draft.title,
-      requestId: await budgetIdentity("create", organizationId, runId),
-      source: {
-        kind: "new_table", audienceConfirmed,
-        columns: [
-          { key: "category", label: "Category", type: "text", options: [], writable: true },
-          { key: "amount", label: "Amount (USD)", type: "number", options: [], writable: true },
-        ],
-        rows: draft.rows.map(row => ({ category: row.category, amount: Number(row.amount) })),
-        provenance: { kind: "new", filename: null, rowCount: draft.rows.length },
-      },
-    }
+    const create = createBudgetViewCommand(draft, organizationId, viewId, await budgetIdentity("create", organizationId, runId))
     const saved = await runDataViewCommand(create)
-    if (!saved.ok) return { ok: false, code: saved.code === "denied" ? "scope" : saved.code, error: saved.error }
+    if (!saved.ok) return {
+      ok: false, code: saved.code === "denied" ? "scope" : saved.code, error: saved.error,
+      ...(saved.code === "invalid" ? { draftEditable: true as const } : {}),
+    }
     const receipt = dataViewCreateReceiptSchema.safeParse(saved.data)
     if (!receipt.success || receipt.data.viewId !== viewId) return unavailable
 

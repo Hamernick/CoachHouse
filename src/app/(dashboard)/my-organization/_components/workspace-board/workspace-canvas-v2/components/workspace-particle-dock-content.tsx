@@ -43,6 +43,7 @@ export function WorkspaceParticleInspectorSlot({ session, workspaceCanvasId }: P
   />
   return session.selected ? (
     <ParticleInspector
+      canvasId={workspaceCanvasId ?? "default"}
       canEditObjectiveProgress={Boolean(session.planningAccess?.isOrganizationOwner && !session.planningAccess.error)}
       responsibilityOnCanvas={!session.selected.canvasHidden}
       key={session.selected.id}

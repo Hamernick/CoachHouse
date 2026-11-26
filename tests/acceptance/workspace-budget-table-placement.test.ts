@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { applyParticleBatch, emptyParticleGraph } from "@/features/workspace-particles"
 import type { DataViewCommand } from "@/features/workspace-data-views"
-import type { ManagedBudgetTablePlacementInput } from "@/features/workspace-ai/lib/managed-budget-table-placement"
+import { managedBudgetTablePlacementInputSchema, type ManagedBudgetTablePlacementInput } from "@/features/workspace-ai/lib/managed-budget-table-placement"
 import { placeManagedBudgetTable } from "../../src/app/(dashboard)/my-organization/_lib/workspace-budget-table-actions"
 
 const boundary = vi.hoisted(() => ({
@@ -71,6 +71,59 @@ describe("placing a generated chat budget", () => {
       source: expect.objectContaining({ kind: "new_table", audienceConfirmed: true, rows: [{ category: "Space", amount: 520.17 }] }),
     }))
     expect(boundary.readRun).toHaveBeenCalledWith(runId, { mode: "new_objective", revision: 0, organizationId, canvasId: null }, { requireManagedChat: true })
+  })
+
+  it("places edited titles and typed extra cells, and replays the same expanded table", async () => {
+    const draft = {
+      ...edited,
+      columns: [
+        { key: "category", type: "text", label: "Expense" },
+        { key: "amount", type: "number", label: "Cost" },
+        { key: "column_1", type: "number", label: "Quantity" },
+        { key: "column_2", type: "text", label: "Vendor" },
+      ],
+      rows: [
+        { category: "Space", amount: "520.17", column_1: "3", column_2: "Venue Co" },
+        { category: "Printing", amount: "11.50" },
+        {},
+      ],
+    }
+    const expanded = { ...request, draft }
+    expect(await placeManagedBudgetTable(expanded)).toMatchObject({ ok: true })
+    const { source } = boundary.dataView.mock.calls[0][0]
+    expect(source.columns.map(({ key, type, label }: { key: string; type: string; label: string }) => ({ key, type, label }))).toEqual(draft.columns)
+    expect(source.rows).toEqual([
+      { category: "Space", amount: 520.17, column_1: 3, column_2: "Venue Co" },
+      { category: "Printing", amount: 11.5, column_1: null, column_2: "" },
+      { category: "", amount: null, column_1: null, column_2: "" },
+    ])
+    expect(await placeManagedBudgetTable(expanded)).toMatchObject({ ok: true, value: { replayed: true } })
+    expect(await placeManagedBudgetTable({ ...request, draft: { ...draft, columns: draft.columns.slice(0, 3) } }))
+      .toMatchObject({ ok: false, code: "invalid" })
+    expect(await placeManagedBudgetTable({ ...request, draft: { ...draft, rows: [{ column_1: "eleven" }] } }))
+      .toMatchObject({ ok: false, code: "invalid" })
+    expect(boundary.write).toHaveBeenCalledOnce()
+  })
+
+  it("rejects an oversized editable draft before transport and accepts the shortened draft", async () => {
+    const oversized = { ...request, draft: { ...edited, rows: Array.from({ length: 100 }, () => ({
+      category: "裏".repeat(4000), amount: "5",
+    })) } }
+    expect(managedBudgetTablePlacementInputSchema.safeParse(oversized).success).toBe(false)
+    expect(await placeManagedBudgetTable(oversized)).toMatchObject({ ok: false, code: "invalid", draftEditable: true, error: expect.stringContaining("1 MB") })
+    expect(boundary.actor).not.toHaveBeenCalled()
+    expect(boundary.dataView).not.toHaveBeenCalled()
+    expect(await placeManagedBudgetTable(request)).toMatchObject({ ok: true })
+  })
+
+  it("unlocks edits only when validation rejected the table before its native create receipt", async () => {
+    boundary.dataView.mockResolvedValueOnce({ ok: false, code: "invalid", error: "Invalid cell." })
+    expect(await placeManagedBudgetTable(request)).toMatchObject({ ok: false, code: "invalid", draftEditable: true })
+    boundary.write.mockResolvedValueOnce({ ok: false, code: "invalid", error: "Bad position." })
+    const partial = await placeManagedBudgetTable(request)
+    expect(partial).toMatchObject({ ok: false, code: "invalid" })
+    expect(partial).not.toHaveProperty("draftEditable")
+    expect(await placeManagedBudgetTable(request)).toMatchObject({ ok: true })
   })
 
   it("recovers a lost board acknowledgement without rewriting the rows or moving the saved particle", async () => {

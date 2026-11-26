@@ -5,6 +5,7 @@ import { ParticleButton as Button } from "@/components/ui/particle-ui"
 import { useWorkspaceDataViewsController } from "../hooks/use-workspace-data-views-controller"
 import { DataViewSourcePicker } from "./data-view-source-picker"
 import { DataViewToolbar } from "./data-view-toolbar"
+import { NativeBudgetSheet, isBudgetView } from "./native-budget-sheet"
 import { DataViewTable } from "./data-view-table"
 import type { DataColumn, DataViewPage } from "../lib/schema"
 import { DataViewResponseCell } from "./data-view-response-cell"
@@ -14,7 +15,7 @@ import { exportNativeTableCsv } from "../source-actions"
 import { TABLE_CSV_MAX_BYTES } from "../lib/table-csv"
 
 type WorkspaceDataViewsPanelProps = {
-  organizationId: string; viewId: string; editable?: boolean; showTitle?: boolean; onDirtyChange?: (dirty: boolean) => void
+  organizationId: string; viewId: string; canvasId?: string; editable?: boolean; showTitle?: boolean; onDirtyChange?: (dirty: boolean) => void
   creationMode?: "native-table"; onCancelCreate?: () => void
 }
 
@@ -22,7 +23,7 @@ export function WorkspaceDataViewsPanel(props: WorkspaceDataViewsPanelProps) {
   return <WorkspaceDataViewsEditor key={`${props.organizationId}:${props.viewId}`} {...props} />
 }
 
-function WorkspaceDataViewsEditor({ organizationId, viewId, editable = true, showTitle = true, onDirtyChange, creationMode, onCancelCreate }: WorkspaceDataViewsPanelProps) {
+function WorkspaceDataViewsEditor({ organizationId, viewId, canvasId, editable = true, showTitle = true, onDirtyChange, creationMode, onCancelCreate }: WorkspaceDataViewsPanelProps) {
   const [dirty, setDirty] = useState<Record<string, boolean>>({})
   const hasDrafts = Object.values(dirty).some(Boolean)
   const hasCellDrafts = Object.entries(dirty).some(([key, value]) => key !== "settings" && value)
@@ -51,6 +52,7 @@ function WorkspaceDataViewsEditor({ organizationId, viewId, editable = true, sho
     window.addEventListener("beforeunload", warn)
     return () => window.removeEventListener("beforeunload", warn)
   }, [hasDrafts, uncertain])
+  const isBudget = Boolean(data && isBudgetView(data))
   const target = { organizationId, viewId }
   const writable = Boolean(editable && data?.canEdit && !uncertain)
   async function downloadCsv() {
@@ -105,7 +107,7 @@ function WorkspaceDataViewsEditor({ organizationId, viewId, editable = true, sho
 
   return <section aria-label="Saved data view" className="nodrag nopan nowheel flex min-w-0 flex-col gap-3">
     {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
-    {uncertain && <Button size="md" color="secondary" variant="outline" className="self-start" disabled={pending} onClick={() => void mutate(uncertain)}>Retry the same request</Button>}
+    {uncertain && !isBudget && <Button size="md" color="secondary" variant="outline" className="self-start" disabled={pending} onClick={() => void mutate(uncertain)}>Retry the same request</Button>}
     {!data ? !error && <p role="status" className="text-muted-foreground text-sm">Loading saved view…</p>
       : !view ? editable && data.canEdit ? <DataViewSourcePicker {...target} pending={pending || Boolean(uncertain)} nativeOnly={creationMode === "native-table"} onDirty={markSourceDirty} onCancel={onCancelCreate} onCreate={mutate} onError={setError} /> : <p className="text-muted-foreground text-sm">An editor can configure this saved view.</p>
       : <>
@@ -116,12 +118,12 @@ function WorkspaceDataViewsEditor({ organizationId, viewId, editable = true, sho
           sheetUrl={data.sheetSource?.url} onDirty={markSettingsDirty}
           onSave={(config, revision) => mutate({ ...target, action: "save_view", requestId: crypto.randomUUID(), revision, config })}
           onExport={view.source === "table" ? () => void downloadCsv() : undefined}
-          onAddRow={editable && data.canEdit && view.source === "table" ? () => void mutate({
+          onAddRow={!isBudget && editable && data.canEdit && view.source === "table" ? () => void mutate({
             ...target, action: "add_row", requestId: crypto.randomUUID(), values: {},
           }) : undefined}
         />
         {exportMessage && <p role={exportMessage.failed ? "alert" : "status"} className="text-sm">{exportMessage.text}</p>}
-        <DataViewTable data={data} view={view} loading={changingPage} blocked={pending || hasDrafts || Boolean(uncertain)} onPageChange={setPage} renderCell={renderCell} />
+        {isBudget ? <NativeBudgetSheet {...{ organizationId, viewId, canvasId, editable, controller }} blocked={exporting || hasDrafts} /> : <DataViewTable data={data} view={view} loading={changingPage} blocked={pending || hasDrafts || Boolean(uncertain)} onPageChange={setPage} renderCell={renderCell} />}
       </>}
   </section>
 }

@@ -2,6 +2,8 @@
 
 import { TableRow } from "@/components/ui/table"
 import { useWorkspaceDataViewsController } from "../hooks/use-workspace-data-views-controller"
+import { budgetViewColumns, isBudgetView } from "./native-budget-sheet"
+import { useBudgetSheetLayout } from "../hooks/use-budget-sheet-layout"
 import { BudgetSheet, budgetFrame } from "./budget-sheet"
 import { PreviewTable, PreviewTableCell } from "./preview-table"
 import { formatDataViewValue } from "./data-view-cell"
@@ -9,6 +11,7 @@ import { formatDataViewValue } from "./data-view-cell"
 export function WorkspaceDataViewPreview({ organizationId, viewId }: { organizationId: string; viewId: string }) {
   const { data, error } = useWorkspaceDataViewsController(organizationId, viewId)
   const view = data?.view
+  const [layout] = useBudgetSheetLayout(organizationId, viewId)
 
   if (!data || !view || !data.rows.length) {
     const message = error ? "Data unavailable." : !data ? "Loading saved view…" : !view ? "No source selected." : "No records match this view."
@@ -18,11 +21,12 @@ export function WorkspaceDataViewPreview({ organizationId, viewId }: { organizat
   const columns = view.config.columns.map(key => data.columns.find(column => column.key === key))
     .filter(column => column !== undefined)
 
-  if (view.source === "table" && columns.length === 2 && columns[0].key === "category" &&
-      columns[1].key === "amount" && columns[1].type === "number" && columns[1].label === "Amount (USD)") {
+  if (isBudgetView(data)) {
+    const budgetColumns = budgetViewColumns(data)
     return <div role="region" aria-label={view.name} tabIndex={0} className={budgetFrame}>
-      <BudgetSheet title={view.name} rows={data.rows.map(row => ({ id: row.id,
-        category: String(row.values.category ?? ""), amount: String(row.values.amount ?? "") }))} />
+      <BudgetSheet title={view.name} columns={budgetColumns} layout={layout} rows={data.rows.map(row => ({
+        ...Object.fromEntries(budgetColumns.map(column => [column.key, String(row.values[column.key] ?? "")])), id: row.id,
+      }))} />
       {data.total > data.rows.length && <p className="px-2 py-1 text-xs text-muted-foreground">{data.rows.length} of {data.total} records</p>}
     </div>
   }

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type ComponentProps } from "react"
 import { useReactFlow, ViewportPortal } from "@xyflow/react"
 import { ReplyAction, ReplyActions } from "./reply-actions"
 import SquarePlusIcon from "lucide-react/dist/esm/icons/square-plus"
@@ -8,26 +8,29 @@ import CheckIcon from "lucide-react/dist/esm/icons/check"
 import LoaderCircle from "lucide-react/dist/esm/icons/loader-circle"
 import { z } from "zod"
 import { BudgetCellInput } from "./budget-cell-input"
-import { BudgetSheet, budgetFrame, budgetTitle } from "@/features/workspace-data-views/client"
+import { BudgetSheet, budgetFrame, budgetTitle, useBudgetSheetLayout } from "@/features/workspace-data-views/client"
 import { createParticle } from "@/features/workspace-particles"
 import { placeParticleBesideChat } from "@/features/workspace-particles/client"
-import { managedBudgetTableSchema, type ManagedBudgetTable } from "../lib/managed-budget-table"
+import type { ManagedBudgetTable } from "../lib/managed-budget-table"
 import { SavedBudgetReply } from "./saved-budget-reply"
-import { budgetIdentity } from "../lib/managed-budget-table-placement"
+import { budgetIdentity, defaultBudgetColumns, editableBudgetDraftSchema, managedBudgetTablePlacementInputSchema, validBudgetCell, type BudgetDraftColumn, type EditableBudgetDraft } from "../lib/managed-budget-table-placement"
 import { researchPlacementSchema, type ResearchPlacement } from "../lib/research-placement"
 import { usePlanFormCanvas, useResearchBoardDrag } from "./research-board-drop"
 
 const savedDraftSchema = z.strictObject({
-  draft: managedBudgetTableSchema,
+  draft: editableBudgetDraftSchema,
   attempt: z.strictObject({ position: researchPlacementSchema, positionMode: z.enum(["managed", "manual"]) }).optional(),
   particleId: z.uuid().optional(),
 })
-type SavedDraft = z.infer<typeof savedDraftSchema>
+type SavedDraft = z.input<typeof savedDraftSchema>
 type Props = { draft: ManagedBudgetTable; organizationId: string; canvasId: string | null; runId: string }
 type Board = NonNullable<ReturnType<typeof usePlanFormCanvas>>
 
-function budgetText(draft: ManagedBudgetTable) {
-  return [draft.title, "Category\tAmount (USD)", ...draft.rows.map(row => [row.category, row.amount].join("\t"))].join("\n")
+function budgetText(draft: EditableBudgetDraft) {
+  const columns = draft.columns ?? defaultBudgetColumns
+  const lines = [columns.map(column => column.label), ...draft.rows.map(row => columns.map(column => row[column.key] ?? ""))]
+  return [draft.title, ...lines.map(cells => cells.map(value =>
+    /[\t\n\r"]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value).join("\t"))].join("\n")
 }
 
 export function ManagedBudgetTablePreview(props: Props) {
@@ -51,7 +54,9 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
   const busy = useRef(false)
   const mounted = useRef(false)
   const { draft, attempt, particleId } = savedDraft
-  const parsed = managedBudgetTableSchema.safeParse(draft)
+  const columns = draft.columns ?? defaultBudgetColumns
+  const [layout, setLayout] = useBudgetSheetLayout(organizationId, source?.viewId ?? null)
+  const parsed = editableBudgetDraftSchema.safeParse(draft)
   const canPlace = Boolean(ready && canvas.editable && canvas.graph && canvas.placeBudgetTable)
   const particle = canvas.graph?.particles.find(item => item.id === source?.particleId)
   const liveView = particle?.type === "activity" && particle.data.widget?.kind === "data_view" && particle.data.widget.viewId === source?.viewId
@@ -80,9 +85,22 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
     catch { /* The server still guarantees one placement per saved reply. */ }
   }
 
-  const editCell = (index: number, column: "category" | "amount", value: string) => {
+  const editCell = (index: number, column: string, value: string) => {
     setMessage("")
     remember({ draft: { ...draft, rows: draft.rows.map((row, i) => i === index ? { ...row, [column]: value } : row) } })
+  }
+
+  const editHeader = (key: string, label: string) => {
+    remember({ draft: { ...draft, columns: columns.map(column => column.key === key ? { ...column, label } : column) } })
+  }
+  const addColumn = (label: string, type: BudgetDraftColumn["type"]) => {
+    if (columns.length >= 12) return
+    let n = 1
+    while (columns.some(column => column.key === `column_${n}`)) n++
+    remember({ draft: { ...draft, columns: [...columns, { key: `column_${n}`, label, type }] } })
+  }
+  const addRow = () => {
+    if (draft.rows.length < 500) remember({ draft: { ...draft, rows: [...draft.rows, {}] } })
   }
 
   const place = async (position?: ResearchPlacement) => {
@@ -94,14 +112,24 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
       }),
       positionMode: position ? "manual" as const : "managed" as const,
     }
+    const command = managedBudgetTablePlacementInputSchema.safeParse({
+      organizationId, canvasId, runId, draft: parsed.data, audienceConfirmed: true, ...placement,
+    })
+    if (!command.success) {
+      setMessage(command.error.issues[0].message)
+      return
+    }
     busy.current = true
     setPending(true)
     setMessage("")
     remember({ draft: parsed.data, attempt: placement })
     try {
-      const result = await canvas.placeBudgetTable({ organizationId, canvasId, runId, draft: parsed.data, audienceConfirmed: true, ...placement })
+      const result = await canvas.placeBudgetTable(command.data)
       if (!result.ok) {
-        if (mounted.current) setMessage(result.error)
+        if (mounted.current) {
+          if (result.draftEditable) remember({ draft: parsed.data })
+          setMessage(result.error)
+        }
         return
       }
       const applied = canvas.acceptPlacementGraph?.(result.value.graph)
@@ -119,12 +147,12 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
 
   const canEdit = canPlace && !pending && !placed && !attempt
   const drag = useResearchBoardDrag(place, !canPlace || !parsed.success || pending || placed)
-  if (placed && liveView) return <SavedBudgetReply organizationId={organizationId} viewId={liveView} editable={canvas.editable} />
+  if (placed && liveView) return <SavedBudgetReply canvasId={canvasId ?? "default"} organizationId={organizationId} viewId={liveView} editable={canvas.editable} />
   return <>{pending && attempt && !liveView && <ViewportPortal>
     <div role="status" aria-label="Adding budget to canvas" className="pointer-events-none absolute z-10 w-[400px] overflow-hidden rounded-lg border bg-card text-card-foreground shadow-sm motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150"
       style={{ transform: `translate(${attempt.position.x}px, ${attempt.position.y}px)` }}>
       <div className={budgetTitle + " flex items-center gap-2"}><LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />{draft.title}</div>
-      <BudgetRows draft={draft} />
+      <BudgetRows draft={draft} layout={layout} />
     </div>
   </ViewportPortal>}<section aria-label={draft.title} aria-busy={pending} className={budgetFrame}>
     <strong className={budgetTitle + " [&[draggable=true]]:cursor-grab"} {...drag}
@@ -133,7 +161,10 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
         const card = event.currentTarget.closest("section")
         if (card && !event.defaultPrevented) event.dataTransfer.setDragImage(card, 0, 0)
       }} title={drag.draggable ? "Drag to add to the organization canvas" : undefined}>{draft.title}</strong>
-    <BudgetRows draft={draft} onEdit={canEdit ? editCell : undefined} />
+    <BudgetRows draft={draft} onEdit={canEdit ? editCell : undefined}
+      onHeaderChange={canEdit ? editHeader : undefined} onAddColumn={canEdit ? addColumn : undefined}
+      onAddRow={canEdit ? addRow : undefined} canAddRow={draft.rows.length < 500} canAddColumn={columns.length < 12}
+      layout={layout} onLayoutChange={canEdit ? setLayout : undefined} busy={pending} />
     {message && <p role="status" className="text-muted-foreground">{message}</p>}
   </section>
   <ReplyActions text={budgetText(draft)}>
@@ -145,12 +176,20 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
   </ReplyActions></>
 }
 
-const budgetCell = managedBudgetTableSchema.shape.rows.element.shape
-
-function BudgetRows({ draft, onEdit }: { draft: ManagedBudgetTable; onEdit?: (index: number, column: "category" | "amount", value: string) => void }) {
-  return <BudgetSheet title={draft.title} rows={draft.rows} renderCell={onEdit ? (row, column, index) =>
-    <BudgetCellInput aria-label={`${column === "category" ? "Category" : "Amount (USD)"}, row ${index + 1}`}
-      inputMode={column === "amount" ? "decimal" : "text"} value={row[column]}
-      aria-invalid={!budgetCell[column].safeParse(row[column]).success} maxLength={column === "amount" ? 11 : 48}
-      onChange={event => onEdit(index, column, event.target.value)} /> : undefined} />
+type BudgetRowsOptions = Pick<ComponentProps<typeof BudgetSheet>,
+  "layout" | "onLayoutChange" | "onHeaderChange" | "onAddColumn" | "onAddRow" | "canAddRow" | "canAddColumn" | "busy">
+function BudgetRows({ draft, onEdit, ...sheet }: BudgetRowsOptions & {
+  draft: EditableBudgetDraft
+  onEdit?: (index: number, key: string, value: string) => void
+}) {
+  const columns = draft.columns ?? defaultBudgetColumns
+  return <BudgetSheet {...sheet} title={draft.title} rows={draft.rows} columns={columns} onCellCommit={onEdit}
+    renderCell={onEdit ? (row, key, index) => {
+      const column = columns.find(column => column.key === key)!
+      const value = row[key] ?? ""
+      return <BudgetCellInput aria-label={`${column.label}, row ${index + 1}`}
+        inputMode={column.type === "number" ? "decimal" : "text"} value={value} currency={key === "amount"}
+        aria-invalid={!validBudgetCell(value, column.type)} maxLength={4000}
+        onChange={event => onEdit(index, key, event.target.value)} />
+    } : undefined} />
 }

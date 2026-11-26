@@ -48,12 +48,12 @@ const DocumentFileWindow = dynamic(() => import("@/features/document-editing/cli
   loading: () => <div role="status" aria-label="Loading document" className="flex min-h-80 flex-col gap-3 p-3"><Skeleton className="h-6 w-2/3" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-5/6" /></div>,
 })
 
-export function ParticleInspector(props: Parameters<typeof ParticleMetadataInspector>[0]) {
+export function ParticleInspector(props: Parameters<typeof ParticleMetadataInspector>[0] & { canvasId?: string }) {
   const form = props.particle.type === "activity" && props.particle.data.widget?.kind === "form" ? props.particle.data.widget : null
   if (form?.source) return <CanonicalFormInspector key={`${form.source.organizationId}:${form.source.id}`} {...props} source={form.source} />
   if (props.particle.type === "activity" && props.particle.data.widget?.kind === "data_view") return <section className="flex min-w-0 flex-col">
     <ParticleEditorHeader title={props.particle.title} actions={<Button color="secondary" uniform variant="ghost" size="lg" aria-label="Close data view" onClick={props.onClose}><XIcon aria-hidden /></Button>} />
-    <div className="p-3"><WorkspaceDataViewsPanel organizationId={props.particle.workspaceId} viewId={props.particle.data.widget.viewId} showTitle={false} editable={props.editable} onDirtyChange={props.onDirtyChange} /></div>
+    <div className="p-3"><WorkspaceDataViewsPanel canvasId={props.canvasId} organizationId={props.particle.workspaceId} viewId={props.particle.data.widget.viewId} showTitle={false} editable={props.editable} onDirtyChange={props.onDirtyChange} /></div>
   </section>
   const note = getParticleNotes(props.particle)
   if (note) {

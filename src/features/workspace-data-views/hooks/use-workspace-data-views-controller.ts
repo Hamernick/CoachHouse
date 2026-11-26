@@ -87,6 +87,11 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
       else await load()
       return true
     } catch (cause) {
+      if (command.action === "edit_cell" || command.action === "edit_table_column" || command.action === "add_row") {
+        setUncertain(command)
+        setError("Unable to confirm the table change.")
+        return false
+      }
       if (command.action !== "create_view") throw cause
       if (epoch === generation.current) {
         setUncertain(command)
