@@ -876,6 +876,33 @@ describe("production normal-message adapter with controlled ports", () => {
     } finally { vi.unstubAllEnvs() }
   })
 
+  it("accepts a formatted program budget beyond 1500 wire characters and preserves display widgets", async () => {
+    vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "1")
+    vi.stubEnv("WORKSPACE_AI_FORM_OUTPUTS", "1")
+    vi.stubEnv("WORKSPACE_AI_WIDGET_AUTHORING_ENABLED", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    try {
+      const f = normalChatFixture()
+      const raw = JSON.stringify({ result: sampleBudget }).padStart(1610)
+      f.reply(raw)
+      const onAnswerDelta = vi.fn()
+      expect(await runManagedNormalChatTurn({ ...f.input, onAnswerDelta })).toMatchObject({
+        state: "recorded", snapshot: { result: { summary: JSON.stringify(sampleBudget) } },
+      })
+      expect(onAnswerDelta).not.toHaveBeenCalled()
+      expect(f.http[0].body).toMatchObject({ agent: { instructions: expect.stringContaining("program budget") } })
+      const card = { type: "Card", children: [{ type: "Text", value: "Program overview" }] }
+      const display = normalChatFixture()
+      display.reply(JSON.stringify({ result: { kind: "widget", json: JSON.stringify(card) } }))
+      expect(await runManagedNormalChatTurn(display.input)).toMatchObject({
+        state: "recorded", snapshot: { result: { summary: JSON.stringify(card) } },
+      })
+      const invalid = normalChatFixture()
+      invalid.reply(JSON.stringify({ result: { kind: "widget", json: JSON.stringify({ ...card, action: "save" }) } }))
+      expect(await runManagedNormalChatTurn(invalid.input)).toMatchObject({ snapshot: { status: "failed", result: null } })
+    } finally { vi.unstubAllEnvs() }
+  })
+
   it.each([
     { name: "raw JSON without the envelope", reply: sampleBudget },
     { name: "forged as message text", reply: { result: { kind: "message", text: JSON.stringify(sampleBudget) } } },

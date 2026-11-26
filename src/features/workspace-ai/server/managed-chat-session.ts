@@ -2,7 +2,7 @@ import "server-only"
 import OpenAI from "openai"
 import { managedWidgetAuthoringEnabled, managedWidgetAuthoringInstructions } from "./managed-widget-authoring"
 import { managedAttachmentsEnabled, managedFormAuthoringInstructions } from "./managed-form-authoring"
-import { managedChatOutputConfig, managedChatStructuredOutputEnabled, normalizeManagedChatReply } from "./managed-chat-output"
+import { managedChatOutputConfig, managedChatStructuredOutputEnabled, normalizeManagedChatReply, structuredChatEnvelopeLimit } from "./managed-chat-output"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
 import type { SessionCreateParamsStreaming } from "openai/resources/beta/agents/sessions/sessions"
 import { createHash } from "node:crypto"
@@ -133,6 +133,7 @@ export function managedNormalChatConfigurationHash(providerProjectId: string, st
   const fundingEnabled = managedFundingProfile(staging, questionsEnabled, nativeContextEnabled)
   const baseConfigurationHash = hash({ version: fundingEnabled ? "managed-funding-chat-v1" : nativeContextEnabled ? questionsEnabled ? "managed-native-questionnaire-chat-v1" : "managed-native-chat-v1" : questionsEnabled ? "managed-questionnaire-chat-v1" : "managed-plain-chat-v1", providerProjectId, agent: managedChatAgent(questionsEnabled, nativeContextEnabled, fundingEnabled),
     environment: { type: "none" }, review: "none", vault_ids: [], maximumInputCharacters: 2000, maximumReplyCharacters: 1500,
+    ...(managedChatStructuredOutputEnabled() ? { maximumEnvelopeCharacters: structuredChatEnvelopeLimit } : {}),
     ...(staging ? { staging } : {}),
     ...(fundingEnabled ? { funding: { maximumCalls: 1, maximumArgumentBytes: 1600, output: "app-authored-opaque-receipt-v1" } } : {}),
     ...(questionsEnabled ? { questionLimits: { maximumCalls: 5, activeWorkMilliseconds: 120000, humanWaitMilliseconds: 86400000, maximumArgumentsBytes: 16000, maximumDraftCharacters: 2000 } } : {}),
@@ -280,10 +281,16 @@ async function consumeManagedChatTurn(input: ManagedNormalChatInput, client: Ope
   let fundingReply: string | undefined
   const bufferJson = managedWidgetAuthoringEnabled() || Boolean(managedFormAuthoringInstructions())
   const structuredOutput = managedChatStructuredOutputEnabled()
+  const streamLimit = structuredOutput ? structuredChatEnvelopeLimit : 1500
+  let nextBufferedRead = 0
   if (text.length > 1500) throw new Error("Managed reply prefix exceeds its limit")
   for await (const event of events) {
     if (signal.aborted) break
-    const authority = await read()
+    // Structured text stays on the server until validation and a fresh
+    // authority check. Avoid a database round trip per buffered token.
+    const bufferedDelta = structuredOutput && event.type === "agent.session.turn.output_text.delta"
+    const authority = bufferedDelta && Date.now() < nextBufferedRead ? null : await read()
+    if (bufferedDelta && authority) nextBufferedRead = Date.now() + 1000
     if (event.type === "agent.session.created") {
       if (binding.sessionId && event.session.id !== binding.sessionId) throw new Error("Managed session mismatch")
       binding.sessionId = id(event.session.id)
@@ -345,10 +352,10 @@ async function consumeManagedChatTurn(input: ManagedNormalChatInput, client: Ope
     }
     if (!binding.rootTurnId || !isManagedTurnEvent(event, binding.sessionId, binding.rootTurnId)) continue
     if (event.type === "agent.session.turn.output_text.delta" && !input.budgetReply) {
-      if (text.length + event.delta.length > 1500) { await cancelManagedTurn(input, client); return deniedChat(runId, "output_too_large", true) }
+      if (text.length + event.delta.length > streamLimit) { await cancelManagedTurn(input, client); return deniedChat(runId, "output_too_large", true) }
       text += event.delta
       // Source-bearing turns keep their existing final disclosure check.
-      if (!input.funding && !structuredOutput && event.delta && !(bufferJson && (!text.trimStart() || text.trimStart().startsWith("{"))) && !authority.nativeContext && !input.configuration.nativeContextProfileHash) {
+      if (!input.funding && !structuredOutput && event.delta && !(bufferJson && (!text.trimStart() || text.trimStart().startsWith("{"))) && authority && !authority.nativeContext && !input.configuration.nativeContextProfileHash) {
         input.onAnswerDelta?.(text.slice(streamedCharacters))
         streamedCharacters = text.length
       }
