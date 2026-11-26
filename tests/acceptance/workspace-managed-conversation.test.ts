@@ -291,6 +291,37 @@ describe("server-owned managed conversation authority", () => {
       expect(await currentTurn.verifyFileFreeHistory?.()).toBe(false)
     }
   })
+  it("qualifies budget ancestry using scoped immutable receipts and rejects files, funding, stale chains and inaccessible history", async () => {
+    const leafId = "66666666-6666-4666-8666-666666666666"
+    const root = await make()
+    f.rpc.mockResolvedValueOnce(response({ ...current({ ...root.identity, runId: leafId, conversationId: parentId, parentRunId: parentId, turn: 2 }), status: "succeeded", targetRevision: 0 }))
+    const currentTurn = await make({ parentRunId: leafId })
+    const dependencies = { version: 1, contextFingerprint: "f".repeat(64), records: [] }
+    const table = { kind: "budget_table", title: "School budget", rows: [{ category: "Paper", amount: "100" }] }
+    const revised = { ...table, rows: [{ category: "Paper", amount: "125" }] }
+    const revision = { kind: "budget_table_revision", sourceRunId: parentId, previousRunId: parentId, table: revised }
+    const past = (id: string, turn: number, parent: string | null, summary: unknown) => ({ id, prompt: "Make a school budget.", status: "succeeded",
+      proposal: JSON.stringify({ runId: id, target, responseKind: "answer", summary: JSON.stringify(summary), sources: [], dependencies }),
+      target: { ...target, runtime: "managed_chat", userId: actorId, conversation: { id: parentId, parentId: parent, turn } } })
+    const first = past(parentId, 1, null, table)
+    const leaf = past(leafId, 2, parentId, revision)
+    f.prior.mockResolvedValueOnce(leaf).mockResolvedValueOnce(first)
+    expect(await currentTurn.readBudgetHistory?.()).toEqual([{ sourceRunId: parentId, runId: leafId, table: revised }])
+    for (const firstBad of [
+      { ...first, prompt: '{"attachedText":{"name":"private"}}' },
+      { ...first, status: "failed" },
+      { ...first, proposal: null },
+      { ...first, proposal: JSON.stringify({ ...JSON.parse(first.proposal), dependencies: { ...dependencies, nativeFileIds: [parentId] } }) },
+      { ...first, proposal: JSON.stringify({ ...JSON.parse(first.proposal), sources: [{ id: "gated document" }] }) },
+      { ...first, target: { ...first.target, canvasId: leafId } },
+      past(parentId, 1, null, { kind: "funding_reply", resourceId: null, references: [], text: "Scoped funding" }),
+    ]) {
+      f.prior.mockResolvedValueOnce(leaf).mockResolvedValueOnce(firstBad)
+      expect(await currentTurn.readBudgetHistory?.()).toBeNull()
+    }
+    f.prior.mockResolvedValueOnce(past(leafId, 2, parentId, { ...revision, previousRunId: leafId })).mockResolvedValueOnce(first)
+    expect(await currentTurn.readBudgetHistory?.()).toBeNull()
+  })
   it("rejects a running, legacy or changed parent", async () => {
     f.rpc.mockResolvedValue(response({ state: "not_managed" }))
     await expect(make({ parentRunId: parentId })).rejects.toThrow()

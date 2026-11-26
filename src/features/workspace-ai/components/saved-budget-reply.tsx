@@ -2,9 +2,11 @@
 
 import CheckIcon from "lucide-react/dist/esm/icons/check"
 import { NativeBudgetSheet, budgetGridPageRows, budgetViewColumns, tableClipboardText, budgetFrame, budgetTitle, useWorkspaceDataViewsController } from "@/features/workspace-data-views/client"
+import type { BudgetVersion } from "../lib/managed-budget-thread"
+import { SavedBudgetRevision } from "./saved-budget-revision"
 import { ReplyAction, ReplyActions } from "./reply-actions"
 
-export function SavedBudgetReply({ organizationId, viewId, canvasId, editable }: { canvasId: string; organizationId: string; viewId: string; editable: boolean }) {
+export function SavedBudgetReply({ organizationId, viewId, canvasId, editable, versions }: { versions: BudgetVersion[]; canvasId: string; organizationId: string; viewId: string; editable: boolean }) {
   const controller = useWorkspaceDataViewsController(organizationId, viewId, false, { canvasId })
   const { data, error } = controller
   if (!data?.view || data.view.source !== "table") return <p role="status">{error ?? (data ? "Saved table unavailable." : "Loading saved table…")}</p>
@@ -16,5 +18,5 @@ export function SavedBudgetReply({ organizationId, viewId, canvasId, editable }:
     <strong className={budgetTitle}>{title}</strong>
     <NativeBudgetSheet {...{ organizationId, viewId, canvasId, editable, controller }} />
     {error && <p role="alert">{error}</p>}
-  </section><ReplyActions text={copy}><ReplyAction label="Added to canvas" disabled><CheckIcon aria-hidden /></ReplyAction></ReplyActions></>
+  </section><ReplyActions text={copy}>{editable && <SavedBudgetRevision {...{ versions, data, organizationId, viewId, canvasId }} refresh={controller.load} />}<ReplyAction label="Added to canvas" disabled><CheckIcon aria-hidden /></ReplyAction></ReplyActions></>
 }

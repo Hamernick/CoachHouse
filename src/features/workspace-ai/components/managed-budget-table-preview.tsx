@@ -11,6 +11,7 @@ import { BudgetCellInput } from "./budget-cell-input"
 import { BudgetSheet, budgetFrame, budgetTitle, tableClipboardText, useBudgetSheetHistory, useBudgetSheetLayout } from "@/features/workspace-data-views/client"
 import { createParticle } from "@/features/workspace-particles"
 import { placeParticleBesideChat } from "@/features/workspace-particles/client"
+import { reviseBudgetDraft, type BudgetVersion } from "../lib/managed-budget-thread"
 import type { ManagedBudgetTable } from "../lib/managed-budget-table"
 import { editBlankBudgetSlot } from "../lib/managed-budget-draft-grid"
 import { SavedBudgetReply } from "./saved-budget-reply"
@@ -20,11 +21,12 @@ import { usePlanFormCanvas, useResearchBoardDrag } from "./research-board-drop"
 
 const savedDraftSchema = z.strictObject({
   draft: editableBudgetDraftSchema,
+  versionId: z.uuid().optional(),
   attempt: z.strictObject({ position: researchPlacementSchema, positionMode: z.enum(["managed", "manual"]) }).optional(),
   particleId: z.uuid().optional(),
 })
 type SavedDraft = z.input<typeof savedDraftSchema>
-type Props = { draft: ManagedBudgetTable; organizationId: string; canvasId: string | null; runId: string }
+type Props = { versions: BudgetVersion[]; draft: ManagedBudgetTable; organizationId: string; canvasId: string | null; runId: string }
 type Board = NonNullable<ReturnType<typeof usePlanFormCanvas>>
 
 function budgetText(draft: EditableBudgetDraft) {
@@ -43,8 +45,9 @@ export function ManagedBudgetTablePreview(props: Props) {
     {...props} canvas={canvas} />
 }
 
-function EditableBudgetPreview({ draft: generated, organizationId, canvasId, runId, canvas }: Props & { canvas: Board }) {
+function EditableBudgetPreview({ versions, draft: generated, organizationId, canvasId, runId, canvas }: Props & { canvas: Board }) {
   const flow = useReactFlow()
+  const versionId = versions[versions.length - 1].id
   const cacheKey = JSON.stringify(["ch:budget-table", canvas.actorId, organizationId, canvasId, runId])
   const [savedDraft, setSavedDraft] = useState<SavedDraft>({ draft: generated })
   const current = useRef<SavedDraft>({ draft: generated })
@@ -69,7 +72,15 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
     mounted.current = true
     try {
       const cached = savedDraftSchema.safeParse(JSON.parse(sessionStorage.getItem(cacheKey) ?? "null"))
-      if (cached.success) { current.current = cached.data; setSavedDraft(cached.data) }
+      if (cached.success) {
+        const saved = cached.data
+        const index = versions.findIndex(version => version.id === (saved.versionId ?? runId))
+        const draft = !saved.attempt && !saved.particleId && index >= 0
+          ? reviseBudgetDraft(saved.draft, versions.slice(index)) : saved.draft
+        const restored = { ...saved, draft, versionId: index >= 0 && !saved.attempt ? versionId : saved.versionId }
+        current.current = restored
+        setSavedDraft(restored)
+      }
     } catch { /* Draft recovery is optional when browser storage is unavailable. */ }
     void Promise.all([budgetIdentity("particle", organizationId, runId), budgetIdentity("view", organizationId, runId)])
       .then(([particleId, viewId]) => {
@@ -77,9 +88,10 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
       })
 
     return () => { mounted.current = false }
-  }, [cacheKey, organizationId, runId])
+  }, [cacheKey, organizationId, runId, versions, versionId])
 
   const remember = (next: SavedDraft) => {
+    next = { ...next, versionId }
     current.current = next
     setSavedDraft(next)
     const cached = savedDraftSchema.safeParse(next)
@@ -181,7 +193,7 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
   }
 
   const drag = useResearchBoardDrag(place, !canPlace || !parsed.success || pending || placed)
-  if (placed && liveView) return <SavedBudgetReply canvasId={canvasId ?? "default"} organizationId={organizationId} viewId={liveView} editable={canvas.editable} />
+  if (placed && liveView) return <SavedBudgetReply canvasId={canvasId ?? "default"} organizationId={organizationId} viewId={liveView} editable={canvas.editable} versions={versions} />
   return <>{pending && attempt && !liveView && <ViewportPortal>
     <div role="status" aria-label="Adding budget to canvas" className="pointer-events-none absolute z-10 w-[400px] overflow-hidden rounded-lg border bg-card text-card-foreground shadow-sm motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150"
       style={{ transform: `translate(${attempt.position.x}px, ${attempt.position.y}px)` }}>

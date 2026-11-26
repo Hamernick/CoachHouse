@@ -6,11 +6,13 @@ import { ComposerAddMenu } from "./composer-add-menu"
 import { ComposerContextBar } from "./composer-context-bar"
 import { toast } from "sonner"
 import ArrowUp from "lucide-react/dist/esm/icons/arrow-up"
+import X from "lucide-react/dist/esm/icons/x"
 import Square from "lucide-react/dist/esm/icons/square"
 import { Button } from "@/components/ui/button"
 import { ParticleTextarea } from "@/components/ui/particle-ui"
 import type { ComposerContextItem, ComposerContextSelection } from "@/lib/workspace/composer-context"
 import type { NewObjectiveTarget } from "../research-types"
+import { quotedPrefix } from "../lib/reply-passage"
 import { draftSegments, privateAttachment, sourceParts, type ManagedChatDraft } from "../lib/managed-chat-draft"
 import { restoreWorkspaceComposerSources } from "../context-actions"
 import { chatComposerClass, chatComposerFrameClass } from "@/components/workspace/workspace-chat-loading"
@@ -19,7 +21,7 @@ import { WorkComposerContext, useWorkObjectiveCommand } from "@/components/works
 import { useComposerContext } from "./use-composer-context"
 
 type Props = {
-  placeholder: string
+  passage: string | null; placeholder: string
   field: RefObject<HTMLTextAreaElement | null>
   target: NewObjectiveTarget; root: string | null; draft: ManagedChatDraft; change: (next: Partial<ManagedChatDraft>) => void
   commands?: ComposerCommands; openDocument?: () => void; frozen: boolean; sendDisabled: boolean; running: boolean; stopping: boolean
@@ -28,11 +30,12 @@ type Props = {
 }
 type MenuItem = { id: string; label: string; choose: () => void }
 
-export function ManagedChatComposer({ placeholder, field, target, root, draft, change, commands, openDocument, sources, frozen, sendDisabled, running, stopping, sourcePickerVersion, onSend, onStop, error }: Props) {
+export function ManagedChatComposer({ passage, placeholder, field, target, root, draft, change, commands, openDocument, sources, frozen, sendDisabled, running, stopping, sourcePickerVersion, onSend, onStop, error }: Props) {
   const work = useContext(WorkComposerContext)
   const planning = usePlanningComposer()
   const inlineObjective = planning?.intent?.command === objectiveCommand
   const text = inlineObjective ? planning.draft : draft.text
+  const textLimit = 2000 - quotedPrefix(passage).length
   const objectiveTitle = readObjectiveCommand(text)
   const objectiveMode = inlineObjective || Boolean(work && objectiveTitle !== null)
   const typedObjective = objectiveMode && !inlineObjective
@@ -108,7 +111,13 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
       try {
         const selected = live.current.context.control.select(item)
         const prefix = removeQuery()
-        live.current.change({ text: prefix + (prefix && !/\s$/.test(prefix) ? " " : "") + selected.token + " ", refs: [...draft.refs.filter(ref => ref.id !== selected.id), selected] })
+        const next = prefix + (prefix && !/\s$/.test(prefix) ? " " : "") + selected.token + " "
+        if (next.length > textLimit) {
+          live.current.context.control.remove(selected.id)
+          live.current.error("Shorten your message before adding this source.")
+          return
+        }
+        live.current.change({ text: next, refs: [...draft.refs.filter(ref => ref.id !== selected.id), selected] })
         field.current?.focus()
       } catch { live.current.error("Context changed. Select the source again.") }
     }
@@ -132,7 +141,7 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
     }
     void load().catch(() => { if (current) live.current.error("Suggestions could not be loaded.") })
     return () => { current = false }
-  }, [text, symbol, query, pickerKind, dismissed, sources, search, frozen, draft.refs, field])
+  }, [text, symbol, query, pickerKind, dismissed, sources, search, frozen, draft.refs, field, textLimit])
   useEffect(() => () => { uploading.current?.abort() }, [])
   async function upload(files: FileList | null) {
     if (!files?.length || locked || uploading.current) return
@@ -172,7 +181,7 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
       const fileRef = context.control.select(file)
       const separator = message && !/\s$/.test(message) ? " " : ""
       const next = message + separator + fileRef.token + " "
-      if (next.length > 2000) {
+      if (next.length > textLimit) {
         context.control.remove(fileRef.id)
         return "Shorten your message before adding this file."
       }
@@ -223,7 +232,7 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
   }
   function submit() {
     if (objectiveMode) { void saveObjective(); return }
-    if (sendDisabled || frozen || draft.parts || busy || !draft.text.trim() || context.control.access?.checking) return
+    if (sendDisabled || frozen || draft.parts || busy || draft.text.length > textLimit || !draft.text.trim() || context.control.access?.checking) return
     const selected = context.control.selected.filter(item => draft.text.includes(item.token) && context.control.access?.allows(item))
     onSend(selected)
   }
@@ -284,7 +293,14 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
         aria-label={`Remove ${draft.fileName || "attached file"}`} onClick={() => { change({ attachment: null, fileName: null }) }}>
         <span className="truncate">{draft.fileName || "Attached file"}</span><span aria-hidden>×</span>
       </Button>}
-      <ParticleTextarea ref={field} rows={1} autoResize maxRows={7} maxLength={2000} placeholder={placeholder} aria-label="Message"
+      {passage && !objectiveMode && <div role="group" aria-label="Quoted passage" className="mx-1 mb-1 flex min-w-0 items-start gap-1 rounded-md bg-muted/60 ps-2 py-1">
+        <blockquote className="my-0 min-w-0 flex-1 max-h-20 overflow-y-auto whitespace-pre-wrap break-words border-s-2 border-muted-foreground/50 ps-2 py-1 text-xs leading-5 text-muted-foreground">{passage}</blockquote>
+        <Button type="button" variant="ghost" size="icon" aria-label="Remove quoted passage" disabled={locked}
+          className="size-7 shrink-0" onClick={() => { change({ quoted: null }); field.current?.focus({ preventScroll: true }) }}>
+          <X aria-hidden className="size-3.5" />
+        </Button>
+      </div>}
+      <ParticleTextarea ref={field} rows={1} autoResize maxRows={7} maxLength={objectiveMode ? 2000 : textLimit} placeholder={placeholder} aria-label="Message"
         aria-controls={items.length ? menuId : undefined} aria-activedescendant={items.length ? menuId + index : undefined}
         className={`min-w-0 border-0 bg-transparent shadow-none ${objectiveTitle !== null && objectiveMode ? "text-blue-700 dark:text-blue-300" : ""}`}
         value={text} readOnly={locked} onChange={event => edit(event.target.value)}
@@ -303,7 +319,7 @@ export function ManagedChatComposer({ placeholder, field, target, root, draft, c
         {running ? <Button type="button" size="icon" className="size-9 rounded-full [@media(pointer:coarse)]:size-11" aria-label="Stop response" disabled={stopping} onClick={onStop}><Square aria-hidden /></Button>
           : <Button size="icon" type="submit" className="size-9 rounded-full [@media(pointer:coarse)]:size-11"
             aria-label={objectiveMode ? "Add objective" : "Send message"}
-            disabled={locked || busy || (objectiveMode ? !objectiveReady : !text.trim() || sendDisabled || context.control.access?.checking)}><ArrowUp aria-hidden /></Button>}
+            disabled={locked || busy || (objectiveMode ? !objectiveReady : !text.trim() || text.length > textLimit || sendDisabled || context.control.access?.checking)}><ArrowUp aria-hidden /></Button>}
       </div>
     </div>
     {work && <ComposerContextBar disabled={locked || busy} objectiveMode={objectiveMode} mode={sources} target={target} search={search}

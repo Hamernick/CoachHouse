@@ -1,7 +1,8 @@
 "use client"
 
-import { useRef, useState } from "react"
-import { ReplyQuoteAction } from "./reply-quote-action"
+import { useRef, useState, type ReactNode } from "react"
+import type { PassageAnchor } from "../lib/reply-passage"
+import { navigateReplySelection, ReplyQuoteAction } from "./reply-quote-action"
 import { ReplyActions } from "./reply-actions"
 import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -12,13 +13,11 @@ import { researchPhaseLabels, type ResearchPhase } from "../lib/research-phase"
 import type { ResearchSource } from "../research-types"
 import { ResearchSources } from "./research-sources"
 
-export function ResearchChatReply({ text, sources = [], onQuote, streaming = false }: {
-  text: string; sources?: ResearchSource[]; onQuote?: (text: string) => void; streaming?: boolean
+export function ResearchChatReply({ text, sources = [], onQuote, quoteTurnId, worksheet, streaming = false }: {
+  worksheet?: { before: string; after: string; content: ReactNode }; text: string; sources?: ResearchSource[]; quoteTurnId?: string; onQuote?: (text: string, anchor: PassageAnchor) => void; streaming?: boolean
 }) {
   const body = useRef<HTMLDivElement>(null)
-  return <div data-reply-frame="" className="relative space-y-2">
-    <Bubble variant="ghost"><BubbleContent ref={body} data-reply-quote-body={onQuote && !streaming ? "" : undefined} className="prose prose-sm dark:prose-invert min-w-0 max-w-full break-words">
-      <Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
+  const renderMarkdown = (value: string) => <Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
         img: () => null,
         a: ({ href, children }) => href && /^(https?:\/\/|\/(?![\/\\]))/i.test(href)
           ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <>{children}</>,
@@ -31,11 +30,19 @@ export function ResearchChatReply({ text, sources = [], onQuote, streaming = fal
         th: ({ children, style }) => <TableHead scope="col" style={style} className="h-8 border-r px-3 py-1 text-xs font-semibold whitespace-normal last:border-r-0">{children}</TableHead>,
         td: ({ children, style }) => <TableCell style={style} className="border-r px-3 py-1 whitespace-normal last:border-r-0">{children}</TableCell>,
         pre: ({ children }) => <CodeBlock streaming={streaming}>{children}</CodeBlock>,
-      }}>{text}</Markdown>
+      }}>{value}</Markdown>
+  return <div data-reply-frame="" className="relative space-y-2">
+    <Bubble variant="ghost"><BubbleContent ref={body} tabIndex={onQuote && !streaming ? 0 : undefined}
+      onKeyDown={onQuote && !streaming ? navigateReplySelection : undefined}
+      aria-keyshortcuts={onQuote && !streaming ? "Shift+ArrowRight Shift+ArrowLeft" : undefined}
+      data-reply-quote-origin={quoteTurnId} data-reply-quote-body={onQuote && !streaming ? "" : undefined} className="prose prose-sm dark:prose-invert min-w-0 max-w-full break-words">
+      {worksheet ? <>{renderMarkdown(worksheet.before)}
+        {worksheet.content && <div data-quote-exclude="" className="not-prose min-w-0">{worksheet.content}</div>}
+        {renderMarkdown(worksheet.after)}</> : renderMarkdown(text)}
     </BubbleContent></Bubble>
     {sources.length > 0 && <ResearchSources sources={sources} />}
     {!streaming && <ReplyActions text={text}>
-      {onQuote && <ReplyQuoteAction key={text} body={body} text={text} onQuote={onQuote} />}
+      {onQuote && <ReplyQuoteAction key={text} body={body} onQuote={onQuote} />}
     </ReplyActions>}
   </div>
 }

@@ -4,10 +4,11 @@ import type { ResearchConversationTurn } from "../../../src/features/workspace-a
 test("streams a Markdown reply and quotes its selection into a saved follow-up", async ({ page }) => {
   const question = "Where should the workshop volunteers meet?"
   const followUp = "What time should we arrive?"
+  const revised = followUp + " We have eight people."
   const excerpt = "Juniper Room"
   const partial = "## Workshop location\n\nMeet in the **Juniper Room**"
   const summary = partial + " at noon."
-  const quote = "> " + excerpt + "\n\n" + followUp
+  const quote = "> " + excerpt + "\n\n" + revised
   const sourceTitle = "Volunteer workshop brief"
   const sourceHref = "/workspace/roadmap/volunteer-workshop"
   const when = "2026-11-24T12:00:00.000Z"
@@ -101,19 +102,44 @@ test("streams a Markdown reply and quotes its selection into a saved follow-up",
   const citation = transcript.getByRole("button", { name: "Source details: " + sourceTitle })
   await expect(citation).toBeVisible()
   await expect(transcript.getByRole("button", { name: "Copy response" })).toHaveCount(1)
+  await expect(transcript.getByRole("button", { name: "Quote reply in chat", exact: true })).toHaveCount(0)
+  const composer = page.getByRole("form", { name: "Chat composer" })
+  const quoteGroup = composer.getByRole("group", { name: "Quoted passage", exact: true })
+  const remove = quoteGroup.getByRole("button", { name: "Remove quoted passage", exact: true })
+  const preview = quoteGroup.getByText(excerpt, { exact: true })
+  const selectExcerpt = async () => {
+    const strong = transcript.locator("[data-reply-quote-body] strong").filter({ hasText: excerpt })
+    await strong.scrollIntoViewIfNeeded()
+    const bounds = await strong.boundingBox()
+    if (!bounds) throw new Error("Missing selectable Markdown text")
+    await page.mouse.move(bounds.x + 1, bounds.y + bounds.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(bounds.x + bounds.width - 1, bounds.y + bounds.height / 2, { steps: 8 })
+    await page.mouse.up()
+    expect(await page.evaluate(() => getSelection()?.toString())).toBe(excerpt)
+    await quoteAction.click()
+    await expect(preview).toBeVisible()
+    await expect(input).toBeFocused()
+  }
   await input.fill(followUp)
-  const strong = transcript.locator("[data-reply-quote-body] strong").filter({ hasText: excerpt })
-  await strong.scrollIntoViewIfNeeded()
-  const bounds = await strong.boundingBox()
-  if (!bounds) throw new Error("Missing selectable Markdown text")
-  await page.mouse.move(bounds.x + 1, bounds.y + bounds.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(bounds.x + bounds.width - 1, bounds.y + bounds.height / 2, { steps: 8 })
-  await page.mouse.up()
-  expect(await page.evaluate(() => getSelection()?.toString())).toBe(excerpt)
-  await quoteAction.click()
-  await expect(input).toHaveValue(quote)
-  await expect(input).toBeFocused()
+  await selectExcerpt()
+  await expect(input).toHaveValue(followUp)
+  await input.fill("")
+  await expect(composer.getByRole("button", { name: "Send message" })).toBeDisabled()
+  await input.fill(revised)
+  await page.reload()
+  await expect(preview).toBeVisible()
+  await expect(input).toHaveValue(revised)
+  await remove.click()
+  await expect(preview).toHaveCount(0)
+  await expect(remove).toHaveCount(0)
+  await expect(input).toHaveValue(revised)
+  await page.reload()
+  await expect(citation).toBeVisible()
+  await expect(remove).toHaveCount(0)
+  await expect(input).toHaveValue(revised)
+  await selectExcerpt()
+  await expect(input).toHaveValue(revised)
   expect(sends).toHaveLength(1)
   await input.press("Enter")
   await expect.poll(() => sends.length).toBe(2)
@@ -122,8 +148,13 @@ test("streams a Markdown reply and quotes its selection into a saved follow-up",
   await expect(transcript.getByText("Arrive fifteen minutes early.", { exact: true })).toBeVisible()
   await page.reload()
   await expect(transcript.locator(':scope > [role="listitem"]')).toHaveCount(2)
+  await expect(input).toHaveValue("")
+  await expect(remove).toHaveCount(0)
+  await expect(transcript.getByRole("button", { name: "Copy response", exact: true })).toHaveCount(2)
+  await expect(transcript.getByRole("button", { name: "Quote reply in chat", exact: true })).toHaveCount(0)
   await expect(transcript.getByRole("heading", { name: "Workshop location" })).toBeVisible()
-  await expect(transcript.getByText(quote, { exact: true })).toBeVisible()
+  await expect(transcript.locator("blockquote").filter({ hasText: excerpt })).toBeVisible()
+  await expect(transcript.getByText(revised, { exact: true })).toBeVisible()
   await expect(transcript.getByText("Arrive fifteen minutes early.", { exact: true })).toBeVisible()
   await citation.click()
   await expect(page.getByRole("region", { name: "Source details: " + sourceTitle }).getByRole("link", { name: "Open source" }))

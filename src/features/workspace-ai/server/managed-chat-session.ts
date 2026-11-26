@@ -1,6 +1,7 @@
 import "server-only"
 import OpenAI from "openai"
-import { ManagedOutputText, hasAttachedText } from "./managed-chat-stream-text"
+import { bindManagedBudgetReply } from "./managed-budget-reply"
+import { ManagedOutputText } from "./managed-chat-stream-text"
 import { managedStreamPresentation, observeManagedMessage } from "./managed-stream-presentation"
 import { managedWidgetAuthoringInstructions } from "./managed-widget-authoring"
 import { managedAttachmentsEnabled, managedFormAuthoringInstructions } from "./managed-form-authoring"
@@ -380,11 +381,8 @@ async function consumeManagedChatTurn(input: ManagedNormalChatInput, client: Ope
   close()
   if (!binding.sessionId || !binding.rootTurnId || !terminal || signal.aborted) throw new Error("Managed turn outcome unknown")
   const current = await read()
-  // This first table family can publish only a standalone sample. An earlier
-  // turn or retained source would require destination-aware access lineage.
-  const allowBudgetTable = structuredOutput && port.identity.parentRunId === null && !current.nativeContext
-    && !input.nativeDisclosure && !input.funding && !hasAttachedText(port.prompt)
-  let summary = terminal === "completed" ? (input.budgetReply ?? fundingReply ?? normalizeManagedChatReply(output.text, structuredOutput, allowBudgetTable)) : null
+  let summary = terminal === "completed" ? (input.budgetReply ?? fundingReply ??
+    await bindManagedBudgetReply(normalizeManagedChatReply(output.text, structuredOutput), input, Boolean(current.nativeContext))) : null
   // Only the authorized attachment reader can issue a record citation receipt.
   if (!input.budgetReply && summary && parseUploadedCsvBudgetReply(summary)) summary = null
   if (summary && !fundingReply && !input.budgetReply) await presentation.output(output.text, true)

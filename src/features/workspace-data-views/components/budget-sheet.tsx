@@ -46,7 +46,7 @@ export function BudgetSheet(props: BudgetSheetProps) {
     onBlankCommit, onBlankHeaderCommit, onCellCommit, isBlankRow, rowOffset = 0, maxRows = 500, maxColumns = 12 } = props
   const [resizing, setResizing] = useState<{ key: string; width: number } | null>(null)
   const rowCount = Math.max(rows.length, Math.min(maxRows, 500, Math.max(12, rows.length + 2)))
-  const colCount = Math.max(columns.length, Math.min(maxColumns, 12, Math.max(8, columns.length + 2)))
+  const colCount = Math.max(columns.length, Math.min(maxColumns, Math.max(8, columns.length + 2)))
   const sheetColumns = useMemo<readonly BudgetSheetColumn[]>(() => Array.from({ length: colCount }, (_, i) =>
     columns[i] ?? { key: "__blank_" + i, label: "", type: "text" }), [colCount, columns])
   const sheetRows = useMemo(() => Array.from({ length: rowCount }, (_, i) => rows[i] ?? {}), [rowCount, rows])

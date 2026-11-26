@@ -2,6 +2,7 @@ import type { ManagedNormalChatInput } from "../managed-types"
 import type { ManagedChatAuthority } from "../managed-conversation-types"
 import type { AgentSessionTurnItemAddedEvent, AgentSessionTurnItemDoneEvent } from "openai/resources/beta/agents/agents"
 import { type ManagedOutputText, conciseManagedSummary, hasAttachedText, managedProsePrefix } from "./managed-chat-stream-text"
+import { researchDataViewOutputsEnabled } from "./research-output-config"
 import { managedAttachmentsEnabled } from "./managed-form-authoring"
 
 export function managedStreamPresentation(input: ManagedNormalChatInput, structured: boolean, prefix: string, signal: AbortSignal,
@@ -29,6 +30,9 @@ export function managedStreamPresentation(input: ManagedNormalChatInput, structu
     if (!force && lastTime && Date.now() - lastTime < 70 && text.length - checkedLength < 64) return
     const candidate = managedProsePrefix(text, structured)
     if (!candidate || !candidate.startsWith(published) || candidate === published) return
+    // Old profiles may serialize a native table through the message branch.
+    // Leave the table body to the final authoritative renderer.
+    if (researchDataViewOutputsEnabled() && /(?:^|\n)[^\n]*\|/.test(candidate)) return
     if (pendingSummary && input.onActivity && await mayPublish()) { input.onActivity(pendingSummary); lastActivity = pendingSummary; pendingSummary = null }
     if (input.onAnswerDelta && await mayPublish()) {
       input.onAnswerDelta(candidate.slice(published.length))

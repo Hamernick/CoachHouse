@@ -763,7 +763,7 @@ describe("staging managed funding turns", () => {
   const action = { type: "function_call", name: "workspace_funding", turn_id: "turn_normal", call_id: "call_funding", arguments: args }
   const fundingReply = "[Official notice](https://www.grants.gov/search-results-detail/12345) was checked recently."
 
-  function fixture(continuation = false) {
+  function fixture(continuation = false, pending = true) {
     const f = normalChatFixture(continuation)
     vi.stubEnv("WORKSPACE_AI_MANAGED_FUNDING_ENABLED", "1")
     const staging = { policyId: "e9c195b3-cc4e-53f1-90e3-92e413111c28", environment: "staging" as const, providerProjectId: f.input.providerProjectId }
@@ -772,9 +772,21 @@ describe("staging managed funding turns", () => {
     f.input.configuration = { ...f.input.configuration, configurationHash, generationEnabled: true, maxCredits: 0, staging }
     const funding = vi.fn(async () => fundingReply)
     f.input.funding = funding
-    f.pending({ action })
+    if (pending) f.pending({ action })
     return { ...f, funding }
   }
+
+  it("renders a standalone budget in a funding-capable chat only when no funding result was used", async () => {
+    vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    const table = { kind: "budget_table", title: "Youth program", rows: [{ category: "Transit", amount: "90" }] }
+    for (const invoke of [false, true]) {
+      const f = fixture(false, invoke)
+      f.reply(JSON.stringify({ result: table }))
+      expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ snapshot: { result: { summary: invoke ? fundingReply : JSON.stringify(table) } } })
+      expect(f.funding).toHaveBeenCalledTimes(invoke ? 1 : 0)
+    }
+  })
 
   it.each([false, true])("records the app result through the existing driver on an authorized root (continuation %j)", async continuation => {
     const f = fixture(continuation), onAnswerDelta = vi.fn()
@@ -1012,7 +1024,7 @@ describe("production normal-message adapter with controlled ports", () => {
     } finally { vi.unstubAllEnvs() }
   })
 
-  it("rejects a table from an attachment-bearing turn or an existing provider session", async () => {
+  it("rejects a table from an attachment-bearing turn or an unverified existing provider session", async () => {
     vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "1")
     vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
     try {
@@ -1023,6 +1035,72 @@ describe("production normal-message adapter with controlled ports", () => {
       for (const input of [{ ...attached.input, port: { ...attached.port, prompt } }, continued.input]) {
         expect(await runManagedNormalChatTurn(input)).toMatchObject({ state: "recorded", snapshot: { status: "failed", result: null } })
       }
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it("binds a follow-up table to its original reply and immediate predecessor on both pinned Markdown and structured paths", async () => {
+    vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    try {
+      const previousRunId = "66666666-6666-4666-8666-666666666666", sourceRunId = "55555555-5555-4555-8555-555555555555"
+      const next = { ...sampleBudget, rows: [...sampleBudget.rows, { category: "Transport", amount: "1130.50" }] }
+      const markdown = "| Category | Amount (USD) |\n|---|---:|\n| Supplies | 14.75 |\n| Outreach | 21.00 |\n| Transport | $1,130.50 |"
+      for (const result of [next, { kind: "message", text: markdown }, { ...next, rows: next.rows.slice(2) }]) {
+        const f = normalChatFixture(true)
+        const port = { ...f.port, prompt: "Add a Transport row", readBudgetHistory: async () => [{ sourceRunId, runId: previousRunId, table: { ...sampleBudget, kind: "budget_table" as const } }] }
+        f.reply(JSON.stringify({ result }))
+        const onAnswerDelta = vi.fn()
+        expect(await runManagedNormalChatTurn({ ...f.input, port, onAnswerDelta })).toMatchObject({ snapshot: { result: { summary: JSON.stringify({
+          kind: "budget_table_revision", sourceRunId, previousRunId, table: next,
+        }) } } })
+        expect(f.http.filter(request => request.method === "POST")).toHaveLength(1)
+        expect(onAnswerDelta).not.toHaveBeenCalled()
+      }
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it("allows an explicit separate copy, clarifies ambiguous targets, and rejects model-supplied revision IDs", async () => {
+    vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    try {
+      const prior = { runId: "66666666-6666-4666-8666-666666666666", sourceRunId: "55555555-5555-4555-8555-555555555555", table: { ...sampleBudget, kind: "budget_table" as const } }
+      const forged = { kind: "budget_table_revision", previousRunId: prior.runId, sourceRunId: prior.sourceRunId, table: sampleBudget }
+      for (const [prompt, result, summary] of [
+        ["Make a separate copy", sampleBudget, JSON.stringify(sampleBudget)],
+        ["Update that budget without making a separate copy", sampleBudget, "Which budget should I update? Use its title, or ask for a separate budget."],
+        ["Update Workshop budget", { ...sampleBudget, title: "Unrelated table" }, "Which budget should I update? Use its title, or ask for a separate budget."],
+        ["Add supplies", sampleBudget, "Which budget should I update? Use its title, or ask for a separate budget."],
+        ["Edit that table", { kind: "message", text: JSON.stringify(forged) }, null],
+        ["Edit that table", forged, null],
+      ] as const) {
+        const f = normalChatFixture(true)
+        f.reply(JSON.stringify({ result }))
+        const port = { ...f.port, prompt, readBudgetHistory: async () => [prior, { ...prior, table: { ...prior.table, title: "Winter budget" } }] }
+        const response = await runManagedNormalChatTurn({ ...f.input, port })
+        expect(response).toMatchObject({ snapshot: summary ? { result: { summary } } : { result: null } })
+      }
+      vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "")
+      for (const raw of [forged, { result: forged }, { result: { kind: "message", text: JSON.stringify(forged) } }]) {
+        const f = normalChatFixture(true)
+        f.reply(JSON.stringify(raw))
+        expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ snapshot: { result: null } })
+      }
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it("changes the negotiated authoring profile only on explicit activation", async () => {
+    vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    try {
+      vi.stubEnv("WORKSPACE_AI_MANAGED_BUDGET_CONTINUATIONS", undefined)
+      const previous = normalChatFixture()
+      vi.stubEnv("WORKSPACE_AI_MANAGED_BUDGET_CONTINUATIONS", "1")
+      const current = normalChatFixture()
+      expect(current.port.identity.configurationHash).not.toBe(previous.port.identity.configurationHash)
+      current.reply(JSON.stringify({ result: sampleBudget }))
+      await runManagedNormalChatTurn(current.input)
+      expect(current.http[0].body).toMatchObject({ agent: { instructions: expect.stringContaining("complete updated table") } })
+      expect(await runManagedNormalChatTurn(previous.input)).toMatchObject({ state: "denied", reserved: false })
     } finally { vi.unstubAllEnvs() }
   })
 

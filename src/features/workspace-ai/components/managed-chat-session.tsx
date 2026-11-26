@@ -21,7 +21,9 @@ import { parseUploadedCsvBudgetReply } from "../lib/uploaded-csv-budget"
 import type { ResearchConversationTurn } from "../lib/research-conversation"
 import { parseManagedFundingReply } from "../lib/managed-funding-reply"
 import { parseManagedDocumentDraft } from "../lib/managed-document-draft"
-import { parseManagedBudgetTable } from "../lib/managed-budget-table"
+import { conversationWorksheets } from "../lib/managed-chat-worksheet"
+import { ManagedChatWorksheet } from "./managed-chat-worksheet"
+import { threadBudgets } from "../lib/managed-budget-thread"
 import { parseManagedWidget } from "../lib/managed-widget"
 import { ManagedWidgetReply } from "./managed-widget-reply"
 import { ManagedFormQuestionRevision } from "./managed-form-question-revision"
@@ -31,6 +33,8 @@ import { ChatKitDocumentConsent, type DocumentProcessingApproval } from "./chatk
 import { WorkspaceChatSidebar } from "./chat-sidebar"
 import { ChatComposerPlaceholder, chatPanelClass } from "@/components/workspace/workspace-chat-loading"
 import { PlanningComposerSlot } from "./planning-composer-slot"
+import { quotedPrefix, type PassageAnchor } from "../lib/reply-passage"
+import { useManagedReplyPassage } from "./use-managed-reply-passage"
 import { ManagedChatComposer } from "./managed-chat-composer"
 import { ManagedChatCreditStatus } from "./managed-chat-credit-status"
 import { ManagedDocumentCard } from "./managed-document-card"
@@ -56,13 +60,18 @@ const limitReason = (reason: string | null) =>
   reason === "credits_unavailable" ? "The workspace has insufficient credits for this message. Your draft is preserved."
     : reason === "usage_limit" ? "A spending or usage limit has been reached. Your draft is preserved." : null
 
-function messageContent(text: string, sources: ComposerContextSelection[]) {
+function messageContent(text: string, sources: ComposerContextSelection[], prefix: string) {
   const content: Array<{ type: "input_text"; text: string } | { type: "input_tag"; id: string; data: { revision?: string } }> = []
   for (const token of text.split(/(@\{[^}]*\})/g)) {
     if (!token) continue
     const source = sources.find(item => item.token === token)
     if (source) content.push({ type: "input_tag", id: source.id, data: { revision: source.revision ?? undefined } })
     else content.push({ type: "input_text", text: token })
+  }
+  if (prefix) {
+    const first = content[0]
+    if (first?.type === "input_text") first.text = prefix + first.text
+    else content.unshift({ type: "input_text", text: prefix })
   }
   return content
 }
@@ -91,7 +100,12 @@ function budgetReceipt(turn: ResearchConversationTurn, file: ReturnType<typeof r
 
 function renderPrompt(prompt: string, turn: ResearchConversationTurn) {
   const file = readSubmittedFile(prompt)
-  if (!file) return prompt
+  if (!file) {
+    const quoted = /^((?:> [^\n]*\n)+)\n([\s\S]+)$/.exec(prompt)
+    if (!quoted) return prompt
+    return <><blockquote className="mb-2 border-s-2 border-muted-foreground/50 ps-2 text-sm text-muted-foreground">
+      {quoted[1].trimEnd().replace(/^> /gm, "")}</blockquote><span>{quoted[2]}</span></>
+  }
   const { name, content } = file.attachedText
   const receipt = budgetReceipt(turn, file)
   let cursor = 0
@@ -147,6 +161,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
   const [sourcePickerVersion, setSourcePickerVersion] = useState(0)
   const run = useRef<{ id: string; controller: AbortController; text: string; proof?: string } | null>(null)
   const alive = useRef(true), submitLock = useRef(false), quoteVersion = useRef(0)
+  const sessionFrame = useRef<HTMLDivElement>(null)
   const composerField = useRef<HTMLTextAreaElement>(null)
   const restoreFocusAfterStop = useRef(false)
   const draftRef = useRef(draft)
@@ -235,26 +250,31 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     // The receipt identity and target own recovery; rendering the chat must not start another read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [receipt && receipt.id, verified, scope, selection, target])
+  const passage = useManagedReplyPassage(sessionFrame, draft?.quoted, verified, conversation, () => {
+    change({ quoted: null })
+    setError("The quoted passage is no longer available.")
+  })
+  const prefix = quotedPrefix(passage)
   const canQuote = verified && Boolean(selection && draft && !draft.attempt && !draft.parts) &&
     !disabled && !sending && !reviewBusy && !planningComposer?.intent
-  function quoteReply(text: string) {
+  function quoteReply(turnId: string, text: string, anchor: PassageAnchor) {
     const current = draftRef.current
     if (!canQuote || !current || !text.trim()) return
-    const passage = text.trim().split(/\r?\n/).map(line => "> " + line).join("\n")
-    const next = passage + "\n\n" + current.text
-    if (next.length > 2000) {
+    if (quotedPrefix(text).length + Math.max(1, current.text.length) > 2000) {
       setError("Select a shorter passage to fit your message.")
       return
     }
-    change({ text: next })
+    change({ quoted: { turnId, anchor } })
     setError("")
     requestAnimationFrame(() => {
       const field = composerField.current
-      if (!field || field.value !== next) return
+      if (!field) return
       field.focus({ preventScroll: true })
-      field.setSelectionRange(next.length, next.length)
+      field.setSelectionRange(field.value.length, field.value.length)
     })
   }
+  const worksheets = useMemo(() => conversationWorksheets(conversation.turns), [conversation.turns])
+  const budgets = useMemo(() => threadBudgets(conversation.turns), [conversation.turns])
   const current = conversation.turns.at(-1)
   const lastWorkReceipt = useRef<string | undefined>(undefined)
   const workReceipt = current && !current.unavailable && parseManagedFundingReply(current.summary ?? "")?.workAdded ? current.id : undefined
@@ -273,6 +293,8 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
   const financialReason = limitReason(reason)
   async function send(sources: ComposerContextSelection[]) {
     if (!draft || !verified || !approved || !quote || disabled || !draft.text.trim() || awaiting || reviewBusy || submitLock.current || financialReason) return
+    if (draft.quoted && !passage) return
+    if (prefix.length + draft.text.length > 2000) return setError("Shorten your message or remove the quoted passage.")
     if (quote.billingMode && sources.length && (!quote.nativeContext || sources.length !== 1 || !sources[0].id.startsWith("document:")))
       return setError("Choose one available workspace document for this chat.")
     const id = draft.attempt ?? (selection ? crypto.randomUUID() : draft.id)
@@ -296,7 +318,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
           "x-chat-quote": JSON.stringify({ maximumCredits: quote.maximumCredits, tariffVersion: quote.tariffVersion, billingMode: quote.billingMode,
             ...(quote.embedding ? { embeddingApproval: approval!.tariffVersion, approvalParent: parent } : {}) }) },
         body: JSON.stringify({ type: selection ? "threads.add_user_message" : "threads.create", params: {
-          ...(selection ? { thread_id: selection } : {}), input: { content: messageContent(draft.text, sources), attachments: draft.attachment ? [draft.attachment] : [], inference_options: {} } } }),
+          ...(selection ? { thread_id: selection } : {}), input: { content: messageContent(draft.text, sources, prefix), attachments: draft.attachment ? [draft.attachment] : [], inference_options: {} } } }),
       })
       if ([400, 403, 409, 413, 422].includes(response.status)) {
         const result = await response.json().catch(() => null)
@@ -390,7 +412,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
   const showHistoryStatus = checkingAccess || Boolean(conversation.error) || (!verified && !sending)
   const loadingChat = showHistoryStatus && !historyError
   if (signedOut) return null
-  return <div data-workspace-chatkit data-workspace-chat-session="true" className={`${styles.session} nodrag nopan nowheel flex w-full min-w-0 flex-col gap-2`}>
+  return <div ref={sessionFrame} data-workspace-chatkit data-workspace-chat-session="true" className={`${styles.session} nodrag nopan nowheel flex w-full min-w-0 flex-col gap-2`}>
     <WorkspaceChatSidebar conversation={conversation} disabled={disabled || sending || reviewBusy || conversation.error === chatRoleRequired}
       onNew={() => { conversation.clear(); select(null) }} onDeleted={() => { removeManagedChatDraft(scope, selection); conversation.clear(); select(null) }} />
     {hasTranscript && <Button type="button" variant="ghost" size="icon" className="size-7 self-end rounded-full [@media(pointer:coarse)]:size-11" data-chatkit-disclosure
@@ -400,16 +422,19 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     {(hasTranscript || !verified) && !loadingChat && <div id={panelId} className="border border-transparent text-foreground" hidden={minimized}>
       <div className={chatPanelClass}>
         {showHistoryStatus ? <div className="grid h-full place-items-center">{historyError}</div> : (
-        <ResearchConversationView conversation={conversation} currentPrompt={draft?.text ?? ""} pending={sending} onOpenPlan={onOpenPlan} renderPrompt={renderPrompt}
+        <ResearchConversationView conversation={conversation} currentPrompt={prefix + (draft?.text ?? "")} pending={sending} onOpenPlan={onOpenPlan} renderPrompt={renderPrompt}
           renderActivity={turn => turn.id === lastActivity?.runId && <ManagedChatActivityDetails steps={lastActivity.steps} />}
           renderReply={turn => {
             const summary = turn.summary ?? ""
             const budget = budgetReceipt(turn, readSubmittedFile(turn.prompt))
             if (budget) return <UploadedCsvBudgetReply runId={turn.id} receipt={budget} />
-            const budgetTable = parseManagedBudgetTable(summary)
-            if (budgetTable) return <ManagedBudgetTablePreview draft={budgetTable} organizationId={organizationId} canvasId={canvasId} runId={turn.id} />
+            if (budgets.has(turn.id)) {
+              const budget = budgets.get(turn.id)
+              return budget ? <ManagedBudgetTablePreview draft={budget.versions[budget.versions.length - 1].table}
+                versions={budget.versions} organizationId={organizationId} canvasId={canvasId} runId={budget.sourceRunId} /> : null
+            }
             const funding = parseManagedFundingReply(summary)
-            if (funding) return <ResearchChatReply text={funding.text} sources={turn.sources} onQuote={canQuote ? quoteReply : undefined} />
+            if (funding) return <ResearchChatReply text={funding.text} sources={turn.sources} quoteTurnId={turn.id} onQuote={canQuote ? (text, anchor) => quoteReply(turn.id, text, anchor) : undefined} />
             const documentDraft = parseManagedDocumentDraft(summary)
             if (documentDraft) return <ManagedDocumentCard key={turn.id} runId={turn.id} organizationId={organizationId}
               canvasId={canvasId} draft={documentDraft} disabled={disabled || sending} />
@@ -420,7 +445,10 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
               return <ManagedPlanFormPreview runId={turn.id} organizationId={organizationId} canvasId={canvasId} summary={summary} />
             const widget = parseManagedWidget(summary)
             if (widget) return <ManagedWidgetReply widget={widget} sources={turn.sources} />
-            return <ResearchChatReply text={summary} sources={turn.sources} onQuote={canQuote ? quoteReply : undefined} />
+            const worksheet = worksheets.get(turn.id)
+            return <ResearchChatReply text={summary} worksheet={worksheet && { ...worksheet,
+              content: worksheet.sheet && <ManagedChatWorksheet sheet={worksheet.sheet} scope={[userId, organizationId, canvasId ?? "default", turn.rootId].join(":")} />,
+            }} sources={turn.sources} quoteTurnId={turn.id} onQuote={canQuote ? (text, anchor) => quoteReply(turn.id, text, anchor) : undefined} />
           }}
           panel={sending && !(current && current.id === run.current?.id && current.summary) && (partial.trim() && !partial.trimStart().startsWith("{")
             ? <><ManagedChatActivityDetails steps={activity} /><ResearchChatReply text={partial} streaming /></>
@@ -440,9 +468,9 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
       </p>
     </div>}
     <PlanningComposerSlot inlineObjective={Boolean(verified && draft)} disabled={disabled || sending || reviewBusy}>
-    {verified && draft ? <ManagedChatComposer placeholder="Let's get to work..." field={composerField} key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
+    {verified && draft ? <ManagedChatComposer placeholder="Let's get to work..." field={composerField} passage={passage} key={selection ?? "new"} target={target} root={selection} draft={draft} change={change}
       commands={commands} openDocument={openDocument} frozen={disabled || sending || reviewBusy || !verified}
-      sources={quote?.billingMode ? (quote.nativeContext ? "native" : "none") : "all"} sendDisabled={!quote || !approved || Boolean(financialReason) || Boolean(awaiting)}
+      sources={quote?.billingMode ? (quote.nativeContext ? "native" : "none") : "all"} sendDisabled={Boolean(draft.quoted && !passage) || !quote || !approved || Boolean(financialReason) || Boolean(awaiting)}
       running={sending} stopping={stopping} sourcePickerVersion={sourcePickerVersion} onStop={() => void stop()} onSend={refs => void send(refs)} error={setError} /> : <ChatComposerPlaceholder unavailable={Boolean(historyError)} contextBar={Boolean(workComposer)} />}
     </PlanningComposerSlot>
   </div>

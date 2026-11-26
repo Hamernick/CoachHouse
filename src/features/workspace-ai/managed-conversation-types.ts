@@ -310,6 +310,7 @@ export type ManagedChatPort = {
   readonly prompt: string
   /** Prove every prior immutable prompt was attachment-free before emitting live prose. */
   verifyFileFreeHistory?: () => Promise<boolean>
+  readBudgetHistory?: () => Promise<import("./lib/managed-budget-table-revision").ManagedBudgetVersion[] | null>
   /** Present only for the separately authorized question profile. */
   readonly questions?: ManagedQuestionPort
   /** Persisted disclosure dependencies; retained even after composer deselection. */

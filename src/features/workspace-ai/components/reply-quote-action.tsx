@@ -1,11 +1,11 @@
 "use client"
 
-import { useEffect, useState, type RefObject } from "react"
+import { useEffect, useState, type RefObject, type KeyboardEvent } from "react"
 import QuoteIcon from "lucide-react/dist/esm/icons/quote"
 import { Button } from "@/components/ui/button"
-import { ReplyAction } from "./reply-actions"
+import { captureReplyPassage, type PassageAnchor } from "../lib/reply-passage"
 
-type Passage = { text: string; left: number; top: number }
+type Passage = { anchor: PassageAnchor; text: string; left: number; top: number }
 type Listener = (selection: Selection | null) => void
 const listeners = new Map<Element, Listener>()
 let activeBody: Element | null = null
@@ -36,20 +36,8 @@ function passageFor(body: HTMLElement, selection: Selection): Passage | null {
   const range = selection.getRangeAt(0)
   if (!body.contains(range.startContainer) || !body.contains(range.endContainer)) return null
   if (elementFor(range.startContainer)?.closest("[data-quote-exclude]") || elementFor(range.endContainer)?.closest("[data-quote-exclude]")) return null
-  const excluded = [...body.querySelectorAll("[data-quote-exclude]")].filter(control => range.intersectsNode(control))
-  let text = selection.toString()
-  if (excluded.length) {
-    const tail = range.cloneRange()
-    const pieces = excluded.map(control => {
-      const part = tail.cloneRange()
-      part.setEndBefore(control)
-      tail.setStartAfter(control)
-      return part.toString()
-    })
-    text = [...pieces, tail.toString()].map(part => part.trim()).filter(Boolean).join("\n\n")
-  }
-  text = text.trim()
-  if (!text) return null
+  const captured = captureReplyPassage(body, range)
+  if (!captured) return null
   const frame = body.closest<HTMLElement>("[data-reply-frame]")
   if (!frame) return null
   const end = range.cloneRange()
@@ -57,11 +45,31 @@ function passageFor(body: HTMLElement, selection: Selection): Passage | null {
   const endpoint = end.getBoundingClientRect()
   const at = endpoint.height ? endpoint : range.getBoundingClientRect()
   const container = frame.getBoundingClientRect()
-  return { text, left: Math.max(0, Math.min(at.left - container.left, container.width - 126)), top: at.bottom - container.top + 4 }
+  return { ...captured, left: Math.max(0, Math.min(at.left - container.left, container.width - 126)), top: at.bottom - container.top + 4 }
 }
 
-export function ReplyQuoteAction({ body, text, onQuote }: {
-  body: RefObject<HTMLDivElement | null>; text: string; onQuote: (text: string) => void
+export function navigateReplySelection(event: KeyboardEvent<HTMLDivElement>) {
+  const body = event.currentTarget
+  if (event.target !== body || event.nativeEvent.isComposing) return
+  const selected = document.getSelection()
+  if (!selected) return
+  if (event.key === "Tab" && !event.shiftKey && !selected.isCollapsed && body.contains(selected.focusNode)) {
+    const action = body.closest("[data-reply-frame]")?.querySelector<HTMLButtonElement>("[data-quote-selection]")
+    if (action) { event.preventDefault(); action.focus() }
+    return
+  }
+  if (event.altKey || event.metaKey || event.ctrlKey || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return
+  if (typeof selected.modify !== "function") return
+  const forward = event.key === "ArrowRight" || event.key === "ArrowDown"
+  const vertical = event.key === "ArrowUp" || event.key === "ArrowDown"
+  if (!body.contains(selected.focusNode) || !body.contains(selected.anchorNode)) selected.collapse(body, forward ? 0 : body.childNodes.length)
+  event.preventDefault()
+  selected.modify(event.shiftKey ? "extend" : "move", forward ? "forward" : "backward", vertical ? "line" : "character")
+  if (!body.contains(selected.focusNode)) selected.extend(body, forward ? body.childNodes.length : 0)
+}
+
+export function ReplyQuoteAction({ body, onQuote }: {
+  body: RefObject<HTMLDivElement | null>; onQuote: (text: string, anchor: PassageAnchor) => void
 }) {
   const [passage, setPassage] = useState<Passage | null>(null)
   useEffect(() => {
@@ -82,18 +90,15 @@ export function ReplyQuoteAction({ body, text, onQuote }: {
     }
   }, [body])
 
-  function quote(value: string) {
+  function quote(value: Passage) {
     document.getSelection()?.removeAllRanges()
     setPassage(null)
-    onQuote(value)
+    onQuote(value.text, value.anchor)
   }
-  return <>
-    {passage && <Button type="button" variant="secondary" size="sm" aria-label="Quote in chat"
+  return passage && <Button type="button" data-quote-selection="" variant="secondary" size="sm" aria-label="Quote in chat"
       className="nodrag nopan absolute z-20 gap-1.5 border bg-popover text-popover-foreground shadow-md"
       style={{ left: passage.left, top: passage.top }}
       onPointerDown={event => event.preventDefault()}
       onKeyDown={event => { if (event.key === "Escape") { document.getSelection()?.removeAllRanges(); setPassage(null) } }}
-      onClick={() => quote(passage.text)}><QuoteIcon aria-hidden />Quote in chat</Button>}
-    <ReplyAction label="Quote reply in chat" tooltip="Quote full reply in chat" onClick={() => quote(text)}><QuoteIcon aria-hidden /></ReplyAction>
-  </>
+      onClick={() => quote(passage)}><QuoteIcon aria-hidden />Quote in chat</Button>
 }

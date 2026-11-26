@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { quotedReplySchema } from "./reply-passage"
 import { composerContextReferenceSchema, type ComposerContextReference, type ComposerContextSelection } from "@/lib/workspace/composer-context"
 import { composerDraftStorage, type ConversationComposerScope } from "./conversation-composer-draft"
 
@@ -8,6 +9,7 @@ const segments = z.array(z.union([z.string().max(2000), composerContextReference
 export type DraftSegments = z.infer<typeof segments>
 const draftSchema = z.strictObject({
   id: z.uuid(), text: z.string().max(2000), attachment: privateAttachment.nullable(), attempt: z.uuid().nullable(),
+  quoted: quotedReplySchema.nullable().optional(),
   fileName: attachmentName.nullable().default(null), parts: segments.nullable().default(null),
 })
 export type ManagedChatDraft = z.infer<typeof draftSchema> & { refs: Pick<ComposerContextSelection,"id" | "revision" | "token">[] }
@@ -45,7 +47,7 @@ export function saveManagedChatDraft(scope: ConversationComposerScope, root: str
   // the current signed-in actor can read each exact source revision again.
   const parts = draftSegments(draft)
   const stored = { id: draft.id, text: parts ? "" : draft.text, parts, attachment: draft.attachment,
-    fileName: draft.fileName, attempt: draft.attempt }
+    fileName: draft.fileName, attempt: draft.attempt, quoted: draft.quoted }
   try { composerDraftStorage()?.setItem(key(scope, root), JSON.stringify(stored)) }
   catch { /* React keeps the current edit. */ }
 }

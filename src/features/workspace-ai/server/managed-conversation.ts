@@ -23,7 +23,7 @@ import { resolveCoreDocumentSource } from "@/lib/roadmap/core-document-source"
 import { nativeDocumentKnowledgeRecord } from "./knowledge-records"
 import { knowledgeFingerprint } from "./research-dependencies"
 import { knowledgeDisclosure } from "./knowledge-evidence"
-import { managedHistoryWithoutAttachments } from "./managed-stream-history"
+import { managedHistoryWithoutAttachments, readManagedBudgetHistory } from "./managed-stream-history"
 import { ResearchRecoveryError } from "./research-recovery"
 import type { ManagedConversationConfiguration, ManagedNativeContextBinding, ManagedNativeContextPrepared, ManagedNativeContextDenied, ManagedNativeContextUnknown } from "../managed-conversation-types"
 
@@ -176,6 +176,7 @@ function conversationPort({ identity, prompt, previousResponseCanceled, canvasId
     reserve,
     readAuthority,
     verifyFileFreeHistory: () => managedHistoryWithoutAttachments(identity, canvasId),
+    readBudgetHistory: () => readManagedBudgetHistory(identity, canvasId),
     async claim({ kind }) {
       if (!claimInput) return { state: "existing", runId: scope.runId, dispatch: false }
       try {

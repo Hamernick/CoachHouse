@@ -7,6 +7,10 @@ import { runDataViewCommand } from "../source-actions"
 
 const DATA_VIEW_CHANGED = "coach-house:data-view-changed"
 
+export function notifyDataViewChanged(organizationId: string, viewId: string) {
+  window.dispatchEvent(new CustomEvent(DATA_VIEW_CHANGED, { detail: { organizationId, viewId } }))
+}
+
 export function useWorkspaceDataViewsController(organizationId: string, viewId: string, pauseRefresh = false, grid?: { canvasId?: string }) {
   const [data, setData] = useState<DataViewPage | null>(null)
   const [page, setPage] = useState(0)
@@ -84,9 +88,7 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
       }
       onReceipt?.(result.data)
       setUncertain(null)
-      if ("viewId" in command) window.dispatchEvent(new CustomEvent(DATA_VIEW_CHANGED, {
-        detail: { organizationId: command.organizationId, viewId: command.viewId },
-      }))
+      if ("viewId" in command) notifyDataViewChanged(command.organizationId, command.viewId)
       if (command.action === "save_view" && page !== 0) setPage(0)
       else await load()
       return true
