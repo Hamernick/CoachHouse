@@ -4,7 +4,7 @@ import type { ResearchContext } from "@/features/workspace-ai/server/research-co
 import type { ResearchDependencies, ResearchRequest, ResearchResult, ResearchSource } from "@/features/workspace-ai/research-types"
 import { mergeConversationDependencies } from "@/features/workspace-ai/lib/research-conversation"
 const mocks = vi.hoisted(() => ({ canvas: vi.fn(), read: vi.fn(), snapshot: vi.fn(), rpc: vi.fn(), draft: vi.fn(), access: vi.fn(), context: vi.fn() }))
-vi.mock("@/features/ai-credits", () => ({ readAiRun: mocks.read }))
+vi.mock("@/features/ai-credits", async () => ({ readAiRun: mocks.read, priceAiUsage: (await import("@/features/ai-credits/lib")).priceAiUsage }))
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: (name: string, args: unknown) => name === "read_workspace_canvas_projection" ? mocks.canvas(args) : mocks.rpc(name, args) }) }))
 vi.mock("@/features/workspace-ai/server/research-run", () => ({ readResearchRun: mocks.snapshot, researchRunSchema: { parse: (value: unknown) => value } }))
 vi.mock("@/features/workspace-ai/server/research-output-draft", () => ({ readResearchOutputDraft: mocks.draft }))
@@ -107,7 +107,7 @@ it("restores managed answers through the real stored-run parser without relaxing
     }
     mocks.read.mockResolvedValue(managed)
     expect((await getWorkspaceConversation(target, ID(1))).turns?.[0]).toMatchObject({
-      prompt: "Plan a garden", summary: answer.summary, unavailable: false,
+      prompt: "Plan a garden", summary: answer.summary, unavailable: false, managedChat: true,
     })
     expect(mocks.access).toHaveBeenCalledWith(context, answer, "history")
     expect(actual.researchRunSchema.safeParse({ ...managed, target: { ...managed.target, runtime: "unknown" } }).success).toBe(false)

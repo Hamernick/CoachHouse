@@ -9,7 +9,7 @@ export type ManagedChatDisplayEvent =
 
 export async function readManagedChatStream(response: Response, runId: string, display: (event: ManagedChatDisplayEvent) => void) {
   if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
-    throw new Error("Chat could not start. Check the saved conversation.")
+    throw new Error("The reply was interrupted. Checking for a saved response…")
   }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = "", terminal = false
@@ -31,7 +31,7 @@ export async function readManagedChatStream(response: Response, runId: string, d
       if (!Array.isArray(content) || !content.every(part => typeof part?.text === "string")) throw new Error("Invalid chat response.")
       terminal = true
       display({ kind: "complete", text: content.map(part => part.text).join("") })
-    } else if (event.type === "error" && !terminal) throw new Error("Check the saved chat for the current run status.")
+    } else if (event.type === "error" && !terminal) throw new Error("The reply was interrupted. Checking for a saved response…")
   }
   try {
     for (;;) {
@@ -45,7 +45,7 @@ export async function readManagedChatStream(response: Response, runId: string, d
       if (buffer.length > 100_000) throw new Error("Chat event exceeded its limit.")
       if (done) { if (buffer.trim()) frame(buffer); break }
     }
-    if (!terminal) throw new Error("Connection interrupted. Check the saved conversation.")
+    if (!terminal) throw new Error("The reply was interrupted. Checking for a saved response…")
   } finally {
     await reader.cancel().catch(() => {})
     reader.releaseLock()

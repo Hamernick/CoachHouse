@@ -298,16 +298,18 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
           if (event.reason === "sources_changed") rejectChangedSources()
           else change({ attempt: null })
           if (event.reason === "staging_capacity_busy") { setQuote(null); setError("") }
-          if (event.reason === "conversation_changed") setError("This chat is unavailable. Reopen it or start a new chat.")
         } else { confirmed = true; if (event.kind === "complete") setPartial(event.text) }
       })
     } catch (cause) {
       if (alive.current && run.current === active && !active.controller.signal.aborted)
-        setError(cause instanceof Error ? cause.message : "Check the saved chat for this turn.")
+        setError(cause instanceof Error ? cause.message : "The reply was interrupted. Checking for a saved response…")
     } finally {
       cancelAnimationFrame(frame)
       if (alive.current && run.current === active) {
-        if (denial === "conversation_changed") await refreshAccess()
+        if (denial === "conversation_changed") {
+          await refreshAccess()
+          if (alive.current && run.current === active) setError("This message wasn’t sent because the conversation changed.")
+        }
         if (!denial) {
           // An interrupted transport may still have charged or saved the turn.
           // Resolve by this exact identity. A retry retains it if no receipt is visible.

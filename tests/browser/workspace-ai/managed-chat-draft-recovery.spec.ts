@@ -130,3 +130,23 @@ test("loading retains the composer footprint and new chats have no disclosure", 
   await expect(minimize).toHaveCount(0)
   await expect(open).toHaveCount(0)
 })
+
+test("an unsent follow-up keeps its draft and explains a conversation conflict", async ({ page }) => {
+  await serveChats(page)
+  let submits = 0
+  await page.route("**/api/workspace-ai/chatkit", route => {
+    submits++
+    const run = route.request().headers()["x-chat-run"]
+    const effect = { type: "client_effect", name: "admission_denied", data: { run, reason: "conversation_changed" } }
+    return route.fulfill({ contentType: "text/event-stream", body: "data: " + JSON.stringify(effect) + "\n\n" })
+  })
+  await page.goto(url(primary))
+  await page.getByRole("button", { name: "Garden", exact: true }).click()
+  const editor = page.getByRole("textbox", { name: "Message" })
+  await editor.fill("Update the program budget")
+  await editor.press("Enter")
+  await expect(page.getByText("This message wasn’t sent because the conversation changed.")).toBeVisible()
+  await expect(editor).toHaveValue("Update the program budget")
+  await expect(editor).toBeEditable()
+  expect(submits).toBe(1)
+})

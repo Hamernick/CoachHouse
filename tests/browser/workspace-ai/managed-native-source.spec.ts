@@ -129,7 +129,7 @@ test("one selected native section cites the current passage and fences revoked c
   authorized = false
   await editor.fill(question)
   await send.click()
-  await expect(page.getByText("This chat is unavailable. Reopen it or start a new chat.", { exact: true })).toBeVisible()
+  await expect(page.getByText("This message wasn’t sent because the conversation changed.", { exact: true })).toBeVisible()
   expect(submissions[3]).toEqual({ root: nativeRoot, parts: [{ type: "input_text", text: question }] })
   expect(settled).toHaveLength(2)
   await expect(citation).toHaveCount(0)

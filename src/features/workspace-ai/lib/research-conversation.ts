@@ -26,6 +26,7 @@ export type ResearchConversationEntry = z.infer<typeof researchConversationEntry
 export { recentChatPage } from "./recent-chat-page"
 
 export type ResearchConversationTurn = ResearchConversationEntry & {
+  managedChat?: true
   messages?: ConversationMessage[]
   sources?: ResearchResult["sources"]
   savedPlan?: { id: string; title: string; description: string | null }

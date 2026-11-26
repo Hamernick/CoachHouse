@@ -81,6 +81,37 @@ describe("native source recovery through the custom chat transport", () => {
     expect(await reply.text()).toBe('{"error":true}\n')
   })
 
+  it("continues a managed chat at its saved revision after an unrelated canvas change", async () => {
+    const root = ID(93), saved = { ...scope, revision: 24 }
+    mocks.history.mockResolvedValue({ turns: [{ id: root, rootId: root, target: saved, unavailable: false, managedChat: true }] })
+    const result = { target: saved, runId: ID(92), responseKind: "answer", title: "Budget", summary: "Your budget is ready.",
+      questions: [], decisions: [], items: [], sources: [], dependencies: { version: 1, contextFingerprint: "a".repeat(64), records: [] } }
+    mocks.execute.mockResolvedValue(Response.json({ run: { version: 1, id: ID(92), status: "succeeded", credits: 0,
+      result, resultRevision: 1, applicability: "read_only" } }))
+    const reply = await executeChatKitTurn(await request(root))
+    expect(JSON.parse(await reply.text())).toMatchObject({ answer: result.summary })
+    expect(mocks.context).toHaveBeenCalledWith(scope, false)
+    expect(mocks.nextTurn).not.toHaveBeenCalled()
+    expect(mocks.execute).toHaveBeenCalledTimes(1)
+    const forwarded: Request = mocks.execute.mock.calls[0][0]
+    expect(await forwarded.json()).toMatchObject({ target: saved, parentRunId: root, id: ID(92) })
+  })
+
+  it("refuses a managed parent from a different canvas before dispatch", async () => {
+    const root = ID(93)
+    mocks.history.mockResolvedValue({ turns: [{ id: root, rootId: root, target: { ...scope, canvasId: ID(94) }, managedChat: true }] })
+    expect(await (await executeChatKitTurn(await request(root))).text()).toBe('{"admissionDenied":"conversation_changed"}\n')
+    expect(mocks.execute).not.toHaveBeenCalled()
+  })
+
+  it("reports a failed plan preflight as an unsent message", async () => {
+    const root = ID(93)
+    mocks.history.mockResolvedValue({ turns: [{ id: root, rootId: root, applied: true, managedChat: true }] })
+    mocks.nextTurn.mockResolvedValue({ error: "Plan changed" })
+    expect(await (await executeChatKitTurn(await request(root))).text()).toBe('{"admissionDenied":"conversation_changed"}\n')
+    expect(mocks.execute).not.toHaveBeenCalled()
+  })
+
   it("refuses an unavailable parent before trying to start or reserve research", async () => {
     const root = ID(93)
     mocks.history.mockResolvedValue({ turns: [{ id: root, unavailable: true }] })
