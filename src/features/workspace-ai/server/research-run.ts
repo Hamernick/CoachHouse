@@ -188,7 +188,7 @@ async function managedChatResponse(result: ManagedNormalChatResult, id: string, 
  * Selecting managed chat never falls back to the legacy generation path. */
 async function handleManagedWorkspaceChat(request: Request, input: import("../research-types").ResearchRequest,
   deployment: ReturnType<typeof managedNormalChatDeployment>, reportPhase?: (phase: ResearchPhase) => void,
-  onAnswerDelta?: (delta: string) => void, addFundingToWork?: AddChatFundingToWork, uploadedBudget?: UploadedBudgetSource) {
+  onAnswerDelta?: (delta: string) => void, addFundingToWork?: AddChatFundingToWork, uploadedBudget?: UploadedBudgetSource, onActivity?: (text: string) => void) {
   const headers = { "Cache-Control": "no-store" }
   if (!deployment.configuration.generationEnabled || (deployment.fundingEnabled && !addFundingToWork)) return Response.json({ error: "Chat is unavailable.", failure: { code: "ai_disabled" }, reserved: false }, { status: 409, headers })
   if ((deployment.stagingRequested && !deployment.configuration.staging)
@@ -250,7 +250,7 @@ async function handleManagedWorkspaceChat(request: Request, input: import("../re
     } }
     const execute = async () => {
       try {
-      const result = await runManagedNormalChatTurn({ port: admittedPort, onAnswerDelta,
+      const result = await runManagedNormalChatTurn({ port: admittedPort, onAnswerDelta, onActivity,
         ...(budgetReply ? { budgetReply } : {}), configuration: deployment.configuration, providerProjectId: deployment.providerProjectId,
         loadClient: () => loadManagedNormalChatClient(deployment.providerProjectId), questionsEnabled: deployment.questionsEnabled, localSurface: deployment.localSurface,
         ...(native ? { nativeDisclosure: native.disclosure } : {}), ...(funding ? { funding } : {}) })
@@ -267,7 +267,12 @@ async function handleManagedWorkspaceChat(request: Request, input: import("../re
           const heartbeat = setInterval(() => phase("planning"), 10_000)
           try { return await execute() } finally { clearInterval(heartbeat) }
         })
-    if (admission.state === "reserved") reportPhase?.("planning")
+    if (admission.state === "reserved") {
+      if (onActivity) {
+        if (budgetReply) onActivity("Read the attached spreadsheet")
+        else if (native) onActivity(native.disclosure.title ? `Read “${native.disclosure.title}”` : "Read the selected document")
+      } else reportPhase?.("planning")
+    }
     return execute()
   } catch (error) {
     if (error instanceof Error && "reason" in error && error.reason === "profile_changed")
@@ -328,7 +333,7 @@ export function handleWorkspaceResearch(request: Request, addFundingToWork?: Add
 }
 
 export async function executeWorkspaceResearch(request: Request, reportPhase?: (phase: ResearchPhase) => void,
-  onAnswerDelta?: (delta: string) => void, addFundingToWork?: AddChatFundingToWork, uploadedBudget?: UploadedBudgetSource) {
+  onAnswerDelta?: (delta: string) => void, addFundingToWork?: AddChatFundingToWork, uploadedBudget?: UploadedBudgetSource, onActivity?: (text: string) => void) {
   const headers={"Cache-Control":"no-store"}
   if(request.headers.get("origin")!==new URL(request.url).origin) return Response.json({error:"Request origin not allowed."},{status:403,headers})
   let reserved:string|null=null, reservationAttempt:string|null=null, responseId:string|null=null
@@ -354,7 +359,7 @@ export async function executeWorkspaceResearch(request: Request, reportPhase?: (
       try { return researchRequestSchema.parse(body) }
       catch { throw new ResearchRecoveryError("invalid_request") }
     })()
-    if (managed.selected) return handleManagedWorkspaceChat(request, input, managed, reportPhase, onAnswerDelta, addFundingToWork, uploadedBudget)
+    if (managed.selected) return handleManagedWorkspaceChat(request, input, managed, reportPhase, onAnswerDelta, addFundingToWork, uploadedBudget, onActivity)
     if (input.billingMode === "staging_allowance") return Response.json({ error: "Chat is unavailable.", failure: { code: "staging_not_authorized" }, reserved: false }, { status: 409, headers })
     const context=await loadResearchContext(input.target), {config,documentEmbedding}=resolveDocumentEmbeddingConfig(researchConfig(input.publicResearch),configuredDocumentEmbedding())
     if(input.tariffVersion!==config.tariff.version || input.maximumCredits!==config.maxCredits

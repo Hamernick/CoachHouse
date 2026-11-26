@@ -36,6 +36,8 @@ import { ManagedChatCreditStatus } from "./managed-chat-credit-status"
 import { ManagedDocumentCard } from "./managed-document-card"
 import { ManagedBudgetTablePreview } from "./managed-budget-table-preview"
 import { ManagedPlanFormPreview } from "./managed-plan-form-preview"
+import { usePlanningComposer } from "@/components/workspace/planning-composer-context"
+import { ManagedChatActivity, ManagedChatActivityDetails } from "./managed-chat-activity"
 import { ResearchChatReply } from "./research-chat-response"
 import { ResearchConversationView } from "./research-conversation-view"
 import { useResearchConversation } from "./use-research-conversation"
@@ -127,6 +129,7 @@ function UploadedCsvBudgetReply({ runId, receipt }: { runId: string; receipt: No
 
 export function ManagedChatSession({ userId, organizationId, canvasId, revision, disabled, commands, openDocument, onOpenPlan, onWorkAdded, onProposal }: Props) {
   const workComposer = useContext(WorkComposerContext)
+  const planningComposer = usePlanningComposer()
   const scope = useMemo(() => ({ userId, organizationId, canvasId }), [userId, organizationId, canvasId])
   const target = useMemo(() => ({ mode: "new_objective" as const, organizationId, canvasId, revision }), [organizationId, canvasId, revision])
   const panelId = useId()
@@ -139,7 +142,8 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
   const [selection, setSelection] = useState<string | null>(null)
   const [draft, setDraft] = useState<ManagedChatDraft | null>(null)
   const [sending, setSending] = useState(false), [stopping, setStopping] = useState(false)
-  const [partial, setPartial] = useState(""), [activity, setActivity] = useState("")
+  const [partial, setPartial] = useState(""), [activity, setActivity] = useState<string[]>([])
+  const [lastActivity, setLastActivity] = useState<{ runId: string; steps: string[] } | null>(null)
   const [sourcePickerVersion, setSourcePickerVersion] = useState(0)
   const run = useRef<{ id: string; controller: AbortController; text: string; proof?: string } | null>(null)
   const alive = useRef(true), submitLock = useRef(false), quoteVersion = useRef(0)
@@ -184,18 +188,19 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
   }, undefined, () => readConversationSelection(scope), () => { if (!submitLock.current) select(null) })
   async function refreshAccess() {
     const version = ++accessVersion.current
-    setCheckingAccess(true); setPartial(""); setActivity(""); setApproval(null)
+    setCheckingAccess(true); setLastActivity(null); setPartial(""); setActivity([]); setApproval(null)
     run.current?.controller.abort()
     await Promise.all([conversation.retry(), refreshQuote()])
     if (alive.current && version === accessVersion.current) setCheckingAccess(false)
   }
   const revalidateAccess = useEffectEvent(refreshAccess)
   useEffect(() => subscribeWorkspaceAccessChanged(organizationId, () => { void revalidateAccess() }), [organizationId])
-  function select(thread: string | null) {
+  function select(thread: string | null, finishingTurn = false) {
     if (thread === null) minimize(false)
     writeConversationSelection(scope, thread)
     if (thread !== selection) { draftRef.current = null; setDraft(null) }
-    setSelection(thread); setApproval(null); setPartial(""); setActivity(""); setError("")
+    setSelection(thread); setApproval(null); setError("")
+    if (!finishingTurn) { setPartial(""); setActivity([]); if (thread !== selection) setLastActivity(null) }
   }
   const verified = !checkingAccess && conversation.entriesLoaded && !conversation.error &&
     (selection === null ? conversation.rootId === null && (!conversation.loading || draft !== null) : conversation.rootId === selection && conversation.turns.some(turn => !turn.unavailable))
@@ -230,6 +235,26 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     // The receipt identity and target own recovery; rendering the chat must not start another read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [receipt && receipt.id, verified, scope, selection, target])
+  const canQuote = verified && Boolean(selection && draft && !draft.attempt && !draft.parts) &&
+    !disabled && !sending && !reviewBusy && !planningComposer?.intent
+  function quoteReply(text: string) {
+    const current = draftRef.current
+    if (!canQuote || !current || !text.trim()) return
+    const passage = text.trim().split(/\r?\n/).map(line => "> " + line).join("\n")
+    const next = passage + "\n\n" + current.text
+    if (next.length > 2000) {
+      setError("Select a shorter passage to fit your message.")
+      return
+    }
+    change({ text: next })
+    setError("")
+    requestAnimationFrame(() => {
+      const field = composerField.current
+      if (!field || field.value !== next) return
+      field.focus({ preventScroll: true })
+      field.setSelectionRange(next.length, next.length)
+    })
+  }
   const current = conversation.turns.at(-1)
   const lastWorkReceipt = useRef<string | undefined>(undefined)
   const workReceipt = current && !current.unavailable && parseManagedFundingReply(current.summary ?? "")?.workAdded ? current.id : undefined
@@ -253,7 +278,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
     const id = draft.attempt ?? (selection ? crypto.randomUUID() : draft.id)
     const active = { id, controller: new AbortController(), text: "", proof: undefined as string | undefined }
     run.current = active; submitLock.current = true; setSending(true); setStopping(false)
-    setPartial(""); setActivity(""); setError(""); minimize(false)
+    setPartial(""); setActivity([]); setError(""); minimize(false)
     change({ attempt: id })
     const rejectChangedSources = () => {
       if (quote.nativeContext && sources.length === 1) {
@@ -263,6 +288,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
       } else change({ attempt: null })
       setError("Selected context changed. Select it again.")
     }
+    let steps: string[] = []
     let confirmed = false, denial: string | null = null, frame = 0
     try {
       const response = await fetch("/api/workspace-ai/chatkit", { method: "POST", credentials: "same-origin", signal: active.controller.signal,
@@ -292,13 +318,19 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
         if (event.kind === "partial") {
           active.text += event.text; active.proof = event.proof
           if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (run.current === active) setPartial(active.text) })
-        } else if (event.kind === "activity") setActivity(event.text)
+        } else if (event.kind === "activity") {
+          if (steps.at(-1) !== event.text) { steps = [...steps.slice(-7), event.text]; setActivity(steps) }
+        }
         else if (event.kind === "denied") {
           denial = event.reason; setReason(event.reason)
           if (event.reason === "sources_changed") rejectChangedSources()
           else change({ attempt: null })
           if (event.reason === "staging_capacity_busy") { setQuote(null); setError("") }
-        } else { confirmed = true; if (event.kind === "complete") setPartial(event.text) }
+        } else {
+          confirmed = true
+          cancelAnimationFrame(frame); frame = 0
+          if (event.kind === "complete") { setPartial(event.text); setLastActivity({ runId: id, steps }) }
+        }
       })
     } catch (cause) {
       if (alive.current && run.current === active && !active.controller.signal.aborted)
@@ -320,11 +352,11 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
           }
           if (alive.current && run.current === active && persisted) {
             removeManagedChatDraft(scope, selection)
-            select(selection ?? id); await conversation.record(id, "refresh", selection ?? id)
+            select(selection ?? id, true); await conversation.record(id, "refresh", selection ?? id)
             if (alive.current && run.current === active) { const fresh = loadManagedChatDraft(scope, selection ?? id); setDraft(fresh); draftRef.current = fresh; void refreshQuote() }
           }
         }
-        if (alive.current && run.current === active) { setSending(false); setStopping(false); setActivity(""); setPartial(""); run.current = null; submitLock.current = false }
+        if (alive.current && run.current === active) { setSending(false); setStopping(false); setActivity([]); setPartial(""); run.current = null; submitLock.current = false }
       }
     }
   }
@@ -369,6 +401,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
       <div className={chatPanelClass}>
         {showHistoryStatus ? <div className="grid h-full place-items-center">{historyError}</div> : (
         <ResearchConversationView conversation={conversation} currentPrompt={draft?.text ?? ""} pending={sending} onOpenPlan={onOpenPlan} renderPrompt={renderPrompt}
+          renderActivity={turn => turn.id === lastActivity?.runId && <ManagedChatActivityDetails steps={lastActivity.steps} />}
           renderReply={turn => {
             const summary = turn.summary ?? ""
             const budget = budgetReceipt(turn, readSubmittedFile(turn.prompt))
@@ -376,7 +409,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
             const budgetTable = parseManagedBudgetTable(summary)
             if (budgetTable) return <ManagedBudgetTablePreview draft={budgetTable} organizationId={organizationId} canvasId={canvasId} runId={turn.id} />
             const funding = parseManagedFundingReply(summary)
-            if (funding) return <ResearchChatReply text={funding.text} />
+            if (funding) return <ResearchChatReply text={funding.text} sources={turn.sources} onQuote={canQuote ? quoteReply : undefined} />
             const documentDraft = parseManagedDocumentDraft(summary)
             if (documentDraft) return <ManagedDocumentCard key={turn.id} runId={turn.id} organizationId={organizationId}
               canvasId={canvasId} draft={documentDraft} disabled={disabled || sending} />
@@ -387,10 +420,11 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
               return <ManagedPlanFormPreview runId={turn.id} organizationId={organizationId} canvasId={canvasId} summary={summary} />
             const widget = parseManagedWidget(summary)
             if (widget) return <ManagedWidgetReply widget={widget} sources={turn.sources} />
-            return <ResearchChatReply text={summary} sources={turn.sources} />
+            return <ResearchChatReply text={summary} sources={turn.sources} onQuote={canQuote ? quoteReply : undefined} />
           }}
-          panel={sending && <>{activity && <p role="status" className="text-xs text-muted-foreground">{activity}</p>}
-            {partial && !partial.trimStart().startsWith("{") && <ResearchChatReply text={partial} />}</>} />)}
+          panel={sending && !(current && current.id === run.current?.id && current.summary) && (partial.trim() && !partial.trimStart().startsWith("{")
+            ? <><ManagedChatActivityDetails steps={activity} /><ResearchChatReply text={partial} streaming /></>
+            : <ManagedChatActivity steps={activity} />)} />)}
         {verified && !sending && usable && (awaiting || reviewed) && <WorkspaceChatKitReview key={usable.id} userId={userId} runId={usable.id} target={usable.target ?? target}
           disabled={disabled} onBusy={setReviewBusy} onProposal={onProposal} onStatus={(id, status) => { if (status !== usable.status) { void conversation.record(id, status); void refreshQuote() } }} />}
       </div>

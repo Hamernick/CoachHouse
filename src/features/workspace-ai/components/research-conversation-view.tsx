@@ -11,7 +11,8 @@ import { MessageScrollerProvider, MessageScroller, MessageScrollerViewport, Mess
 import type { ResearchConversationTurn } from "../lib/research-conversation"
 import type { useResearchConversation } from "./use-research-conversation"
 
-export function ResearchConversationView({ conversation, currentId, currentPrompt, pending, panel, onOpenPlan, renderReply, renderPrompt }: {
+export function ResearchConversationView({ conversation, currentId, currentPrompt, pending, panel, onOpenPlan, renderReply, renderPrompt, renderActivity }: {
+  renderActivity?: (turn: ResearchConversationTurn) => ReactNode
   renderPrompt?: (prompt: string, turn: ResearchConversationTurn) => ReactNode
   renderReply?: (turn: ResearchConversationTurn) => ReactNode
   onOpenPlan?: (id: string) => void
@@ -55,7 +56,7 @@ export function ResearchConversationView({ conversation, currentId, currentPromp
                     </Button>
                   </TooltipTrigger><TooltipContent>Added to board</TooltipContent></Tooltip>
                 </MessageContent></Message>}
-                {(renderReply || turn.id !== current) && turn.summary && <Message><MessageContent>{renderReply ? renderReply(turn) : <ResearchChatReply text={turn.summary} sources={turn.sources} />}</MessageContent></Message>}
+                {(renderReply || turn.id !== current) && turn.summary && <Message><MessageContent>{renderActivity?.(turn)}{renderReply ? renderReply(turn) : <ResearchChatReply text={turn.summary} sources={turn.sources} />}</MessageContent></Message>}
             </div>
           </MessageScrollerItem>)}
         </div>

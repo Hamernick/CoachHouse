@@ -6,12 +6,12 @@ import type { ResearchContext } from "@/features/workspace-ai/server/research-co
 import type { ResearchRequest } from "@/features/workspace-ai/research-types"
 import type { ManagedConversationConfiguration, ManagedQuestionPort } from "@/features/workspace-ai/managed-conversation-types"
 
-const f = vi.hoisted(() => ({ rpc: vi.fn(), canvas: vi.fn(), reserve: vi.fn(), claim: vi.fn(), bind: vi.fn(), result: vi.fn(), cancel: vi.fn() }))
+const f = vi.hoisted(() => ({ rpc: vi.fn(), prior: vi.fn(), canvas: vi.fn(), reserve: vi.fn(), claim: vi.fn(), bind: vi.fn(), result: vi.fn(), cancel: vi.fn() }))
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: f.rpc }) }))
 vi.mock("@/features/workspace-ai/server/research-canvas-access", () => ({ assertResearchCanvasAccess: f.canvas }))
 vi.mock("@/features/ai-credits/accounting", async original => ({
   managedChatNativeContextSchema: (await original<typeof import("@/features/ai-credits/accounting")>()).managedChatNativeContextSchema,
-  reserveManagedChatTurn: f.reserve, claimManagedChatTurn: f.claim,
+  readAiRun: f.prior, reserveManagedChatTurn: f.reserve, claimManagedChatTurn: f.claim,
   correlateManagedChatTurn: f.bind, recordManagedChatResult: f.result, cancelManagedChatTurn: f.cancel }))
 
 const runId = "11111111-1111-4111-8111-111111111111", organizationId = "22222222-2222-4222-8222-222222222222"
@@ -272,6 +272,24 @@ describe("server-owned managed conversation authority", () => {
     const next = await make({ parentRunId: parentId })
     expect(next.identity).toMatchObject({ conversationId: parentId, parentRunId: parentId, turn: 2 })
     expect(f.rpc.mock.calls[0][1]).toMatchObject({ p_action: "parent", p_id: parentId, p_actor_id: actorId })
+  })
+  it("checks the entire immutable prompt chain before indicating that history is file-free", async () => {
+    const leafId = "66666666-6666-4666-8666-666666666666"
+    const root = await make()
+    f.rpc.mockResolvedValueOnce(response({ ...current({ ...root.identity, runId: leafId, conversationId: parentId, parentRunId: parentId, turn: 2 }), status: "succeeded", targetRevision: 0 }))
+    const currentTurn = await make({ parentRunId: leafId })
+    const past = (id: string, turn: number, parent: string | null, prompt: string) => ({ id, prompt,
+      target: { ...target, runtime: "managed_chat", userId: actorId, conversation: { id: parentId, parentId: parent, turn } } })
+    const leaf = past(leafId, 2, parentId, "A later message")
+    const first = past(parentId, 1, null, "Hello")
+    f.prior.mockResolvedValueOnce(leaf).mockResolvedValueOnce(first)
+    expect(await currentTurn.verifyFileFreeHistory?.()).toBe(true)
+    expect(f.prior.mock.calls).toEqual([[leafId, organizationId, actorId], [parentId, organizationId, actorId]])
+    for (const bad of [{ ...first, prompt: '{"attachedText":{"name":"private"}}' }, { ...first, id: leafId },
+      { ...first, target: { ...first.target, canvasId: leafId } }, null]) {
+      f.prior.mockResolvedValueOnce(leaf).mockResolvedValueOnce(bad)
+      expect(await currentTurn.verifyFileFreeHistory?.()).toBe(false)
+    }
   })
   it("rejects a running, legacy or changed parent", async () => {
     f.rpc.mockResolvedValue(response({ state: "not_managed" }))

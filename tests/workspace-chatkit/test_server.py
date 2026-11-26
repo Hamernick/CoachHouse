@@ -15,7 +15,7 @@ class ExecutorStream(httpx.AsyncByteStream):
     async def __aiter__(self):
         yield b'{"delta":"Hello"}\n'
         await self.allow_settlement.wait()
-        yield b'{"answer":"Hello"}\n'
+        yield b'{"answer":"Hello there"}\n'
 
 
 class ChatKitTests(unittest.IsolatedAsyncioTestCase):
@@ -57,7 +57,7 @@ class ChatKitTests(unittest.IsolatedAsyncioTestCase):
                 items = [e["item"] for e in events if e["type"] == "thread.item.done"]
                 self.assertEqual([i["id"] for i in items], ["saved-run:user", "saved-run:assistant"])
                 self.assertTrue(all(i["thread_id"] == (root or "saved-run") for i in items))
-                self.assertEqual(items[-1]["content"][0]["text"], "Hello")
+                self.assertEqual(items[-1]["content"][0]["text"], "Hello there")
 
     async def test_confirmed_denial_returns_actor_run_status_without_assistant_receipt(self):
         env = {"WORKSPACE_CHATKIT_BRIDGE_KEY": "0" * 64, "WORKSPACE_APP_ORIGIN": "http://localhost:3190"}

@@ -142,6 +142,8 @@ export type ManagedNormalChatInput = {
   loadClient: () => Promise<import("openai").default>
   /** Authorized plain reply text for the current root, before durable completion. */
   onAnswerDelta?: (delta: string) => void
+  /** Current, authorized progress from a bound provider event. */
+  onActivity?: (text: string) => void
   budgetReply?: string
   /** Pre-dispatch cancellation only; browser disconnect never replays or cancels an admitted turn. */
   signal?: AbortSignal

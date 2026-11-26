@@ -107,8 +107,8 @@ class WorkspaceChat(ChatKitServer[dict]):
                         yield ThreadItemUpdatedEvent(item_id=message.id, update=AssistantMessageContentPartTextDelta(
                             content_index=0, delta=event["delta"]))
                     elif "answer" in event:
-                        if text and text != event["answer"]:
-                            raise CustomStreamError("The saved answer changed. Reopen this chat.")
+                        # The authorized saved answer is canonical even when the provider
+                        # omits deltas or corrects its preview at output_text.done.
                         context["settled"] = True
                         yield ThreadItemDoneEvent(item=message.model_copy(update={
                             "content": [AssistantMessageContent(text=event["answer"], annotations=event.get("annotations", []))]}))

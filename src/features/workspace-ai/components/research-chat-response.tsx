@@ -1,6 +1,7 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
+import { ReplyQuoteAction } from "./reply-quote-action"
 import { ReplyActions } from "./reply-actions"
 import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -11,9 +12,12 @@ import { researchPhaseLabels, type ResearchPhase } from "../lib/research-phase"
 import type { ResearchSource } from "../research-types"
 import { ResearchSources } from "./research-sources"
 
-export function ResearchChatReply({ text, sources = [] }: { text: string; sources?: ResearchSource[] }) {
-  return <div className="space-y-2">
-    <Bubble variant="ghost"><BubbleContent className="prose prose-sm dark:prose-invert min-w-0 max-w-full break-words">
+export function ResearchChatReply({ text, sources = [], onQuote, streaming = false }: {
+  text: string; sources?: ResearchSource[]; onQuote?: (text: string) => void; streaming?: boolean
+}) {
+  const body = useRef<HTMLDivElement>(null)
+  return <div data-reply-frame="" className="relative space-y-2">
+    <Bubble variant="ghost"><BubbleContent ref={body} data-reply-quote-body={onQuote && !streaming ? "" : undefined} className="prose prose-sm dark:prose-invert min-w-0 max-w-full break-words">
       <Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
         img: () => null,
         a: ({ href, children }) => href && /^(https?:\/\/|\/(?![\/\\]))/i.test(href)
@@ -26,24 +30,26 @@ export function ResearchChatReply({ text, sources = [] }: { text: string; source
         tr: ({ children }) => <TableRow>{children}</TableRow>,
         th: ({ children, style }) => <TableHead scope="col" style={style} className="h-8 border-r px-3 py-1 text-xs font-semibold whitespace-normal last:border-r-0">{children}</TableHead>,
         td: ({ children, style }) => <TableCell style={style} className="border-r px-3 py-1 whitespace-normal last:border-r-0">{children}</TableCell>,
-        pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+        pre: ({ children }) => <CodeBlock streaming={streaming}>{children}</CodeBlock>,
       }}>{text}</Markdown>
     </BubbleContent></Bubble>
     {sources.length > 0 && <ResearchSources sources={sources} />}
-    <ReplyActions text={text} />
+    {!streaming && <ReplyActions text={text}>
+      {onQuote && <ReplyQuoteAction key={text} body={body} text={text} onQuote={onQuote} />}
+    </ReplyActions>}
   </div>
 }
 
-function CodeBlock({ children }: { children: React.ReactNode }) {
+function CodeBlock({ children, streaming }: { children: React.ReactNode; streaming: boolean }) {
   const [status, setStatus] = useState("")
   return <div className="max-w-full overflow-hidden">
     <pre className="overflow-x-auto">{children}</pre>
-    <Button type="button" variant="ghost" size="sm" onClick={async event => {
-      const text = event.currentTarget.previousElementSibling?.textContent
+    {!streaming && <div data-quote-exclude="" className="select-none"><Button type="button" variant="ghost" size="sm" onClick={async event => {
+      const text = event.currentTarget.parentElement?.previousElementSibling?.textContent
       if (text === undefined || text === null) return
       try { await navigator.clipboard.writeText(text); setStatus("Code copied.") }
       catch { setStatus("Copy failed.") }
-    }}>Copy code</Button><span className="sr-only" role="status">{status}</span>
+    }}>Copy code</Button><span className="sr-only" role="status">{status}</span></div>}
   </div>
 }
 

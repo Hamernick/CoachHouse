@@ -608,6 +608,7 @@ function normalChatFixture(continuation = false, project = "proj_normal_fixture"
     configurationHash, accessRevision: "access-1", inputHash: "server-input-hash" }
   let sessionId: string | null = continuation ? "sess_normal" : null, rootTurnId: string | null = null, revoked = false, loseCreate = false
   let reply = "A normal reply", foreign = false
+  let outputEvents: Record<string, unknown>[] | undefined
   let pendingFunding: { action: object; duplicate?: boolean; terminal?: "failed"; resultStatus?: number } | undefined
   const http: Array<{ url: string; method: string; body: unknown; idempotencyKey: string | null }> = []
   const authority = (): ManagedChatAuthority & { previousRootTurnId: string | null; knownRootTurnIds: string[] } => ({ state: "authorized",
@@ -646,7 +647,9 @@ function normalChatFixture(continuation = false, project = "proj_normal_fixture"
       ...(continuation ? [{ type: "agent.session.turn.created", event_id: "old", session_id: "sess_normal", turn_id: "turn_older", turn: root("turn_older") },
         { type: "agent.session.turn.output_text.delta", event_id: "old_text", session_id: "sess_normal", turn_id: "turn_older", delta: "Old hidden reply" }] : []),
       { type: "agent.session.turn.created", event_id: "created", session_id: "sess_normal", turn_id: "turn_normal", turn: root("turn_normal") },
-      { type: "agent.session.turn.output_text.delta", event_id: "text", session_id: foreign ? "sess_foreign" : "sess_normal", turn_id: "turn_normal", delta: reply },
+      ...(outputEvents?.map((event, i) => ({ event_id: "out" + i, session_id: "sess_normal", turn_id: "turn_normal",
+        item_id: "msg", output_index: 0, content_index: 0, ...event })) ??
+        [{ type: "agent.session.turn.output_text.delta", event_id: "text", session_id: foreign ? "sess_foreign" : "sess_normal", turn_id: "turn_normal", delta: reply }]),
       ...(pendingFunding ? [
         { type: "agent.session.requires_action", event_id: "pending", session },
         ...(pendingFunding.duplicate ? [{ type: "agent.session.requires_action", event_id: "duplicate_pending", session }] : []),
@@ -663,8 +666,95 @@ function normalChatFixture(continuation = false, project = "proj_normal_fixture"
         cachedMicrodollarsPerMillion: 0, outputMicrodollarsPerMillion: 1, microdollarsPerCredit: 1 } } }
   return { input, port, http, revoke: () => { revoked = true }, lost: () => { loseCreate = true },
     foreign: () => { foreign = true }, reply: (text: string) => { reply = text },
+    outputs: (frames: Record<string, unknown>[]) => { outputEvents = frames },
     pending: (request: NonNullable<typeof pendingFunding>) => { pendingFunding = request } }
 }
+
+describe("authorized managed stream presentation", () => {
+  afterEach(() => vi.unstubAllEnvs())
+  const delta = "agent.session.turn.output_text.delta", done = "agent.session.turn.output_text.done"
+  const reasoning = "agent.session.turn.reasoning_summary_text.done"
+  function message(id: string, phase: string | null, event = "added") {
+    return { type: "agent.session.turn.item." + event, item: { id, type: "message", phase, role: "assistant", turn_id: "turn_normal" } }
+  }
+  function structured() {
+    vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+  }
+  it("binds an explicitly requested concise summary to a distinct plain-chat profile and SDK request", async () => {
+    vi.stubEnv("WORKSPACE_AI_MANAGED_REASONING_SUMMARY", "")
+    const original = normalChatFixture(), originalHash = original.input.configuration.configurationHash
+    const questionHash = managedNormalChatConfigurationHash(original.input.providerProjectId, undefined, true)
+    const nativeHash = managedNormalChatConfigurationHash(original.input.providerProjectId, undefined, false, undefined, true)
+    expect(await runManagedNormalChatTurn(original.input)).toMatchObject({ state: "recorded" })
+    expect(original.http[0].body).toMatchObject({ agent: { reasoning: { effort: "low" } } })
+    expect(original.http[0].body).not.toHaveProperty("agent.reasoning.summary")
+    vi.stubEnv("WORKSPACE_AI_MANAGED_REASONING_SUMMARY", "concise")
+    const enabled = normalChatFixture()
+    expect(enabled.input.configuration.configurationHash).not.toBe(originalHash)
+    expect(await runManagedNormalChatTurn(enabled.input)).toMatchObject({ state: "recorded" })
+    expect(enabled.http[0].body).toMatchObject({ agent: { reasoning: { effort: "low", summary: "concise" } } })
+    expect(managedNormalChatConfigurationHash(original.input.providerProjectId, undefined, true)).toBe(questionHash)
+    expect(managedNormalChatConfigurationHash(original.input.providerProjectId, undefined, false, undefined, true)).toBe(nativeHash)
+    expect(await runManagedNormalChatTurn(original.input)).toMatchObject({ state: "denied", reserved: false })
+    vi.stubEnv("WORKSPACE_AI_MANAGED_REASONING_SUMMARY", "")
+    expect(managedNormalChatConfigurationHash(original.input.providerProjectId)).toBe(originalHash)
+  })
+  it("publishes decoded message text before settlement and recovers missed text from the final content part", async () => {
+    structured()
+    const f = normalChatFixture(), updates: string[] = []
+    const onAnswerDelta = vi.fn((value: string) => { expect(f.port.complete).not.toHaveBeenCalled(); updates.push(value) })
+    const onActivity = vi.fn()
+    const text = 'Look at "August" first.'
+    const envelope = JSON.stringify({ result: { kind: "message", text } })
+    f.outputs([message("msg", null), { type: reasoning, text: "I’m checking the schedule." },
+      { type: delta, delta: envelope.slice(0,envelope.indexOf("August")) }, { type: done, text: envelope },
+      { type: done, text: envelope }, { type: delta, delta: "ignored" }])
+    expect(await runManagedNormalChatTurn({ ...f.input, onAnswerDelta, onActivity })).toMatchObject({ snapshot: { result: { summary: text } } })
+    expect(updates.length).toBeGreaterThan(1)
+    expect(updates.join("")).toBe(text)
+    expect(onActivity.mock.calls.map(([value]) => value)).toEqual(["Thinking…", "Preparing a reply…", "I’m checking the schedule."])
+  })
+  it("keeps commentary out of the answer even when its phase arrives after its text", async () => {
+    const f = normalChatFixture(), onAnswerDelta = vi.fn(), onActivity = vi.fn()
+    f.outputs([message("comment1", "commentary"), { type: delta, item_id:"comment1", delta:"Private work note" },
+      { type: done, item_id:"comment2", text:"Another private note" }, message("comment2", "commentary", "done"),
+      message("msg", "final_answer"), { type: done, text: "Final answer" }])
+    expect(await runManagedNormalChatTurn({ ...f.input, onAnswerDelta, onActivity })).toMatchObject({ snapshot: { result: { summary: "Final answer" } } })
+    expect(onAnswerDelta).toHaveBeenCalledExactlyOnceWith("Final answer")
+    expect(onActivity.mock.calls.flat().join(" ")).not.toContain("private")
+  })
+  it("uses done-only canonical parts in output order when no delta arrives", async () => {
+    const f = normalChatFixture()
+    f.outputs([{ type: done, text: "Two", output_index: 1, item_id:"b" }, { type: done, text: "One ", output_index: 0, item_id:"a" }])
+    expect(await runManagedNormalChatTurn(f.input)).toMatchObject({ snapshot: { result: { summary: "One Two" } } })
+  })
+  it("publishes no raw artifact, filename, summary or tool content on a gated turn", async () => {
+    structured()
+    const f = normalChatFixture(), onActivity = vi.fn(), onAnswerDelta = vi.fn()
+    const prompt = JSON.stringify({ message: "read this", attachedText: { name: "file", content: "private" } })
+    f.outputs([{ type: reasoning, text: "private summary" }, { type: done, text: JSON.stringify({ result: { kind: "message", text: "private answer" } }) }])
+    expect(await runManagedNormalChatTurn({ ...f.input, port: { ...f.port, prompt }, onActivity, onAnswerDelta })).toMatchObject({ state: "recorded" })
+    expect(onAnswerDelta).not.toHaveBeenCalled()
+    expect(onActivity.mock.calls.flat().join(" ")).not.toMatch(/private|file/)
+  })
+  it.each([false, true])("requires verified clean attachment history to publish continuation prose, clean=%s", async clean => {
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ATTACHMENTS", "1")
+    const f = normalChatFixture(true), onAnswerDelta = vi.fn()
+    const verified = vi.fn(async () => clean)
+    expect(await runManagedNormalChatTurn({ ...f.input, port: { ...f.port, verifyFileFreeHistory: verified }, onAnswerDelta })).toMatchObject({ state: "recorded" })
+    expect(verified).toHaveBeenCalledTimes(1)
+    expect(onAnswerDelta).toHaveBeenCalledTimes(clean ? 1 : 0)
+  })
+  it("rechecks access after each published prefix and denies later chunks after revocation", async () => {
+    structured()
+    const f = normalChatFixture(), onAnswerDelta = vi.fn(() => f.revoke())
+    f.outputs([message("msg", "final_answer"), { type: delta, delta: '{"result":{"kind":"message","text":"First' }, { type: done, text: '{"result":{"kind":"message","text":"First private"}}' }])
+    expect(await runManagedNormalChatTurn({ ...f.input, onAnswerDelta })).toMatchObject({ state: "unknown" })
+    expect(onAnswerDelta).toHaveBeenCalledExactlyOnceWith("First")
+    expect(f.port.complete).not.toHaveBeenCalled()
+  })
+})
 
 describe("staging managed funding turns", () => {
   afterEach(() => vi.unstubAllEnvs())

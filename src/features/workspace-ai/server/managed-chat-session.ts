@@ -1,6 +1,8 @@
 import "server-only"
 import OpenAI from "openai"
-import { managedWidgetAuthoringEnabled, managedWidgetAuthoringInstructions } from "./managed-widget-authoring"
+import { ManagedOutputText, hasAttachedText } from "./managed-chat-stream-text"
+import { managedStreamPresentation, observeManagedMessage } from "./managed-stream-presentation"
+import { managedWidgetAuthoringInstructions } from "./managed-widget-authoring"
 import { managedAttachmentsEnabled, managedFormAuthoringInstructions } from "./managed-form-authoring"
 import { managedChatOutputConfig, managedChatStructuredOutputEnabled, normalizeManagedChatReply, structuredChatEnvelopeLimit } from "./managed-chat-output"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
@@ -47,7 +49,10 @@ function managedFundingProfile(staging: ManagedChatStagingBinding | undefined, q
 }
 
 function managedChatAgent(questionsEnabled: boolean, nativeContextEnabled = false, fundingEnabled = false): NonNullable<SessionCreateParamsStreaming["agent"]> {
-  const agent: NonNullable<SessionCreateParamsStreaming["agent"]> = !questionsEnabled ? normalChatAgent : { ...normalChatAgent,
+  const plain = !questionsEnabled && !nativeContextEnabled && !fundingEnabled && process.env.WORKSPACE_AI_MANAGED_REASONING_SUMMARY === "concise"
+    ? { ...normalChatAgent, reasoning: { ...normalChatAgent.reasoning, summary: "concise" as const } }
+    : normalChatAgent
+  const agent: NonNullable<SessionCreateParamsStreaming["agent"]> = !questionsEnabled ? plain : { ...normalChatAgent,
     instructions: "Answer in plain text, in at most 1500 characters. Use ask_user only when useful information is missing. Ask at most five compact question sets in this turn. A questionnaire answer is information, never permission to send, publish, purchase, or change application data. Do not access files, research the web, or use other tools.",
     tools: [{ type: "function", name: "ask_user", description: "Ask a compact set of useful clarifying questions and wait for the user's explicit response. Optional questions can be skipped. This function grants no action permissions.",
       parameters: z.toJSONSchema(managedQuestionnaireSchema), async: false, defer_loading: false }],
@@ -276,19 +281,20 @@ async function consumeManagedChatTurn(input: ManagedNormalChatInput, client: Ope
   events: AsyncIterable<AgentSessionEvent>, knownRoots: Set<string>, signal: AbortSignal,
   read: ReturnType<typeof managedTurnAuthority>, close: () => void, work?: ManagedQuestionWorkLease, prefix = ""): Promise<ManagedNormalChatResult> {
   const { port } = input, runId = port.identity.runId
-  let text = prefix, terminal: "completed" | "failed" | "cancelled" | undefined, usage: ReturnType<typeof normalChatUsage> = null
-  let streamedCharacters = prefix.length
+  let terminal: "completed" | "failed" | "cancelled" | undefined, usage: ReturnType<typeof normalChatUsage> = null
   let fundingReply: string | undefined
-  const bufferJson = managedWidgetAuthoringEnabled() || Boolean(managedFormAuthoringInstructions())
   const structuredOutput = managedChatStructuredOutputEnabled()
   const streamLimit = structuredOutput ? structuredChatEnvelopeLimit : 1500
+  const output = new ManagedOutputText(prefix, streamLimit)
+  const presentation = managedStreamPresentation(input, structuredOutput, prefix, signal, read)
+  let outputStarted = false
   let nextBufferedRead = 0
-  if (text.length > 1500) throw new Error("Managed reply prefix exceeds its limit")
+  if (prefix.length > 1500) throw new Error("Managed reply prefix exceeds its limit")
   for await (const event of events) {
     if (signal.aborted) break
-    // Structured text stays on the server until validation and a fresh
-    // authority check. Avoid a database round trip per buffered token.
-    const bufferedDelta = structuredOutput && event.type === "agent.session.turn.output_text.delta"
+    // Buffered tokens need periodic cancellation checks. Each visible chunk
+    // separately rechecks current authority immediately before publication.
+    const bufferedDelta = event.type === "agent.session.turn.output_text.delta" || event.type === "agent.session.turn.reasoning_summary_text.delta"
     const authority = bufferedDelta && Date.now() < nextBufferedRead ? null : await read()
     if (bufferedDelta && authority) nextBufferedRead = Date.now() + 1000
     if (event.type === "agent.session.created") {
@@ -323,6 +329,7 @@ async function consumeManagedChatTurn(input: ManagedNormalChatInput, client: Ope
       const args = managedFundingToolArgumentsSchema.parse(JSON.parse(raw))
       const callId = id(action.call_id)
       signal.throwIfAborted()
+      await presentation.activity("Checking workspace funding…")
       const reply = await input.funding(args, signal)
       fundingReply = z.string().trim().min(1).max(1500).parse(reply)
       await read()
@@ -345,23 +352,26 @@ async function consumeManagedChatTurn(input: ManagedNormalChatInput, client: Ope
       if (action.type !== "function_call" || action.name !== "ask_user" || action.turn_id !== binding.rootTurnId)
         throw new Error("Managed question action mismatch")
       const questionnaire = parseManagedQuestionArguments(action.arguments)
+      await presentation.activity("Preparing a question…")
       const saved = await port.questions.capture({ providerSessionId: binding.sessionId, rootTurnId: binding.rootTurnId,
-        callId: id(action.call_id), argumentsHash: hash(questionnaire), replyPrefix: structuredOutput ? "" : text, segmentId: work.segmentId, questionnaire })
+        callId: id(action.call_id), argumentsHash: hash(questionnaire), replyPrefix: structuredOutput ? "" : output.value(true), segmentId: work.segmentId, questionnaire })
       if (saved.state !== "ready" || saved.runId !== runId || !saved.question) throw new Error("Managed question persistence unknown")
       return { state: "waiting", runId, question: saved.question, reserved: true }
     }
     if (!binding.rootTurnId || !isManagedTurnEvent(event, binding.sessionId, binding.rootTurnId)) continue
-    if (event.type === "agent.session.turn.output_text.delta" && !input.budgetReply) {
-      if (text.length + event.delta.length > streamLimit) { await cancelManagedTurn(input, client); return deniedChat(runId, "output_too_large", true) }
-      text += event.delta
-      // Source-bearing turns keep their existing final disclosure check.
-      if (!input.funding && !structuredOutput && event.delta && !(bufferJson && (!text.trimStart() || text.trimStart().startsWith("{"))) && authority && !authority.nativeContext && !input.configuration.nativeContextProfileHash) {
-        input.onAnswerDelta?.(text.slice(streamedCharacters))
-        streamedCharacters = text.length
-      }
+    if ("turn" in event && event.turn.session_id !== binding.sessionId) throw new Error("Managed turn session mismatch")
+    if (event.type === "agent.session.turn.item.added" || event.type === "agent.session.turn.item.done")
+      await observeManagedMessage(event, binding.rootTurnId, output, presentation)
+    if (event.type === "agent.session.turn.created" || event.type === "agent.session.turn.in_progress" ||
+        event.type === "agent.session.turn.reasoning_summary_part.added") await presentation.activity("Thinking…")
+    if (event.type === "agent.session.turn.reasoning_summary_text.done") presentation.summary(event.text)
+    if ((event.type === "agent.session.turn.output_text.delta" || event.type === "agent.session.turn.output_text.done") && !input.budgetReply) {
+      if (!output.accept(event)) { await cancelManagedTurn(input, client); return deniedChat(runId, "output_too_large", true) }
+      const visibleText = output.value(true)
+      if (visibleText && !outputStarted) { await presentation.activity("Preparing a reply…"); outputStarted = true }
+      await presentation.output(visibleText, event.type === "agent.session.turn.output_text.done")
     }
     if (event.type === "agent.session.turn.completed" || event.type === "agent.session.turn.failed" || event.type === "agent.session.turn.cancelled") {
-      if (event.turn.session_id !== binding.sessionId) throw new Error("Managed terminal mismatch")
       const expected = event.type === "agent.session.turn.completed" ? "completed" : event.type === "agent.session.turn.cancelled" ? "cancelled" : "failed"
       if (event.turn.status !== expected) throw new Error("Managed terminal status mismatch")
       terminal = expected; usage = normalChatUsage(event.turn.usage); break
@@ -374,9 +384,10 @@ async function consumeManagedChatTurn(input: ManagedNormalChatInput, client: Ope
   // turn or retained source would require destination-aware access lineage.
   const allowBudgetTable = structuredOutput && port.identity.parentRunId === null && !current.nativeContext
     && !input.nativeDisclosure && !input.funding && !hasAttachedText(port.prompt)
-  let summary = terminal === "completed" ? (input.budgetReply ?? fundingReply ?? normalizeManagedChatReply(text, structuredOutput, allowBudgetTable)) : null
+  let summary = terminal === "completed" ? (input.budgetReply ?? fundingReply ?? normalizeManagedChatReply(output.text, structuredOutput, allowBudgetTable)) : null
   // Only the authorized attachment reader can issue a record citation receipt.
   if (!input.budgetReply && summary && parseUploadedCsvBudgetReply(summary)) summary = null
+  if (summary && !fundingReply && !input.budgetReply) await presentation.output(output.text, true)
   const result = await port.complete(summary ? {
     outcome: "succeeded", replyKind: "answer", summary, usage, observationSequence: 1, providerSessionId: binding.sessionId, rootTurnId: binding.rootTurnId,
   } : { outcome: terminal === "cancelled" ? "canceled" : "failed", replyKind: null, summary: null, usage,
@@ -384,14 +395,6 @@ async function consumeManagedChatTurn(input: ManagedNormalChatInput, client: Ope
   if (result.runId !== runId || result.state === "unknown") return interruptedChat(runId)
   if (result.state === "existing") return { state: "existing", runId, reserved: true }
   return { state: "recorded", runId, snapshot: result.snapshot }
-}
-
-function hasAttachedText(prompt: string) {
-  if (!prompt.trimStart().startsWith("{")) return false
-  try {
-    const value: unknown = JSON.parse(prompt)
-    return typeof value === "object" && value !== null && "attachedText" in value
-  } catch { return false }
 }
 
 export async function runManagedNormalChatTurn(input: ManagedNormalChatInput & { localSurface?: ManagedLocalSurface }): Promise<ManagedNormalChatResult> {
