@@ -109,6 +109,9 @@ test("budget previews save edited cells by keyboard Add and pointer drag, then r
     await expect(actions.getByRole("button", { name: "Added to canvas", exact: true })).toBeVisible()
     await expect(nativeTable(first).getByRole("row").filter({ hasText: "Supplies" })).toContainText("425.75")
     expect(boardReads).toBe(readsBeforeAdd)
+    await expect(firstCard.getByRole("columnheader", { name: "Amount (USD)" })).toHaveCSS("text-align", "right")
+    await expect(firstCard.getByRole("rowheader", { name: "1" })).toBeVisible()
+    await expect(firstCard.getByRole("table")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
     const headerStyle = (el: HTMLElement) => {
       const css = getComputedStyle(el)
       return [css.fontSize, css.paddingBlock, css.paddingInline, css.height, css.textAlign]
@@ -129,6 +132,7 @@ test("budget previews save edited cells by keyboard Add and pointer drag, then r
     })
     await page.reload()
     await expect(savedAmount).toHaveValue("480.25")
+    await expect(supplies).toContainText("$480.25")
     await expect(nativeTable(first).getByRole("row").filter({ hasText: "Supplies" })).toContainText("480.25")
 
     await page.getByRole("button", { name: "New chat", exact: true }).click()

@@ -1,2 +1,2 @@
 export { useWorkspaceDataViewsController } from "./hooks/use-workspace-data-views-controller"
-export { PreviewTable, PreviewTableCell } from "./components/preview-table"
+export { BudgetSheet, budgetColumns, budgetCellDisplay, budgetFrame, budgetTitle } from "./components/budget-sheet"

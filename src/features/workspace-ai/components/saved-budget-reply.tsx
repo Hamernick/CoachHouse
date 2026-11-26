@@ -2,9 +2,8 @@
 
 import { useState } from "react"
 import CheckIcon from "lucide-react/dist/esm/icons/check"
-import { BudgetCellInput, budgetColumns, budgetCellDisplay } from "./budget-cell-input"
-import { TableRow } from "@/components/ui/table"
-import { PreviewTable, PreviewTableCell, useWorkspaceDataViewsController } from "@/features/workspace-data-views/client"
+import { BudgetCellInput } from "./budget-cell-input"
+import { BudgetSheet, budgetCellDisplay, budgetFrame, budgetTitle, useWorkspaceDataViewsController } from "@/features/workspace-data-views/client"
 import { managedBudgetTableSchema } from "../lib/managed-budget-table"
 import { ReplyAction, ReplyActions } from "./reply-actions"
 
@@ -51,17 +50,16 @@ export function SavedBudgetReply({ organizationId, viewId, editable }: { organiz
   if (!data?.view || data.view.source !== "table") return <p role="status">{error ?? (data ? "Saved table unavailable." : "Loading saved table…")}</p>
   const title = data.view.name
   const copy = [title, columns.map(column => labels[column]).join("\t"), ...data.rows.map(row => columns.map(column => row.values[column] ?? "").join("\t"))].join("\n")
-  return <><section aria-label={title} className="nodrag nopan min-w-0 space-y-2 text-sm">
-    <strong className="block break-words">{title}</strong>
-    <PreviewTable title={title} columns={budgetColumns}>
-      {data.rows.map((row, index) => <TableRow key={row.id}>{columns.map(column => {
-        const writable = editable && data.canEdit && data.columns.some(item => item.key === column && item.writable)
-        const value = String(row.values[column] ?? "")
-        return <PreviewTableCell key={column}>{writable ? <SavedCell column={column} label={labels[column] + ", row " + (index + 1)} value={value}
-          revision={row.revision} pending={pending} save={(next, revision) => mutate({ action: "edit_cell", organizationId, viewId,
-            rowId: row.id, column, value: next, revision, requestId: crypto.randomUUID() })} /> : budgetCellDisplay(value, column === "amount")}</PreviewTableCell>
-      })}</TableRow>)}
-    </PreviewTable>
+  const rows = data.rows.map(row => ({ id: row.id, category: String(row.values.category ?? ""), amount: String(row.values.amount ?? "") }))
+  return <><section aria-label={title} className={budgetFrame}>
+    <strong className={budgetTitle}>{title}</strong>
+    <BudgetSheet title={title} rows={rows} renderCell={(row, column, index) => {
+      const source = data.rows[index]
+      const writable = editable && data.canEdit && data.columns.some(item => item.key === column && item.writable)
+      return writable ? <SavedCell column={column} label={labels[column] + ", row " + (index + 1)} value={row[column]}
+        revision={source.revision} pending={pending} save={(next, revision) => mutate({ action: "edit_cell", organizationId, viewId,
+          rowId: source.id, column, value: next, revision, requestId: crypto.randomUUID() })} /> : budgetCellDisplay(row[column], column === "amount")
+    }} />
     {error && <p role="alert">{error}</p>}
   </section><ReplyActions text={copy}><ReplyAction label="Added to canvas" disabled><CheckIcon aria-hidden /></ReplyAction></ReplyActions></>
 }
