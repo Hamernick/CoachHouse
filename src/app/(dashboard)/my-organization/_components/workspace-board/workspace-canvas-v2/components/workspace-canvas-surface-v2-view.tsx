@@ -305,7 +305,7 @@ export function WorkspaceCanvasSurfaceV2View({
         aria-busy={!canvasReady}
       >
         <ReactFlowProvider>
-        <ResearchBoardDropProvider key={`${workspaceDataDrawerViewerId}:${uiPreferencesScope.orgId}:${guideParams.get("workspace") ?? "default"}`} canvas={flowFrameContainer} placeBudgetTable={placeManagedBudgetTable} placeManagedForm={placeManagedForm} planForms={{ graph: particles.graph, refresh: particles.controls.refresh, actorId: workspaceDataDrawerViewerId, owner: Boolean(particles.controls.planningAccess?.isOrganizationOwner) }} enabled={allowEditing && !tutorialActive && particles.editable}>
+        <ResearchBoardDropProvider key={`${workspaceDataDrawerViewerId}:${uiPreferencesScope.orgId}:${guideParams.get("workspace") ?? "default"}`} canvas={flowFrameContainer} placeBudgetTable={placeManagedBudgetTable} placeManagedForm={placeManagedForm} planForms={{ graph: particles.graph, acceptPlacementGraph: particles.controls.acceptPlacementGraph, refresh: particles.controls.refresh, actorId: workspaceDataDrawerViewerId, owner: Boolean(particles.controls.planningAccess?.isOrganizationOwner) }} enabled={allowEditing && !tutorialActive && particles.editable}>
         <WorkspaceCanvasChatContext.Provider value={!tutorialActive && !presentationMode}>
         <WorkspaceParticleCanvasProviders
           workspaceId={uiPreferencesScope.orgId}

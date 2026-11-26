@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { ReactFlow, ReactFlowProvider, type Node, type NodeProps } from "@xyflow/react"
 import { SidebarProvider } from "@/components/ui/sidebar"
@@ -6,7 +6,8 @@ import { WorkspaceChatNavigationProvider, WorkspaceChatSidebarSlot } from "@/fea
 import { ManagedChatSession } from "@/features/workspace-ai/components/managed-chat-session"
 import { ResearchBoardDropProvider } from "@/features/workspace-ai/components/research-board-drop"
 import { ParticleWidgetPreview } from "@/features/workspace-particles/components/particle-widget-preview"
-import type { Particle, ParticleGraph } from "@/features/workspace-particles"
+import { useParticleSession } from "@/features/workspace-particles/hooks/use-particle-session"
+import type { Particle, ParticleGraph, ParticleResult } from "@/features/workspace-particles"
 import type { ComponentProps } from "react"
 import "@/app/globals.css"
 import "@xyflow/react/dist/style.css"
@@ -30,16 +31,24 @@ const place: Place = async input => {
   return response.json()
 }
 
+async function loadBoard(): Promise<ParticleResult<ParticleGraph>> {
+  const response = await fetch("/__fixture/budget-table/board")
+  if (!response.ok) return { ok: false, code: "unavailable", error: "Fixture board unavailable" }
+  return { ok: true, value: await response.json() }
+}
+const unusedTransport = async (): Promise<never> => { throw new Error("Budget placements use their own server action") }
+
 function BudgetTableFixture() {
-  const [graph, setGraph] = useState<ParticleGraph | null>(null)
+  const [initial, setInitial] = useState<ParticleGraph | null>(null)
+  useEffect(() => { void loadBoard().then(result => { if (result.ok) setInitial(result.value) }) }, [])
+  return initial ? <BudgetCanvas initial={initial} /> : null
+}
+
+function BudgetCanvas({ initial }: { initial: ParticleGraph }) {
   const [canvas, setCanvas] = useState<HTMLElement | null>(null)
-  const refresh = useCallback(async () => {
-    const response = await fetch("/__fixture/budget-table/board")
-    if (!response.ok) return false
-    setGraph(await response.json())
-    return true
-  }, [])
-  useEffect(() => { void refresh() }, [refresh])
+  const { graph, refresh, acceptPlacementGraph } = useParticleSession({
+    workspaceId: initial.workspaceId, stored: initial, canEdit: true, load: loadBoard, transport: unusedTransport,
+  })
   if (!graph) return null
   const nodes: BudgetNode[] = graph.particles.map(particle => ({
     id: particle.id, type: "budget", position: particle.position, data: { particle },
@@ -47,7 +56,7 @@ function BudgetTableFixture() {
   return <SidebarProvider><WorkspaceChatNavigationProvider><ReactFlowProvider>
     <main ref={setCanvas} className="grid w-full grid-cols-[10rem_26rem_minmax(0,1fr)] gap-2 p-2">
       <aside aria-label="App sidebar"><WorkspaceChatSidebarSlot /></aside>
-      <ResearchBoardDropProvider enabled canvas={canvas} planForms={{ actorId: graph.workspaceId, owner: true, graph, refresh }} placeBudgetTable={place}>
+      <ResearchBoardDropProvider enabled canvas={canvas} planForms={{ actorId: graph.workspaceId, owner: true, graph, refresh, acceptPlacementGraph }} placeBudgetTable={place}>
         <ManagedChatSession userId={graph.workspaceId} organizationId={graph.workspaceId} revision={graph.revision} canvasId={null} disabled={false} />
         <section aria-label="Workspace canvas" style={{ height: 760 }}>
           <ReactFlow nodes={nodes} edges={[]} nodeTypes={nodeTypes}

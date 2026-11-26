@@ -287,6 +287,19 @@ export function useParticleSession({
   )
   const readCreationState = useCallback(() => ({ snapshot: current.current, retry: retryBatch.current }), [])
   const add = useParticleAdd({ workspaceId, readState: readCreationState, send, commit, select, setError })
+  // A placement receipt already contains the server's audience-filtered graph.
+  const acceptPlacementGraph = useCallback((next: ParticleGraph) => {
+    const previous = current.current
+    if (!mounted.current || currentTransport.current !== transport || !currentCanEdit.current ||
+        inFlight.current || retryBatch.current || deniedWorkspace.current || !previous.ok ||
+        next.workspaceId !== workspaceId || previous.value.workspaceId !== workspaceId) return false
+    if (previous.value.revision < next.revision) {
+      const confirmed = { ok: true as const, value: next }
+      current.current = confirmed
+      setResult(confirmed)
+    }
+    return true
+  }, [workspaceId, transport])
   // A source save only refreshes its projection. It must never replay a queued
   // board mutation or discard the operation needed to reconcile that mutation.
   const refresh = useCallback(async () => {
@@ -343,7 +356,7 @@ export function useParticleSession({
       travel,
       undoLabel: historyState.undoLabel,
       redoLabel: historyState.redoLabel,
-      retry, refresh, hasUnconfirmedWrite,
+      retry, refresh, acceptPlacementGraph, hasUnconfirmedWrite,
       editable: canEdit && result.ok && !pending && !error,
     }),
     [
@@ -364,7 +377,7 @@ export function useParticleSession({
       travel,
       historyState.undoLabel,
       historyState.redoLabel,
-      retry, refresh, hasUnconfirmedWrite,
+      retry, refresh, acceptPlacementGraph, hasUnconfirmedWrite,
       canEdit,
     ]
   )

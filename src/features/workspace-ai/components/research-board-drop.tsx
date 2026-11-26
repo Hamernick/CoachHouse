@@ -9,7 +9,7 @@ import type { ManagedBudgetTablePlacementInput, ManagedBudgetTablePlacementResul
 import type { ParticleGraph } from "@/features/workspace-particles"
 type PlaceManagedForm = typeof import("../managed-form-canvas-action").placeManagedForm
 type PlaceBudgetTable = (input: ManagedBudgetTablePlacementInput) => Promise<ManagedBudgetTablePlacementResult>
-type PlanFormCanvas = { graph: ParticleGraph | null; owner: boolean; refresh: () => Promise<boolean>; actorId: string }
+type PlanFormCanvas = { graph: ParticleGraph | null; owner: boolean; acceptPlacementGraph?: (graph: ParticleGraph) => boolean; refresh: () => Promise<boolean>; actorId: string }
 type ResearchBoardCanvas = PlanFormCanvas & { editable: boolean; placeManagedForm?: PlaceManagedForm; placeBudgetTable?: PlaceBudgetTable }
 const PlanFormCanvasContext = createContext<ResearchBoardCanvas | null>(null)
 export const usePlanFormCanvas = () => useContext(PlanFormCanvasContext)

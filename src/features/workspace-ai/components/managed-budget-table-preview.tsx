@@ -1,14 +1,15 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { useReactFlow } from "@xyflow/react"
+import { useReactFlow, ViewportPortal } from "@xyflow/react"
 import { ReplyAction, ReplyActions } from "./reply-actions"
 import SquarePlusIcon from "lucide-react/dist/esm/icons/square-plus"
 import CheckIcon from "lucide-react/dist/esm/icons/check"
 import LoaderCircle from "lucide-react/dist/esm/icons/loader-circle"
 import { z } from "zod"
-import { ParticleInput } from "@/components/ui/particle-ui"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { BudgetCellInput, budgetColumns, budgetCellDisplay } from "./budget-cell-input"
+import { PreviewTable, PreviewTableCell } from "@/features/workspace-data-views/client"
+import { TableRow } from "@/components/ui/table"
 import { createParticle } from "@/features/workspace-particles"
 import { placeParticleBesideChat } from "@/features/workspace-particles/client"
 import { managedBudgetTableSchema, type ManagedBudgetTable } from "../lib/managed-budget-table"
@@ -32,7 +33,7 @@ function budgetText(draft: ManagedBudgetTable) {
 
 export function ManagedBudgetTablePreview(props: Props) {
   const canvas = usePlanFormCanvas()
-  if (!canvas?.placeBudgetTable) return <><section aria-label={props.draft.title} className="min-w-0 space-y-2 rounded-xl border bg-background p-3 text-sm">
+  if (!canvas?.placeBudgetTable) return <><section aria-label={props.draft.title} className="min-w-0 space-y-2 text-sm">
     <strong className="break-words">{props.draft.title}</strong>
     <BudgetRows draft={props.draft} />
   </section><ReplyActions text={budgetText(props.draft)} /></>
@@ -100,10 +101,14 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
     remember({ draft: parsed.data, attempt: placement })
     try {
       const result = await canvas.placeBudgetTable({ organizationId, canvasId, runId, draft: parsed.data, audienceConfirmed: true, ...placement })
+      if (!result.ok) {
+        if (mounted.current) setMessage(result.error)
+        return
+      }
+      const applied = canvas.acceptPlacementGraph?.(result.value.graph)
       if (!mounted.current) return
-      if (!result.ok) { setMessage(result.error); return }
       remember({ draft: parsed.data, particleId: result.value.particleId })
-      const refreshed = await canvas.refresh().catch(() => false)
+      const refreshed = applied || await canvas.refresh().catch(() => false)
       if (!refreshed && mounted.current) setMessage("Table saved. Reopen the workspace to see it.")
     } catch {
       if (mounted.current) setMessage("Could not confirm placement. Use Add to canvas to check the same table.")
@@ -116,8 +121,19 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
   const canEdit = canPlace && !pending && !placed && !attempt
   const drag = useResearchBoardDrag(place, !canPlace || !parsed.success || pending || placed)
   if (placed && liveView) return <SavedBudgetReply organizationId={organizationId} viewId={liveView} editable={canvas.editable} />
-  return <><section aria-label={draft.title} aria-busy={pending} className="nodrag nopan min-w-0 space-y-2 rounded-xl border bg-background p-3 text-sm">
-    <strong className="block min-w-0 break-words" {...drag} title={drag.draggable ? "Drag to add to the organization canvas" : undefined}>{draft.title}</strong>
+  return <>{pending && attempt && !liveView && <ViewportPortal>
+    <div role="status" aria-label="Adding budget to canvas" className="pointer-events-none absolute z-10 w-[400px] space-y-2 rounded-xl border bg-card p-3 text-card-foreground shadow-sm motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150"
+      style={{ transform: `translate(${attempt.position.x}px, ${attempt.position.y}px)` }}>
+      <div className="flex items-center gap-2 text-sm font-semibold"><LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />{draft.title}</div>
+      <BudgetRows draft={draft} />
+    </div>
+  </ViewportPortal>}<section aria-label={draft.title} aria-busy={pending} className="nodrag nopan min-w-0 space-y-2 text-sm">
+    <strong className="block min-w-0 break-words font-semibold [&[draggable=true]]:cursor-grab" {...drag}
+      onDragStart={event => {
+        drag.onDragStart(event)
+        const card = event.currentTarget.closest("section")
+        if (card && !event.defaultPrevented) event.dataTransfer.setDragImage(card, 0, 0)
+      }} title={drag.draggable ? "Drag to add to the organization canvas" : undefined}>{draft.title}</strong>
     <BudgetRows draft={draft} onEdit={canEdit ? editCell : undefined} />
     {message && <p role="status" className="text-muted-foreground">{message}</p>}
   </section>
@@ -134,22 +150,19 @@ const budgetCell = managedBudgetTableSchema.shape.rows.element.shape
 
 function BudgetRows({ draft, onEdit }: { draft: ManagedBudgetTable; onEdit?: (index: number, column: "category" | "amount", value: string) => void }) {
   return (
-    <Table aria-label={draft.title} className="table-fixed">
-      <TableHeader><TableRow><TableHead scope="col">Category</TableHead><TableHead scope="col" className="text-right">Amount (USD)</TableHead></TableRow></TableHeader>
-      <TableBody>
+    <PreviewTable title={draft.title} columns={budgetColumns}>
         {draft.rows.map((row, index) => (
           <TableRow key={index}>
-            <TableCell className="whitespace-normal break-words">{onEdit
-              ? <ParticleInput aria-label={`Category, row ${index + 1}`} value={row.category} aria-invalid={!budgetCell.category.safeParse(row.category).success} maxLength={48}
-                className="w-full [@media(pointer:coarse)]:text-base" onChange={event => onEdit(index, "category", event.target.value)} />
-              : row.category}</TableCell>
-            <TableCell className="text-right tabular-nums">{onEdit
-              ? <ParticleInput aria-label={`Amount (USD), row ${index + 1}`} inputMode="decimal" value={row.amount} aria-invalid={!budgetCell.amount.safeParse(row.amount).success} maxLength={11}
-                className="w-full text-right [@media(pointer:coarse)]:text-base" onChange={event => onEdit(index, "amount", event.target.value)} />
-              : row.amount}</TableCell>
+            <PreviewTableCell>{onEdit
+              ? <BudgetCellInput aria-label={`Category, row ${index + 1}`} value={row.category} aria-invalid={!budgetCell.category.safeParse(row.category).success} maxLength={48}
+                onChange={event => onEdit(index, "category", event.target.value)} />
+              : row.category}</PreviewTableCell>
+            <PreviewTableCell>{onEdit
+              ? <BudgetCellInput aria-label={`Amount (USD), row ${index + 1}`} inputMode="decimal" value={row.amount} aria-invalid={!budgetCell.amount.safeParse(row.amount).success} maxLength={11}
+                onChange={event => onEdit(index, "amount", event.target.value)} />
+              : budgetCellDisplay(row.amount, true)}</PreviewTableCell>
           </TableRow>
         ))}
-      </TableBody>
-    </Table>
+    </PreviewTable>
   )
 }

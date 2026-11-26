@@ -22,18 +22,22 @@ test("budget previews save edited cells by keyboard Add and pointer drag, then r
   const entries: ResearchConversationTurn[] = []
   const placements: ManagedBudgetTablePlacementInput[] = []
   const issues: string[] = []
+  let boardReads = 0
+  let releaseDrop!: () => void
+  const delayedDrop = new Promise<void>(resolve => { releaseDrop = resolve })
   let loseDragReceipt = true
   page.on("pageerror", cause => issues.push(cause.message))
   try {
     await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1"
       ? route.continue() : route.abort("blockedbyclient"))
-    await page.route("**/__fixture/budget-table/board", route => route.fulfill({ json: database.graph() }))
+    await page.route("**/__fixture/budget-table/board", route => { boardReads++; return route.fulfill({ json: database.graph() }) })
     await page.route("**/__fixture/budget-table/read", async route => route.fulfill({
       json: await database.runDataViewCommand(route.request().postDataJSON()),
     }))
     await page.route("**/__fixture/budget-table/place", async route => {
       const input: ManagedBudgetTablePlacementInput = route.request().postDataJSON()
       placements.push(input)
+      if (input.positionMode === "manual" && loseDragReceipt) await delayedDrop
       const result = await database.placeManagedBudgetTable(input)
       if (result.ok && input.positionMode === "manual" && loseDragReceipt) {
         loseDragReceipt = false
@@ -100,9 +104,17 @@ test("budget previews save edited cells by keyboard Add and pointer drag, then r
     const add = actions.getByRole("button", { name: "Add to canvas", exact: true })
     await expect(firstCard.getByText("Organization members can read the saved table.")).toHaveCount(0)
     await expect(add).toBeEnabled()
+    const readsBeforeAdd = boardReads
     await add.press("Enter")
     await expect(actions.getByRole("button", { name: "Added to canvas", exact: true })).toBeVisible()
     await expect(nativeTable(first).getByRole("row").filter({ hasText: "Supplies" })).toContainText("425.75")
+    expect(boardReads).toBe(readsBeforeAdd)
+    const headerStyle = (el: HTMLElement) => {
+      const css = getComputedStyle(el)
+      return [css.fontSize, css.paddingBlock, css.paddingInline, css.height, css.textAlign]
+    }
+    expect(await firstCard.getByRole("columnheader").first().evaluate(headerStyle)).toEqual(
+      await nativeTable(first).getByRole("columnheader").first().evaluate(headerStyle))
     expect(placements).toHaveLength(1)
     expect(placements[0]).toMatchObject({ runId: entries[0].id, audienceConfirmed: true, positionMode: "managed", draft: {
       rows: [{ category: "Supplies", amount: "425.75" }, { category: "Venue", amount: "125.00" }],
@@ -124,8 +136,28 @@ test("budget previews save edited cells by keyboard Add and pointer drag, then r
     expect(database.sql("select count(*) from public.organization_data_tables")).toBe("1")
     const pane = canvas.locator(".react-flow__pane")
     const drop = { x: 230, y: 350 }
+    await page.evaluate(() => {
+      document.addEventListener("drop", () => {
+        performance.mark("budget-drop")
+        const observer = new MutationObserver(() => {
+          if (document.querySelector('[aria-label="Adding budget to canvas"]')) {
+            performance.mark("budget-preview")
+            observer.disconnect()
+          }
+        })
+        observer.observe(document.body, { subtree: true, childList: true })
+      }, { once: true, capture: true })
+    })
     await secondCard.getByText(second.draft.title, { exact: true }).dragTo(pane, { sourcePosition: { x: 5, y: 5 }, targetPosition: drop })
+    const pendingTable = canvas.getByRole("status", { name: "Adding budget to canvas" })
+    await expect(pendingTable).toBeVisible()
+    await expect(pendingTable).toContainText("232.19")
+    expect(await pendingTable.evaluate(el => (el as HTMLElement).style.transform)).toBe("translate(230px, 350px)")
+    console.log("Drop to pending table DOM (ms):", await page.evaluate(() =>
+      Math.round(performance.measure("budget-placement-feedback", "budget-drop", "budget-preview").duration)))
+    releaseDrop()
     await expect(secondCard.getByRole("status")).toContainText("Could not confirm placement.")
+    await expect(pendingTable).toHaveCount(0)
     expect(placements).toHaveLength(2)
     const drag = placements[1]
     expect(drag).toMatchObject({ runId: entries[1].id, audienceConfirmed: true, positionMode: "manual", draft: {
