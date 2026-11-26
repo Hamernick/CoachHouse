@@ -94,7 +94,7 @@ export async function budgetTableDatabase() {
       "@/lib/supabase/server": "export function createSupabaseServerClient(){return globalThis.budgetTableFixture.supabase}",
       "@/lib/organization/particle-board-read": "export function readWorkspaceBoardForProjection(){return globalThis.budgetTableFixture.board()}",
       "@/lib/organization/workspace-canvas-access": "export function assertWorkspaceCanvasAccess() {}",
-      "@/features/workspace-ai/server": `export {managedBudgetTablePlacementInputSchema} from ${JSON.stringify(budgetPlacement)};
+      "@/features/workspace-ai/server": `export {budgetIdentity, managedBudgetTablePlacementInputSchema} from ${JSON.stringify(budgetPlacement)};
         export function readAuthorizedManagedBudgetTable(...args){return globalThis.budgetTableFixture.getAuthorizedDraft(...args)}`,
       "@/features/workspace-data-views": `export * from ${JSON.stringify(dataViewLib)}`,
       "@/features/workspace-data-views/server": `export {runDataViewCommand} from ${JSON.stringify(dataView)}`,

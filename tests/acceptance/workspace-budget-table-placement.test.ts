@@ -14,7 +14,7 @@ vi.mock("@/lib/organization/workspace-canvas-access", () => ({ assertWorkspaceCa
 vi.mock("@/features/workspace-ai/server/research-run", () => ({ readResearchRun: boundary.readRun }))
 vi.mock("@/features/workspace-ai/server/research-output-config", () => ({ researchDataViewOutputsEnabled: boundary.enabled }))
 vi.mock("@/features/workspace-ai/server", async () => ({
-  managedBudgetTablePlacementInputSchema: (await import("@/features/workspace-ai/lib/managed-budget-table-placement")).managedBudgetTablePlacementInputSchema,
+  ...await import("@/features/workspace-ai/lib/managed-budget-table-placement"),
   readAuthorizedManagedBudgetTable: (await import("@/features/workspace-ai/server/managed-budget-table-placement")).readAuthorizedManagedBudgetTable,
 }))
 vi.mock("@/features/workspace-data-views/server", () => ({ runDataViewCommand: boundary.dataView }))

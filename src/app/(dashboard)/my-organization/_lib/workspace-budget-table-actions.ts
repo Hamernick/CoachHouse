@@ -1,8 +1,7 @@
 "use server"
 
-import { createHash } from "node:crypto"
 import { z } from "zod"
-import { managedBudgetTablePlacementInputSchema, readAuthorizedManagedBudgetTable } from "@/features/workspace-ai/server"
+import { budgetIdentity, managedBudgetTablePlacementInputSchema, readAuthorizedManagedBudgetTable } from "@/features/workspace-ai/server"
 import type { ManagedBudgetTablePlacementResult } from "@/features/workspace-ai/client"
 import { dataViewCreateReceiptSchema, type DataViewCommand } from "@/features/workspace-data-views"
 import { runDataViewCommand } from "@/features/workspace-data-views/server"
@@ -16,11 +15,6 @@ import { assertWorkspaceCanvasAccess } from "@/lib/organization/workspace-canvas
 import { writeWorkspaceParticleBatch } from "./workspace-particle-write"
 
 const savedTableSchema = z.object({ view: z.object({ id: z.uuid(), source: z.literal("table"), tableId: z.uuid() }) })
-
-function budgetIdentity(kind: "particle" | "view" | "create" | "place", organizationId: string, runId: string) {
-  const hash = createHash("sha256").update(JSON.stringify(["chat-budget-table-v1", kind, organizationId, runId])).digest("hex")
-  return [hash.slice(0, 8), hash.slice(8, 12), "8" + hash.slice(13, 16), "a" + hash.slice(17, 20), hash.slice(20, 32)].join("-")
-}
 
 export async function placeManagedBudgetTable(input: unknown): Promise<ManagedBudgetTablePlacementResult> {
   const command = managedBudgetTablePlacementInputSchema.safeParse(input)
@@ -40,8 +34,8 @@ export async function placeManagedBudgetTable(input: unknown): Promise<ManagedBu
     const current = readParticleGraph(state.particleGraph, organizationId)
     if (!current.ok) return current
 
-    const particleId = budgetIdentity("particle", organizationId, runId)
-    const viewId = budgetIdentity("view", organizationId, runId)
+    const particleId = await budgetIdentity("particle", organizationId, runId)
+    const viewId = await budgetIdentity("view", organizationId, runId)
     const existing = current.value.particles.find(particle => particle.id === particleId)
     if (existing && (existing.type !== "activity" || existing.data.widget?.kind !== "data_view" || existing.data.widget.viewId !== viewId))
       return { ok: false, code: "conflict", error: "The saved table placement changed." }
@@ -50,7 +44,7 @@ export async function placeManagedBudgetTable(input: unknown): Promise<ManagedBu
     // If board placement fails after creation, a retry cannot fork the view.
     const create: DataViewCommand = {
       action: "create_view", organizationId, viewId, name: draft.title,
-      requestId: budgetIdentity("create", organizationId, runId),
+      requestId: await budgetIdentity("create", organizationId, runId),
       source: {
         kind: "new_table", audienceConfirmed,
         columns: [
@@ -83,7 +77,7 @@ export async function placeManagedBudgetTable(input: unknown): Promise<ManagedBu
     })
     if (base.type !== "activity") return unavailable
     const commit = await writeWorkspaceParticleBatch({
-      id: budgetIdentity("place", organizationId, runId),
+      id: await budgetIdentity("place", organizationId, runId),
       workspaceId: organizationId,
       baseRevision: current.value.revision,
       operations: [{

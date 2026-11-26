@@ -1,17 +1,19 @@
 "use client"
 
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useReactFlow } from "@xyflow/react"
 import { ReplyAction, ReplyActions } from "./reply-actions"
 import SquarePlusIcon from "lucide-react/dist/esm/icons/square-plus"
 import CheckIcon from "lucide-react/dist/esm/icons/check"
 import LoaderCircle from "lucide-react/dist/esm/icons/loader-circle"
 import { z } from "zod"
-import { ParticleButton, ParticleInput } from "@/components/ui/particle-ui"
+import { ParticleInput } from "@/components/ui/particle-ui"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { createParticle } from "@/features/workspace-particles"
 import { placeParticleBesideChat } from "@/features/workspace-particles/client"
 import { managedBudgetTableSchema, type ManagedBudgetTable } from "../lib/managed-budget-table"
+import { SavedBudgetReply } from "./saved-budget-reply"
+import { budgetIdentity } from "../lib/managed-budget-table-placement"
 import { researchPlacementSchema, type ResearchPlacement } from "../lib/research-placement"
 import { usePlanFormCanvas, useResearchBoardDrag } from "./research-board-drop"
 
@@ -40,11 +42,10 @@ export function ManagedBudgetTablePreview(props: Props) {
 
 function EditableBudgetPreview({ draft: generated, organizationId, canvasId, runId, canvas }: Props & { canvas: Board }) {
   const flow = useReactFlow()
-  const audienceId = useId()
   const cacheKey = JSON.stringify(["ch:budget-table", canvas.actorId, organizationId, canvasId, runId])
   const [savedDraft, setSavedDraft] = useState<SavedDraft>({ draft: generated })
+  const [source, setSource] = useState<{ particleId: string; viewId: string } | null>(null)
   const [ready, setReady] = useState(false)
-  const [editing, setEditing] = useState(false)
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState("")
   const busy = useRef(false)
@@ -52,7 +53,10 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
   const { draft, attempt, particleId } = savedDraft
   const parsed = managedBudgetTableSchema.safeParse(draft)
   const canPlace = Boolean(ready && canvas.editable && canvas.graph && canvas.placeBudgetTable)
-  const placed = Boolean(particleId)
+  const particle = canvas.graph?.particles.find(item => item.id === source?.particleId)
+  const liveView = particle?.type === "activity" && particle.data.widget?.kind === "data_view" && particle.data.widget.viewId === source?.viewId
+    ? particle.data.widget.viewId : null
+  const placed = Boolean(particleId || (liveView && !attempt))
 
   useEffect(() => {
     mounted.current = true
@@ -60,9 +64,13 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
       const cached = savedDraftSchema.safeParse(JSON.parse(sessionStorage.getItem(cacheKey) ?? "null"))
       if (cached.success) setSavedDraft(cached.data)
     } catch { /* Draft recovery is optional when browser storage is unavailable. */ }
-    setReady(true)
+    void Promise.all([budgetIdentity("particle", organizationId, runId), budgetIdentity("view", organizationId, runId)])
+      .then(([particleId, viewId]) => {
+        if (mounted.current) { setSource({ particleId, viewId }); setReady(true) }
+      })
+
     return () => { mounted.current = false }
-  }, [cacheKey])
+  }, [cacheKey, organizationId, runId])
 
   const remember = (next: SavedDraft) => {
     setSavedDraft(next)
@@ -105,30 +113,24 @@ function EditableBudgetPreview({ draft: generated, organizationId, canvasId, run
     }
   }
 
-  const drag = useResearchBoardDrag(place, !canPlace || !parsed.success || pending || editing || placed)
-  const actionClass = "touch-manipulation [@media(pointer:coarse)]:min-h-11"
-  return <><section aria-label={draft.title} aria-busy={pending} aria-describedby={canPlace && !placed ? audienceId : undefined} className="nodrag nopan min-w-0 space-y-2 rounded-xl border bg-background p-3 text-sm" {...drag}>
-    <div className="flex items-center justify-between gap-2">
-      <strong className="min-w-0 break-words">{draft.title}</strong>
-      {canPlace && !placed && !attempt && <ParticleButton type="button" color="secondary" variant="ghost" size="sm"
-        className={actionClass} disabled={pending} onClick={() => {
-          if (editing && !parsed.success) { setMessage("Enter a category and a valid USD amount for each row."); return }
-          setMessage("")
-          setEditing(value => !value)
-        }}>{editing ? "Done" : "Edit"}</ParticleButton>}
-    </div>
-    <BudgetRows draft={draft} onEdit={editing && canPlace ? editCell : undefined} />
-    {canPlace && !placed && <p id={audienceId} className="text-xs text-muted-foreground">Organization members can read the saved table.</p>}
+  const canEdit = canPlace && !pending && !placed && !attempt
+  const drag = useResearchBoardDrag(place, !canPlace || !parsed.success || pending || placed)
+  if (placed && liveView) return <SavedBudgetReply organizationId={organizationId} viewId={liveView} editable={canvas.editable} />
+  return <><section aria-label={draft.title} aria-busy={pending} className="nodrag nopan min-w-0 space-y-2 rounded-xl border bg-background p-3 text-sm">
+    <strong className="block min-w-0 break-words" {...drag} title={drag.draggable ? "Drag to add to the organization canvas" : undefined}>{draft.title}</strong>
+    <BudgetRows draft={draft} onEdit={canEdit ? editCell : undefined} />
     {message && <p role="status" className="text-muted-foreground">{message}</p>}
   </section>
   <ReplyActions text={budgetText(draft)}>
     {(canPlace || placed) && <ReplyAction label={placed ? "Added to canvas" : "Add to canvas"}
-      aria-describedby={canPlace && !placed ? audienceId : undefined}
-      disabled={!canPlace || editing || pending || placed} onClick={() => void place()}>
+      tooltip={placed ? "Added to canvas" : "Add to organization canvas"}
+      disabled={!canPlace || !parsed.success || pending || placed} onClick={() => void place()}>
       {pending ? <LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none" /> : placed ? <CheckIcon aria-hidden /> : <SquarePlusIcon aria-hidden />}
     </ReplyAction>}
   </ReplyActions></>
 }
+
+const budgetCell = managedBudgetTableSchema.shape.rows.element.shape
 
 function BudgetRows({ draft, onEdit }: { draft: ManagedBudgetTable; onEdit?: (index: number, column: "category" | "amount", value: string) => void }) {
   return (
@@ -138,11 +140,11 @@ function BudgetRows({ draft, onEdit }: { draft: ManagedBudgetTable; onEdit?: (in
         {draft.rows.map((row, index) => (
           <TableRow key={index}>
             <TableCell className="whitespace-normal break-words">{onEdit
-              ? <ParticleInput aria-label={`Category, row ${index + 1}`} value={row.category} maxLength={48}
+              ? <ParticleInput aria-label={`Category, row ${index + 1}`} value={row.category} aria-invalid={!budgetCell.category.safeParse(row.category).success} maxLength={48}
                 className="w-full [@media(pointer:coarse)]:text-base" onChange={event => onEdit(index, "category", event.target.value)} />
               : row.category}</TableCell>
             <TableCell className="text-right tabular-nums">{onEdit
-              ? <ParticleInput aria-label={`Amount (USD), row ${index + 1}`} inputMode="decimal" value={row.amount} maxLength={11}
+              ? <ParticleInput aria-label={`Amount (USD), row ${index + 1}`} inputMode="decimal" value={row.amount} aria-invalid={!budgetCell.amount.safeParse(row.amount).success} maxLength={11}
                 className="w-full text-right [@media(pointer:coarse)]:text-base" onChange={event => onEdit(index, "amount", event.target.value)} />
               : row.amount}</TableCell>
           </TableRow>
