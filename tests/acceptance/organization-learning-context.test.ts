@@ -12,8 +12,15 @@ vi.mock("@/lib/modules/notes-index", () => ({ listUserModuleNotesIndex: notesInd
 vi.mock("@/lib/user-journey", () => ({ trackUserJourneyMilestone: vi.fn() }))
 vi.mock("@/app/(admin)/admin/classes/actions", () => ({ revalidateClassViews: vi.fn() }))
 
+const { documentContext, learningAccess } = vi.hoisted(() => ({
+  documentContext: vi.fn(),
+  learningAccess: vi.fn(),
+}))
+vi.mock("@/lib/auth/request-context", () => ({ resolveOptionalAuthenticatedAppContext: documentContext }))
+vi.mock("@/lib/accelerator/entitlements", () => ({ fetchLearningEntitlements: learningAccess }))
+
 import { organizationLearningUserId } from "@/lib/accelerator/organization-context"
-import { getModuleNotesAction, saveModuleNotesAction } from "@/app/actions/module-notes"
+import { getModuleNotesAction, listDocumentNotesAction, saveModuleNotesAction } from "@/app/actions/module-notes"
 import { markModuleCompleteAction } from "@/app/actions/module-progress"
 import { GET, POST } from "@/app/api/modules/[id]/assignment-submission/route"
 import { GET as documentItem } from "@/app/api/account/workspace-documents-index/item/route"
@@ -127,6 +134,32 @@ describe("selected organization learning records", () => {
     expect(await saveModuleNotesAction("lesson", "text")).toHaveProperty("error")
     expect((await POST(new Request("https://example.test", { method: "POST", body: "{}" }), params)).status).toBe(403)
     expect(writes).toEqual([])
+  })
+
+  it("loads drawer notes only for the authorized learner in the active organization", async () => {
+    const context = {
+      supabase: client,
+      user: { id: "member" },
+      activeOrg: { orgId: "alpha", supportAccess: false },
+      profileAudience: { isAdmin: false },
+    }
+    documentContext.mockResolvedValue(context)
+    learningAccess.mockResolvedValue({ hasAcceleratorAccess: false })
+    await expect(listDocumentNotesAction("member", "alpha")).resolves.toEqual([])
+    await expect(listDocumentNotesAction("member", "beta")).rejects.toThrow()
+    await expect(listDocumentNotesAction("other", "alpha")).rejects.toThrow()
+    expect(notesIndex).not.toHaveBeenCalled()
+
+    learningAccess.mockResolvedValue({ hasAcceleratorAccess: true })
+    await listDocumentNotesAction("member", "alpha")
+    expect(notesIndex).toHaveBeenLastCalledWith(expect.objectContaining({ userId: "member" }))
+
+    documentContext.mockResolvedValue({ ...context, activeOrg: { orgId: "alpha", supportAccess: true } })
+    await listDocumentNotesAction("member", "alpha")
+    expect(notesIndex).toHaveBeenLastCalledWith(expect.objectContaining({ userId: "alpha" }))
+    documentContext.mockResolvedValue(null)
+    await expect(listDocumentNotesAction("member", "alpha")).rejects.toThrow()
+    expect(notesIndex).toHaveBeenCalledTimes(2)
   })
 
   it("uses selected learner notes in Documents search and preview", async () => {

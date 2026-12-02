@@ -1,14 +1,13 @@
-import { organizationLearningUserId } from "@/lib/accelerator/organization-context"
 import { redirect } from "next/navigation"
 
+import { DocumentsNotesPanel } from "@/components/organization/documents-notes-right-rail"
 import { DocumentsTab } from "@/components/organization/org-profile-card/tabs/documents-tab"
 import { buildDocumentsTabData } from "@/components/organization/org-profile-card/tabs/documents-tab/data"
 import {
   canEditOrganization,
   resolveActiveOrganization,
 } from "@/lib/organization/active-org"
-import { fetchLearningEntitlements } from "@/lib/accelerator/entitlements"
-import { listUserModuleNotesIndex } from "@/lib/modules/notes-index"
+import { loadDocumentNotes } from "@/lib/modules/document-notes"
 import { resolveRoadmapSections } from "@/lib/roadmap"
 import { createSupabaseServerClient } from "@/lib/supabase"
 import { isSupabaseAuthSessionMissingError } from "@/lib/supabase/auth-errors"
@@ -45,26 +44,7 @@ export default async function MyOrganizationDocumentsPage({
   const activeOrg = await resolveActiveOrganization(supabase, user.id)
   const { orgId, role } = activeOrg
   const canEdit = canEditOrganization(role)
-  const { data: profileRow } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .maybeSingle<{ role: string | null }>()
-  const isAdmin = profileRow?.role === "admin"
-  const entitlements = await fetchLearningEntitlements({
-    supabase,
-    userId: user.id,
-    orgUserId: orgId,
-    isAdmin,
-  })
-  const canAccessRoadmapDocuments = entitlements.hasAcceleratorAccess
-  const moduleNotes = canAccessRoadmapDocuments
-    ? await listUserModuleNotesIndex({
-        supabase,
-        userId: organizationLearningUserId(user.id, activeOrg),
-        limit: 200,
-      })
-    : []
+  const { canAccessRoadmapDocuments, moduleNotes } = await loadDocumentNotes(supabase, user.id, activeOrg)
 
   const { data: orgRow } = await supabase
     .from("organizations")
@@ -113,6 +93,12 @@ export default async function MyOrganizationDocumentsPage({
         canEdit={canEdit}
         initialFocusKey={initialFocusKey}
       />
+      {canAccessRoadmapDocuments && moduleNotes.length > 0 ? (
+        <details open={Boolean(resolvedSearchParams?.notes_class || resolvedSearchParams?.notes_q)}>
+          <summary className="text-muted-foreground cursor-pointer text-sm">Browse notes by class</summary>
+          <DocumentsNotesPanel notes={moduleNotes} />
+        </details>
+      ) : null}
     </div>
   )
 }

@@ -1,11 +1,22 @@
 "use server"
 
+import { resolveOptionalAuthenticatedAppContext } from "@/lib/auth/request-context"
+import { loadDocumentNotes } from "@/lib/modules/document-notes"
 import { resolveOrganizationLearningContext } from "@/lib/accelerator/organization-context"
 
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import { isSupabaseAuthSessionMissingError } from "@/lib/supabase/auth-errors"
 import type { Json } from "@/lib/supabase/schema/json"
 import { trackUserJourneyMilestone } from "@/lib/user-journey"
+
+export async function listDocumentNotesAction(expectedUserId: string, expectedOrgId: string) {
+  const context = await resolveOptionalAuthenticatedAppContext()
+  if (!context || context.user.id !== expectedUserId || context.activeOrg.orgId !== expectedOrgId) {
+    throw new Error("The active account or organization changed.")
+  }
+  const { moduleNotes } = await loadDocumentNotes(context.supabase, context.user.id, context.activeOrg)
+  return moduleNotes
+}
 
 export type ModuleNotesPayload = {
   content: string

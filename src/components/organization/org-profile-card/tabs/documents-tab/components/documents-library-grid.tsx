@@ -1,5 +1,6 @@
 "use client"
 
+import type { ModuleNoteIndexEntry } from "@/lib/modules/notes-index"
 import { getDocumentEditorHref } from "@/lib/workspace/editor-navigation"
 
 import { useMemo, useRef, useState, type ReactNode } from "react"
@@ -52,6 +53,7 @@ type DocumentsLibraryGridProps = {
   coreSource: ReturnType<typeof useCoreDocumentSource>
   viewMode?: "grid" | "list"
   renderRowActions?: (row: DocumentIndexRow) => ReactNode
+  notes?: ModuleNoteIndexEntry[]
   rows: DocumentIndexRow[]
   driveDocuments: DriveLibraryDocument[]
   uploadedFiles: OrganizationDocumentFile[]
@@ -102,6 +104,7 @@ export function DocumentsLibraryGrid({
   viewMode = "grid",
   renderRowActions,
   rows,
+  notes,
   driveDocuments,
   uploadedFiles,
   searchQuery,
@@ -138,15 +141,13 @@ export function DocumentsLibraryGrid({
   const [previewItem, setPreviewItem] = useState<LibraryItem | null>(null)
   const previewTriggerRef = useRef<HTMLButtonElement | null>(null)
   const items = useMemo(() => {
-    return buildLibraryItems(rows, driveDocuments, uploadedFiles, true).filter(
+    const query = searchQuery.trim().toLocaleLowerCase()
+    return buildLibraryItems(rows, driveDocuments, uploadedFiles, true, notes).filter(
       (item) => {
-        if (
-          !item.row &&
-          !item.name
-            .toLocaleLowerCase()
-            .includes(searchQuery.trim().toLocaleLowerCase())
-        )
-          return false
+        const searchText = item.note
+          ? [item.name, item.description, item.note.content].join(" ")
+          : item.name
+        if (!item.row && !searchText.toLocaleLowerCase().includes(query)) return false
         if (item.deleted !== showDeleted) return false
         if (tab === "images" && item.fileType !== "image") return false
         if (tab === "documents" && item.fileType === "image") return false
@@ -158,6 +159,7 @@ export function DocumentsLibraryGrid({
   }, [
     driveDocuments,
     fileType,
+    notes,
     rows,
     searchQuery,
     showDeleted,
@@ -199,6 +201,11 @@ export function DocumentsLibraryGrid({
   }
 
   function openItem(item: LibraryItem, trigger: HTMLButtonElement) {
+    if (item.note) {
+      previewTriggerRef.current = trigger
+      setPreviewItem(item)
+      return
+    }
     if (item.coreDriveSource) {
       window.open(
         item.coreDriveSource.webViewLink,
@@ -254,6 +261,7 @@ export function DocumentsLibraryGrid({
   }
 
   if (items.length === 0) {
+    const noSavedNotes = source === "note" && !showDeleted && notes?.length === 0
     return (
       <div className="py-14">
         <Empty
@@ -263,12 +271,14 @@ export function DocumentsLibraryGrid({
           title={
             showDeleted
               ? "No recently deleted files"
-              : "No documents match this view"
+              : noSavedNotes ? "No saved notes" : "No documents match this view"
           }
           description={
             showDeleted
               ? "Deleted files remain here for 30 days before permanent removal."
-              : "Adjust the tab, filter, or search to see more files."
+              : noSavedNotes
+                ? "Notes saved in Accelerator lessons appear here."
+                : "Adjust the tab, filter, or search to see more files."
           }
           actions={
             <Button

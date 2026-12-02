@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { IconCloudUpload } from "@tabler/icons-react"
+import { IconCloudUpload, IconNote } from "@tabler/icons-react"
 import { GoogleDriveMark } from "@/components/roadmap/core-document-source/google-drive-mark"
 import { cn } from "@/lib/utils"
 import { useDocumentPreviewUrl } from "../hooks/use-document-preview-url"
@@ -55,7 +55,7 @@ export function DocumentThumbnail({
       ref={rootRef}
       className={cn(
         "flex size-full min-h-0 items-center justify-center overflow-hidden p-2",
-        item.contentPreview && "items-start justify-start px-3 py-2",
+        item.contentPreview && !(compact && item.note) && "items-start justify-start px-3 py-2",
         compact && "size-9 p-0"
       )}
     >
@@ -64,6 +64,8 @@ export function DocumentThumbnail({
           <GoogleDriveMark />
           <span className="line-clamp-2">{item.coreDriveSource.name}</span>
         </div>
+      ) : compact && item.note ? (
+        <IconNote className="text-muted-foreground size-5" aria-hidden />
       ) : item.contentPreview ? (
         <div
           className="text-muted-foreground line-clamp-7 w-full text-left text-xs leading-relaxed break-words whitespace-pre-line"

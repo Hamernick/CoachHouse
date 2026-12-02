@@ -7,6 +7,7 @@ import {
   IconFileDescription,
   IconFileSpreadsheet,
   IconFileTypePdf,
+  IconNote,
   IconPhoto,
   IconPresentation,
   IconTrash,
@@ -102,6 +103,15 @@ export function DocumentsToolbarFilterMenu({
         >
           <Waypoints className="size-4" aria-hidden />
           Strategic Roadmap
+        </DropdownMenuCheckboxItem>
+
+        <DropdownMenuCheckboxItem
+          checked={source === "note"}
+          onCheckedChange={(checked) => onSourceChange(checked ? "note" : "all")}
+          className="min-h-11 rounded-lg text-base sm:min-h-9 sm:text-sm"
+        >
+          <IconNote className="size-4" aria-hidden />
+          Notes
         </DropdownMenuCheckboxItem>
 
         <DropdownMenuSeparator className="mx-2 my-2" />

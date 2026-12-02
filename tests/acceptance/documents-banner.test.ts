@@ -53,7 +53,8 @@ describe("documents banner", () => {
 
     expect(pageSource).toContain("notes={moduleNotes}")
     expect(pageSource).not.toContain("DocumentsNotesRightRail")
-    expect(tabSource).toContain("<DocumentsNotesPanel notes={notes} />")
+    expect(tabSource).toContain("notes={moduleNotes.notes}")
+    expect(pageSource).toContain("<DocumentsNotesPanel notes={moduleNotes} />")
     expect(notesSource).not.toContain("RightRailSlot")
     expect(notesSource).toContain("rounded-[2rem]")
   })
