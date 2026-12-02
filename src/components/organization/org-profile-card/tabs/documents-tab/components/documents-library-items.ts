@@ -1,3 +1,4 @@
+import type { ModuleNoteIndexEntry } from "@/lib/modules/notes-index"
 import { getDocumentEditorHref } from "@/lib/workspace/editor-navigation"
 import { isDocumentsSectionVisible } from "@/lib/organization/core-document-uploads"
 import { stripHtml } from "@/lib/markdown/convert"
@@ -6,7 +7,7 @@ import type { OrganizationDocumentFile } from "../hooks/use-organization-documen
 import type { DocumentIndexRow } from "../types"
 
 export type DocumentsLibraryTab = "all" | "images" | "documents"
-export type DocumentsLibrarySource = "all" | "uploaded" | "generated"
+export type DocumentsLibrarySource = "all" | "uploaded" | "generated" | "note"
 export type DocumentsLibraryFileType =
   | "all"
   | "image"
@@ -25,6 +26,7 @@ export type LibraryItem = {
   updatedAt: string | null
   deleted: boolean
   deletedAt?: string | null
+  note?: ModuleNoteIndexEntry
   href?: string
   contentPreview?: string
   hasContent?: boolean
@@ -64,7 +66,8 @@ export function buildLibraryItems(
   rows: DocumentIndexRow[],
   driveDocuments: DriveLibraryDocument[],
   uploadedFiles: OrganizationDocumentFile[],
-  includeMissing = false
+  includeMissing = false,
+  notes: readonly ModuleNoteIndexEntry[] = []
 ) {
   const attachedFileIds = new Set<string>()
   const localItems: LibraryItem[] = rows.flatMap((row) => {
@@ -187,7 +190,19 @@ export function buildLibraryItems(
         : `/api/account/organization-document-files?id=${encodeURIComponent(file.id)}`,
       previewVersion: file.updatedAt,
     }))
-  return [...uploadedItems, ...driveItems, ...localItems]
+  const noteItems: LibraryItem[] = notes.map((note) => ({
+    id: `note:${note.moduleId}`,
+    name: `${note.moduleTitle} notes`,
+    description: note.classTitle ?? "Accelerator",
+    source: "note",
+    fileType: "document",
+    updatedAt: note.updatedAt,
+    deleted: false,
+    contentPreview: note.content.slice(0, 800),
+    href: note.href ?? undefined,
+    note,
+  }))
+  return [...uploadedItems, ...driveItems, ...noteItems, ...localItems]
 }
 
 export function isEmptyDocumentSlot(item: LibraryItem) {

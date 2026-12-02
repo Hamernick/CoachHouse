@@ -1,5 +1,6 @@
 "use client"
 
+import Link from "next/link"
 import { useCallback, useState, type RefObject } from "react"
 import { Button } from "@/components/ui/button"
 import {
@@ -131,7 +132,20 @@ export function DocumentPreviewDialog({
           returnFocusRef.current?.focus()
         }}
       >
-        {item ? (
+        {item?.note ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>{item.name}</DialogTitle>
+              <DialogDescription>{item.description}</DialogDescription>
+            </DialogHeader>
+            <p className="text-sm break-words whitespace-pre-wrap">{item.note.content}</p>
+            {item.href ? (
+              <Button asChild variant="outline" className="justify-self-end">
+                <Link href={item.href}>Open module</Link>
+              </Button>
+            ) : null}
+          </>
+        ) : item ? (
           <DocumentPreviewContent
             key={`${item.id}:${item.previewVersion}`}
             item={item}

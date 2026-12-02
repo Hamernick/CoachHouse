@@ -106,10 +106,10 @@ export function DocumentsLibraryCard({
           viewMode === "list" && "rounded-2xl"
         )}
         onClick={(event) =>
-          selecting ? onToggle() : onOpen(event.currentTarget)
+          selecting && !item.note ? onToggle() : onOpen(event.currentTarget)
         }
         aria-label={
-          selecting
+          selecting && !item.note
             ? `${selected ? "Deselect" : "Select"} ${item.name}`
             : uploading
               ? `Uploading ${item.name}…`
@@ -134,7 +134,15 @@ export function DocumentsLibraryCard({
           viewMode === "list" && "min-w-0 flex-1 px-0 pt-0"
         )}
       >
-        {item.row?.source === "roadmap" ? (
+        {item.note && item.href ? (
+          <Link
+            href={item.href}
+            className="pointer-events-auto relative z-20 hover:underline"
+            aria-label={`Open ${item.note.moduleTitle} module`}
+          >
+            {item.name}
+          </Link>
+        ) : item.row?.source === "roadmap" ? (
           <Link
             href={
               item.coreDriveSource?.webViewLink ??
@@ -264,7 +272,7 @@ export function DocumentsLibraryCard({
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}
-      {!missingUpload ? (
+      {!missingUpload && !item.note ? (
         <Button
           type="button"
           variant="ghost"

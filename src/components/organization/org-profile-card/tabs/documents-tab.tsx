@@ -6,7 +6,8 @@ import { useMemo, useRef, useState } from "react"
 
 import { useCoreDocumentSource } from "@/components/roadmap/core-document-source/use-core-document-source"
 import type { DocumentsRoadmapSection } from "./documents-tab/types"
-import { DocumentsNotesPanel } from "../../documents-notes-right-rail"
+import { Button } from "@/components/ui/button"
+import { useDocumentNotes } from "./documents-tab/hooks/use-document-notes"
 import { useOrganizationDeepLinkFocus } from "../organization-deep-link-focus"
 import {
   DocumentsBanner,
@@ -56,6 +57,7 @@ function ScopedDocumentsTab({
   initialFocusKey,
   notes,
 }: DocumentsTabProps) {
+  const moduleNotes = useDocumentNotes(userId, organizationId, notes)
   const [coreOverrides, setCoreOverrides] = useState<
     Record<string, DocumentsRoadmapSection>
   >({})
@@ -153,35 +155,45 @@ function ScopedDocumentsTab({
         ) : null}
 
         <div id="documents-index" className="mt-4" aria-live="polite">
-          <DocumentsLibraryGrid
-            coreSource={coreSource}
-            hasStorageAccess={documentFiles.hasStorageAccess}
-            viewMode={viewMode}
-            renderRowActions={(row) => (
-              <DocumentRowActions
-                row={row}
-                canEdit={canEdit && documentFiles.hasStorageAccess}
-                editMode={editMode}
-                publicSlug={publicSlug}
-                uploadingKind={controller.uploadingKind}
-                deletingKind={controller.deletingKind}
-                viewingKind={controller.viewingKind}
-                downloadingKind={controller.downloadingKind}
-                deletingPolicyId={controller.deletingPolicyId}
-                viewingPolicyDocumentId={controller.viewingPolicyDocumentId}
-                downloadingPolicyDocumentId={
-                  controller.downloadingPolicyDocumentId
-                }
-                onUpload={controller.handleUpload}
-                onDeleteUpload={controller.handleDelete}
-                onViewUpload={controller.handleView}
-                onDownloadUpload={controller.handleDownload}
-                onEditPolicy={controller.openEditPolicyDialog}
-                onDeletePolicy={controller.handleDeletePolicy}
-                onViewPolicyDocument={controller.viewPolicyDocument}
-                onDownloadPolicyDocument={controller.downloadPolicyDocument}
-              />
-            )}
+          {moduleNotes.failed ? (
+            <p role="alert" className="text-muted-foreground mb-3 text-sm">
+              Accelerator notes could not be loaded.{" "}
+              <Button variant="link" size="sm" onClick={moduleNotes.retry}>Retry</Button>
+            </p>
+          ) : null}
+          {librarySource === "note" && !moduleNotes.notes ? (
+            moduleNotes.failed ? null : <p role="status">Loading notes…</p>
+          ) : (
+            <DocumentsLibraryGrid
+              notes={moduleNotes.notes}
+              coreSource={coreSource}
+              hasStorageAccess={documentFiles.hasStorageAccess}
+              viewMode={viewMode}
+              renderRowActions={(row) => (
+                <DocumentRowActions
+                  row={row}
+                  canEdit={canEdit && documentFiles.hasStorageAccess}
+                  editMode={editMode}
+                  publicSlug={publicSlug}
+                  uploadingKind={controller.uploadingKind}
+                  deletingKind={controller.deletingKind}
+                  viewingKind={controller.viewingKind}
+                  downloadingKind={controller.downloadingKind}
+                  deletingPolicyId={controller.deletingPolicyId}
+                  viewingPolicyDocumentId={controller.viewingPolicyDocumentId}
+                  downloadingPolicyDocumentId={
+                    controller.downloadingPolicyDocumentId
+                  }
+                  onUpload={controller.handleUpload}
+                  onDeleteUpload={controller.handleDelete}
+                  onViewUpload={controller.handleView}
+                  onDownloadUpload={controller.handleDownload}
+                  onEditPolicy={controller.openEditPolicyDialog}
+                  onDeletePolicy={controller.handleDeletePolicy}
+                  onViewPolicyDocument={controller.viewPolicyDocument}
+                  onDownloadPolicyDocument={controller.downloadPolicyDocument}
+                />
+              )}
             rows={controller.filteredRows}
             driveDocuments={visibleDriveDocuments}
             uploadedFiles={documentFiles.files}
@@ -217,9 +229,8 @@ function ScopedDocumentsTab({
             }
             onReset={resetLibrary}
           />
+          )}
         </div>
-
-        {notes ? <DocumentsNotesPanel notes={notes} /> : null}
       </DocumentsBanner>
 
       <PolicyEditorDialog
