@@ -142,7 +142,7 @@ export function MemberWorkspaceAdminPeoplePage({
                   <TableRow key={`${organization.orgId}:${member.userId}`}>
                     <TableCell>
                       <div className="flex items-center gap-3">
-                        <Avatar className="size-9">
+                        <Avatar presenceKey={`user:${member.userId}`} className="size-9">
                           <AvatarImage
                             alt={member.name}
                             src={member.avatarUrl ?? undefined}

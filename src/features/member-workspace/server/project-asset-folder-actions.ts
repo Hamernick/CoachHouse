@@ -79,7 +79,7 @@ export async function mutateProjectAssetFolder(projectId: string, input: FolderM
     // Keep existing validation/copy, but persist a single command. Never replace
     // the library with a client-visible subset when folder audiences are added.
     applyFolderMutation(await readFolders(actor, projectId), change, newId)
-    const result = await createSupabaseAdminClient().rpc("mutate_project_asset_folder", {
+    const result = await createSupabaseAdminClient({ actorId: actor.userId }).rpc("mutate_project_asset_folder", {
       p_project_id: projectId, p_org_id: project.org_id, p_actor_id: actor.userId,
       p_expected_updated_at: project.updated_at, p_change: change, p_new_id: newId,
     })

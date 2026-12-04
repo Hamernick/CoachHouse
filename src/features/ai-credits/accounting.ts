@@ -40,10 +40,8 @@ export { reserveManagedChatTurn, claimManagedChatTurn, correlateManagedChatTurn,
 export { MANAGED_CHAT_RUNTIME } from "./types"
 
 export { MANAGED_CHAT_STAGING_LIMITS, CHATKIT_TRIAL_POLICY_ID, CHATKIT_RECOVERY_POLICY_ID, stagingSubmissionLimit } from "./types"
-export type { ManagedChatStagingBinding, ManagedChatExternalLiabilityReference, ManagedChatStagingPolicy,
+export type { ManagedCreateRejection, ManagedChatStagingBinding, ManagedChatExternalLiabilityReference, ManagedChatStagingPolicy,
   ManagedChatStagingReadinessInput, ManagedChatStagingDenial, ManagedChatStagingReadiness } from "./types"
 
 export { readManagedChatStagingPolicy } from "./server/accounting"
 export { managedChatNativeContextSchema } from "./server/accounting"
-
-export { managedCommercialQuote } from "./server/managed-commercial"

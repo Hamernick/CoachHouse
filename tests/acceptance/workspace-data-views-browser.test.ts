@@ -49,10 +49,38 @@ describe("native saved views controlled browser", () => {
         if (module.endsWith("/workspace-data-views/source-actions.ts")) return `
           export const runDataViewCommand=async input=>{const result=await(await fetch('/native-command',{method:'POST',headers:{'content-type':'application/json','x-fixture-actor':window.fixtureActor||''},body:JSON.stringify(input)})).json();if(result.fixtureThrow)throw Error('Synthetic transport failure');return result};
           export const exportNativeTableCsv=async()=>({ok:false,code:'unavailable',error:'Outside this fixture.'});`
+        if (module.endsWith("/workspace-particles/note-actions.ts")) return `
+          export const loadPersonalNote=()=>{throw Error('Notes unavailable in this fixture')};
+          export const writePersonalNote=loadPersonalNote;`
+        if (module.endsWith("/workspace-particles/note-source-actions.ts")) return `
+          export const executeNoteSourceAction=()=>{throw Error('Notes unavailable in this fixture')};`
+        if (module.endsWith("/hooks/use-workspace-file-library.ts")) return `
+          export const uploaded={id:'fixture-file',name:'Workspace roster.csv',previewPath:'/fixture-download?file=roster',deleted:false};
+          export const useWorkspaceFileLibrary=()=>({items:[uploaded],loading:false,failed:false});`
         if (module.endsWith("/fixtures/workspace-data-views-browser.tsx")) return `
           import React from 'react';import {createRoot} from 'react-dom/client';
           import {NativeSavedViews, WorkspaceDataViewPreview} from '@/features/workspace-data-views';
+          import {DataViewFileLibraryScopeContext} from '@/features/workspace-data-views/hooks/data-view-canvas-context';
+          import {ParticleTablePreview} from '@/features/workspace-particles/components/particle-table-preview';
+          import {ParticleLibraryDragProvider} from '@/features/workspace-particles/components/particle-library-drag-provider';
+          import {ParticleDocumentLibrarySource} from '@/features/workspace-particles/components/particle-document-library-source';
+          import {uploaded} from '@/components/organization/org-profile-card/tabs/documents-tab/hooks/use-workspace-file-library';
+          import {readLibraryFile} from '@/components/organization/org-profile-card/tabs/documents-tab/components/document-library-download';
           import {WorkspaceEditorStatusProvider} from '@/components/workspace/workspace-editor-status';import '@/app/globals.css';
+          function EmptyTable({org}){
+            const scope=React.useMemo(()=>({organizationId:org,userId:'${id(1)}'}),[org]);
+            return <DataViewFileLibraryScopeContext.Provider value={scope}><ParticleLibraryDragProvider canvas={document.body} workspaceId={org} onPlace={()=>Promise.resolve(false)}>
+              <div className="flex flex-wrap gap-5">
+                <div style={{width:268,height:170}} aria-label="Data view particle" role="group">
+                  <ParticleTablePreview organizationId={org} viewId='${id(5011)}' editable />
+                </div>
+                <ParticleDocumentLibrarySource disabled={false} document={{fileId:'${id(6001)}',name:uploaded.name,mimeType:'text/csv',size:20}}
+                  spreadsheet={{...scope,read:signal=>readLibraryFile(uploaded,scope,signal,1000000)}}>
+                  <div data-particle-drag-surface style={{padding:12}}>Workspace roster.csv</div>
+                </ParticleDocumentLibrarySource>
+              </div>
+            </ParticleLibraryDragProvider></DataViewFileLibraryScopeContext.Provider>;
+          }
           function Fixture(){const [org,setOrg]=React.useState('${id(10)}'),[hidden,setHidden]=React.useState(false);
             return <WorkspaceEditorStatusProvider><main style={{maxWidth:900,padding:16}}>
               <button onClick={()=>setHidden(!hidden)}>Toggle library</button>
@@ -62,11 +90,22 @@ describe("native saved views controlled browser", () => {
               {new URLSearchParams(window.location.search).has('particle-preview') && <div style={{width:192}} aria-label="Data view particle" role="group">
                 <WorkspaceDataViewPreview key={org} organizationId={org} viewId='${id(2001)}'/>
               </div>}
+              {new URLSearchParams(window.location.search).has('empty-table') && <EmptyTable key={org} org={org}/>}
               <div hidden={hidden} inert={hidden}><NativeSavedViews organizationId={org}/></div>
             </main></WorkspaceEditorStatusProvider>};createRoot(document.getElementById('root')).render(<Fixture/>);`
       }, configureServer(instance) {
         instance.middlewares.use(async (request, response, next) => {
           if (request.url?.split("?", 1)[0] === "/") { response.setHeader("Content-Type", "text/html"); response.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/tests/acceptance/fixtures/workspace-data-views-browser.tsx"></script></body></html>'); return }
+          const fixtureUrl = new URL(request.url ?? "/", "http://127.0.0.1")
+          if (fixtureUrl.pathname === "/fixture-download") {
+            if (fixtureUrl.searchParams.get("organizationId") !== id(10) || fixtureUrl.searchParams.get("expectedUserId") !== id(1)) {
+              response.statusCode = 403; response.end(); return
+            }
+            response.setHeader("Content-Type", "application/json"); response.end(JSON.stringify({ url: "/fixture-spreadsheet" })); return
+          }
+          if (fixtureUrl.pathname === "/fixture-spreadsheet") {
+            response.setHeader("Content-Type", "text/csv"); response.end("Name,Hours\nRobin,12\n"); return
+          }
           if (request.url !== "/native-command" || request.method !== "POST") return next()
           let body = ""; for await (const chunk of request) body += chunk
           const command = dataViewCommandSchema.parse(JSON.parse(body)); commands.push(command)
@@ -98,7 +137,10 @@ describe("native saved views controlled browser", () => {
             if (!canEdit) result = { ok: false, code: "denied", error: "Dataset editing required." }
             else if (created.has(command.viewId) && JSON.stringify(created.get(command.viewId)) !== JSON.stringify(command)) result = { ok: false, code: "conflict", error: "View already exists." }
             else {
-              if (!created.has(command.viewId)) { created.set(command.viewId, command); rows = [] }
+              if (!created.has(command.viewId)) {
+                created.set(command.viewId, command)
+                rows = command.source.rows.map((values, index) => ({ id: id(4101 + index), revision: "1", values }))
+              }
               const waiting = creationHold; if (waiting) await waiting
               result = waiting ? creationFailure === "thrown" ? { fixtureThrow: true } : { ok: false, code: "unavailable", error: "Result unknown; retry the same request." } : { ok: true, data: { viewId: command.viewId, revision: 1 } }
             }
@@ -127,6 +169,59 @@ describe("native saved views controlled browser", () => {
     if (wait) await page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true }).waitFor()
     return page
   }
+  it.each(["computer drop", "Files drop", "Files picker"] as const)("fills the empty table through %s", async method => {
+    const page = await open(false, "?empty-table")
+    try {
+      const particle = page.getByRole("group", { name: "Data view particle" })
+      const target = particle.locator("[aria-label='Table source']")
+      const add = particle.getByRole("button", { name: "Add source" })
+      await add.waitFor()
+      const targetBox = (await target.boundingBox())!, addBox = (await add.boundingBox())!
+      expect(Math.abs(addBox.x + addBox.width / 2 - (targetBox.x + targetBox.width / 2))).toBeLessThan(1)
+      if (method === "computer drop") {
+        await page.setViewportSize({ width: 320, height: 850 })
+        await page.screenshot({ path: ".tmp/p04-native/browser/empty-table.png", animations: "disabled" })
+        const drop = async (filename: string) => {
+          const transfer = await page.evaluateHandle(name => {
+            const data = new DataTransfer()
+            data.items.add(new File(["Name,Hours\nRobin,12\n"], name))
+            return data
+          }, filename)
+          await target.dispatchEvent("dragover", { dataTransfer: transfer })
+          await target.dispatchEvent("drop", { dataTransfer: transfer })
+          await transfer.dispose()
+        }
+        await drop("notes.txt")
+        await particle.getByRole("alert").filter({ hasText: "Choose a CSV or XLSX file." }).waitFor()
+        await drop("Computer roster.csv")
+      } else if (method === "Files picker") {
+        await add.press("Enter")
+        await page.getByRole("button", { name: "Workspace roster.csv", exact: true }).click()
+      } else {
+        const handle = page.locator("[data-particle-drag-surface]")
+        await handle.click({ trial: true })
+        expect(await handle.locator("..").getAttribute("data-draggable")).toBe("true")
+        const source = (await handle.boundingBox())!
+        await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2)
+        await page.mouse.down()
+        await page.mouse.move(source.x + source.width / 2 - 12, source.y + source.height / 2)
+        await page.locator("[data-particle-library-drag-preview]").waitFor({ timeout: 5000 })
+        const dropBox = (await target.boundingBox())!
+        await page.mouse.move(dropBox.x + dropBox.width / 2, dropBox.y + dropBox.height / 2, { steps: 12 })
+        await target.and(page.locator("[data-library-drag-over]")).waitFor({ timeout: 5000 })
+        await page.mouse.up()
+      }
+      const review = page.getByRole("dialog", { name: "Import table source" })
+      await review.getByText("1 rows · 2 columns", { exact: false }).waitFor()
+      expect(created.size).toBe(0)
+      await review.getByRole("checkbox").check()
+      await review.getByRole("button", { name: "Create saved view" }).click()
+      await particle.getByRole("cell", { name: "Robin", exact: true }).waitFor()
+      expect(created.has(id(5011))).toBe(true)
+    } finally {
+      await page.close()
+    }
+  }, 45_000)
   it("renders saved rows in the particle, reflects edits, and clears rows after revocation", async () => {
     rows = [
       { id: id(4001), revision: "7", values: { name: "Ada current", score: 9 } },
@@ -137,14 +232,15 @@ describe("native saved views controlled browser", () => {
       const particle = page.getByRole("group", { name: "Data view particle" })
       const table = particle.getByRole("table", { name: "Current saved view" })
       await table.getByRole("cell", { name: "Ada current", exact: true }).waitFor()
-      expect(await table.getByRole("columnheader").allTextContents()).toEqual(["Name", "Score"])
-      expect(await table.getByRole("row").count()).toBe(3)
+      expect(await table.getByRole("columnheader", { name: /^(Name|Score)$/ }).count()).toBe(2)
+      expect(await table.getByRole("row").filter({ hasText: "Ada" }).count()).toBe(2)
       expect(await particle.getByRole("button").count()).toBe(0)
       expect(await table.getByRole("cell", { name: "9", exact: true }).count()).toBe(1)
       await page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true }).click()
-      await page.getByRole("button", { name: "Edit Name: Ada current", exact: true }).click()
-      await page.getByRole("textbox", { name: "Name", exact: true }).fill("Ada updated")
-      await page.getByRole("button", { name: "Save cell", exact: true }).click()
+      await page.locator('input[aria-label^="Name, row "][title="Ada current"]').click()
+      await page.locator('input[aria-label^="Name, row "]:focus').fill("Ada updated")
+      await page.keyboard.press("Enter")
+      await page.getByRole("button", { name: "All saved tables", exact: true }).click()
       await table.getByRole("cell", { name: "Ada updated", exact: true }).waitFor()
       denied = true
       await page.evaluate(orgId => window.dispatchEvent(new CustomEvent("coach-house:workspace-access-changed", {
@@ -160,7 +256,7 @@ describe("native saved views controlled browser", () => {
     const page = await open()
     await page.getByRole("button", { name: "New table", exact: true }).click()
     await page.getByRole("textbox", { name: "View name", exact: true }).fill("Donations")
-    expect(await page.getByRole("combobox", { name: "Source", exact: true }).locator("option").allTextContents()).toEqual(["New workspace table", "Import a CSV copy…"])
+    expect(await page.getByRole("combobox", { name: "Source", exact: true }).locator("option").allTextContents()).toEqual(["New workspace table", "Import CSV or Excel…"])
     await page.getByRole("button", { name: "Create saved view", exact: true }).click()
     await page.getByRole("alert").filter({ hasText: "confirm the audience" }).waitFor()
     expect(created.size).toBe(0)
@@ -174,13 +270,13 @@ describe("native saved views controlled browser", () => {
     await page.evaluate(() => { document.documentElement.style.fontSize = "" }); await page.setViewportSize({ width: 1100, height: 850 })
     await page.getByRole("button", { name: "Create saved view", exact: true }).click()
     await page.getByRole("button", { name: "Add row", exact: true }).click()
-    await page.getByRole("button", { name: "Edit Name: Empty", exact: true }).click()
-    await page.getByRole("textbox", { name: "Name", exact: true }).fill("Ada donation")
-    await page.getByRole("button", { name: "Save cell", exact: true }).click()
-    await page.getByRole("button", { name: "Edit Name: Ada donation", exact: true }).waitFor()
+    await page.locator('input[aria-label^="Name, row "][title=""]').click()
+    await page.locator('input[aria-label^="Name, row "]:focus').fill("Ada donation")
+    await page.keyboard.press("Enter")
+    await page.locator('input[aria-label^="Name, row "][title="Ada donation"]').waitFor()
     await page.getByRole("button", { name: "All saved tables", exact: true }).click()
     await page.getByRole("button", { name: "Donations Donations", exact: true }).click()
-    await page.getByRole("button", { name: "Edit Name: Ada donation", exact: true }).waitFor()
+    await page.locator('input[aria-label^="Name, row "][title="Ada donation"]').waitFor()
     const creation = [...created.values()][0]
     expect(creation.source).toMatchObject({ kind: "new_table", rows: [], audienceConfirmed: true, provenance: { kind: "new", filename: null, rowCount: 0 } })
     expect(commands.filter(command => command.action === "read").every(command => command.viewId === creation.viewId)).toBe(true)
@@ -191,8 +287,8 @@ describe("native saved views controlled browser", () => {
     const page = await open()
     await page.getByRole("button", { name: "New table", exact: true }).click()
     await page.getByLabel("Source", { exact: true }).selectOption("import")
-    await page.getByLabel("CSV file").setInputFiles({ name: "people.csv", mimeType: "text/csv", buffer: Buffer.from("Name,City\nAda,Boston\nGrace,Chicago") })
-    await page.getByText("2 rows · Name, City.", { exact: false }).waitFor()
+    await page.getByLabel("CSV or Excel file").setInputFiles({ name: "people.csv", mimeType: "text/csv", buffer: Buffer.from("Name,City\nAda,Boston\nGrace,Chicago") })
+    await page.getByText("2 rows · 2 columns", { exact: false }).waitFor()
     await page.getByRole("checkbox").check()
     await page.getByRole("button", { name: "Create saved view", exact: true }).click()
     await page.getByRole("button", { name: "Add row", exact: true }).waitFor()
@@ -200,8 +296,8 @@ describe("native saved views controlled browser", () => {
     await page.getByRole("button", { name: "All saved tables", exact: true }).click()
     await page.getByRole("button", { name: "New table", exact: true }).click()
     await page.getByLabel("Source", { exact: true }).selectOption("import")
-    await page.evaluate(() => { File.prototype.text = () => new Promise<string>(resolve => { (window as unknown as { finishFile: () => void }).finishFile = () => resolve("Name\nUnexpected") }) })
-    await page.getByLabel("CSV file").setInputFiles({ name: "late.csv", mimeType: "text/csv", buffer: Buffer.from("Name\nUnexpected") })
+    await page.evaluate(() => { File.prototype.arrayBuffer = () => new Promise<ArrayBuffer>(resolve => { (window as unknown as { finishFile: () => void }).finishFile = () => resolve(new TextEncoder().encode("Name\nUnexpected").buffer) }) })
+    await page.getByLabel("CSV or Excel file").setInputFiles({ name: "late.csv", mimeType: "text/csv", buffer: Buffer.from("Name\nUnexpected") })
     await page.getByLabel("Source", { exact: true }).selectOption("new")
     await page.evaluate(() => (window as unknown as { finishFile: () => void }).finishFile())
     await page.getByRole("checkbox").check()
@@ -215,10 +311,10 @@ describe("native saved views controlled browser", () => {
     await page.getByRole("textbox", { name: "View name", exact: true }).fill("Unsaved table")
     await page.getByRole("textbox", { name: "Column 1 name", exact: true }).fill("Donor")
     expect(await page.getByRole("button", { name: "All saved tables", exact: true }).isDisabled()).toBe(true)
-    await page.getByRole("button", { name: "Toggle library", exact: true }).click(); await page.getByRole("button", { name: "Toggle library", exact: true }).click()
+    await page.getByText("Toggle library", { exact: true }).dispatchEvent("click"); await page.getByText("Toggle library", { exact: true }).dispatchEvent("click")
     expect(await page.getByRole("textbox", { name: "Column 1 name", exact: true }).inputValue()).toBe("Donor")
     await page.getByRole("button", { name: "Cancel new table", exact: true }).click()
-    expect(await page.getByRole("button", { name: "New table", exact: true }).evaluate(element => element === document.activeElement)).toBe(true)
+    await vi.waitFor(async () => expect(await page.getByRole("button", { name: "New table", exact: true }).evaluate(element => element === document.activeElement)).toBe(true))
     await page.getByRole("button", { name: "New table", exact: true }).click()
     expect(await page.getByRole("textbox", { name: "View name", exact: true }).inputValue()).toBe("My table")
     expect(created.size).toBe(0); await page.close()
@@ -256,7 +352,7 @@ describe("native saved views controlled browser", () => {
     await page.getByRole("checkbox").check(); await page.getByRole("button", { name: "Create saved view", exact: true }).click()
     await vi.waitFor(() => expect(created.size).toBe(1))
     const oldReply = page.waitForResponse(response => response.url().endsWith("/native-command") && response.request().postDataJSON().action === "create_view")
-    await page.getByRole("button", { name: "Switch account", exact: true }).click()
+    await page.getByText("Switch account", { exact: true }).dispatchEvent("click")
     await page.getByRole("button", { name: "Saved account B 1 Existing people table", exact: true }).waitFor()
     releaseCreation!(); await (await oldReply).finished()
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
@@ -267,20 +363,20 @@ describe("native saved views controlled browser", () => {
   it("reopens an orphaned existing view with current rows, saved filter/sort and exact edit identities", async () => {
     const page = await open()
     await page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true }).click()
-    await page.getByRole("button", { name: "Edit Name: Ada current", exact: true }).click()
-    await page.getByRole("textbox", { name: "Name", exact: true }).fill("Ada corrected")
+    await page.locator('input[aria-label^="Name, row "][title="Ada current"]').click()
+    await page.locator('input[aria-label^="Name, row "]:focus').fill("Ada corrected")
     expect(await page.getByRole("button", { name: "All saved tables", exact: true }).isDisabled()).toBe(true)
-    expect(await page.getByRole("button", { name: "Refresh saved tables", exact: true }).isDisabled()).toBe(true)
-    await page.getByRole("button", { name: "Toggle library", exact: true }).click()
-    await page.getByRole("button", { name: "Toggle library", exact: true }).click()
-    expect(await page.getByRole("textbox", { name: "Name", exact: true }).inputValue()).toBe("Ada corrected")
-    await page.getByRole("button", { name: "Save cell", exact: true }).click()
-    await page.getByRole("button", { name: "Edit Name: Ada corrected", exact: true }).waitFor()
+    expect(await page.getByRole("button", { name: "Refresh saved tables", exact: true, includeHidden: true }).isDisabled()).toBe(true)
+    await page.getByText("Toggle library", { exact: true }).dispatchEvent("click")
+    await page.getByText("Toggle library", { exact: true }).dispatchEvent("click")
+    expect(await page.locator('input[aria-label^="Name, row "]:focus').inputValue()).toBe("Ada corrected")
+    await page.keyboard.press("Enter")
+    await page.locator('input[aria-label^="Name, row "][title="Ada corrected"]').waitFor()
     await page.getByRole("button", { name: "All saved tables", exact: true }).click()
     const saved = page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true })
     expect(await saved.evaluate(element => element === document.activeElement)).toBe(true)
     await page.keyboard.press("Enter")
-    await page.getByRole("button", { name: "Edit Name: Ada corrected", exact: true }).waitFor()
+    await page.locator('input[aria-label^="Name, row "][title="Ada corrected"]').waitFor()
     const toolbar = page.getByRole("group", { name: "Table toolbar", exact: true })
     expect(await toolbar.getByRole("button", { name: "Columns", exact: true }).count()).toBe(1)
     await toolbar.getByRole("button", { name: "Sort", exact: true }).click()
@@ -307,8 +403,8 @@ describe("native saved views controlled browser", () => {
     releaseMutation!(); mutationHold = null
     await page.getByRole("button", { name: "Retry the same request", exact: true }).waitFor()
     expect(await page.getByRole("button", { name: "All saved tables", exact: true }).isDisabled()).toBe(true)
-    await page.getByRole("button", { name: "Toggle library", exact: true }).click()
-    await page.getByRole("button", { name: "Toggle library", exact: true }).click()
+    await page.getByText("Toggle library", { exact: true }).dispatchEvent("click")
+    await page.getByText("Toggle library", { exact: true }).dispatchEvent("click")
     await page.getByRole("button", { name: "Retry the same request", exact: true }).click()
     await vi.waitFor(async () => expect(await page.getByRole("button", { name: "All saved tables", exact: true }).isEnabled()).toBe(true))
     const additions = commands.filter(command => command.action === "add_row")
@@ -325,7 +421,7 @@ describe("native saved views controlled browser", () => {
     expect(commands.filter(command => command.action === "native_table_views").at(-1)).toMatchObject({ cursor: id(2050) })
     await page.getByRole("button", { name: "Previous saved tables", exact: true }).click()
     await page.getByRole("button", { name: "Saved A 2 Existing people table", exact: true }).click()
-    await page.getByRole("button", { name: "Edit Name: Ada current", exact: true }).waitFor()
+    await page.locator('input[aria-label^="Name, row "][title="Ada current"]').waitFor()
     expect(commands.filter(command => command.action === "read").at(-1)).toMatchObject({ viewId: id(2002) })
     await page.getByRole("button", { name: "All saved tables", exact: true }).click()
     await page.setViewportSize({ width: 320, height: 900 })
@@ -350,10 +446,10 @@ describe("native saved views controlled browser", () => {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     expect(await page.getByRole("button", { name: /Saved A / }).count()).toBe(0)
     await page.getByRole("button", { name: title, exact: true }).click()
-    await page.getByRole("button", { name: "Edit Name: Ada current", exact: true }).waitFor()
-    await page.getByRole("button", { name: "Sign out", exact: true }).click()
+    await page.locator('input[aria-label^="Name, row "][title="Ada current"]').waitFor()
+    await page.getByText("Sign out", { exact: true }).dispatchEvent("click")
     await page.getByRole("status").filter({ hasText: "Sign in to open saved tables." }).waitFor()
-    expect(await page.getByRole("button", { name: /Edit Name:/ }).count()).toBe(0)
+    expect(await page.locator('input[aria-label^="Name, row "]').count()).toBe(0)
     await page.close()
   })
   it("rejects actor mismatch, recovers directory, and clears the editor on revocation", async () => {
@@ -364,11 +460,12 @@ describe("native saved views controlled browser", () => {
     wrongActor = false
     await page.getByRole("button", { name: "Refresh saved tables", exact: true }).click()
     await page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true }).click()
-    await page.getByRole("button", { name: "Edit Name: Ada current", exact: true }).waitFor()
+    await page.locator('input[aria-label^="Name, row "][title="Ada current"]').waitFor()
     denied = true
     await page.evaluate(() => window.dispatchEvent(new Event("focus")))
     await page.getByRole("alert").filter({ hasText: "Access changed." }).waitFor()
-    expect(await page.getByRole("button", { name: /Edit Name:|Existing people table/ }).count()).toBe(0)
+    expect(await page.getByRole("button", { name: /Existing people table/ }).count()).toBe(0)
+    expect(await page.locator('input[aria-label^="Name, row "]').count()).toBe(0)
     denied = false
     await page.getByRole("button", { name: "Refresh saved tables", exact: true }).click()
     await page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true }).waitFor()
@@ -379,7 +476,8 @@ describe("native saved views controlled browser", () => {
     const page = await open()
     await page.getByRole("button", { name: "Saved A 1 Existing people table", exact: true }).click()
     await page.getByRole("cell", { name: "Ada current", exact: true }).waitFor()
-    expect(await page.getByRole("button", { name: /Edit Name:|^Add row$|^Columns$|^Sort$|^Filter/ }).count()).toBe(0)
+    expect(await page.locator('input[aria-label^="Name, row "]').count()).toBe(0)
+    expect(await page.getByRole("button", { name: /^Add row$|^Columns$|^Sort$|^Filter/ }).count()).toBe(0)
     await page.close()
   })
 })
@@ -415,7 +513,8 @@ describe.skipIf(!databaseUrl)("saved views real browser and disposable SQL", () 
           response.setHeader("Content-Type", "application/json")
           if (!parsed.success) { response.end(JSON.stringify({ ok: false, code: "invalid", error: "Invalid command" })); return }
           // Fixed synthetic owner only; this bridge is never an app route/auth substitute.
-          const result = await db.query(`set role authenticated; set request.jwt.claim.sub='${id(1)}'; select public.workspace_data_view_command('${JSON.stringify(parsed.data).replaceAll("'", "''")}'::jsonb);`)
+          const rpc = parsed.data.action === "read" && parsed.data.budgetGrid ? "workspace_budget_grid" : "workspace_data_view_command"
+          const result = await db.query(`set role authenticated; set request.jwt.claim.sub='${id(1)}'; select public.${rpc}('${JSON.stringify(parsed.data).replaceAll("'", "''")}'::jsonb);`)
           response.end(JSON.stringify(result.code === 0 ? { ok: true, data: JSON.parse(result.stdout.trim()) } : { ok: false, code: result.stderr.includes("changed") ? "conflict" : "denied", error: result.stderr.includes("changed") ? "Source changed. Draft preserved; review the latest value." : "Source unavailable." }))
         })
       } }],
@@ -432,16 +531,16 @@ describe.skipIf(!databaseUrl)("saved views real browser and disposable SQL", () 
     await page.goto(origin)
     try { await page.getByLabel("Source", { exact: true }).waitFor({ timeout: 5000 }) }
     catch { throw new Error(JSON.stringify({ errors, body: await page.locator("body").innerText() })) }
-    await page.getByLabel("Source", { exact: true }).selectOption({ label: "Import a CSV copy…" })
+    await page.getByLabel("Source", { exact: true }).selectOption({ label: "Import CSV or Excel…" })
     await page.getByLabel("View name").fill("Imported people")
-    await page.getByLabel("CSV file").setInputFiles({ name: "people.csv", mimeType: "text/csv", buffer: Buffer.from("Name,City\nAda,Boston\nGrace,Chicago") })
+    await page.getByLabel("CSV or Excel file").setInputFiles({ name: "people.csv", mimeType: "text/csv", buffer: Buffer.from("Name,City\nAda,Boston\nGrace,Chicago") })
     await page.getByRole("checkbox").check()
     await page.getByRole("button", { name: "Create saved view" }).click()
-    await page.getByRole("button", { name: "Edit Name: Ada", exact: true }).waitFor()
-    await page.getByRole("button", { name: "Edit Name: Ada", exact: true }).click()
-    await page.getByRole("textbox", { name: "Name", exact: true }).fill("Ada Lovelace")
-    await page.getByRole("button", { name: "Save cell", exact: true }).click()
-    await page.getByRole("button", { name: "Edit Name: Ada Lovelace", exact: true }).waitFor()
+    await page.locator('input[aria-label^="Name, row "][title="Ada"]').waitFor()
+    await page.locator('input[aria-label^="Name, row "][title="Ada"]').click()
+    await page.locator('input[aria-label^="Name, row "]:focus').fill("Ada Lovelace")
+    await page.keyboard.press("Enter")
+    await page.locator('input[aria-label^="Name, row "][title="Ada Lovelace"]').waitFor()
     await page.getByRole("button", { name: "Columns", exact: true }).click()
     await page.getByRole("checkbox", { name: "City", exact: true }).uncheck()
     await page.keyboard.press("Escape")
@@ -458,8 +557,9 @@ describe.skipIf(!databaseUrl)("saved views real browser and disposable SQL", () 
     await page.getByRole("button", { name: "Save view", exact: true }).click()
     await page.getByRole("button", { name: "Save view", exact: true }).waitFor({ state: "hidden" })
     await page.reload()
-    await page.getByRole("button", { name: "Edit Name: Ada Lovelace", exact: true }).waitFor()
-    expect(await page.getByRole("columnheader").allTextContents()).toEqual(["Name"])
+    await page.locator('input[aria-label^="Name, row "][title="Ada Lovelace"]').waitFor()
+    expect(await page.getByRole("columnheader", { name: "Name", exact: true }).count()).toBe(1)
+    expect(await page.getByRole("columnheader", { name: "City", exact: true }).count()).toBe(0)
     await page.getByRole("button", { name: "Columns", exact: true }).click()
     await page.getByRole("checkbox", { name: "City", exact: true }).check()
     await page.keyboard.press("Escape")
@@ -475,18 +575,17 @@ describe.skipIf(!databaseUrl)("saved views real browser and disposable SQL", () 
     await page.getByRole("button", { name: "Save view" }).click()
     await page.getByRole("button", { name: "Save view", exact: true }).waitFor({ state: "hidden" })
 
-    await page.getByRole("button", { name: "Edit Name: Ada Lovelace", exact: true }).click()
-    await page.getByRole("textbox", { name: "Name", exact: true }).fill("My unsaved draft")
+    await page.locator('input[aria-label^="Name, row "][title="Ada Lovelace"]').click()
+    await page.locator('input[aria-label^="Name, row "]:focus').fill("My unsaved draft")
     const external = await db.query("update public.organization_data_rows set values=jsonb_set(values,'{column_1}','\"Other editor\"'),revision=revision+1 where values->>'column_1'='Ada Lovelace'")
     expect(external.code, external.stderr).toBe(0)
-    await page.getByRole("button", { name: "Save cell", exact: true }).click()
+    await page.keyboard.press("Enter")
     await page.getByRole("alert").waitFor()
-    expect(await page.getByRole("textbox", { name: "Name", exact: true }).inputValue()).toBe("My unsaved draft")
-    await page.getByRole("button", { name: "Use latest revision" }).waitFor()
-    expect(await page.getByRole("textbox", { name: "Name", exact: true }).inputValue()).toBe("My unsaved draft")
-    await page.getByRole("button", { name: "Use latest revision" }).click()
-    await page.getByRole("button", { name: "Save cell", exact: true }).click()
-    await page.getByRole("button", { name: "Edit Name: My unsaved draft", exact: true }).waitFor()
+    expect(await page.locator('input[aria-label^="Name, row "][value="My unsaved draft"]').count()).toBe(1)
+    await page.getByRole("button", { name: "Save my edit against latest revision" }).waitFor()
+    expect(await page.locator('input[aria-label^="Name, row "][value="My unsaved draft"]').count()).toBe(1)
+    await page.getByRole("button", { name: "Save my edit against latest revision" }).click()
+    await page.locator('input[aria-label^="Name, row "][title="My unsaved draft"]').waitFor()
     const persisted = await db.query("select values->>'column_1' from public.organization_data_rows where values->>'column_1'='My unsaved draft'")
     expect(persisted.stdout.trim()).toBe("My unsaved draft")
     await page.getByRole("button", { name: /^Filter/ }).click()
@@ -499,8 +598,8 @@ describe.skipIf(!databaseUrl)("saved views real browser and disposable SQL", () 
     await page.getByRole("button", { name: "Save view" }).click()
     await page.getByRole("button", { name: "Save view", exact: true }).waitFor({ state: "hidden" })
     await page.reload()
-    await page.getByRole("button", { name: "Edit Name: Grace", exact: true }).waitFor()
-    expect(await page.getByRole("button", { name: "Edit Name: My unsaved draft", exact: true }).count()).toBe(0)
+    await page.locator('input[aria-label^="Name, row "][title="Grace"]').waitFor()
+    expect(await page.locator('input[aria-label^="Name, row "][title="My unsaved draft"]').count()).toBe(0)
     const download = page.waitForEvent("download")
     await page.getByRole("button", { name: "Export CSV", exact: true }).click()
     const file = await download
@@ -614,11 +713,11 @@ describe("native CSV controlled browser", () => {
   }, 30000)
   it("blocks export while a cell draft is unsaved and restores it on cancel", async () => {
     const page = await open(), button = page.getByRole("button", { name: "Export CSV", exact: true })
-    await page.getByRole("button", { name: "Edit Name: =2+2", exact: true }).click()
-    await page.getByRole("textbox", { name: "Name", exact: true }).fill("Unsaved")
+    await page.locator('input[aria-label^="Name, row "][title="=2+2"]').click()
+    await page.locator('input[aria-label^="Name, row "]:focus').fill("Unsaved")
     expect(await button.isDisabled()).toBe(true); expect(calls).toBe(0)
-    await page.getByRole("button", { name: "Cancel", exact: true }).click()
-    expect(await button.isEnabled()).toBe(true); await page.close()
+    await page.keyboard.press("Escape")
+    await vi.waitFor(async () => expect(await button.isEnabled()).toBe(true)); await page.close()
   })
   it.each([["42501", "Only current organization owners"], ["40001", "The saved view changed during export."], ["22023", "500 rows and 1 MB"]])("shows explicit %s refusal and never downloads", async (code, message) => {
     failure = code

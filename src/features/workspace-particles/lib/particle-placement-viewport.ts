@@ -72,12 +72,13 @@ export function revealChatPlacement(flow: ParticlePlacementViewport, particles: 
   const group = unionBounds(particles.map(particle => particlePlacementBounds(particle, true)))
   if (isVisible(group, viewport, space)) return
   const rootBounds = particlePlacementBounds(root, true)
-  const chat = readAnchoredChatBounds(flow)
-  const withChat = chat && workspaceFocusViewport(space.frame, unionBounds([group, chat]), space.obstacles, viewport.zoom)
+  const docked = document.querySelector(frameSelector)?.closest(".workspace-layout-surface")?.querySelector("[data-workspace-chat-docked][data-workspace-canvas-chat]")
+  const chat = !docked && readAnchoredChatBounds(flow)
+  const withChat = chat ? workspaceFocusViewport(space.frame, unionBounds([group, chat]), space.obstacles, viewport.zoom) : null
   const groupView = workspaceFocusViewport(space.frame, group, space.obstacles, viewport.zoom)
   const rootView = workspaceFocusViewport(space.frame, rootBounds, space.obstacles, viewport.zoom)
   const keepsZoom = (view: Viewport | null | undefined) => view?.zoom === viewport.zoom
-  const target = keepsZoom(withChat) ? withChat : keepsZoom(groupView) ? groupView : keepsZoom(rootView) ? rootView : rootView ?? groupView
+  const target = docked ? groupView ?? rootView : keepsZoom(withChat) ? withChat : keepsZoom(groupView) ? groupView : keepsZoom(rootView) ? rootView : rootView ?? groupView
   if (!target) return
   beginWorkspaceCameraIntent(flow)
   return flow.setCenter((space.frame.width / 2 - target.x) / target.zoom, (space.frame.height / 2 - target.y) / target.zoom, {
@@ -120,5 +121,45 @@ export function prepareParticlePlacementReveal(ref: { readonly current: Particle
     if (!canvas || ref.current !== canvas || !isCurrent()) return
     if (fromChat) revealChatPlacement(canvas, [particle])
     else revealParticlePlacement(canvas, particle)
+  }
+}
+
+/** Capture the click before Save. A later pan or navigation owns the camera. */
+export function prepareTablePlacementCenter(flow: Pick<ReactFlowInstance, "getViewport" | "setViewport">) {
+  const current = captureWorkspaceCameraIntent(flow)
+  const origin = flow.getViewport()
+  const frame = document.querySelector<HTMLElement>(frameSelector)
+  return (particle: Particle) => {
+    const latest = flow.getViewport()
+    if (!frame?.isConnected || !current() || origin.x !== latest.x || origin.y !== latest.y || origin.zoom !== latest.zoom) return
+    const ownsCamera = beginWorkspaceCameraIntent(flow)
+    const maxZoom = latest.zoom
+    const started = performance.now()
+    async function centerWhenMounted(first: boolean) {
+      if (!frame?.isConnected || !ownsCamera()) return
+      const space = readWorkspaceCanvasSpace(true)
+      if (!space) return
+      const node = frame.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(particle.id)}"]`)
+      const box = node?.getBoundingClientRect()
+      const measured = box && box.width > 0 && box.height > 0
+      const view = flow.getViewport()
+      const frameBox = frame.getBoundingClientRect()
+      const bounds = measured ? {
+        x: (box.left - frameBox.left - view.x) / view.zoom,
+        y: (box.top - frameBox.top - view.y) / view.zoom,
+        width: box.width / view.zoom, height: box.height / view.zoom,
+      } : particlePlacementBounds(particle)
+      if (measured || first) {
+        const target = workspaceFocusViewport(space.frame, bounds, space.obstacles, maxZoom) ??
+          workspaceFocusViewport(space.frame, { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, width: 1, height: 1 }, space.obstacles, 0.2)
+        if (!target) return
+        await flow.setViewport(target, { duration: measured && !window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 240 : 0 }).catch(() => false)
+      }
+      // Offscreen nodes are virtualized. The first move mounts the card; use its
+      // painted size for final centering without interrupting a newer camera intent.
+      if (!measured && ownsCamera() && performance.now() - started < 2000)
+        requestAnimationFrame(() => { void centerWhenMounted(false) })
+    }
+    requestAnimationFrame(() => { void centerWhenMounted(true) })
   }
 }

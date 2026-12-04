@@ -1,16 +1,26 @@
 "use client"
 
+import { WORKSPACE_PARTICLE_CHROME } from "@/components/workspace/workspace-particle-chrome"
 import type { Node as ReactFlowNode } from "@xyflow/react"
-import { memo } from "react"
-import XIcon from "lucide-react/dist/esm/icons/x"
+import { memo, useContext, useState } from "react"
+import { PARTICLE_SIZES, PERSON_CANVAS_PRESETS } from "@/lib/workspace-canvas/particle-presets"
+import { WorkspacePresetResizeControl } from "@/components/workspace/workspace-preset-resize-control"
+import { CanvasCornerActions } from "@/components/workspace/canvas-corner-actions"
+import { WorkspaceParticleCaption } from "@/components/workspace/workspace-node-frame"
+import { ParticleChatDestination } from "@/components/workspace/work-composer-context"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { toast } from "@/lib/toast"
 import { Handle, Position, type NodeProps } from "@xyflow/react"
 
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
+import { PersonPopover } from "@/components/people/person-popover"
 import { Button } from "@/components/ui/button"
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { PERSON_CATEGORY_META } from "@/lib/people/categories"
 import { cn } from "@/lib/utils"
 
 import type { WorkspaceCanvasPersonNodeData } from "./workspace-canvas-surface-v2-helpers"
+
+const sizeChoices = PERSON_CANVAS_PRESETS.map(value => ({ value, ...PARTICLE_SIZES[value] }))
 
 function getInitials(name?: string | null) {
   if (!name?.trim()) return "?"
@@ -21,44 +31,48 @@ function getInitials(name?: string | null) {
 
 export const WorkspaceCanvasPersonNode = memo(
   function WorkspaceCanvasPersonNode({
-    data,
+    data, selected,
   }: NodeProps<ReactFlowNode<WorkspaceCanvasPersonNodeData>>) {
     const { person, canEdit, onRemove } = data
+    const [open, setOpen] = useState(false)
+    const destination = useContext(ParticleChatDestination)
     const isSupporter = person.category === "supporters"
     const categoryMeta = PERSON_CATEGORY_META[person.category]
 
     return (
+      <div className="group/particle relative flex h-full w-full min-w-0 flex-col">
       <div
-        className="border-border/70 bg-card/95 relative flex h-16 w-[244px] items-center rounded-2xl border p-2 shadow-sm backdrop-blur"
+        className={cn(WORKSPACE_PARTICLE_CHROME.corner, "border-border/70 bg-card/95 relative flex min-h-0 w-full flex-1 items-center border p-2 shadow-none backdrop-blur")}
         data-workspace-canvas-person-node="true"
         data-person-id={person.id}
       >
-        <div className="workspace-person-node-drag-handle flex h-full min-w-0 flex-1 cursor-grab items-center gap-3 rounded-xl pr-12 pl-3 active:cursor-grabbing">
-          <Avatar
-            className={cn(
-              "border-border/70 bg-muted/70 size-10 border shadow-xs",
-              isSupporter && "rounded-xl"
-            )}
-          >
-            <AvatarImage
-              src={person.image ?? undefined}
-              alt={person.name}
-              className={cn(isSupporter && "object-contain p-1.5")}
-            />
-            <AvatarFallback
+        <div className={cn("workspace-person-node-drag-handle flex h-full min-w-0 flex-1 cursor-grab items-center gap-3 rounded-xl px-3 active:cursor-grabbing", data.size !== "medium" && "flex-col justify-center text-center")}>
+          <PersonPopover name={person.name} image={person.image} subtitle={person.title} presenceKey={`contact:${person.id}`}>
+            <Button type="button" variant="ghost" size="icon" className="nodrag nopan size-10 shrink-0 rounded-full p-0" aria-label={person.name}>
+            <Avatar presenceKey={`contact:${person.id}`}
               className={cn(
-                "text-xs font-semibold",
+                "border-border/70 bg-muted/70 size-10 border shadow-xs",
                 isSupporter && "rounded-xl"
               )}
             >
-              {getInitials(person.name)}
-            </AvatarFallback>
-          </Avatar>
-          <div className="min-w-0 flex-1">
-            <p className="text-foreground truncate text-sm font-semibold">
-              {person.name}
-            </p>
-            <p className="text-muted-foreground truncate text-xs">
+              <AvatarImage
+                src={person.image ?? undefined}
+                alt={person.name}
+                className={cn(isSupporter && "object-contain p-1.5")}
+              />
+              <AvatarFallback
+                className={cn(
+                  "text-xs font-semibold",
+                  isSupporter && "rounded-xl"
+                )}
+              >
+                {getInitials(person.name)}
+              </AvatarFallback>
+            </Avatar>
+            </Button>
+          </PersonPopover>
+          <div className="nowheel min-h-0 min-w-0 max-h-full max-w-full overflow-y-auto overscroll-contain">
+            <p className="text-muted-foreground text-xs [overflow-wrap:anywhere]">
               {person.title || categoryMeta.label}
             </p>
           </div>
@@ -70,18 +84,16 @@ export const WorkspaceCanvasPersonNode = memo(
           )}
           aria-hidden
         />
-        {canEdit ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="nodrag nopan text-muted-foreground hover:text-foreground absolute top-1 right-1 size-11 touch-manipulation rounded-xl"
-            onClick={() => onRemove(person.id)}
-            aria-label={`Remove ${person.name} from canvas`}
-          >
-            <XIcon className="h-3.5 w-3.5" aria-hidden />
-          </Button>
-        ) : null}
+        {data.size && data.onSize && <WorkspacePresetResizeControl title={person.name} selected={Boolean(selected)}
+          value={data.size} choices={sizeChoices} onPreview={size => data.onSizePreview?.(person.id, size)} onChange={size => data.onSize?.(person.id, size)} />}
+        <CanvasCornerActions title={person.name} selected={Boolean(selected)} open={open} setOpen={setOpen}
+          onAddToChat={() => {
+            if (!destination?.current) return toast.error("Chat is unavailable in this workspace.")
+            const problem = destination.current({ groupTitle: person.name, particles: [], widgets: [person.name, person.title || categoryMeta.label] })
+            if (problem) toast.error(problem)
+          }}>
+          {canEdit && <DropdownMenuItem onSelect={() => onRemove(person.id)}>Remove from canvas</DropdownMenuItem>}
+        </CanvasCornerActions>
         <Handle
           type="target"
           position={Position.Top}
@@ -92,6 +104,8 @@ export const WorkspaceCanvasPersonNode = memo(
           position={Position.Bottom}
           className="!border-transparent !bg-transparent opacity-0"
         />
+      </div>
+      <WorkspaceParticleCaption title={person.name} />
       </div>
     )
   }

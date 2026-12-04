@@ -36,8 +36,8 @@ function NoteLinkControl({ editor }: { editor: Editor | null }) {
     </Popover.Content>
   </Popover>
 }
-export function NotesRichEditor({ initialBody, onChange, toolbarId, readOnly, autoFocus = false }: {
-  initialBody: NoteContent; onChange: (body: NoteContent) => void; toolbarId: string; readOnly: boolean; autoFocus?: boolean
+export function NotesRichEditor({ initialBody, onChange, toolbarId, readOnly, autoFocus = false, embedded = false }: {
+  initialBody: NoteContent; onChange: (body: NoteContent) => void; toolbarId: string; readOnly: boolean; autoFocus?: boolean; embedded?: boolean
 }) {
   const [editor, setEditor] = useState<Editor | null>(null)
   const focused = useRef(false)
@@ -51,7 +51,7 @@ export function NotesRichEditor({ initialBody, onChange, toolbarId, readOnly, au
     basicToolbar hideLinkPreviews toolbarPortalId={toolbarId}
     toolbarTrailingActions={<NoteLinkControl editor={editor} />}
     toolbarClassName="flex-nowrap gap-0 border-0 p-0 [&>span]:hidden [&_button]:rounded-full [@media(pointer:coarse)]:[&_button]:min-h-11 [@media(pointer:coarse)]:[&_button]:min-w-11"
-    className="flex min-h-full flex-col rounded-none border-0 bg-transparent shadow-none"
-    countClassName="hidden" editorClassName="min-h-[300px] px-5 py-3 md:px-8 dark:bg-transparent"
+    className={embedded ? "flex min-h-12 shrink-0 grow flex-col rounded-none border-0 bg-transparent shadow-none" : "flex min-h-full flex-col rounded-none border-0 bg-transparent shadow-none"}
+    countClassName="hidden" editorClassName={embedded ? "min-h-12 px-3 py-2 dark:bg-transparent" : "min-h-[300px] px-5 py-3 md:px-8 dark:bg-transparent"}
     contentClassName="flex-1" />
 }

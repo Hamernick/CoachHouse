@@ -62,7 +62,7 @@ export function ParticleFileViewer({
                 origin.current
                   ?.closest("article")
                   ?.querySelector<HTMLButtonElement>(
-                    'button[aria-haspopup="menu"]'
+                    'button[aria-haspopup="menu"], button[data-photo-expand]'
                   )
                   ?.focus({ preventScroll: true })
               }}

@@ -65,6 +65,7 @@ async function copyInviteLink(link: string) {
 }
 
 export function WorkspaceBoardInviteSheet({
+  embedded = false,
   open: controlledOpen,
   onOpenChange,
   restoreFocus,
@@ -83,6 +84,7 @@ export function WorkspaceBoardInviteSheet({
   triggerSize = "sm",
   triggerVariant = "outline",
 }: {
+  embedded?: boolean
   open?: boolean
   onOpenChange?: (open: boolean) => void
   restoreFocus?: () => void
@@ -354,6 +356,7 @@ export function WorkspaceBoardInviteSheet({
     return (
       <>
         {controlledOpen === undefined ? trigger : null}
+        {embedded && !requiresUpgrade && <p role="status" className="px-4 text-sm text-muted-foreground">{resolvedOrganizationAccessState.loading ? "Checking team access…" : resolvedOrganizationAccessState.loadError || "Invitations are unavailable."}</p>}
         {requiresUpgrade ? (
           <PaywallOverlay
             open={open}
@@ -364,6 +367,40 @@ export function WorkspaceBoardInviteSheet({
       </>
     )
   }
+
+  const body = (
+    <WorkspaceBoardInviteSheetBody
+      canInviteTemporary={canInvite && resolvedOrganizationAccessState.hasPaidTeamAccess}
+      isPending={isPending}
+      organizationAccessState={resolvedOrganizationAccessState}
+      accessManagementActions={accessManagementActions}
+      inviteUrlBase={origin}
+      memberOptions={memberOptions}
+      inviteAudience={inviteAudience}
+      onInviteAudienceChange={setInviteAudience}
+      inviteAccessLevel={inviteAccessLevel}
+      onInviteAccessLevelChange={setInviteAccessLevel}
+      selectedMemberId={selectedMemberId}
+      onSelectedMemberIdChange={setSelectedMemberId}
+      teamInviteEmail={teamInviteEmail}
+      onTeamInviteEmailChange={setTeamInviteEmail}
+      durationValue={durationValue}
+      onDurationValueChange={setDurationValue}
+      durationUnit={durationUnit}
+      onDurationUnitChange={setDurationUnit}
+      onCreate={handleCreate}
+      onCreateTeamInvite={handleCreateTeamInvite}
+      activeInvites={activeInvites}
+      historicalInvites={historicalInvites}
+      onRevoke={handleRevoke}
+      onCopyOrganizationInviteLink={handleCopyOrganizationInviteLink}
+      onRevokeOrganizationInvite={handleRevokeOrganizationInvite}
+      onRevokeOrganizationAccessRequest={
+        handleRevokeOrganizationAccessRequest
+      }
+    />
+  )
+  if (embedded) return <>{workspaceName && <p className="px-4 pb-3 text-sm text-muted-foreground">Access applies to all workspaces in this organization.</p>}{body}</>
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -382,36 +419,7 @@ export function WorkspaceBoardInviteSheet({
           </SheetDescription>
         </SheetHeader>
 
-        <WorkspaceBoardInviteSheetBody
-          canInviteTemporary={canInvite && resolvedOrganizationAccessState.hasPaidTeamAccess}
-          isPending={isPending}
-          organizationAccessState={resolvedOrganizationAccessState}
-          accessManagementActions={accessManagementActions}
-          inviteUrlBase={origin}
-          memberOptions={memberOptions}
-          inviteAudience={inviteAudience}
-          onInviteAudienceChange={setInviteAudience}
-          inviteAccessLevel={inviteAccessLevel}
-          onInviteAccessLevelChange={setInviteAccessLevel}
-          selectedMemberId={selectedMemberId}
-          onSelectedMemberIdChange={setSelectedMemberId}
-          teamInviteEmail={teamInviteEmail}
-          onTeamInviteEmailChange={setTeamInviteEmail}
-          durationValue={durationValue}
-          onDurationValueChange={setDurationValue}
-          durationUnit={durationUnit}
-          onDurationUnitChange={setDurationUnit}
-          onCreate={handleCreate}
-          onCreateTeamInvite={handleCreateTeamInvite}
-          activeInvites={activeInvites}
-          historicalInvites={historicalInvites}
-          onRevoke={handleRevoke}
-          onCopyOrganizationInviteLink={handleCopyOrganizationInviteLink}
-          onRevokeOrganizationInvite={handleRevokeOrganizationInvite}
-          onRevokeOrganizationAccessRequest={
-            handleRevokeOrganizationAccessRequest
-          }
-        />
+        {body}
 
         <SheetFooter className="border-border/60 bg-background/90 border-t">
           <Button

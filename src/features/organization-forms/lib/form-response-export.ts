@@ -38,24 +38,26 @@ export function exportAllFormResponses(input: unknown, versionId: string): strin
 }
 
 function serializeResponses(page: { version: import("./form-version").FormVersion; responses: import("./form-intake").FormResponse[] }, versionId: string): string {
-  if (page.version.id !== versionId || new Set(page.responses.map(row => row.id)).size !== page.responses.length)
-    throw new Error("Invalid export identity")
-  const questions = page.version.definition.questions
   const encoder = new TextEncoder(); const chunks = ["\ufeff"]; let bytes = 3
-  function append(row: (string | number)[]) {
+  for (const row of responseRows(page, versionId)) {
     const line = `${row.map(cell).join(",")}\r\n`
     bytes += encoder.encode(line).byteLength
     if (bytes > FORM_RESPONSE_EXPORT_LIMIT) throw new FormResponseExportSizeError("Export too large")
     chunks.push(line)
   }
-  append(["Response ID", "Version ID", "Revision", "Submitted at (UTC)", "Updated at (UTC)",
-    ...questions.map(question => `${question.label} [${question.id}]`)])
+  return chunks.join("")
+}
+
+export function* responseRows(page: { version: import("./form-version").FormVersion; responses: import("./form-intake").FormResponse[] }, versionId: string): Generator<(string | number)[]> {
+  if (page.version.id !== versionId || new Set(page.responses.map(row => row.id)).size !== page.responses.length)
+    throw new Error("Invalid export identity")
+  const questions = page.version.definition.questions
+  yield ["Response ID", "Version ID", "Revision", "Submitted at (UTC)", "Updated at (UTC)",
+    ...questions.map(question => `${question.label} [${question.id}]`)]
   for (const response of page.responses) {
     if (response.versionId !== versionId || !validateFormAnswers(page.version.definition, response.answers).ok)
       throw new Error("Invalid export response")
-    append([response.id, versionId, response.revision, new Date(response.submittedAt).toISOString(), new Date(response.updatedAt).toISOString(),
-      ...questions.map(question => answer(question, response.answers.find(value => value.questionId === question.id)?.value))])
+    yield [response.id, versionId, response.revision, new Date(response.submittedAt).toISOString(), new Date(response.updatedAt).toISOString(),
+      ...questions.map(question => answer(question, response.answers.find(value => value.questionId === question.id)?.value))]
   }
-  // BOM supports UTF-8 spreadsheet import. CRLF and escaped quotes preserve multiline answers.
-  return chunks.join("")
 }

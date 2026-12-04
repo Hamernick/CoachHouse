@@ -1,10 +1,12 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
+import { useSearchParams } from "next/navigation"
 import { type ReactFlowInstance } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
 import { useWorkspaceCanvasSurfaceTutorialState } from "./use-workspace-canvas-surface-tutorial-state"
 import { useWorkspaceAcceleratorDrawer } from "./use-workspace-accelerator-drawer"
+import { DashboardContext } from "./workspace-dashboard-context"
 import { useWorkspaceOntologyActionRequest } from "./use-workspace-ontology-action-request"
 import type { WorkspaceCanvasSurfaceV2Props } from "./workspace-canvas-surface-v2-types"
 import { WorkspaceCanvasSurfaceV2View } from "./workspace-canvas-surface-v2-view"
@@ -26,11 +28,12 @@ const WORKSPACE_LIVE_CANVAS_ONTOLOGY_ENABLED = false
 // Reset the whole session boundary on organization/account changes. A retained
 // canvas must never carry history, pending mutations or selection to another org.
 export function WorkspaceCanvasSurfaceV2(props: WorkspaceCanvasSurfaceV2Props) {
-  return <WorkspaceCanvasSurfaceV2Session key={`${props.seed.orgId}:${props.seed.viewerId}`} {...props} />
+  return <WorkspaceCanvasSurfaceV2Session key={`${props.seed.orgId}:${props.seed.viewerId}:${props.boardState.workspaceCanvasId ?? "default"}`} {...props} />
 }
 // eslint-disable-next-line max-lines-per-function
 function WorkspaceCanvasSurfaceV2Session({
   boardState,
+  setupGuideActive,
   allowEditing,
   workspaceDataDrawerCanEdit,
   presentationMode,
@@ -84,9 +87,15 @@ function WorkspaceCanvasSurfaceV2Session({
     [boardState.nodes]
   )
   const tutorialActiveFromBoard = boardState.onboardingFlow.active
+  const params = useSearchParams()
+  const dashboardOwnsStartup = !presentationMode && !tutorialActiveFromBoard &&
+    !["guide", "particle", "focus", "drawer", "objective"].some(key => params.has(key))
+  const { onBoardPlacements } = useContext(DashboardContext)
   const particleSession = useParticleSession({
+    onBoardPlacements,
     workspaceId: seed.orgId,
     stored: boardState.particleGraph,
+    refreshOnMount: true,
     canEdit: allowEditing && !tutorialActiveFromBoard,
     transport: useCallback((batch) => applyWorkspaceParticleBatchAction(batch, boardState.workspaceCanvasId), [boardState.workspaceCanvasId]),
     researchTransport: useCallback<ResearchTransport>((input) => applyWorkspaceResearchAction(input, boardState.workspaceCanvasId), [boardState.workspaceCanvasId]),
@@ -94,10 +103,12 @@ function WorkspaceCanvasSurfaceV2Session({
   })
   const {
     handleCanvasMoveEnd,
+    initialViewport,
     suppressInitialFit,
     uiPreferencesScope,
     viewportZoom,
   } = Runtime.useWorkspaceCanvasViewportPreferences({
+    restoreOnMount: !dashboardOwnsStartup,
     flowInstanceRef,
     isFlowReady,
     orgId: seed.orgId,
@@ -130,7 +141,6 @@ function WorkspaceCanvasSurfaceV2Session({
     workspaceDataDrawerCanEdit,
   })
   const {
-    acceleratorWorkspaceNode,
     acceleratorWorkspaceNodeId,
     boardNodeLookup,
     initialPositionLookupRef,
@@ -141,7 +151,6 @@ function WorkspaceCanvasSurfaceV2Session({
   const acceleratorStepNodeVisible = boardState.acceleratorUi?.stepOpen === true
   const {
     acceleratorRuntimeSnapshot,
-    acceleratorStepNodeData,
     acceleratorTutorialCallout,
     acceleratorTutorialInteractionPolicy,
     handleAcceleratorRuntimeActionsChange,
@@ -149,15 +158,9 @@ function WorkspaceCanvasSurfaceV2Session({
     handleAcceleratorTutorialActionComplete,
     handleHideStepNode,
     handleOpenStepNode,
-    setAcceleratorStepNodePositionOverride,
   } = Runtime.useWorkspaceCanvasSurfaceAcceleratorState({
     boardState,
-    allowEditing,
-    presentationMode,
     tutorialActive: tutorialActiveFromBoard,
-    acceleratorWorkspaceNode,
-    acceleratorStepNodeVisible,
-    onInitialOnboardingSubmit,
     onOpenAcceleratorStepNode,
     onCloseAcceleratorStepNode,
     onTutorialNext,
@@ -229,6 +232,7 @@ function WorkspaceCanvasSurfaceV2Session({
     onTutorialComplete: handleTutorialActionComplete,
   })
   const cardDataLookup = Runtime.useWorkspaceCanvasSurfaceCardDataLookup({
+    useCanvasPresets: !setupGuideActive && params.get("guide") !== "1" && !presentationMode && !tutorial.scene.tutorialActive,
     boardState,
     allowEditing,
     presentationMode,
@@ -311,7 +315,6 @@ function WorkspaceCanvasSurfaceV2Session({
       allowEditing,
       allowPeopleCanvasInteraction,
       tutorialActive: tutorial.scene.tutorialActive,
-      acceleratorStepNodeData,
       tutorialNodeData: tutorialNodeWithPresentation,
       workspacePersonPlacements,
       workspacePersonById,
@@ -336,11 +339,9 @@ function WorkspaceCanvasSurfaceV2Session({
     tutorialActive: tutorial.scene.tutorialActive,
     boardNodeLookup,
     onPersistNodePosition,
-    setAcceleratorStepNodePositionOverride,
     setTutorialCardPositionOverrides: tutorial.positions.setTutorialCardPositionOverrides,
     setTutorialUndockedCardIds,
     tutorialDockTargets,
-    onTutorialNodeDragStop: tutorial.scene.handleTutorialNodeDragStop,
   })
   const { handleCanvasNodeDragStop, handleCanvasSelectionDragStop } =
     Runtime.useWorkspaceCanvasSurfaceDragHandlers({
@@ -360,9 +361,7 @@ function WorkspaceCanvasSurfaceV2Session({
   })
   const flowState = Runtime.useWorkspaceCanvasSurfaceFlowState({
     acceleratorFocusRequestKey,
-    acceleratorStepNodeActive: Boolean(
-      acceleratorStepNodeData && acceleratorWorkspaceNodeId
-    ),
+    acceleratorStepNodeActive: false,
     acceleratorWorkspaceNodeId,
     allowEditing,
     autoLayoutMode: boardState.autoLayoutMode,
@@ -381,7 +380,7 @@ function WorkspaceCanvasSurfaceV2Session({
     readinessMap,
     renderNodes: ontologyInteractions.nodes,
     setIsFlowReady,
-    suppressInitialFit,
+    suppressInitialFit: suppressInitialFit || (!tutorial.scene.tutorialActive && !presentationMode),
     tutorialActive: tutorial.scene.tutorialActive,
     tutorialCompletionExitRequest,
     tutorialEdgeTargetId: tutorial.scene.tutorialEdgeTargetId,
@@ -390,11 +389,13 @@ function WorkspaceCanvasSurfaceV2Session({
     visibleNodeIds: ontologyInteractions.visibleNodeIds,
   })
   const viewProps = {
+    initialViewport: dashboardOwnsStartup ? initialViewport : undefined,
     particleSession,
     libraryCardData: cardDataLookup,
     hiddenToolIds: boardState.hiddenCardIds,
     onPlaceWorkspaceTool,
     nodes: ontologyInteractions.nodes,
+    onFocusCard,
     edges: flowState.renderEdges,
     allowEditing,
     peopleCanvasInteractionEnabled: allowPeopleCanvasInteraction,

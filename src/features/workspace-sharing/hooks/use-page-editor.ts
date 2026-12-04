@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
+import { calendarLocalDateTime, calendarUtcDateTime } from "@/features/workspace-particles"
 import { commitWorkspacePageAction, reviewWorkspacePageAction } from "../server/actions"
 import type { PageEditorData } from "../lib/page-editor"
 import { movePageMember } from "../lib/page-membership"
@@ -11,6 +12,7 @@ import type { WorkspacePage, WorkspacePageDraft, WorkspacePageSnapshot } from ".
 type EditorState = {
   page: PageEditorData["page"]
   pageId: string
+  expiryInput: string
   draft: WorkspacePageDraft
   baseline: WorkspacePageDraft
   preview: { snapshot: WorkspacePageSnapshot; reviewToken: string; imagePreviews?: Record<string, string>; documentPreviews?: Record<string, string> } | null
@@ -20,8 +22,9 @@ type EditorState = {
   field: string | null
   notice: string | null
 }
-export function pageEditorDirty(state: Pick<EditorState, "draft" | "baseline">) {
-  return JSON.stringify(state.draft) !== JSON.stringify(state.baseline)
+export function pageEditorDirty(state: Pick<EditorState, "draft" | "baseline" | "expiryInput" | "page">) {
+  return JSON.stringify(state.draft) !== JSON.stringify(state.baseline) ||
+    state.expiryInput !== calendarLocalDateTime(state.page?.publicExpiresAt ?? null)
 }
 
 /** Local draft only. Page/graph persistence stays in the authorized actions.
@@ -32,6 +35,7 @@ export function usePageEditor({ data, particleId, onDirtyChange, onSaved }: {
   const initial = data.page?.draft ?? { title: "", description: "", particleIds: data.initialParticleIds.length ? data.initialParticleIds : [particleId] }
   const [state, setState] = useState<EditorState>({
     page: data.page, pageId: data.page?.id ?? data.suggestedPageId,
+    expiryInput: calendarLocalDateTime(data.page?.publicExpiresAt ?? null),
     draft: initial, baseline: initial, preview: null,
     pending: false, uncertain: false, error: null, field: null, notice: null,
   })
@@ -102,6 +106,7 @@ export function usePageEditor({ data, particleId, onDirtyChange, onSaved }: {
       retry.current = null
       const page = result.value.page
       publish({ ...current.current, page, draft: command.intent === "make_private" ? current.current.draft : page.draft, baseline: page.draft,
+        expiryInput: command.intent === "publish" || command.intent === "make_private" ? calendarLocalDateTime(page.publicExpiresAt ?? null) : current.current.expiryInput,
         preview: null, pending: false, uncertain: false, error: null,
         notice: command.intent === "save_draft" ? "Draft saved." : command.intent === "make_private" ? "This page is now private. Invited guests keep access." : command.intent === "share_with_guests" ? "Guest preview saved. Choose who can access it." : "Published." })
       onSaved?.(page)
@@ -122,6 +127,32 @@ export function usePageEditor({ data, particleId, onDirtyChange, onSaved }: {
     if (!draft) return
     if (intent === "publish" || intent === "share_with_guests") {
       if ((intent === "publish" && !data.publishingEnabled) || !before.preview) return
+      if (intent === "publish") {
+        const previous = before.page?.publicExpiresAt ?? null
+        const changed = before.expiryInput !== calendarLocalDateTime(previous)
+        const expiry = changed ? calendarUtcDateTime(before.expiryInput) : previous
+        if (expiry === undefined || (expiry && Date.parse(expiry) <= Date.now())) {
+          publish({ ...before, field: "expiry", error: "Choose a future date and time or clear the expiry." })
+          return
+        }
+        if (changed || expiry) {
+          publish({ ...before, pending: true, error: null, field: null })
+          try {
+            const review = await reviewWorkspacePageAction({ pageId: before.pageId, expectedRevision: identity.expectedRevision,
+              canvasId: identity.canvasId, draft, publicExpiresAt: expiry })
+            if (!alive.current) return
+            if (!review.ok || review.value.contentReviewToken !== before.preview.reviewToken) {
+              publish({ ...before, preview: null, error: review.ok ? "The page changed. Preview it again before publishing." : review.error })
+              return
+            }
+            publish({ ...before, pending: false })
+            await send({ ...identity, intent, draft, publicExpiresAt: expiry, reviewToken: review.value.reviewToken })
+          } catch {
+            if (alive.current) publish({ ...before, error: "Unable to review the expiry. Try again." })
+          }
+          return
+        }
+      }
       await send({ ...identity, intent, draft, reviewToken: before.preview.reviewToken })
     } else await send({ ...identity, intent, draft })
   }
@@ -129,6 +160,7 @@ export function usePageEditor({ data, particleId, onDirtyChange, onSaved }: {
     state, dirty, locked: state.pending || state.uncertain,
     activeAction: state.pending ? retry.current?.intent ?? "review" : null,
     update, review, write,
+    setExpiry: (expiryInput: string) => { if (!current.current.pending && !current.current.uncertain) publish({ ...current.current, expiryInput, error: null, field: null, notice: null }) },
     retry: () => retry.current ? send(retry.current) : Promise.resolve(),
     edit: () => { if (!current.current.pending && !current.current.uncertain) publish({ ...current.current, preview: null }) },
     move: (id: string, direction: -1 | 1) => update({ ...current.current.draft, particleIds: movePageMember(current.current.draft.particleIds, id, direction) }),

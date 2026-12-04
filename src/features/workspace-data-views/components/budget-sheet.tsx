@@ -2,6 +2,7 @@
 
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react"
 import { getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table"
+import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { budgetColumnAddress, calculateBudgetFormula } from "../lib/budget-formula"
@@ -19,7 +20,7 @@ export type { BudgetSheetLayout } from "../lib/budget-cell-format"
 export type BudgetSheetColumn = { key: string; label: string; type: "text" | "number" }
 export type BudgetSheetRow = { id?: string; [key: string]: string | undefined }
 export type BudgetSheetProps = {
-  title: string; rows: BudgetSheetRow[]; columns?: readonly BudgetSheetColumn[]
+  title: string; rows: BudgetSheetRow[]; rowIds?: readonly (string | undefined)[]; columns?: readonly BudgetSheetColumn[]
   renderCell?: (row: BudgetSheetRow, key: string, index: number, display: string) => ReactNode
   onHeaderChange?: (key: string, label: string) => void
   onCellCommit?: (index: number, key: string, value: string) => void | boolean | Promise<boolean | void>
@@ -27,7 +28,8 @@ export type BudgetSheetProps = {
   onBlankHeaderCommit?: (colIndex: number, label: string) => Promise<boolean> | boolean
   isBlankRow?: (index: number) => boolean; rowOffset?: number
   history?: BudgetSheetHistory
-  busy?: boolean; maxRows?: number; maxColumns?: number
+  fitContent?: boolean
+  sort?: { column: string; direction: "asc" | "desc" }; fillWindow?: boolean; busy?: boolean; maxRows?: number; maxColumns?: number
   layout?: BudgetSheetLayout; onLayoutChange?: (layout: BudgetSheetLayout) => void
 }
 
@@ -45,14 +47,14 @@ export function BudgetSheet(props: BudgetSheetProps) {
   const { title, rows, columns = budgetColumns, renderCell, layout = defaultBudgetSheetLayout, onLayoutChange,
     onBlankCommit, onBlankHeaderCommit, onCellCommit, isBlankRow, rowOffset = 0, maxRows = 500, maxColumns = 12 } = props
   const [resizing, setResizing] = useState<{ key: string; width: number } | null>(null)
-  const rowCount = Math.max(rows.length, Math.min(maxRows, 500, Math.max(12, rows.length + 2)))
+  const rowCount = Math.max(rows.length, Math.min(maxRows, 500, Math.max(props.fillWindow ? 25 : 12, rows.length + 2)))
   const colCount = Math.max(columns.length, Math.min(maxColumns, Math.max(8, columns.length + 2)))
   const sheetColumns = useMemo<readonly BudgetSheetColumn[]>(() => Array.from({ length: colCount }, (_, i) =>
     columns[i] ?? { key: "__blank_" + i, label: "", type: "text" }), [colCount, columns])
   const sheetRows = useMemo(() => Array.from({ length: rowCount }, (_, i) => rows[i] ?? {}), [rowCount, rows])
   const definitions = useMemo<ColumnDef<BudgetSheetRow>[]>(() => sheetColumns.map(({ key, label }) => ({ accessorKey: key, header: label })), [sheetColumns])
   const table = useReactTable({ data: sheetRows, columns: definitions, getCoreRowModel: getCoreRowModel(),
-    getRowId: (row, i) => row.id ?? String(i), autoResetAll: false })
+    getRowId: (row, i) => props.rowIds ? props.rowIds[i] ?? String(i) : row.id ?? String(i), autoResetAll: false })
   const { viewport, sizes, total, gutter } = useBudgetSheetWidths(sheetColumns, columns.length,
     resizing ? { ...layout.widths, [resizing.key]: resizing.width } : layout.widths)
   const interactive = Boolean(onCellCommit || onBlankCommit || props.onHeaderChange || onLayoutChange)
@@ -97,9 +99,9 @@ export function BudgetSheet(props: BudgetSheetProps) {
     <BudgetSheetToolbar address={budgetColumnAddress(col) + (rowOffset + row + 1)} value={valueAt(row,col)} busy={props.busy}
       layout={{ ...layout, overflow: formatting.overflow }} tools={formatting.tools}
       onLayoutChange={onLayoutChange && (next => formatting.setOverflow(next.overflow))} evaluate={text => calculateBudgetFormula(text, sheetColumns, sheetRows, rowOffset)} apply={apply} />
-    <div ref={viewport} data-budget-viewport="" className="nowheel max-h-80 min-h-0 max-w-full overflow-auto overscroll-contain">
-      <table aria-label={title} style={{ width: total }} onKeyDown={navigate} className="table-fixed border-separate border-spacing-0 bg-card text-xs leading-4 text-card-foreground">
-        <colgroup><col style={{ width: gutter }} />{sheetColumns.map((column, i) => <col key={column.key} style={{ width: sizes[i] }} />)}</colgroup>
+    <div ref={viewport} data-budget-viewport="" className={props.fitContent ? "min-w-0" : cn("nowheel min-h-0 max-w-full overflow-auto overscroll-contain", props.fillWindow ? "flex-1" : "max-h-80")}>
+      <table aria-label={title} aria-busy={props.busy} style={{ width: props.fitContent ? "100%" : total }} onKeyDown={navigate} className={cn("table-fixed border-separate border-spacing-0 bg-card text-xs leading-4 text-card-foreground", props.fillWindow && onBlankCommit && "h-full")}>
+        <colgroup><col style={{ width: gutter }} />{sheetColumns.map((column, i) => <col key={column.key} style={{ width: props.fitContent ? undefined : sizes[i] }} />)}</colgroup>
         <TableHeader className="sticky top-0 z-20 bg-muted"><TableRow className="hover:bg-muted">
           <TableHead aria-label="Row number" className="sticky left-0 z-10 h-8 border-r border-b border-border bg-muted p-0 text-center">
             {interactive && <Button type="button" variant="ghost" size="sm" {...selection.allProps} className="size-7 p-0">
@@ -110,6 +112,7 @@ export function BudgetSheet(props: BudgetSheetProps) {
             const placeholder = i >= columns.length
             const key = placeholder ? "slot_" + i : column.key
             return <BudgetSheetHeader key={column.key} column={column} width={Math.round(sizes[i])} letter={budgetColumnAddress(i)}
+              sort={props.sort?.column === column.key ? props.sort.direction : undefined}
               placeholder={placeholder} selected={interactive && selection.isColumnSelected(i)} buttonProps={interactive ? selection.columnProps(i) : undefined}
               onBlankHeader={onBlankHeaderCommit && (name => onBlankHeaderCommit(i, name))} busy={props.busy} onHeaderChange={props.onHeaderChange}
               preview={width => setResizing(width === null ? null : { key, width })}

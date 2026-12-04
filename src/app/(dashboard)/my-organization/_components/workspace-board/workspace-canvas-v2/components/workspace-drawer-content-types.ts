@@ -47,7 +47,7 @@ export type WorkspaceDrawerTabsProps = {
   particleInspectorMaxWidth?: number
   planningSidebar?: ReactNode
   particleLibrary?: WorkspaceParticleLibraryContent
+  particleNavigation?: ReactNode
   windowState?: WorkspaceContentWindowState
   composerMode?: boolean
-  topRailZoom?: ReactNode
 }

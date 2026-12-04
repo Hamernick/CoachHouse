@@ -55,7 +55,7 @@ export function ModuleNotesFields({
 }) {
   const id = useId()
   return (
-    <div className="nodrag nopan nowheel flex min-h-0 flex-col gap-2">
+    <div data-module-notes className="nodrag nopan nowheel flex min-h-0 flex-col gap-2">
       <label htmlFor={id} className="sr-only">
         Lesson notes
       </label>

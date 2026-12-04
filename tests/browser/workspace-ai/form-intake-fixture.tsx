@@ -1,9 +1,18 @@
+import { useEffect, useState } from "react"
+import type { WorkspacePageSnapshot } from "@/features/workspace-sharing"
 import type { FormDefinition } from "@/features/organization-forms"
 import { PublicWorkspacePage } from "@/features/workspace-sharing/components/public-workspace-page"
 import { OrganizationFormResponseBrowser, OrganizationFormResponses } from "@/features/organization-forms/client"
 export const nativeFormId = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 const noLock = () => {}
+function RecordedPublicForm() {
+  const [snapshot, setSnapshot] = useState<WorkspacePageSnapshot | null>(null)
+  useEffect(() => { void fetch("/fixture-published-form").then(r => r.json()).then(setSnapshot) }, [])
+  return snapshot ? <PublicWorkspacePage embedded interactiveForms snapshot={snapshot} /> : null
+}
+
 export function FormIntakeFixture() {
+  if (new URLSearchParams(location.search).has("recorded-form")) return <RecordedPublicForm />
   if (new URLSearchParams(location.search).has("direct-responses") || location.pathname.startsWith("/forms/responses/")) return <main className="mx-auto min-h-dvh w-full max-w-2xl px-3 py-6 sm:px-6">
     <OrganizationFormResponses versionId={location.pathname.startsWith("/forms/responses/") ? location.pathname.split("/").at(-1)! : nativeFormId(80)} standalone />
   </main>

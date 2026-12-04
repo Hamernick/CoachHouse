@@ -16,6 +16,8 @@ import { opportunityPreparationDecision, opportunityValueLabel } from "../lib/op
 import { calculatePreparationCost, formatOpportunityCost } from "../lib/opportunity-costs"
 import type { WorkspaceFinanceOpportunityInput } from "../types"
 
+import { FundingApplicationFiles } from "./funding-application-files"
+import { FundingApplicationBudget } from "./funding-application-budget"
 import { ResourceMatchReview } from "./resource-match-review"
 
 type Props = { target:ResourceMatchTarget; title:string; canEdit:boolean; onSaved:(item:WorkspaceFinanceOpportunityInput)=>void }
@@ -166,6 +168,9 @@ function MatchSession({target,title,canEdit,onSaved}:Props) {
           {match.need.review&&<p className="text-muted-foreground">User review saved {new Date(match.need.review.reviewedAt).toLocaleString()}; applies to this notice version.</p>}
         </div></details>
         {canEdit&&<ResourceMatchReview match={match} pending={pending||loading} onSave={(need,expectedUpdatedAt)=>review(match,need,expectedUpdatedAt)}/>}
+        {match.status === "saved" && match.opportunityId && <FundingApplicationBudget
+          target={target} matchId={match.id} canEdit={canEdit} onSaved={() => void load()} />}
+        {match.status === "saved" && match.opportunityId && <FundingApplicationFiles target={target} matchId={match.id} canEdit={canEdit} />}
         {canEdit&&match.status==="saved"&&<div className="mt-1"><Button type="button" variant="secondary" className="min-h-11 rounded-lg text-xs" disabled={pending||loading} onClick={()=>void prepare(match)}>Application draft</Button><p className="mt-1 text-xs text-muted-foreground">Opens or creates an organization document from public notice facts. Your funding review stays private.</p></div>}
       </li>)}</ul>
     </CollapsibleContent>

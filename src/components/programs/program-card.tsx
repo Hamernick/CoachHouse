@@ -167,7 +167,7 @@ export function ProgramCard({
   }
 
   const cardSizeClasses = compact
-    ? "max-w-none min-h-0 rounded-[25px]"
+    ? `max-w-none min-h-0 ${WORKSPACE_PARTICLE_CHROME.insetCorner}`
     : variant === "full"
       ? "max-w-none min-h-[560px]"
       : "max-w-[380px] min-h-[480px]"

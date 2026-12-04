@@ -5,12 +5,16 @@ import { IconLock } from "@tabler/icons-react"
 
 type DocumentsBannerProps = {
   canEdit: boolean
+  wide?: boolean
+  fullWidth?: boolean
   uploading?: boolean
   children: ReactNode
 }
 
 export function DocumentsBanner({
   canEdit,
+  wide = false,
+  fullWidth = false,
   uploading = false,
   children,
 }: DocumentsBannerProps) {
@@ -24,7 +28,7 @@ export function DocumentsBanner({
   return (
     <section
 
-      className="relative mx-auto w-full max-w-xl rounded-2xl bg-transparent p-3"
+      className={`relative mx-auto w-full rounded-2xl bg-transparent p-3 ${fullWidth ? "" : wide ? "max-w-4xl" : "max-w-xl"}`}
       aria-busy={uploading || undefined}
       onDragOver={preventFileNavigation}
       onDrop={preventFileNavigation}

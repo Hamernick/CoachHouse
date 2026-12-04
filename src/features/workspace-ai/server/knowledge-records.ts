@@ -58,7 +58,7 @@ export type UploadedKnowledgePage = { after?: UploadedKnowledgePosition; next: (
 /** The same canonical native projection for authorized live and snapshot readers. */
 export function nativeDocumentKnowledgeRecord(section: RoadmapSection): KnowledgeRecord {
   const native = nativeDocumentText(section.content)
-  return { ...record(`document:${section.id}`, "document", section.title, native.content, section.lastUpdated, getDocumentEditorHref(section.slug)), nativeParagraphs: native.nativeParagraphs }
+  return { ...record(`document:${section.id}`, "document", section.title, native.content, section.lastUpdated, getDocumentEditorHref(section.slug)), sourceKind: "native_document", nativeParagraphs: native.nativeParagraphs }
 }
 
 /** Request-local adapters. No global private-data cache; every run uses actor RLS. */

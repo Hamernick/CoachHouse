@@ -35,7 +35,7 @@ function CoachingTooltipAvatar({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Avatar tabIndex={0} aria-label={person.name} className={avatarClassName}>
+        <Avatar presenceKey={person.id === "current-user" ? "self" : `user:${person.id}`} tabIndex={0} aria-label={person.name} className={avatarClassName}>
           {person.imageUrl ? (
             <AvatarImage src={person.imageUrl} alt={person.name} className={COACHING_AVATAR_IMAGE_CLASS} />
           ) : null}

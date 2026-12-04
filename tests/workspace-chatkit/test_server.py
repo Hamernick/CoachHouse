@@ -61,7 +61,8 @@ class ChatKitTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_confirmed_denial_returns_actor_run_status_without_assistant_receipt(self):
         env = {"WORKSPACE_CHATKIT_BRIDGE_KEY": "0" * 64, "WORKSPACE_APP_ORIGIN": "http://localhost:3190"}
-        for reason in ("credits_unavailable", "usage_limit", "staging_capacity_busy", "sources_changed", "conversation_changed"):
+        for reason in ("credits_unavailable", "usage_limit", "staging_capacity_busy", "sources_changed",
+                       "conversation_changed", "pricing_changed", "ai_disabled", "staging_not_authorized", "managed_profile_changed", "message_not_sent"):
             with self.subTest(reason=reason):
                 client = httpx.AsyncClient(transport=httpx.MockTransport(
                     lambda _: httpx.Response(200, content=json.dumps({"admissionDenied": reason}) + "\n")))

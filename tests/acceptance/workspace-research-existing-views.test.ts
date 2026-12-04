@@ -37,6 +37,7 @@ describe("existing shared table and native response AI bindings",()=>{
  it("binds only listed source identities server-side and preserves canonical sources while editing titles",()=>{
   const original=result(),draft=createResearchDraft(original);draft.items[0].title="Reviewed partners";const edited=applyResearchDraft(original,draft)
   expect(edited.outputBindings).toEqual(original.outputBindings)
+  expect(researchDataViewCommands(edited, ID(201))[0].command).toMatchObject({canvasId:ID(201), source:table.source})
   const commands=researchDataViewCommands(edited);expect(commands.map(value=>value.command.source)).toEqual([table.source,responses.source]);expect(commands[0].command.name).toBe("Reviewed partners")
   expect(()=>createResearchOutputBindings(original.items,()=>ID(400),[table])).toThrow()
   expect(researchDataViewSchema.safeParse({kind:"table",sourceViewId:table.viewId,tableId:ID(999)}).success).toBe(false)

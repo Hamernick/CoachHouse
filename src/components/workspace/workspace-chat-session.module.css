@@ -1,0 +1,106 @@
+/* Keep desktop editing legible as the anchored transcript follows the canvas camera. */
+@media (pointer: fine) {
+  .session [data-managed-composer] {
+    zoom: var(--workspace-chat-editor-zoom, 1);
+  }
+
+  .session [data-composer-surface] {
+    padding-block: 6px;
+    gap: 0;
+  }
+
+  .session [data-managed-composer] textarea {
+    font-size: 13px;
+    line-height: 20px;
+    min-height: 44px;
+    --textarea-gutter-x: 4px;
+    --textarea-gutter-y: 1px;
+    max-height: 25dvh;
+    max-height: calc(round(down, 25dvh - 2px, 1lh) + 2px);
+  }
+
+  .session [data-composer-toolbar] > button,
+  .session [data-composer-start] > button,
+  .session [data-composer-panel-controls] > button,
+  .session [data-chat-placeholder] [data-composer-start] > span,
+  .session [data-chat-placeholder] [data-composer-toolbar] > span {
+    width: 28px;
+    height: 28px;
+  }
+}
+
+@media (pointer: coarse) {
+  .session [data-chat-placeholder] [data-composer-toolbar] > span,
+  .session [data-chat-placeholder] [data-composer-surface] > div:first-child,
+  .session button:where(:not([data-workspace-chat-panel-host] *)),
+  .session textarea:where(:not([data-workspace-chat-panel-host] *)) {
+    min-height: max(44px, var(--workspace-chat-touch-target, 44px));
+  }
+  .session button:where(:not([data-workspace-chat-panel-host] *)) {
+    min-width: max(44px, var(--workspace-chat-touch-target, 44px));
+    touch-action: manipulation;
+  }
+  .session button:where(:not([data-workspace-chat-panel-host] *)),
+  .session p:where(:not([data-workspace-chat-panel-host] *)),
+  .session [role="status"]:where(:not([data-workspace-chat-panel-host] *)),
+  .session summary:where(:not([data-workspace-chat-panel-host] *)) {
+    font-size: max(14px, calc(var(--workspace-chat-input-size, 16px) * 0.875));
+    line-height: 1.4;
+  }
+  .session button svg:where(:not([data-workspace-chat-panel-host] *)) {
+    width: max(16px, var(--workspace-chat-input-size, 16px));
+    height: max(16px, var(--workspace-chat-input-size, 16px));
+  }
+  .session textarea:where(:not([data-workspace-chat-panel-host] *)) {
+    line-height: 1.4;
+    font-size: max(16px, var(--workspace-chat-input-size, 16px));
+  }
+}
+
+.panel {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-2xl, 1rem);
+  background-color: var(--card);
+  color: var(--card-foreground);
+}
+
+.panelBody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: var(--workspace-chat-panel-height, min(34rem, 60dvh));
+}
+
+.panel[data-chat-welcome] {
+  pointer-events: none;
+  border-color: transparent;
+  background: transparent;
+  color: inherit;
+}
+
+.panel[data-chat-welcome] .panelBody {
+  justify-content: flex-end;
+  height: 3.25rem;
+  padding-bottom: 1.25rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .panel {
+    transition: background-color 150ms ease-out, border-color 150ms ease-out;
+  }
+
+  .panelBody {
+    transition: height 150ms ease-out;
+  }
+
+  .panelBody > :global([data-slot="message-scroller"]),
+  .panel[data-chat-welcome] p {
+    animation: chat-reveal 150ms ease-out;
+  }
+
+  @keyframes chat-reveal {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+}

@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import {
   listOrganizationAccessAction,
@@ -28,8 +28,12 @@ export type WorkspaceBoardOrganizationAccessSnapshot = {
 
 export function useWorkspaceBoardOrganizationAccessState({
   enabled = true,
+  teamOpen = false,
+  organizationId,
 }: {
   enabled?: boolean
+  teamOpen?: boolean
+  organizationId?: string
 } = {}): WorkspaceBoardOrganizationAccessSnapshot {
   const [loading, setLoading] = useState(Boolean(enabled))
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -44,12 +48,15 @@ export function useWorkspaceBoardOrganizationAccessState({
   const [canManageSettings, setCanManageSettings] = useState(false)
   const [hasPaidTeamAccess, setHasPaidTeamAccess] = useState(false)
 
+  const latestRequest = useRef(0)
   const refresh = useCallback(async () => {
+    const request = ++latestRequest.current
     setLoading(true)
     setLoadError(null)
 
-    const result = await listOrganizationAccessAction()
-    if ("error" in result) {
+    const result = await listOrganizationAccessAction().catch(() => ({ error: "Unable to load team access." }))
+    if (request !== latestRequest.current) return
+    if ("error" in result || (organizationId && !result.members.some(member => member.role === "owner" && member.id === organizationId))) {
       setMembers([])
       setInvites([])
       setRequests([])
@@ -60,7 +67,7 @@ export function useWorkspaceBoardOrganizationAccessState({
       setCanEditRoles(false)
       setCanManageSettings(false)
       setHasPaidTeamAccess(false)
-      setLoadError(result.error)
+      setLoadError("error" in result ? result.error : "The active organization has changed. Reload this workspace.")
       setLoading(false)
       return
     }
@@ -76,12 +83,13 @@ export function useWorkspaceBoardOrganizationAccessState({
     setCanManageSettings(result.canManageSettings)
     setHasPaidTeamAccess(result.hasPaidTeamAccess)
     setLoading(false)
-  }, [])
+  }, [organizationId])
 
+  const previouslyEnabled = useRef(false)
   useEffect(() => {
-    if (!enabled) return
-    void refresh()
-  }, [enabled, refresh])
+    if (enabled && (!previouslyEnabled.current || teamOpen)) void refresh()
+    previouslyEnabled.current = enabled
+  }, [enabled, teamOpen, refresh])
 
   const inviteCapabilityMessage = loadError
     ? loadError

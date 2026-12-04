@@ -122,7 +122,7 @@ export function PersonProfileFormFields({
         aria-labelledby={`${formId}-photo-heading`}
       >
         <div className="grid gap-4 sm:grid-cols-[6rem_minmax(0,1fr)] sm:items-center">
-          <Avatar className="size-20 sm:size-24">
+          <Avatar presenceKey={initialPersonId ? `contact:${initialPersonId}` : undefined} className="size-20 sm:size-24">
             <AvatarImage src={image ?? undefined} alt={name} />
             <AvatarFallback>{resolveInitials(name)}</AvatarFallback>
           </Avatar>

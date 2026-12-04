@@ -2,6 +2,7 @@ import {
   downloadGoogleDriveDocument,
   downloadGoogleDriveDocumentContent,
   downloadGoogleDriveThumbnail,
+  openDriveDownload,
 } from "./file-content"
 import "server-only"
 import { downloadGoogleDriveKnowledgeText } from "./knowledge-reader"
@@ -268,12 +269,7 @@ async function getAccessToken(admin: AdminClient, userId: string, signal?: Abort
   } catch (error) {
     signal?.throwIfAborted()
     if (error instanceof GoogleDriveError && error.code === "google_revoked") {
-      await disconnectGoogleDrive({
-        admin,
-        userId,
-        status: "revoked",
-        revoke: false,
-      })
+      await clearDriveConnection(admin, connection.id, "revoked", connection)
     }
     throw error
   }
@@ -300,10 +296,10 @@ export async function getGoogleDriveConnection(
 
 export async function createGoogleDrivePickerToken(userId: string) {
   const pickerConfig = getGoogleDrivePickerConfig()
-  const { accessToken } = await getAccessToken(
-    createSupabaseAdminClient(),
-    userId
-  )
+  const signal = AbortSignal.timeout(30_000)
+  const admin = createSupabaseAdminClient({ actorId: userId, requestTimeoutMs: 10_000 })
+  const { accessToken, connection } = await getAccessToken(admin, userId, signal)
+  await assertCurrentDriveConnection(admin, userId, connection, signal)
   return { accessToken, ...pickerConfig }
 }
 
@@ -320,7 +316,7 @@ export async function attachGoogleDriveDocuments(input: {
     fileIds.map((id) => getGoogleDriveFile(accessToken, id))
   )
   const now = new Date().toISOString()
-  const { error } = await admin.from("organization_external_documents").upsert(
+  const { data, error } = await admin.from("organization_external_documents").upsert(
     files.map((file) => ({
       org_id: input.orgId,
       provider: "google_drive",
@@ -336,9 +332,9 @@ export async function attachGoogleDriveDocuments(input: {
       last_verified_at: now,
     })),
     { onConflict: "org_id,provider,provider_file_id" }
-  )
-  if (error) throw new GoogleDriveError("provider_unavailable", 503)
-  return files.length
+  ).select("id")
+  if (error || !data) throw new GoogleDriveError("provider_unavailable", 503)
+  return data.map(row => row.id)
 }
 
 export async function listGoogleDriveDocuments(
@@ -462,17 +458,25 @@ export async function disconnectGoogleDrive(input: {
       // Unreadable tokens or provider outages must not prevent local erasure.
     }
   }
-  const { error } = await admin
+  await clearDriveConnection(admin, connection.id, input.status ?? "disconnected")
+}
+
+async function clearDriveConnection(admin: AdminClient, id: string, status: "disconnected" | "revoked", failedGrant?: ConnectionRow) {
+  let update = admin
     .from("google_drive_connections")
     .update({
       refresh_token_ciphertext: null,
       refresh_token_iv: null,
       refresh_token_auth_tag: null,
       key_version: null,
-      status: input.status ?? "disconnected",
+      status,
       disconnected_at: new Date().toISOString(),
     })
-    .eq("id", connection.id)
+    .eq("id", id)
+  // Reconnecting updates the same row. A late failure belongs only to the grant that was refreshed.
+  if (failedGrant) update = update.eq("google_subject", failedGrant.google_subject)
+    .eq("connected_at", failedGrant.connected_at).eq("status", "connected")
+  const { error } = await update
   if (error) throw new GoogleDriveError("provider_unavailable", 503)
 }
 
@@ -528,26 +532,30 @@ export async function readGoogleDriveKnowledgeDocument(input: { userId: string; 
   const { accessToken, connection } = await getAccessToken(admin, input.userId, signal)
   const file = await getGoogleDriveFile(accessToken, ids[0], signal)
   signal.throwIfAborted()
-  if (file.status !== "available" || !file.version || !file.modifiedAt)
+  if (file.status !== "available" || !file.canDownload || !file.version || !file.modifiedAt)
     throw new GoogleDriveError("file_not_authorized", 403)
   const text = await downloadGoogleDriveKnowledgeText(accessToken, file, signal)
   signal.throwIfAborted()
   const currentFile = await getGoogleDriveFile(accessToken, ids[0], signal)
   signal.throwIfAborted()
-  if (currentFile.status !== "available" || currentFile.id !== file.id || currentFile.mimeType !== file.mimeType)
+  if (currentFile.status !== "available" || !currentFile.canDownload || currentFile.id !== file.id || currentFile.mimeType !== file.mimeType)
     throw new GoogleDriveError("file_not_authorized", 403)
   if (currentFile.version !== file.version || currentFile.modifiedAt !== file.modifiedAt
     || currentFile.name !== file.name || currentFile.webViewLink !== file.webViewLink)
     throw new GoogleDriveError("provider_unavailable", 503)
-  const current = await getConnection(admin, input.userId, signal)
+  await assertCurrentDriveConnection(admin, input.userId, connection, signal)
+  return { ...text, fileId: file.id, name: file.name, mimeType: file.mimeType, webViewLink: file.webViewLink,
+    providerVersion: file.version, modifiedAt: file.modifiedAt,
+    executionIdentity: sha256(`google-drive-viewer:${connection.id}:${connection.google_subject}:${new Date(connection.connected_at).getTime()}`) }
+}
+
+async function assertCurrentDriveConnection(admin: AdminClient, userId: string, connection: ConnectionRow, signal: AbortSignal) {
+  const current = await getConnection(admin, userId, signal)
   if (!current.granted_scopes.includes(GOOGLE_DRIVE_SCOPE)) throw new GoogleDriveError("scope_denied", 403)
   if (current.id !== connection.id || current.google_subject !== connection.google_subject || current.connected_at !== connection.connected_at
     || current.refresh_token_ciphertext !== connection.refresh_token_ciphertext)
     throw new GoogleDriveError("google_revoked", 409)
   signal.throwIfAborted()
-  return { ...text, fileId: file.id, name: file.name, mimeType: file.mimeType, webViewLink: file.webViewLink,
-    providerVersion: file.version, modifiedAt: file.modifiedAt,
-    executionIdentity: sha256(`google-drive-viewer:${connection.id}:${connection.google_subject}:${new Date(connection.connected_at).getTime()}`) }
 }
 
 // Interactive linked reads always use the current viewer's own connection.
@@ -570,4 +578,37 @@ export async function readGoogleSheetRange(userId: string, range: import("../she
   return { ...grid, email: connection.google_email, ...(typed ? {providerVersion:file.version} : {}),
     // Stable across routine token rotation; explicit reconnect/account replacement changes it.
     executionIdentity: createHash("sha256").update(`google-sheet-viewer:${connection.id}:${connection.google_subject}:${new Date(connection.connected_at).getTime()}`).digest("hex") }
+}
+
+export async function downloadForDriveViewer(userId: string, fileId: string, signal: AbortSignal) {
+  const ids = normalizeGoogleDriveFileIds([fileId])
+  if (!ids) throw new GoogleDriveError("invalid", 400)
+  const admin = createSupabaseAdminClient({ actorId: userId, requestTimeoutMs: 10_000 })
+  const { accessToken, connection } = await getAccessToken(admin, userId, signal)
+  const download = await openDriveDownload(accessToken, ids[0], signal)
+  try {
+    const current = await getConnection(admin, userId, signal)
+    if (current.id !== connection.id || current.google_subject !== connection.google_subject ||
+      current.connected_at !== connection.connected_at || !current.granted_scopes.includes(GOOGLE_DRIVE_SCOPE))
+      throw new GoogleDriveError("google_revoked", 409)
+    return download
+  } catch (error) {
+    await download.body?.cancel()
+    throw error
+  }
+}
+
+/** A reviewed copy uses the signed-in actor's existing drive.file grant. */
+export async function openFormResponseSheetDestination(userId: string, fileId: string) {
+  const ids = normalizeGoogleDriveFileIds([fileId])
+  if (!ids || ids[0] !== fileId) throw new GoogleDriveError("invalid", 400)
+  const signal = AbortSignal.timeout(30_000)
+  const { accessToken, connection } = await getAccessToken(createSupabaseAdminClient({actorId:userId}), userId, signal)
+  const file = await getGoogleDriveFile(accessToken, fileId, signal, true)
+  if (file.status !== "available")
+    throw new GoogleDriveError("file_not_authorized", 403)
+  const { createSheetCopyTransport } = await import("./reviewed-sheet-copy")
+  return { name:file.name, connectionId:connection.id, connectedAt:connection.connected_at,
+    identity:createHash("sha256").update(JSON.stringify([connection.id,connection.google_subject,connection.connected_at])).digest("hex"),
+    ...createSheetCopyTransport(accessToken, fileId, signal) }
 }

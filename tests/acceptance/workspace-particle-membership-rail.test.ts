@@ -3,7 +3,7 @@ import { createLibraryDocumentParticle } from "@/features/workspace-particles/li
 import { createParticle } from "@/features/workspace-particles/lib/particle-registry"
 import { particleMembershipResponsibilities, membershipResponsibilityOperation, hasParticleMembership } from "@/features/workspace-particles/lib/particle-membership-responsibility"
 import { prepareAuthorizedParticleMutation } from "@/features/workspace-particles/lib/authorized-mutation"
-import { reconcileParticleNode, particleResizeChanges } from "@/features/workspace-particles/lib/particle-node-state"
+import { reconcileParticleNode } from "@/features/workspace-particles/lib/particle-node-state"
 import { particleFamilyDimensions } from "@/features/workspace-particles/lib/particle-size"
 import { particlePlacementBounds } from "@/features/workspace-particles/lib/particle-creation-placement"
 import { createImageParticle } from "@/features/workspace-particles/lib/particle-image"
@@ -82,11 +82,15 @@ describe("Canvas membership responsibility", () => {
     const node = reconcileParticleNode({ particle, selectedId: null, movable: true, resizing: false, keepPosition: false,
       data: { particle, editable: true, memberships, onOpen() {}, onEdit() {} } })
     const card = particleFamilyDimensions(particle, particle.size!)
-    expect(node.initialHeight).toBe(card.height + 52)
+    expect(node.initialHeight).toBe(card.height + 16)
     expect(node.handles?.[0].y).toBe(card.height / 2)
-    expect(particlePlacementBounds(particle, hasParticleMembership(state, particle.id)).height).toBe(card.height + 52)
+    expect(particlePlacementBounds(particle, hasParticleMembership(state, particle.id)).height).toBe(card.height + 16)
     const image = createImageParticle(WORKSPACE, "Photo", { kind: "image", fileId: ID(60), width: 1600, height: 900, alt: "" }, { x: 0, y: 0 }, ID(1), NOW)
-    const changes = particleResizeChanges([{ type: "dimensions", id: image.id, dimensions: { width: 400, height: 300 }, setAttributes: true }], new Map([[image.id, image]]), new Set([image.id]))
-    expect(changes[0]).toMatchObject({ dimensions: { width: 400, height: particleFamilyDimensions(image, "large").height + 52 } })
+    const photo = reconcileParticleNode({ particle: image, selectedId: null, movable: true, resizing: false, keepPosition: false,
+      data: { particle: image, editable: true, memberships, onOpen() {}, onEdit() {} } })
+    expect(photo.initialWidth).toBe(338)
+    expect(photo.initialHeight).toBe(354)
+    expect(photo.handles?.[0].y).toBe((354 - 52) / 2)
+    expect(particlePlacementBounds(image, true).height).toBe(354)
   })
 })

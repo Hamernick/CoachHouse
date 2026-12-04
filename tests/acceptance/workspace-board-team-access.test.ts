@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   buildWorkspaceAccessPeople,
+  findWorkspaceTeamContact,
   countPendingWorkspaceTeamAccess,
   countActiveWorkspaceInvites,
   listPendingWorkspaceAccessRequests,
@@ -11,6 +12,16 @@ import {
 } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-team-access"
 
 describe("workspace board team access", () => {
+  it("opens the exact contact, a unique email match, or the member profile when ambiguous", () => {
+    const member = { id: "account", email: "A@example.com" }
+    const exact = { id: "account", email: null }
+    const contact = { id: "contact", email: " a@EXAMPLE.com " }
+    expect(findWorkspaceTeamContact(member, [contact, exact])).toBe(exact)
+    expect(findWorkspaceTeamContact(member, [contact])).toBe(contact)
+    expect(findWorkspaceTeamContact(member, [contact, { ...contact, id: "duplicate" }])).toBeNull()
+    expect(findWorkspaceTeamContact(member, [])).toBeNull()
+  })
+
   it("deduplicates the current user against the owner membership row", () => {
     const people = buildWorkspaceAccessPeople({
       currentUser: {

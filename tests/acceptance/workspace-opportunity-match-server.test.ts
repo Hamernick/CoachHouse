@@ -16,6 +16,7 @@ vi.mock("@/features/workspace-finance/server/application-instructions",()=>({fet
 import { prepareResourceApplication } from "@/features/workspace-finance/server/opportunity-application"
 import { opportunityApplicationSeed, applicationSectionId } from "@/features/workspace-finance/lib/opportunity-application"
 import { fundingDecisionBasis, noticeFingerprint } from "@/features/workspace-finance/server/match-review"
+import { readFundingApplicationBudget, editFundingApplicationBudget } from "@/features/workspace-finance/server/funding-application-budget"
 import { decideChatFundingMatch } from "@/features/workspace-finance/server/chat-funding-decision"
 const target={organizationId:WORKSPACE,resourceId:ID(1),resourceRevision:0}
 const timestamp="2026-10-25T12:00:00.123456+00:00"
@@ -29,7 +30,7 @@ beforeEach(()=>{
  const query={select:vi.fn().mockReturnThis(),eq:vi.fn().mockReturnThis(),abortSignal:vi.fn().mockReturnThis(),maybeSingle:mock.board}
  mock.actor.mockResolvedValue({user:{id:WORKSPACE},activeOrg:{orgId:WORKSPACE,role:"owner"},supabase:{from:(table:string)=>table==="organizations"?{...query,maybeSingle:mock.document}:query}})
  mock.admin.mockReturnValue({rpc:(name:string,args:unknown)=>{
-  if(name==="manage_resource_opportunity_matches")return mock.rpc(name,args)
+  if(name==="manage_resource_opportunity_matches" || name==="manage_funding_application_budget")return mock.rpc(name,args)
   if(name!=="read_workspace_canvas_projection")throw new Error(`Unexpected RPC: ${name}`)
   const result=mock.projection(name,args)
   return Object.assign(result,{abortSignal:(signal:AbortSignal)=>{mock.projectionSignal(signal);return result}})
@@ -450,4 +451,26 @@ describe("embedded funding source search", () => {
   vi.advanceTimersByTime(60001)
   expect(await searchOpportunityFundingSources({organizationId:WORKSPACE,keyword:"community"})).toHaveProperty("options")
  })
+})
+
+describe("private funding application budget", () => {
+  it("reads the selected saved application and rechecks its private destination on every edit", async () => {
+    const saved = { ...row(), status: "saved", opportunity_id: ID(90) }
+    mock.rpc.mockImplementation(async (_name, args) => ({
+      data: { matches: [args.p_action === "put" ? { ...saved, need: args.p_payload[0].need } : saved], opportunity: null }, error: null,
+    }))
+    const selector = { target, matchId: saved.id }
+    const { draft } = await readFundingApplicationBudget(selector)
+    expect(draft.notice.url).toBe(saved.notice.originalUrl)
+    const revised = await editFundingApplicationBudget({ ...selector, updatedAt: timestamp, budget: { ...draft.budget, requestedCents: 30001 } })
+    expect(revised.draft.budget.requestedCents).toBe(30001)
+    expect(revised.draft.notice.url).toBe(draft.notice.url)
+    expect(mock.rpc.mock.calls.every(([name, args]) => name === "manage_funding_application_budget" && args.p_match_id === saved.id)).toBe(true)
+    expect(mock.rpc.mock.calls.at(-1)?.[1].p_payload[0].expectedUpdatedAt).toBe(timestamp)
+    mock.rpc.mockClear()
+    await expect(editFundingApplicationBudget({ ...selector, updatedAt: "2025-01-01T00:00:00Z", budget: draft.budget })).rejects.toThrow("changed")
+    expect(mock.rpc.mock.calls.map(call => call[1].p_action)).toEqual(["list"])
+    mock.rpc.mockResolvedValue({ data: null, error: { code: "42501", message: "Funding application unavailable" } })
+    await expect(readFundingApplicationBudget(selector)).rejects.toThrow()
+  })
 })

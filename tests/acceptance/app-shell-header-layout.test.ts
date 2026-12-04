@@ -117,7 +117,7 @@ describe("app shell header layout", () => {
     expect(headerSource).toContain("flex min-w-0 shrink-0 flex-wrap items-center")
     expect(globalSearchTriggersSource).toContain('slot="search"')
     expect(globalSearchTriggersSource).toContain('aria-label="Open search"')
-    expect(headerSource.indexOf('id="site-header-actions-search"')).toBeLessThan(headerSource.indexOf("<AppShellCalendarAction />"))
+    expect(headerSource.indexOf('id="site-header-actions-search"')).toBeLessThan(headerSource.indexOf('<AppShellCalendarAction placement={workspace ? "composer" : "header"}'))
     expect(globalSearchTriggersSource).not.toContain("min-w-[240px]")
     expect(resizableSource).toContain("react-resizable-panels")
     expect(resizableSource).toContain("ResizablePanelGroup")

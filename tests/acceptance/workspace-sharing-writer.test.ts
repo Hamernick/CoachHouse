@@ -46,6 +46,32 @@ async function reviewedCommand() {
 }
 
 describe("workspace page writer", () => {
+  it("binds the reviewed public expiry and forwards it through the normal publisher", async () => {
+    const publicExpiresAt = new Date(Date.now() + 60_000).toISOString()
+    const review = await reviewWorkspacePageAction({ ...identity, draft, publicExpiresAt })
+    if (!review.ok) throw new Error(review.error)
+    const reviewed = { ...command, publicExpiresAt, reviewToken: review.value.reviewToken }
+    expect(await commitWorkspacePageAction({ ...reviewed, publicExpiresAt: null })).toMatchObject({ ok: false, code: "conflict" })
+    expect(mocks.rpc).not.toHaveBeenCalled()
+    expect(await commitWorkspacePageAction(reviewed)).toMatchObject({ ok: true })
+    expect(mocks.rpc).toHaveBeenCalledWith("publish_workspace_page_with_expiry", expect.objectContaining({
+      p_draft: { ...draft, publicExpiresAt }, p_intent: "publish",
+    }))
+    expect(await reviewWorkspacePageAction({ ...identity, draft, publicExpiresAt: "2000-01-01T00:00:00Z" }))
+      .toMatchObject({ ok: false, code: "invalid" })
+  })
+
+  it("refuses a scheduled publish when the database cannot enforce expiry", async () => {
+    const publicExpiresAt = new Date(Date.now() + 60_000).toISOString()
+    const review = await reviewWorkspacePageAction({ ...identity, draft, publicExpiresAt })
+    if (!review.ok) throw new Error(review.error)
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: "PGRST202" } })
+    const result = await commitWorkspacePageAction({ ...command, publicExpiresAt, reviewToken: review.value.reviewToken })
+    expect(result).toMatchObject({ ok: false, code: "unavailable", uncertain: false })
+    expect(mocks.rpc.mock.calls.map(([name]) => name)).toEqual(["publish_workspace_page_with_expiry"])
+    expect(mocks.revalidate).not.toHaveBeenCalled()
+  })
+
   it("explains a form ownership denial without suggesting publication succeeded", async () => {
     const request = await reviewedCommand()
     mocks.rpc.mockResolvedValue({ data: null, error: { code: "42501", message: "Form manager required" } })
@@ -368,3 +394,18 @@ describe("sharing source audience", () => {
     expect(mocks.rpc).toHaveBeenCalledTimes(1)
   })
  })
+
+it("binds edit card review to the active organization and returns only selected content without writing", async () => {
+  const request = { ...identity, expectedRevision: 1, cardWorkspaceId: WORKSPACE,
+    draft: { title: "Selected content", description: "", particleIds: [ID(1)] } }
+  const denied = await reviewWorkspacePageAction({ ...request, cardWorkspaceId: ID(99) })
+  expect(denied).toMatchObject({ ok: false, code: "scope" })
+  expect(mocks.page).not.toHaveBeenCalled()
+  mocks.page.mockResolvedValue(row(1))
+  const reviewed = await reviewWorkspacePageAction(request)
+  expect(reviewed.ok).toBe(true)
+  if (!reviewed.ok) throw Error(reviewed.error)
+  expect(reviewed.value.page).toBeNull()
+  expect(reviewed.value.snapshot.items.map(item => item.id)).toEqual([ID(1)])
+  expect(mocks.rpc).not.toHaveBeenCalled()
+})

@@ -91,8 +91,7 @@ export function useWorkspaceNodePositionPersistence({
 
       nodePositionSavePendingRef.current = false
       // Resume the full save if a failed position or another board edit is still dirty.
-      setBoardState(previous => isBoardStateContentEqual(previous, lastPersistedBoardContentRef.current)
-        ? previous : { ...previous })
+      setBoardState(previous => ({ ...previous }))
     })()
   }, [lastPersistedBoardContentRef, nodePositionSavePendingRef, setBoardState])
 

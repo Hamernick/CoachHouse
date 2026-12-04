@@ -5,6 +5,7 @@ import type { researchConfig } from "./research-config"
 import { OPENAI_DOCUMENT_EMBEDDING_MODEL } from "./document-embedding-openai"
 import { z } from "zod"
 import type { DocumentRetrievalOptions } from "./document-retrieval"
+import { retrievalSourceKind } from "../lib/knowledge-availability"
 
 const scopeSchema = z.strictObject({ organizationId: z.uuid(), actorId: z.uuid(), canvasId: z.uuid().nullable() })
 
@@ -36,7 +37,7 @@ export function resolveDocumentEmbeddingConfig(base: ReturnType<typeof researchC
     || policy.maxInputBytes > 180000 || policy.maxInputTokens > 200000 || policy.maxCalls > 8))
     throw new Error("Document search configuration is unavailable.")
   if (!(registration.qualifiedSourceIds instanceof Set) || registration.qualifiedSourceIds.size > 5
-    || [...registration.qualifiedSourceIds].some(id => typeof id !== "string" || !/^document:[^:\s]+$/.test(id) || id.length > 200)
+    || [...registration.qualifiedSourceIds].some(id => !retrievalSourceKind(id, policy.model === OPENAI_DOCUMENT_EMBEDDING_MODEL))
     || typeof registration.transport !== "function") throw new Error("Document search configuration is unavailable.")
   return { config: withDocumentEmbeddingBudget(base, policy), documentEmbedding: {
     qualifiedSourceIds: new Set(registration.qualifiedSourceIds), qualifiedScope, transport: registration.transport,

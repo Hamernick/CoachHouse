@@ -12,27 +12,10 @@ export function arrangeInitialWorkspaceNodes(nodes: WorkspaceNodeState[]) {
   const left = 120
   const top = 192
   const gap = 72
-  const right = roundToSnap(left + Math.max(
-    dimensions("organization-overview").width,
-    dimensions("accelerator").width,
-  ) + gap)
-  const secondRow = roundToSnap(top + Math.max(
-    dimensions("organization-overview").height,
-    dimensions("programs").height,
-  ) + gap)
+  const right = roundToSnap(left + dimensions("organization-overview").width + gap)
   const positions: Partial<Record<WorkspaceCardId, { x: number; y: number }>> = {
     "organization-overview": { x: left, y: top },
     programs: { x: right, y: top },
-    accelerator: { x: left, y: secondRow },
-    roadmap: { x: right, y: secondRow },
-    calendar: {
-      x: left,
-      y: roundToSnap(secondRow + dimensions("accelerator").height + gap),
-    },
-    atlas: {
-      x: right,
-      y: roundToSnap(secondRow + dimensions("roadmap").height + gap),
-    },
   }
   return nodes.map((node) => ({ ...node, ...positions[node.id] }))
 }

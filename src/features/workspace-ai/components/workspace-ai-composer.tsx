@@ -4,7 +4,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import FileTextIcon from "lucide-react/dist/esm/icons/file-text"
 import { Button } from "@/components/ui/button"
 import { AiCreditsPanel } from "@/features/ai-credits/client"
-import { useRegisterAppShellAccountMenuAction } from "@/components/app-shell/account-menu-actions-context"
 import { quoteDocumentAssistance, readDocumentAssistance, stopDocumentAssistance } from "../actions"
 import { useAiDocumentEditors } from "../hooks/document-bridge"
 import { availableAiDocumentEditors,selectedAiDocumentEditor,type AiDocumentScope } from "../lib/document-registry"
@@ -33,10 +32,6 @@ function WorkspaceAiComposerContent({children,sourceScope,organizationName}:Prop
   const [applied,setApplied] = useState(false)
   const [revision,setRevision] = useState<AiDocumentProposal | null>(null)
   const [usage,setUsage] = useState(false)
-  const usageAction = useMemo(() => process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true" ? {
-    id: "workspace-ai-usage", label: "Usage", onSelect: () => setUsage(true),
-  } : null, [])
-  useRegisterAppShellAccountMenuAction(usageAction)
   const [showOriginal,setShowOriginal] = useState(false)
   const abort = useRef<AbortController | null>(null)
   const runId = useRef<string | null>(null)

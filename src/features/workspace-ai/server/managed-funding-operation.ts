@@ -1,7 +1,9 @@
 import "server-only"
+import { publicGrantsEvidenceSchema, publicGrantDeadline, officialGrantUrl, type PublicGrantsEvidence } from "@/lib/workspace/managed-public-grants"
 
 import {
   decideChatFundingMatch,
+  discoverOfficialOpportunities,
   loadChatFundingComparison,
   opportunityValueLabel,
   refreshSavedChatFundingComparison,
@@ -11,6 +13,7 @@ import { projectParticleGraphAudience } from "@/features/workspace-particles/ser
 import { createManagedFundingReply, parseManagedFundingReply, type ManagedFundingReply } from "../lib/managed-funding-reply"
 import type { ManagedFundingToolArguments } from "../managed-types"
 import type { ResearchContext } from "./research-context"
+import { assertResearchCanvasAccess } from "./research-canvas-access"
 import { ResearchRecoveryError } from "./research-recovery"
 
 type MatchScope = {
@@ -25,6 +28,49 @@ const noPrivateReply = (text: string) => createManagedFundingReply({ resourceId:
 const clipped = (value: string, max: number) => value.length > max ? value.slice(0, max - 1) + "…" : value
 const markdown = (text: string) => text.replace(/\s+/g, " ").replace(/[\\\[\]()*_#`<>]/g, "\\$&")
 const explicitRefresh = /\b(?:refresh|recheck|verify|latest|fresh|current|up.to.date|check)\b/i
+
+async function publicFundingReply(context: ResearchContext, prompt: string, signal: AbortSignal, observed?: (evidence:PublicGrantsEvidence)=>void) {
+  // Only the actor's complete, direct request can designate an external query.
+  const request = /^(?:please +)?search grants\.gov for +(?:"([^"\r\n]{2,100})"|“([^“”\r\n]{2,100})”)[.!?]?$/iu.exec(prompt.trim())
+  const keyword = (request?.[1] ?? request?.[2] ?? "").trim()
+  if (process.env.WORKSPACE_AI_MANAGED_PUBLIC_GRANTS_ENABLED !== "1" || keyword.length < 2)
+    return noPrivateReply('To search public notices, type Search Grants.gov for "your public search terms".')
+  signal.throwIfAborted()
+  await assertResearchCanvasAccess(context)
+  signal.throwIfAborted()
+  const found = await discoverOfficialOpportunities({ keyword, limit: 2 }).catch(() => null)
+  signal.throwIfAborted()
+  await assertResearchCanvasAccess(context)
+  if (!found) return noPrivateReply("The Grants.gov search is unavailable.")
+  const notices = found.notices.flatMap(notice => {
+    const path = (field: string) => notice.evidence.find(item =>
+      item.field === field && item.verifiedAt === found.observedAt && item.url === notice.originalUrl)?.path
+    const title = path("title"), status = path("status"), deadlineDate = path("deadlineDate")
+    const deadlinePath = path("deadlineDescription")
+    const deadlineDescription = deadlinePath && notice.deadlineDescription?.trim()
+    if (notice.verifiedAt !== found.observedAt || notice.originalUrl !== officialGrantUrl(notice.externalId) || !title || !status) return []
+    const result = publicGrantsEvidenceSchema.safeParse({version:1,provider:"grants_gov",observedAt:found.observedAt,
+      notices:[{externalId:notice.externalId,title:notice.title,status:notice.status,sourceRevision:notice.sourceRevision,
+        deadlineDate:deadlineDate ? notice.deadlineDate : null,
+        ...(deadlineDescription ? {deadlineDescription} : {}),
+        fields:{title,status,...(notice.deadlineDate && deadlineDate ? {deadlineDate} : {}),
+          ...(deadlineDescription ? {deadlineDescription:deadlinePath} : {})}}]})
+    return result.success ? result.data.notices : []
+  })
+  const incomplete = found.incomplete || found.unavailable > 0 || notices.length < found.notices.length
+  if (!notices.length) return noPrivateReply(incomplete
+    ? "I couldn’t verify a current notice among the Grants.gov results checked."
+    : "I found no current posted or forecasted notices among the Grants.gov results checked.")
+  const evidence=publicGrantsEvidenceSchema.parse({version:1,provider:"grants_gov",observedAt:found.observedAt,notices})
+  const lines = notices.map(notice => {
+    const timing = notice.deadlineDescription ? publicGrantDeadline(notice) : notice.deadlineDate ? `deadline ${notice.deadlineDate}` : ""
+    return `[${markdown(clipped(notice.title,110))}](${officialGrantUrl(notice.externalId)}) · ${notice.status}${timing ? ` · ${markdown(timing)}` : ""}`
+  })
+  const summary=createManagedFundingReply({resourceId:null,references:[],publicNotices:true,text:[
+    `Grants.gov notices checked on ${found.observedAt.slice(0,10)}:`,...lines,...(incomplete ? ["Some results were not checked or could not be verified."] : [])].join("\n\n")})
+  observed?.(evidence)
+  return summary
+}
 
 /** The model proposes a route. Only the actor's direct request can authorize a write. */
 function fundingWriteSubject(prompt: string, operation: "pursue" | "pass" | "add") {
@@ -98,15 +144,17 @@ export async function assertManagedFundingReplyAccess(context: ResearchContext, 
   } catch { throw new ResearchRecoveryError("sources_changed") }
 }
 
-export async function runManagedFundingOperation({ context, prompt, args, previous, addToWork, signal }: {
+export async function runManagedFundingOperation({ context, prompt, args, previous, addToWork, signal, observed }: {
   context: ResearchContext
   prompt: string
   args: ManagedFundingToolArguments
+  observed?: (evidence:PublicGrantsEvidence)=>void
   previous?: ManagedFundingReply | null
   addToWork: AddChatFundingToWork
   signal: AbortSignal
 }) {
   if (prompt.trimStart().startsWith("{")) return noPrivateReply("Send the funding request in chat without an attachment.")
+  if (args.operation === "search_public") return publicFundingReply(context, prompt, signal, observed)
   const subject = args.operation === "compare" ? undefined : fundingWriteSubject(prompt, args.operation)
   if (args.operation !== "compare" && !subject)
     return noPrivateReply("Tell me directly which notice to pursue, pass on, or add to Work.")

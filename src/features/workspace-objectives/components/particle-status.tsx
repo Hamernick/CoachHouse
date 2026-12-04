@@ -1,6 +1,7 @@
 "use client"
 
 import { Check, Minus } from "lucide-react"
+import { cn } from "@/lib/utils"
 import { CircularProgress } from "@/components/ui/circular-progress"
 import { useParticleProgressClock, summarizeObjectiveProgress } from "@/features/workspace-particles/client"
 import type { Particle } from "@/features/workspace-particles/client"
@@ -30,7 +31,8 @@ export function ParticleStatusMark({ particle, particles }: { particle: Particle
   return <span aria-hidden="true" className={`flex size-[18px] shrink-0 items-center justify-center rounded-full border-2 border-muted-foreground/30 ${particle.status === "in_progress" ? "border-r-emerald-500" : ""}`} />
 }
 
-export function ParticleStatusLabel({ particle, particles, visuallyHidden = false, hideNotStarted = false }: {
+export function ParticleStatusLabel({ particle, particles, visuallyHidden = false, hideNotStarted = false, className }: {
+  className?: string
   particle: Particle
   particles?: readonly Particle[]
   visuallyHidden?: boolean
@@ -39,5 +41,5 @@ export function ParticleStatusLabel({ particle, particles, visuallyHidden = fals
   const now = useParticleProgressClock(particle.type === "objective" && ["time", "both"].includes(particle.data.progress?.mode ?? ""))
   const { label } = statusOf(particle, particles, now)
   const hidden = visuallyHidden || (hideNotStarted && label === "Not started")
-  return <span className={hidden ? "sr-only" : "ml-auto shrink-0 whitespace-nowrap pl-2 text-right text-xs font-normal tabular-nums text-muted-foreground"}>{label}</span>
+  return <span className={hidden ? "sr-only" : cn("ml-auto shrink-0 whitespace-nowrap pl-2 text-right text-xs font-normal tabular-nums text-muted-foreground", className)}>{label}</span>
 }

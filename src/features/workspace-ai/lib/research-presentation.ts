@@ -1,3 +1,4 @@
+import { canvasPlanBudgetRows } from "@/lib/workspace/managed-canvas-plan"
 import { defineCatalog, validateSpec } from "@json-render/core"
 import { schema } from "@json-render/react/schema"
 import { z } from "zod"
@@ -21,7 +22,7 @@ const itemProps = z.strictObject({
   outcomes: z.array(z.strictObject({ key: z.string().max(48), label: z.string().max(240), next: z.string().max(3000) })).max(12),
 })
 const formProps = itemProps.extend({ definition: formDefinitionSchema })
-const dataViewProps = itemProps.extend({ source: researchDataViewSchema, sourceName:z.string().max(240).optional() })
+const dataViewProps = itemProps.extend({ source: z.union([researchDataViewSchema, z.strictObject({ kind: z.literal("new_budget"), rows: canvasPlanBudgetRows })]), sourceName: z.string().max(240).optional() })
 
 /** The manual registry is the capability authority. This catalog only projects
  * its qualified plan/note subset; it contains no source commands or state paths. */
@@ -34,7 +35,7 @@ export const researchRenderCatalog = defineCatalog(schema, { components: {
     PlanItem: { props: itemProps, description: "Proposed work or existing reference; no external action" },
     WorkspaceNote: { props: itemProps, description: "Actual editable workspace note draft text" },
     WorkspaceForm: { props: formProps, description: "Actual private form definition, with no publication or intake" },
-    ProjectDataView: { props: dataViewProps, description: "Declared existing-source view; rows, answers and counts are unavailable before an authorized saved-source read" },
+    ProjectDataView: { props: dataViewProps, description: "A proposed budget table with authored rows or a read-only preview of an existing source" },
 }, actions: {} })
 const elementSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("PlanRows"), props: rowsProps, children: z.array(keySchema).max(12) }),
@@ -81,19 +82,25 @@ export function projectResearchPresentation(input: ResearchResult, plan?: Resear
   const elements: ResearchPresentation["spec"]["elements"] = {
     plan: { type: "PlanRows", props: { label: "Proposed plan items" }, children: result.items.map(item => `item_${item.key}`) },
   }
-  for (const item of result.items) elements[`item_${item.key}`] = elementSchema.parse({
-    type: item.kind === "data_view" ? "ProjectDataView" : item.kind === "form" ? "WorkspaceForm" : item.kind === "note" ? "WorkspaceNote" : "PlanItem",
-    props: {
-      title: itemTitle(item.key), content: item.kind === "reference" ? null : item.description,
-      membership: plan ? item.kind === "reference" && plan.members.some(member => `particle:${member.id}` === item.referenceId) ? "Existing" : "Add to plan" : null,
-      prerequisites: item.dependsOn.length ? `After: ${item.dependsOn.map(itemTitle).join(", ")}` : plan ? "No unconditional prerequisites" : null,
-      outcomes: result.decisions?.find(decision => decision.itemKey === item.key)?.outcomes.map(outcome => ({
-        key: outcome.key, label: outcome.label, next: outcome.next.length ? outcome.next.map(itemTitle).join(", ") : "No further action proposed",
-      })) ?? [],
-      ...(item.form ? { definition: item.form } : {}),
-      ...(item.dataView ? { source: item.dataView,...(result.outputBindings?.find(binding=>binding.itemKey===item.key)?.existingSource ? {sourceName:result.outputBindings.find(binding=>binding.itemKey===item.key)!.existingSource!.sourceTitle}:{}) } : {}),
-    },
-  })
+  for (const item of result.items) {
+    const binding = result.outputBindings?.find(binding => binding.itemKey === item.key)
+    elements[`item_${item.key}`] = elementSchema.parse({
+      type: item.kind === "data_view" ? "ProjectDataView" : item.kind === "form" ? "WorkspaceForm" : item.kind === "note" ? "WorkspaceNote" : "PlanItem",
+      props: {
+        title: itemTitle(item.key), content: item.kind === "reference" ? null : item.description,
+        membership: plan ? item.kind === "reference" && plan.members.some(member => `particle:${member.id}` === item.referenceId) ? "Existing" : "Add to plan" : null,
+        prerequisites: item.dependsOn.length ? `After: ${item.dependsOn.map(itemTitle).join(", ")}` : plan ? "No unconditional prerequisites" : null,
+        outcomes: result.decisions?.find(decision => decision.itemKey === item.key)?.outcomes.map(outcome => ({
+          key: outcome.key, label: outcome.label, next: outcome.next.length ? outcome.next.map(itemTitle).join(", ") : "No further action proposed",
+        })) ?? [],
+        ...(item.form ? { definition: item.form } : {}),
+        ...(item.dataView && {
+          source: binding?.budgetRows ? { kind: "new_budget", rows: binding.budgetRows } : item.dataView,
+          ...(binding?.existingSource && { sourceName: binding.existingSource.sourceTitle }),
+        }),
+      },
+    })
+  }
   return validateResearchPresentation({ version: 1, capabilityVersion: 1, spec: { root: "plan", elements } })
 }
 

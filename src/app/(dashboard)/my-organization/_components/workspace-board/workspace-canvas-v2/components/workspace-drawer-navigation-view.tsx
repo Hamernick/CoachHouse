@@ -1,5 +1,6 @@
 "use client"
 import type { CSSProperties } from "react"
+import { useWorkspaceTeamSidebar } from "../../workspace-team-sidebar"
 import { TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
 import type { WorkspaceCanvasDrawerTab } from "./workspace-canvas-overlay-drawer-tabs"
@@ -51,6 +52,7 @@ export function WorkspaceDrawerNavigation({
   | "tabIndicator"
   | "endAction"
 >) {
+  const teamSidebar = useWorkspaceTeamSidebar()
   return (
     <div
       ref={tabsHeaderRef}
@@ -78,13 +80,13 @@ export function WorkspaceDrawerNavigation({
         >
           Organization
         </WorkspaceDrawerTabTrigger>
-        <WorkspaceDrawerTabTrigger
+        {!teamSidebar && <WorkspaceDrawerTabTrigger
           value="people"
           composerMode={composerMode}
           onOpen={handleTabOpen}
         >
           People
-        </WorkspaceDrawerTabTrigger>
+        </WorkspaceDrawerTabTrigger>}
         <WorkspaceDrawerTabTrigger
           value="documents"
           composerMode={composerMode}

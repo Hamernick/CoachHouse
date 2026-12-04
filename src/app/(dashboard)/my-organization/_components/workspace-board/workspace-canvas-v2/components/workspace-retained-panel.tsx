@@ -1,8 +1,9 @@
 "use client"
 
-import { useLayoutEffect, useRef, useState, type ComponentProps } from "react"
+import { useContext, useLayoutEffect, useRef, useState, type ComponentProps } from "react"
 import { WorkspaceWindowHeaderScope } from "@/components/workspace/workspace-window-header-slots"
 import { MediaActivityProvider } from "@/components/media/media-activity"
+import { WorkspaceChatPanels } from "@/components/workspace/work-composer-context"
 import { cn } from "@/lib/utils"
 import { TabsContent } from "@/components/ui/tabs"
 import type {
@@ -25,6 +26,8 @@ export function WorkspaceRetainedPanel({
   present?: boolean
   value: WorkspaceCanvasDrawerTab
 }) {
+  const panels = useContext(WorkspaceChatPanels)
+  const control = value === "documents" || value === "tools" || value === "accelerator" ? panels?.[value] : null
   const active = activeTab === value && visible
   const painted = activeTab === value && present
   const [visited, setVisited] = useState(active)
@@ -44,6 +47,7 @@ export function WorkspaceRetainedPanel({
   return (
     <TabsContent
       {...props}
+      {...(control ? { id: control.panelId, "aria-labelledby": control.buttonId } : {})}
       ref={viewport}
       value={value}
       forceMount

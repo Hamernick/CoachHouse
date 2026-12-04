@@ -18,6 +18,7 @@ const TABS: Array<{ value: DocumentsLibraryTab; label: string }> = [
   { value: "all", label: "All" },
   { value: "images", label: "Images" },
   { value: "documents", label: "Documents" },
+  { value: "favorites", label: "Favorites" },
 ]
 
 export function DocumentsToolbar(props: DocumentsToolbarProps) {
@@ -71,6 +72,7 @@ export function DocumentsToolbar(props: DocumentsToolbarProps) {
               editMode={props.editMode}
               driveConnected={props.driveConnected}
               drivePending={props.drivePending}
+              onCreateFolder={props.onCreateFolder}
               creatingNote={props.creatingNote}
               onCreateNote={props.onCreateNote}
               onUploadFiles={props.onUploadFiles}
@@ -82,7 +84,7 @@ export function DocumentsToolbar(props: DocumentsToolbarProps) {
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
-          className="flex items-center gap-1"
+          className="flex flex-wrap items-center gap-1"
           role="tablist"
           aria-label="Document type"
         >

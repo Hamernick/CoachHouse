@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useLayoutEffect, type ReactNode } from "react"
 import { organizationWorkspaceSupportEnabled } from "@/lib/feature-flags"
+import { PersonPresenceProvider } from "@/components/people/person-presence"
 import { createOrganizationScopedFetch } from "../lib"
 
 const originalFetchByWrapper = new WeakMap<typeof fetch, typeof fetch>()
@@ -19,5 +20,5 @@ export function WorkspaceOrganizationScope({ organizationId, supportAccess = fal
     window.fetch = scopedFetch
     return () => { if (window.fetch === scopedFetch) window.fetch = originalFetch }
   }, [organizationId, supportAccess])
-  return <WorkspaceSupportMode.Provider value={supportAccess}>{children}</WorkspaceSupportMode.Provider>
+  return <WorkspaceSupportMode.Provider value={supportAccess}>{organizationId ? <PersonPresenceProvider key={organizationId} organizationId={organizationId}>{children}</PersonPresenceProvider> : children}</WorkspaceSupportMode.Provider>
 }

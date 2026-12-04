@@ -19,6 +19,7 @@ export function useWorkspaceContentWindow({
   activeSnapPoint,
   onSnap,
   leaveParticle,
+  navigationRef,
   tabsListRef,
 }: {
   enabled: boolean
@@ -29,20 +30,22 @@ export function useWorkspaceContentWindow({
   activeSnapPoint: number | string | null
   onSnap: (snap: SetStateAction<number | string | null>) => void
   leaveParticle: (onAccepted?: () => void) => boolean
+  navigationRef: RefObject<HTMLDivElement | null>
   tabsListRef: RefObject<HTMLDivElement | null>
 }) {
   const [{ topInset, organizationTopInset }, setNavigationInsets] = useState<{ topInset: number; organizationTopInset?: number }>({ topInset: 8 })
   useLayoutEffect(() => {
     if (!enabled) return
-    const tabShell = tabsListRef.current?.closest<HTMLElement>("[data-workspace-top-navigation]")
-    const navigation = tabShell?.closest<HTMLElement>("[data-workspace-top-rail]") ?? tabShell
+    const navigation = navigationRef.current
     const surface = navigation?.closest<HTMLElement>(".workspace-layout-surface")
     if (!navigation || !surface) return
+    const organization = navigation.querySelector<HTMLElement>("[data-workspace-organization-trigger]")
     const measure = () => {
       const bounds = navigation.getBoundingClientRect()
+      const organizationBounds = organization?.getBoundingClientRect()
       // Keep the last visible measurement while fullscreen hides navigation.
-      if (!bounds.height) return
-      const bottom = bounds.bottom - surface.getBoundingClientRect().top
+      if (!bounds.height && !organizationBounds?.height) return
+      const bottom = Math.max(bounds.bottom, organizationBounds?.bottom ?? 0) - surface.getBoundingClientRect().top
       const nextTop = Math.max(8, Math.ceil(bottom) + 8)
       const nextOrganizationTop = getComputedStyle(navigation).getPropertyValue("--workspace-rail-joined").trim() === "1" ? nextTop : undefined
       setNavigationInsets(previous => previous.topInset === nextTop && previous.organizationTopInset === nextOrganizationTop
@@ -51,9 +54,10 @@ export function useWorkspaceContentWindow({
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(navigation)
+    if (organization) observer.observe(organization)
     observer.observe(surface)
     return () => observer.disconnect()
-  }, [enabled, canvasWidth, canvasHeight, activeSnapPoint, tabsListRef])
+  }, [enabled, canvasWidth, canvasHeight, activeSnapPoint, navigationRef])
   const maximized = isWorkspaceDataDrawerFullscreenSnapPoint(activeSnapPoint)
   const geometry = enabled
     ? resolveWorkspaceContentWindowGeometry({
@@ -66,34 +70,29 @@ export function useWorkspaceContentWindow({
         tab,
       })
     : null
-  const getAnchorRect = useCallback(() => {
+  const getNavigationTrigger = useCallback(() => {
     const list = tabsListRef.current
-    const anchor =
-      list?.querySelector<HTMLElement>('[role="tab"][data-state="active"]') ??
-      list?.parentElement?.querySelector<HTMLElement>(
+    const accelerator = tab === "accelerator" ? navigationRef.current?.closest(".workspace-layout-surface")
+      ?.querySelector<HTMLButtonElement>('[data-managed-composer] button[data-setup-guide-tab="accelerator"]') : null
+    return accelerator ?? list?.querySelector<HTMLButtonElement>('[role="tab"][data-state="active"]') ??
+      list?.parentElement?.querySelector<HTMLButtonElement>(
         "[data-workspace-data-drawer-fullscreen-trigger]"
       )
+  }, [tab, navigationRef, tabsListRef])
+  const getAnchorRect = useCallback(() => {
     const organization = document.querySelector<HTMLElement>(
       '[data-workspace-organization-trigger][data-state="active"]'
     )
-    return (anchor ?? organization)?.getBoundingClientRect() ?? null
-  }, [tabsListRef])
+    return (getNavigationTrigger() ?? organization)?.getBoundingClientRect() ?? null
+  }, [getNavigationTrigger])
   const onMinimize = () => {
     onSnap(WORKSPACE_DATA_DRAWER_COLLAPSED_SNAP_POINT)
     // The accepted destination owns return focus; never focus hidden content.
     requestAnimationFrame(() => {
-      const list = tabsListRef.current
-      const target =
-        list?.querySelector<HTMLButtonElement>(
-          '[role="tab"][data-state="active"]'
-        ) ??
-        list?.parentElement?.querySelector<HTMLButtonElement>(
-          "[data-workspace-data-drawer-fullscreen-trigger]"
-        )
       const organization = document.querySelector<HTMLButtonElement>(
         '[data-workspace-organization-trigger][data-state="active"]'
       )
-      const returnTarget = target ?? organization ?? document.querySelector<HTMLButtonElement>(
+      const returnTarget = getNavigationTrigger() ?? organization ?? document.querySelector<HTMLButtonElement>(
         '[data-workspace-composer-action][aria-label="Add Particle"]'
       ) ?? Array.from(
         document.querySelectorAll<HTMLButtonElement>('[data-sidebar="trigger"]')

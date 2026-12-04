@@ -4,7 +4,7 @@ import { requireFormResponseSession } from "@/features/organization-forms/server
 
 export const dynamic = "force-dynamic"
 export const metadata: Metadata = {
-  title: "Form responses", robots: { index: false, follow: false }, referrer: "no-referrer",
+  title: "Form responses", robots: { index: false, follow: false }, referrer: "strict-origin",
 }
 
 export default async function FormResponsesPage({ params }: { params: Promise<{ versionId: string }> }) {

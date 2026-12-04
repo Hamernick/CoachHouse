@@ -16,6 +16,7 @@ export function useResearchDraftCheckpoint(result: ResearchResult | null, target
   const [conflict, setConflict] = useState(false)
   const [retry, setRetry] = useState(0), [uncertain, setUncertain] = useState(false)
   const pending = useRef<ResearchDraftWrite | null>(null), working = useRef(false), epoch = useRef(0)
+  const restored = useRef<{ result: ResearchResult; checkpoint: ResearchDraftCheckpoint } | null>(null)
   const current = useRef(base); current.current = base
   const restore = useEffectEvent(onRestore)
   useEffect(() => {
@@ -25,7 +26,12 @@ export function useResearchDraftCheckpoint(result: ResearchResult | null, target
     // Clearing the checkpoint also invalidates its loaded identity. Otherwise
     // A → pending B → A can reuse A's old identity with an empty checkpoint.
     setLoaded(null); setBusy(true); setError(null); setConflict(false); setUncertain(false); setCheckpoint(empty); pending.current = null
-    void accessWorkspaceResearchDraft(result.runId, target).then(reply => {
+    const initial = restored.current
+    restored.current = null
+    const read = initial?.result === result
+      ? Promise.resolve({ checkpoint: initial.checkpoint })
+      : accessWorkspaceResearchDraft(result.runId, target)
+    void read.then(reply => {
       if (epoch.current !== version || current.current !== base) return
       if ("error" in reply) { setError(reply.error); return }
       const parsed = researchDraftCheckpointSchema.safeParse(reply.checkpoint)
@@ -61,6 +67,9 @@ export function useResearchDraftCheckpoint(result: ResearchResult | null, target
       return false
     } finally { working.current = false; if (epoch.current === version) setBusy(false) }
   }
-  return { ready: Boolean(base && loaded === base && !conflict), busy, error, uncertain, conflict, checkpoint, save,
+  function restoreWithResult(result: ResearchResult, checkpoint?: ResearchDraftCheckpoint) {
+    restored.current = checkpoint ? { result, checkpoint } : null
+  }
+  return { restoreWithResult, ready: Boolean(base && loaded === base && !conflict), busy, error, uncertain, conflict, checkpoint, save,
     retry: () => { if (pending.current) void save(pending.current.draft, pending.current.attempted); else setRetry(value => value + 1) } }
 }

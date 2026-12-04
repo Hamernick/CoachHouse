@@ -3,9 +3,10 @@ import { createHash } from "node:crypto"
 import { createFormVersion } from "@/features/organization-forms"
 import { runFormIntake } from "@/features/organization-forms/server/intake-service"
 import { handleFormIntake } from "@/features/organization-forms/server/intake-route"
-const mocks = vi.hoisted(() => ({ rpc: vi.fn(), auth: vi.fn() }))
+import { handleFormResponseExport } from "@/features/organization-forms/server/response-export-route"
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), auth: vi.fn(), from: vi.fn() }))
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: mocks.rpc }) }))
-vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: async () => ({ auth: { getUser: mocks.auth } }) }))
+vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: async () => ({ auth: { getUser: mocks.auth }, from: mocks.from }) }))
 vi.mock("@/lib/feature-flags", () => ({ publicSharingEnabled: true }))
 const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`
 const version = createFormVersion({ id: id(80), formId: id(20), revision: 1, title: "Sign up", description: "",
@@ -180,6 +181,44 @@ describe("form recovery HTTP boundary", () => {
 
 const request = (command: unknown) => new Request("https://example.org/api/public/forms/intake", { method: "POST", headers: { origin: "https://example.org", "content-type": "application/json" }, body: JSON.stringify(command) })
 const grantReview = { action: "grant_reviewer" as const, versionId: id(80), email: "person4@example.org", operationId: id(180), expectedRevision: 1 }
+describe("private form card submissions", () => {
+  const card = { action: "card_responses", pageId: id(10), placementId: id(50), versionId: version.id }
+  const page = { version, responses: [response], permissions: { canCorrect: false, canManageAccess: false }, next: null }
+  function savedSnapshot(matching: "published_snapshot" | "guest_snapshot" | null) {
+    const read = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), contains: vi.fn().mockReturnThis(),
+      abortSignal: vi.fn().mockReturnThis(), maybeSingle: vi.fn() }
+    read.maybeSingle.mockImplementation(() => ({ data: read.contains.mock.lastCall?.[0] === matching ? { org_id: id(1), canvas_id: null } : null }))
+    mocks.from.mockReturnValue(read)
+    return read
+  }
+  it.each(["published_snapshot", "guest_snapshot"] as const)("scopes the page, placement and immutable version against its %s before reading one authorized response page", async matching => {
+    const read = savedSnapshot(matching)
+    mocks.rpc.mockResolvedValueOnce({data: ["default"]}).mockResolvedValueOnce({data: page})
+    const result = await handleFormIntake(request({ ...card, before: id(110) }))
+    expect(result.status).toBe(200)
+    expect((await result.json()).value.responses).toEqual([response])
+    expect(read.eq).toHaveBeenCalledWith("id", card.pageId)
+    expect(read.contains).toHaveBeenCalledWith(matching, { items: [{ id: card.placementId, content: { kind: "form", intakeVersionId: card.versionId } }] })
+    expect(mocks.rpc).toHaveBeenLastCalledWith("organization_form_intake", {p_actor_id: id(1), p_command: {action: "responses", versionId: card.versionId, before: id(110)}})
+  })
+  it("denies unsigned, mismatched and revoked card reads and exports", async () => {
+    const download = () => handleFormResponseExport(new Request(`https://example.org/api/forms/responses/export?versionId=${card.versionId}&pageId=${card.pageId}&placementId=${card.placementId}&scope=all`, {headers: {"sec-fetch-site": "same-origin"}}))
+    mocks.auth.mockResolvedValueOnce({data: {user: null}})
+    expect((await handleFormIntake(request(card))).status).toBe(401)
+    expect(mocks.from).not.toHaveBeenCalled()
+    savedSnapshot(null)
+    expect((await handleFormIntake(request(card))).status).toBe(403)
+    expect((await download()).status).toBe(403)
+    expect(mocks.rpc).not.toHaveBeenCalled()
+    savedSnapshot("guest_snapshot")
+    mocks.rpc.mockResolvedValueOnce({data: []})
+    expect((await download()).status).toBe(403)
+    mocks.rpc.mockResolvedValueOnce({data: ["default"]}).mockResolvedValueOnce({error: {code: "42501"}})
+    const denied = await handleFormIntake(request(card))
+    expect(denied.status).toBe(403)
+    expect(await denied.text()).not.toContain("Joanne")
+  })
+})
 describe("scoped review access boundary", () => {
   it("uses session authority and validates the canonical access receipt", async () => {
     mocks.rpc.mockResolvedValue({ data: { formId: id(20), operationId: id(180), revision: 2 } })

@@ -42,6 +42,27 @@ async function setup() {
 }
 
 describe("manual plan commands through the authorized graph writer", () => {
+  it("keeps independent assigned work when its organizing objective is deleted", async () => {
+    const responsibility = { version: 1 as const, ownerId: ID(701), contributorIds: [ID(702)] }
+    const task = { ...particle(2), title: "Call volunteers", responsibility }
+    const checklist = particleSchema.parse({ ...particle(3, "workflow"), title: "Prepare shifts",
+      data: { steps: [{ id: ID(10), title: "Call volunteers", status: "done", order: 0, particleId: task.id }] } })
+    const initial = graph([particle(1, "objective"), task, checklist])
+    const organized = await commit(initial, planCommand(objective(initial), {
+      id: ID(20), revision: 0, title: "Volunteer shifts", particleIds: [task.id, checklist.id],
+    }), 901)
+    const removeTask = { kind: "remove_particle" as const, id: task.id, expectedRevision: task.revision }
+    await expect(commit(organized.graph, removeTask, 902)).rejects.toThrow(/plan before deleting/)
+    const organizer = objective(organized.graph)
+    const removeObjective = { kind: "remove_particle" as const, id: organizer.id, expectedRevision: organizer.revision }
+    await expect(commit(organized.graph, removeObjective, 903, false)).rejects.toThrow(/owner/)
+    const removed = await commit(organized.graph, removeObjective, 904)
+    const reopened = readParticleGraph(JSON.parse(JSON.stringify(removed.graph)), WORKSPACE)
+    if (!reopened.ok) throw new Error(reopened.error)
+    expect(reopened.value.particles).toEqual([task, checklist])
+    await expect(commit(reopened.value, removeTask, 905)).rejects.toThrow(/reference/i)
+  })
+
   it("reuses one canonical note, edits it, detaches only one membership, and reloads", async () => {
     let saved = await setup()
     const second = { ...plan(saved, 4), particleIds: [ID(2)] }

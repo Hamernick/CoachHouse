@@ -31,9 +31,6 @@ describe("workspace node frame contract", () => {
     const organizationShell = readSource(
       "src/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-organization-card-shell.tsx"
     )
-    const acceleratorShell = readSource(
-      "src/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-accelerator-card.tsx"
-    )
     const fiscalShell = readSource(
       "src/features/fiscal-sponsorship/components/fiscal-sponsorship-panel.tsx"
     )
@@ -41,7 +38,6 @@ describe("workspace node frame contract", () => {
     for (const source of [
       nodeCardShell,
       organizationShell,
-      acceleratorShell,
       fiscalShell,
     ]) {
       expect(source).not.toContain('from "@xyflow/react"')

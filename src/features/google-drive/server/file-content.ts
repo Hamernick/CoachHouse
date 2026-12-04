@@ -126,3 +126,30 @@ export async function downloadGoogleDriveDocumentContent(
       : `<p>${escaped.replace(/\r?\n/g, "<br>")}</p>`
   return { content: sanitizeHtml(html), name: file.name }
 }
+
+const exportFormats: Record<string, [string, string]> = {
+  "application/vnd.google-apps.document": ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"],
+  "application/vnd.google-apps.spreadsheet": ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"],
+  "application/vnd.google-apps.presentation": ["application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pptx"],
+  "application/vnd.google-apps.drawing": ["application/pdf", ".pdf"],
+}
+
+export async function openDriveDownload(token: string, fileId: string, signal: AbortSignal) {
+  const file = await getGoogleDriveFile(token, fileId, signal)
+  if (file.status !== "available" || !file.canDownload) throw new GoogleDriveError("file_not_authorized", 403)
+  const format = exportFormats[file.mimeType]
+  if (file.mimeType.startsWith("application/vnd.google-apps.") && !format) throw new GoogleDriveError("unsupported_preview", 415)
+  const url = new URL("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(fileId) + (format ? "/export" : ""))
+  if (format) url.searchParams.set("mimeType", format[0])
+  else { url.searchParams.set("alt", "media"); url.searchParams.set("supportsAllDrives", "true") }
+  const response = await fetch(url, {
+    headers: { authorization: "Bearer " + token }, cache: "no-store", redirect: "error",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
+  })
+  if (!response.ok || !response.body) throw new GoogleDriveError("file_not_authorized", 403)
+  const name = format && !file.name.toLowerCase().endsWith(format[1]) ? file.name + format[1] : file.name
+  return new Response(response.body, { headers: {
+    "Content-Type": "application/octet-stream", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(name),
+  } })
+}

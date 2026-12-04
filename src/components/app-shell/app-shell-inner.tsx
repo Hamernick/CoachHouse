@@ -1,8 +1,11 @@
 "use client"
 
+import { OrganizationSearchSlot } from "@/components/global-search/global-search-triggers"
+import { RegisterCanvasMenuHost } from "@/components/workspace/workspace-canvas-account-actions"
+import { CalendarComposerProvider } from "./calendar-composer-slot"
 import { WorkspaceChatNavigationProvider } from "@/features/workspace-ai/client"
 import { AiUsageProvider } from "@/features/ai-credits/client"
-import { useEffect, useMemo } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 
 import {
@@ -94,6 +97,7 @@ function useAppShellNavUser(user: AppShellProps["user"]) {
 }
 
 export function AppShellInner({
+  workspaceCanvas,
   children,
   breadcrumbs,
   sidebarHeaderContent,
@@ -125,7 +129,7 @@ export function AppShellInner({
   brandHref: brandHrefOverride,
   showWorkspaceHome = true,
   showMemberWorkspace,
-}: AppShellProps) {
+}: AppShellProps & { workspaceCanvas: boolean }) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const searchParamsKey = searchParams.toString()
@@ -135,9 +139,7 @@ export function AppShellInner({
     (pathname?.startsWith("/accelerator") ? "accelerator" : "platform")
   const isAdminContext = derivedContext === "admin"
   const isAcceleratorContext = derivedContext === "accelerator"
-  const isAcceleratorRoadmapRoute = Boolean(
-    pathname?.startsWith("/accelerator/roadmap")
-  )
+  const isAcceleratorRoadmapRoute = Boolean(pathname?.startsWith("/accelerator/roadmap"))
   const isModulePage = pathname?.includes("/module/")
   const isWorkspaceHomeRoute = pathname === "/workspace"
   const showClasses = Boolean(pathname?.includes("/class/"))
@@ -244,6 +246,7 @@ export function AppShellInner({
   useReleaseInteractionLocksOnRouteChange(pathname, searchParamsKey)
   useOnboardingRedirectTarget(onboardingRedirectTarget)
 
+  const [canvasMenuHost, setCanvasMenuHost] = useState<HTMLSpanElement | null>(null)
   const mainShellContent = (
     <ShellMainContent
       showMobileNavigation={showMobileNavigation}
@@ -256,13 +259,16 @@ export function AppShellInner({
       useMobileSingleGutterContent={useMobileSingleGutterContent}
       compactEditorBottomPadding={pathname === "/workspace/roadmap" || Boolean(pathname?.startsWith("/workspace/roadmap/"))}
     >
-      {children}
+      <RegisterCanvasMenuHost.Provider value={workspaceCanvas ? setCanvasMenuHost : null}>{children}</RegisterCanvasMenuHost.Provider>
     </ShellMainContent>
   )
 
+  const [organizationSearchHost, registerOrganizationSearchHost] = useState<HTMLSpanElement | null>(null)
   const showGlobalSearch = hasUser && !onboardingLocked && !isAdminContext && platformAccessLevel !== "coach"
   return (
     <AiUsageProvider key={user?.email ?? "anonymous"} enabled={hasUser && !onboardingLocked && process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true"} scope={`${pathname}:${searchParams?.get("workspace") ?? ""}`}>
+    <OrganizationSearchSlot.Provider value={isWorkspaceHomeRoute && showGlobalSearch ? registerOrganizationSearchHost : null}>
+    <CalendarComposerProvider>
     <WorkspaceChatNavigationProvider>
     <AppShellAccountMenuActionsProvider>
       <AppShellRightRailControlsProvider value={rightRailControls}>
@@ -350,11 +356,12 @@ export function AppShellInner({
             >
               <AppShellHeader
                 workspace={isWorkspaceHomeRoute && !onboardingLocked}
-                showGlobalSearch={showGlobalSearch}
+                workspaceCanvas={workspaceCanvas}
+                canvasMenuHost={canvasMenuHost}
+                showGlobalSearch={showGlobalSearch && !isWorkspaceHomeRoute}
                 breadcrumbs={breadcrumbs}
                 hasUser={hasUser}
                 notificationIdentity={user?.email}
-                isAdmin={isAdmin}
                 onboardingLocked={onboardingLocked}
                 rightOpen={rightOpen}
                 onRightOpenChange={handleRightOpenChangeUser}
@@ -364,6 +371,7 @@ export function AppShellInner({
                   className={cn(
                     "flex min-h-0 min-w-0 flex-1 gap-0",
                     contentPadding,
+                    workspaceCanvas && "md:pt-1",
                     contentHorizontalPadding,
                     !isWorkspaceHomeRoute && (!hasRightRail || !rightOpen) &&
                       "md:pr-[var(--shell-gutter)]"
@@ -422,6 +430,7 @@ export function AppShellInner({
             showMobileNavigation={showMobileNavigation}
             isMobile={isMobile}
             search={{
+              organizationHost: isWorkspaceHomeRoute ? organizationSearchHost : undefined,
               isAdmin,
               showOrgAdmin,
               context: isAcceleratorContext ? "accelerator" : "platform",
@@ -443,6 +452,8 @@ export function AppShellInner({
       </AppShellRightRailControlsProvider>
     </AppShellAccountMenuActionsProvider>
     </WorkspaceChatNavigationProvider>
+    </CalendarComposerProvider>
+    </OrganizationSearchSlot.Provider>
     </AiUsageProvider>
   )
 }

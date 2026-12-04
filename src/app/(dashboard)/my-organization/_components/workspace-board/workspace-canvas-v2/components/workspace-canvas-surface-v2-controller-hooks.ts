@@ -23,7 +23,6 @@ import {
   isWorkspaceCanvasV2CardId,
   type WorkspaceCanvasV2CardId,
 } from "./workspace-canvas-surface-v2-helpers"
-import { ACCELERATOR_STEP_NODE_ID } from "../../workspace-board-flow-surface-accelerator-graph-composition"
 import type {
   WorkspaceBoardState,
   WorkspaceCardId,
@@ -31,26 +30,20 @@ import type {
 import type { WorkspaceBoardToggleContext } from "../../workspace-board-debug"
 import { shouldWorkspaceTutorialCardSnapToDock } from "./workspace-canvas-surface-v2-tutorial-docking"
 
-const WORKSPACE_CANVAS_TUTORIAL_NODE_ID = "workspace-canvas-tutorial"
 
 export function useWorkspaceCanvasNodeDragStop({
   allowEditing,
   tutorialActive,
   boardNodeLookup,
   onPersistNodePosition,
-  setAcceleratorStepNodePositionOverride,
   setTutorialCardPositionOverrides,
   setTutorialUndockedCardIds,
   tutorialDockTargets,
-  onTutorialNodeDragStop,
 }: {
   allowEditing: boolean
   tutorialActive: boolean
   boardNodeLookup: Map<string, { x: number; y: number }>
   onPersistNodePosition: WorkspaceCanvasSurfaceV2Props["onPersistNodePosition"]
-  setAcceleratorStepNodePositionOverride: Dispatch<
-    SetStateAction<{ x: number; y: number } | null>
-  >
   setTutorialCardPositionOverrides: Dispatch<
     SetStateAction<
       Partial<Record<WorkspaceCanvasV2CardId, { x: number; y: number }>>
@@ -65,27 +58,10 @@ export function useWorkspaceCanvasNodeDragStop({
       { x: number; y: number; snapRadius: number }
     >
   >
-  onTutorialNodeDragStop: OnNodeDrag
 }) {
   return useCallback<OnNodeDrag>(
-    (event, node, nodes) => {
-      if (node.id === WORKSPACE_CANVAS_TUTORIAL_NODE_ID) {
-        onTutorialNodeDragStop(event, node, nodes)
-        return
-      }
+    (_, node) => {
 
-      if (node.id === ACCELERATOR_STEP_NODE_ID) {
-        if (!allowEditing) return
-        const nextX = Math.round(node.position.x)
-        const nextY = Math.round(node.position.y)
-        setAcceleratorStepNodePositionOverride((previous) => {
-          if (previous?.x === nextX && previous?.y === nextY) {
-            return previous
-          }
-          return { x: nextX, y: nextY }
-        })
-        return
-      }
       if (!isWorkspaceCanvasV2CardId(node.id)) return
 
       const tutorialCardId = node.id
@@ -146,9 +122,7 @@ export function useWorkspaceCanvasNodeDragStop({
     [
       allowEditing,
       boardNodeLookup,
-      onTutorialNodeDragStop,
       onPersistNodePosition,
-      setAcceleratorStepNodePositionOverride,
       setTutorialUndockedCardIds,
       setTutorialCardPositionOverrides,
       tutorialDockTargets,

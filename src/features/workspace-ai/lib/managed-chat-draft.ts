@@ -1,10 +1,11 @@
+import { privateChatFilename } from "./private-chat-file"
 import { z } from "zod"
 import { quotedReplySchema } from "./reply-passage"
 import { composerContextReferenceSchema, type ComposerContextReference, type ComposerContextSelection } from "@/lib/workspace/composer-context"
 import { composerDraftStorage, type ConversationComposerScope } from "./conversation-composer-draft"
 
 export const privateAttachment = z.strictObject({ id: z.uuid(), revision: z.uuid() })
-const attachmentName = z.string().min(1).max(120).regex(/^[^/\\\p{Cc}]+\.(txt|md|csv)$/iu)
+const attachmentName = z.string().min(1).max(120).regex(privateChatFilename)
 const segments = z.array(z.union([z.string().max(2000), composerContextReferenceSchema])).max(2000)
 export type DraftSegments = z.infer<typeof segments>
 const draftSchema = z.strictObject({

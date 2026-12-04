@@ -1,6 +1,6 @@
 "use client"
 
-import type { RefObject } from "react"
+import type { ReactNode, RefObject } from "react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 
@@ -17,7 +17,8 @@ export function WorkspaceCanvasOrganizationButton({
   embedded = false,
   inTopRail = false,
   keepVisible = false,
-}: { triggerRef?: RefObject<HTMLButtonElement | null>; embedded?: boolean; inTopRail?: boolean; keepVisible?: boolean } & Pick<WorkspaceDrawerTabsProps, "organizationEditorData" | "tab" | "drawerCollapsed" | "bodyOverride" | "handleTabChange">) {
+  particleNavigation,
+}: { triggerRef?: RefObject<HTMLButtonElement | null>; embedded?: boolean; inTopRail?: boolean; keepVisible?: boolean; particleNavigation?: ReactNode } & Pick<WorkspaceDrawerTabsProps, "organizationEditorData" | "tab" | "drawerCollapsed" | "bodyOverride" | "handleTabChange">) {
   const profile = organizationEditorData.initialProfile
   const name = profile.name?.trim() || "Organization"
   const initials = name.split(/\s+/).slice(0, 2).map((word) => word[0]).join("").toUpperCase()
@@ -26,7 +27,7 @@ export function WorkspaceCanvasOrganizationButton({
 
   const morphing = expanded && !keepVisible
 
-  return (
+  const organization = (
     <Button
       ref={triggerRef}
 
@@ -50,5 +51,14 @@ export function WorkspaceCanvasOrganizationButton({
       </Avatar>
       <span className={`${styles.organizationName} line-clamp-2 min-w-0 whitespace-normal break-words text-sm font-medium leading-4`}>{name}</span>
     </Button>
+  )
+
+  if (!inTopRail || !particleNavigation) return organization
+
+  return (
+    <div className="relative flex min-w-0 max-w-full">
+      {organization}
+      {!expanded && particleNavigation}
+    </div>
   )
 }

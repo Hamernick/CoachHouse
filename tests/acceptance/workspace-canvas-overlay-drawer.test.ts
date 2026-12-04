@@ -2175,11 +2175,10 @@ describe("workspace canvas overlay drawer", () => {
     expect(shortcutRailSource).toContain(
       "pointer-events-none absolute left-4 top-1/2 z-10"
     )
-    expect(mobileShortcutOverlaySource).toContain(
-      "pointer-events-none absolute bottom-4 left-4 z-10 md:hidden"
-    )
-    expect(controlsSource).toContain("absolute right-4 bottom-[84px] z-10")
-    expect(controlsSource).toContain("md:top-4 md:bottom-auto")
+    expect(mobileShortcutOverlaySource).toContain("data-workspace-mobile-shortcuts")
+    expect(viewSource).toContain("data-workspace-canvas-utilities")
+    expect(controlsSource).toContain("absolute right-2 bottom-2 z-10")
+    expect(controlsSource).not.toContain("md:bottom-auto")
     expect(rendererSource).not.toContain("<WorkspaceCanvasOverlayDrawer")
     expect(rendererSource).not.toContain("headerPickerAction")
     expect(rendererSource).not.toContain("container={container}")

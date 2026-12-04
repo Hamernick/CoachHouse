@@ -336,7 +336,7 @@ export function WorkspaceBoardExecutionCard({
         className="min-h-0 min-w-0 flex-1 data-[state=active]:flex data-[state=active]:flex-col"
       >
         <CardContent className="nodrag nopan flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-0 pt-0 pb-0 first:pt-4">
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+          <div data-workspace-task-list className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
             <ExecutionRoadmapPane
               sections={roadmapSections}
               doneCount={roadmapDoneCount}
@@ -352,7 +352,7 @@ export function WorkspaceBoardExecutionCard({
         className="min-h-0 min-w-0 flex-1 data-[state=active]:flex data-[state=active]:flex-col"
       >
         <CardContent className="nodrag nopan flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-0 pt-0 pb-0 first:pt-4">
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
+          <div data-workspace-task-list className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
             <ExecutionAcceleratorPane
               selectedLessonGroupLabel={selectedLessonGroup?.label ?? null}
               doneCount={acceleratorDoneCount}

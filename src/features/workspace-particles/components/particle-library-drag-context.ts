@@ -6,6 +6,7 @@ import type { Particle } from "../types"
 import type { ParticleDrag } from "../lib/particle-placement"
 import type { ParticleDragPoint } from "../lib/particle-drag-gesture"
 import type { ParticlePlacementPhase } from "../lib/particle-stack"
+import type { WorkspaceSpreadsheetFile } from "@/lib/workspace/spreadsheet-file"
 
 export type ParticleLibraryDragRequest =
   | { kind: "existing"; drag: ParticleDrag }
@@ -13,6 +14,8 @@ export type ParticleLibraryDragRequest =
 export type ParticleLibraryDragItem = {
   request: ParticleLibraryDragRequest
   title: string
+  libraryFile?: { type: string; id: string }
+  spreadsheet?: WorkspaceSpreadsheetFile
   preview: ReactNode
   width?: number
   onPlacement?: (phase: ParticlePlacementPhase) => void
@@ -31,7 +34,11 @@ export function particleLibraryDragId(request: ParticleLibraryDragRequest) {
   return request.kind === "preset" ? request.particle.id : request.drag.id
 }
 export type ParticleLibraryDragController = {
-  registerDropTarget?: (element: HTMLElement, handler: (item: ParticleLibraryDragItem) => Promise<boolean> | boolean) => () => void
+  registerDropTarget?: (
+    element: HTMLElement,
+    handler: (item: ParticleLibraryDragItem) => Promise<boolean> | boolean,
+    accepts?: (item: ParticleLibraryDragItem) => boolean
+  ) => () => void
   /** Identity token changes at every actor/organization/canvas transition. */
   scope?: { readonly key: string }
   workspaceId?: string

@@ -1,5 +1,6 @@
 'use client'
 
+import type { WorkspaceMemberPresence } from "@/hooks/workspace-member-presence"
 import { useEffect } from "react"
 
 import { Cursor } from '@/components/cursor'
@@ -12,12 +13,14 @@ export const RealtimeCursors = ({
   roomName,
   username,
   onConnectionStateChange,
+  memberPresence,
   showStatusBanner = true,
   suspendPublishing = false,
 }: {
   roomName: string
   username: string
   onConnectionStateChange?: (nextState: RealtimeConnectionState) => void
+  memberPresence?: WorkspaceMemberPresence
   showStatusBanner?: boolean
   suspendPublishing?: boolean
 }) => {
@@ -25,6 +28,7 @@ export const RealtimeCursors = ({
     roomName,
     username,
     throttleMs: THROTTLE_MS,
+    memberPresence,
     suspendPublishing,
   })
 

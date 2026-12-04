@@ -1,5 +1,5 @@
 import "server-only"
-import { GoogleMailError, type MailDraft, type MailIdentity, type MailRecord } from "../types"
+import { GoogleMailError, type MailConnection, type MailDraft, type MailIdentity, type MailRecord } from "../types"
 import { composeMail, normalizeGoogleMailInput } from "../lib/message"
 import { inspectMail, matchesMailReceipt, replyToMail } from "../lib/reviewed-action"
 import { getMailConnection, getMailRecord, createMailRecord, editMailRecord, approveMailRecord, claimMailRecord, settleMailRecord, listMailRecords } from "./store"
@@ -7,11 +7,13 @@ import { mailAccessToken } from "./oauth"
 import { listMailMessages, readMailMessage, readMailThread, sendMailMessage } from "./google-api"
 import { mailConfigured } from "./config"
 type Actor = { actorId: string; orgId: string }
+function mailIdentity(actor: Actor, connection: MailConnection): MailIdentity {
+  return { actorId: actor.actorId, orgId: actor.orgId, subject: connection.subject, email: connection.email, connectionRevision: connection.revision }
+}
 export async function currentMailIdentity(actor: Actor) {
   const connection = await getMailConnection(actor.actorId, actor.orgId)
   if (!connection || connection.status !== "connected") throw new GoogleMailError("reconnect_required", 409)
-  const identity: MailIdentity = { ...actor, subject: connection.subject, email: connection.email, connectionRevision: connection.revision }
-  return { connection, identity }
+  return { connection, identity: mailIdentity(actor, connection) }
 }
 async function recheck(identity: MailIdentity) {
   const current = await currentMailIdentity(identity)
@@ -21,12 +23,13 @@ export async function mailSummary(actor: Actor, cursor?: string) {
   if (!mailConfigured()) return { configured: false, connected: false, email: null, orgId: actor.orgId, records: [], nextCursor: null }
   const connection = await getMailConnection(actor.actorId, actor.orgId)
   if (!connection || connection.status !== "connected") return { configured: true, connected: false, email: null, orgId: actor.orgId, records: [], nextCursor: null }
-  const { identity } = await currentMailIdentity(actor)
+  const identity = mailIdentity(actor, connection)
   try { await mailAccessToken(connection) } catch (error) {
     if (!(error instanceof GoogleMailError) || !["reconnect_required", "permission_required"].includes(error.code)) throw error
     await recheck(identity)
     return { configured: true, connected: false, email: null, orgId: actor.orgId, records: [], nextCursor: null }
   }
+  await recheck(identity)
   const history = await listMailRecords(identity, cursor)
   await recheck(identity)
   return { configured: true, connected: true, email: connection.email, orgId: actor.orgId, ...history }

@@ -97,6 +97,7 @@ export async function planFormDatabase() {
     const esbuild = requireFrom("esbuild") as { build: (options: BundleOptions) => Promise<unknown> }
     const bundle = join(folder,"actions.cjs")
     const shims: Record<string,string> = {
+      "@/features/workspace-data-views": 'export * from "./src/features/workspace-data-views/lib/index"',
       "@/lib/auth/request-context": "export async function resolveAuthenticatedAppContext(){return globalThis.planFormFixture.context()}",
       "@/lib/supabase/admin": "export function createSupabaseAdminClient(){return {rpc:globalThis.planFormFixture.rpc}}",
       "./server/research-run": "export async function readResearchRun(id){return globalThis.planFormFixture.run(id)}",

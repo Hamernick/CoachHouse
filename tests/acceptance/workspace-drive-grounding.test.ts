@@ -17,7 +17,7 @@ vi.mock("openai",()=>({default:class{responses={create:mocks.provider}}}))
 import { knowledgeLoader, readKnowledgeRecord } from "@/features/workspace-ai/server/knowledge-records"
 import { readKnowledgeFile } from "@/features/workspace-ai/server/knowledge-file"
 import { createKnowledgeTools } from "@/features/workspace-ai/server/knowledge-tools"
-import { listComposerContext, prepareComposerContext, revalidateComposerContext } from "@/features/workspace-ai/server/composer-context"
+import { listComposerContext, resolveComposerContextLabels, prepareComposerContext, revalidateComposerContext } from "@/features/workspace-ai/server/composer-context"
 import { assertResearchSourcesAccessible } from "@/features/workspace-ai/server/research-result-access"
 import { createDocumentRetrieval } from "@/features/workspace-ai/server/document-retrieval"
 import { runResearchProvider } from "@/features/workspace-ai/server/research-provider"
@@ -50,10 +50,22 @@ beforeEach(()=>{
  })
  mocks.audience.mockImplementation(async(rows:unknown[])=>rows);mocks.read.mockImplementation(async()=>structuredClone(read));mocks.team.mockResolvedValue([])
 })
+it("marks an authorized native editor source for selection and restoration", async () => {
+ const native = { ...section, id:"native-briefing", title:"Volunteer briefing", slug:"native-briefing",
+   documentSource:"editor", driveSource:null, content:"<p>Bring gloves.</p>" }
+ mocks.profile.mockResolvedValue({data:{profile:{roadmap:{sections:[native]}},updated_at:native.lastUpdated},error:null})
+ const ref={id:"document:"+native.id,revision:native.lastUpdated}
+ expect((await listComposerContext(context,"briefing")).items).toContainEqual(expect.objectContaining({...ref,sourceKind:"native_document"}))
+ expect(await resolveComposerContextLabels(context,[ref],true)).toEqual([{...ref,title:native.title,sourceKind:"native_document"}])
+ expect(mocks.read).not.toHaveBeenCalled()
+})
 it("discovers selectable metadata without loading a body or exposing the inactive editor copy",async()=>{
  const record=await exact()
  expect(record).toMatchObject({id:sourceId,contentAvailable:false,revision:section.lastUpdated})
  expect(JSON.stringify(record)).not.toContain("OBSOLETE EDITOR")
+ const refs=[{id:sourceId,revision:section.lastUpdated}]
+ expect(await resolveComposerContextLabels(context,refs,true)).toEqual([])
+ expect(await resolveComposerContextLabels(context,refs)).toEqual([{...refs[0],title:section.title}])
  const picker=await listComposerContext(context,"governance")
  expect(picker.items).toContainEqual(expect.objectContaining({id:sourceId,available:true,detail:"Google Drive"}))
  expect(await revalidateComposerContext(context,[{id:sourceId,revision:section.lastUpdated}])).toEqual([{id:sourceId,revision:section.lastUpdated}])

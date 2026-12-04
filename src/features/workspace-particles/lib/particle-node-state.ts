@@ -1,12 +1,11 @@
-import { withParticleAssignmentBounds, particleAssignmentHeight } from "./particle-assignment-geometry"
-import { PARTICLE_EXPANDED_SIZE } from "./particle-expansion"
-import { Position, type Node, type NodeChange } from "@xyflow/react"
+import { isCanvasGraphParticle } from "./canvas-particle-kinds"
+import { withParticleAssignmentBounds, particleAssignmentHeight, PARTICLE_CAPTION_HEIGHT } from "./particle-assignment-geometry"
+import { particleExpandedDimensions } from "./particle-expansion"
+import { Position, type Node } from "@xyflow/react"
 import type { ParticleNodeData } from "../components/particle-node"
 import type { Particle, ParticleGraph } from "../types"
 import { getParticleHandles, particleRegistry } from "./particle-registry"
 import {
-  isImageParticle,
-  particleResizeDimensions,
   particleSizeStyle,
 } from "./particle-size"
 
@@ -28,11 +27,13 @@ export function reconcileParticleNode({
   data: ParticleNodeData
 }): Node<ParticleNodeData> {
   const baseStyle: Node<ParticleNodeData>["style"] = resizing ? old?.style : particleSizeStyle(particle, particleRegistry[particle.type].width)
-  const cardStyle = data.expanded ? { ...baseStyle, width: Math.max(Number(baseStyle?.width) || 0, PARTICLE_EXPANDED_SIZE.width), height: Math.max(Number(baseStyle?.height) || 0, PARTICLE_EXPANDED_SIZE.height) } : baseStyle
+  const expanded = data.expanded && particleExpandedDimensions(particle, { width: Number(baseStyle?.width) || 0, height: Number(baseStyle?.height) || 0 })
+  const cardStyle = expanded ? { ...baseStyle, ...expanded } : baseStyle
   const style = resizing ? cardStyle : withParticleAssignmentBounds(particle, cardStyle ?? {}, Boolean(data.memberships))
   const width = typeof style?.width === "number" ? style.width : undefined
   const height = typeof style?.height === "number" ? style.height : undefined
-  const cardHeight = height ? height - particleAssignmentHeight(particle, Boolean(data.memberships)) : undefined
+  const footer = particleAssignmentHeight(particle, Boolean(data.memberships)) + (isCanvasGraphParticle(particle) ? PARTICLE_CAPTION_HEIGHT : 0)
+  const cardHeight = height ? Math.max(0, height - footer) : undefined
   const outputs = getParticleHandles(particle).outputs
   return {
     id: particle.id,
@@ -61,34 +62,10 @@ export function reconcileParticleNode({
   }
 }
 
-// Native photo resizing follows width while the intrinsic ratio determines
-// height. Normalize before React Flow applies changes so handles/rails agree.
-export function particleResizeChanges(
-  changes: NodeChange<Node<ParticleNodeData>>[],
-  records: ReadonlyMap<string, Particle>,
-  memberIds?: ReadonlySet<string>
-): NodeChange<Node<ParticleNodeData>>[] {
-  return changes.map((change) => {
-    if (
-      change.type !== "dimensions" ||
-      !change.dimensions ||
-      !change.setAttributes
-    )
-      return change
-    const particle = records.get(change.id)
-    if (!particle || !isImageParticle(particle)) return change
-    return {
-      ...change,
-      dimensions: withParticleAssignmentBounds(particle, particleResizeDimensions(particle, change.dimensions), memberIds?.has(particle.id)),
-      setAttributes: true,
-    }
-  })
-}
-
 export function visibleParticleIds(graph: ParticleGraph | null) {
   return new Set(
     graph?.particles
-      .filter((particle) => !particle.canvasHidden)
+      .filter((particle) => !particle.canvasHidden && isCanvasGraphParticle(particle))
       .map((particle) => particle.id)
   )
 }

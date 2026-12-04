@@ -78,7 +78,7 @@ type BuildWorkspaceViewSeedInput<
   initialProfile: TInitialProfile
   roadmapSections: RoadmapSection[]
   formationSummary: TFormationSummary
-  acceleratorTimeline: WorkspaceAcceleratorCardStep[]
+  acceleratorTimeline: WorkspaceAcceleratorCardStep[] | Promise<WorkspaceAcceleratorCardStep[]>
   calendar: TCalendarView
   initialOnboarding?: {
     required: boolean
@@ -111,18 +111,22 @@ export async function buildWorkspaceViewSeed<
   initialProfile,
   roadmapSections,
   formationSummary,
-  acceleratorTimeline,
+  acceleratorTimeline: timelineInput,
   calendar,
   initialOnboarding,
 }: BuildWorkspaceViewSeedInput<TInitialProfile, TFormationSummary, TCalendarView>) {
   const activityWindow = buildWorkspaceActivityHeatmapWindow()
-  const acceleratorModuleIds = Array.from(
-    new Set(
-      acceleratorTimeline
-        .map((step) => step.moduleId)
-        .filter((moduleId) => isUuidLike(moduleId)),
-    ),
-  )
+  const timeline = Promise.resolve(timelineInput)
+  const loadAcceleratorActivity = async () => {
+    const moduleIds = [...new Set((await timeline).map(step => step.moduleId).filter(isUuidLike))]
+    if (!moduleIds.length) return { data: [] as WorkspaceActivityAcceleratorProgressRow[], error: null }
+    return supabase
+      .from("module_progress")
+      .select("module_id, status, completed_at, updated_at")
+      .eq("user_id", viewer.id)
+      .in("module_id", moduleIds)
+      .returns<WorkspaceActivityAcceleratorProgressRow[]>()
+  }
   const [
     boardResult,
     workspaceInvitesResult,
@@ -134,8 +138,15 @@ export async function buildWorkspaceViewSeed<
     workspaceObjectiveGroupsResult,
     workspaceObjectivesResult,
     workspaceObjectiveAssigneesResult,
+    acceleratorTimeline,
   ] = await Promise.all([
-    readWorkspaceBoardForProjection(supabase, orgId, viewer.id),
+    readWorkspaceBoardForProjection(
+      supabase,
+      orgId,
+      viewer.id,
+      undefined,
+      process.env.NODE_ENV === "development" ? 20_000 : undefined
+    ),
     supabase
       .from("organization_workspace_invites")
       .select(
@@ -170,14 +181,7 @@ export async function buildWorkspaceViewSeed<
       .lte("starts_at", activityWindow.toIso)
       .order("starts_at", { ascending: true })
       .returns<WorkspaceActivityCalendarEventRow[]>(),
-    acceleratorModuleIds.length > 0
-      ? supabase
-          .from("module_progress")
-          .select("module_id, status, completed_at, updated_at")
-          .eq("user_id", viewer.id)
-          .in("module_id", acceleratorModuleIds)
-          .returns<WorkspaceActivityAcceleratorProgressRow[]>()
-      : Promise.resolve({ data: [], error: null } as { data: WorkspaceActivityAcceleratorProgressRow[]; error: null }),
+    loadAcceleratorActivity(),
     supabase
       .from("organization_workspace_objective_groups")
       .select("id, title, archived_at, created_at")
@@ -207,6 +211,7 @@ export async function buildWorkspaceViewSeed<
       .select("objective_id, user_id")
       .eq("org_id", orgId)
       .returns<Array<{ objective_id: string; user_id: string }>>(),
+    timeline,
   ])
 
   if (

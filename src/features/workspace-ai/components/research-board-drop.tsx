@@ -77,7 +77,7 @@ export function ResearchBoardAddButton({ disabled, newObjective, onAdd }: {
 }) {
   const drag = useResearchBoardDrag(onAdd, disabled || !newObjective)
   return <ParticleButton color="primary" type="button" size="md" disabled={disabled} {...drag}
-    title={drag.draggable ? "Add to board, or drag onto the canvas" : undefined} onClick={() => void onAdd()}>
-    {newObjective ? "Add to board" : "Add proposal"}
+    title={drag.draggable ? "Add whole plan to canvas, or drag it onto the canvas" : undefined} onClick={() => void onAdd()}>
+    {newObjective ? "Add whole plan to canvas" : "Add proposal"}
   </ParticleButton>
 }

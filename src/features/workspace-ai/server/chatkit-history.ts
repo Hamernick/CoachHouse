@@ -1,3 +1,4 @@
+import { varianceText } from "./managed-worksheet-variance"
 import "server-only"
 import { getWorkspaceConversation } from "../conversation-actions"
 import type { NewObjectiveTarget, ResearchSource } from "../research-types"
@@ -35,7 +36,7 @@ function page(items: ReturnType<typeof chatItem>[], limit = 20, after?: string) 
 function turnItems(turn: ResearchConversationTurn, origin: string) {
   if (turn.unavailable) return []
   const item = (role: "user" | "assistant", text: string) => chatItem(role, text, turn.id, turn.rootId, turn.createdAt, role === "assistant" ? chatAnnotations(turn.sources ?? [], origin) : [])
-  return [...(turn.prompt ? [item("user", turn.prompt)] : []), ...(turn.summary ? [item("assistant", turn.summary)] : [])]
+  return [...(turn.prompt ? [item("user", turn.prompt)] : []), ...(turn.summary ? [item("assistant", turn.varianceReport ? varianceText(turn.varianceReport) : turn.summary)] : [])]
 }
 
 export async function readChatThread(target: NewObjectiveTarget, id: string, origin: string, limit: number, after?: string, descending = false) {

@@ -31,8 +31,18 @@ export function planKnowledgeRecords(context: ResearchContext, includeReviewed =
       const content = JSON.stringify({ canvasId:context.canvasId, objectiveId:objective.id, objective:objective.title,
         id:plan.id, title:plan.title, revision, status, summary:plan.summary, links:plan.links ?? [],
         members:members.map(p => p ? {id:`particle:${p.id}`,title:p.title,type:p.type,status:p.status,revision:p.revision} : null) })
-      return { id:`particle:${objective.id}:${kind}:${plan.id}`, kind:"particle" as const, title:plan.title,
+      // The canonical reader returns JSON. Index only the summary's exact
+      // serialized character range, excluding links, member records and IDs.
+      const marker = ',"summary":'
+      const start = content.indexOf(marker) + marker.length + 1
+      const end = typeof plan.summary === "string" ? start + JSON.stringify(plan.summary).length - 2 : start
+      return { ...(kind === "plan" && end > start && end <= 20000 ? { nativeParagraphs: [{ start, end }] } : {}),
+        id:`particle:${objective.id}:${kind}:${plan.id}`, kind:"particle" as const, title:plan.title,
         content:content.slice(0,20000), contentTruncated:content.length>20000, searchContent:status,
+        // These labels are derived from the authorized read. Keep the search
+        // excerpt and the historical source fingerprint at their existing scope.
+        rankingTerms: [kind === "plan" ? "approved plan" : "pending proposal",
+          ...(content.length <= 20000 ? [objective.title, plan.summary, ...members.map(member => member?.title)] : [])].filter(Boolean).join(" "),
         revision:`${objective.revision}:${revision}`, contentAvailable:true, href:"/workspace" }
     })
   })

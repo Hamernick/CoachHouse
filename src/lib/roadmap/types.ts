@@ -1,3 +1,4 @@
+import type { EmailRecipients } from "./email-recipients"
 import type { BudgetTableRow } from "@/lib/modules"
 
 export type RoadmapSectionDefinition = {
@@ -33,6 +34,8 @@ export type CoreDocumentDriveSource = {
 }
 
 export type RoadmapSection = RoadmapSectionDefinition & {
+  particleKind?: "email"
+  emailRecipients?: EmailRecipients
   content: string
   driveSource?: CoreDocumentDriveSource | null
   documentSource?: "editor" | "google_drive"

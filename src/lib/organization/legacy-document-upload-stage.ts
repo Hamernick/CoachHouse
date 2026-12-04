@@ -32,7 +32,7 @@ export async function uploadLegacyDocumentStage(stage: LegacyDocumentUploadStage
   const receipt = reservationSchema.safeParse(reserved.data)
   if (!receipt.success || receipt.data.path !== stage.path || receipt.data.state !== "staged")
     throw new Error("Document upload is no longer available")
-  const uploaded = await admin.storage.from("org-documents").upload(stage.path, body, { contentType })
+  const uploaded = await admin.storage.from("org-documents").upload(stage.path, body, { contentType, cacheControl: "0" })
   if (uploaded.error) throw new Error("Unable to upload document")
 }
 

@@ -587,6 +587,7 @@ export function mapAdminOrganizationSummaryToProject(
     ),
     tags: organization.tags,
     members: organization.members.slice(0, 4).map((member) => member.name),
+    primaryPersonId: organization.orgId,
     primaryPersonName: organization.ownerName,
     primaryPersonAvatarUrl: organization.ownerAvatarUrl,
     organizationImageUrl: resolveOrganizationCardImage(organization),

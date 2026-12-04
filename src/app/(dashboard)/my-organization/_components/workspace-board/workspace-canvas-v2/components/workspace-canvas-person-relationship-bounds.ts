@@ -1,3 +1,5 @@
+import { canvasDefaultPreset, canvasPresetDimensions } from "@/lib/workspace-canvas/particle-presets"
+import { particleBodyOf } from "@/lib/workspace-canvas/particle-placement"
 import type { Node, InternalNode } from "@xyflow/react"
 
 import {
@@ -67,9 +69,9 @@ function resolveNodeBounds(nodes: Node[]) {
 function isWorkspaceCardCollisionNode(node: Node) {
   return (
     !node.hidden &&
-    node.type !== "workspace-person" &&
-    node.type !== "workspace-tutorial" &&
-    node.type !== "accelerator-step"
+    particleBodyOf(node) !== "workspace-person" &&
+    particleBodyOf(node) !== "workspace-tutorial" &&
+    particleBodyOf(node) !== "accelerator-step"
   )
 }
 
@@ -82,15 +84,16 @@ function resolvePlacementBounds(placements: WorkspaceCanvasPersonPlacement[]) {
   let maxY = Number.NEGATIVE_INFINITY
 
   for (const placement of placements) {
+    const size = canvasPresetDimensions(placement.size ?? canvasDefaultPreset("person"))
     minX = Math.min(minX, placement.x)
     minY = Math.min(minY, placement.y)
     maxX = Math.max(
       maxX,
-      placement.x + WORKSPACE_CANVAS_PERSON_NODE_SIZE.width
+      placement.x + size.width
     )
     maxY = Math.max(
       maxY,
-      placement.y + WORKSPACE_CANVAS_PERSON_NODE_SIZE.height
+      placement.y + size.height
     )
   }
 
@@ -167,15 +170,16 @@ export function resolveWorkspacePeopleRelationshipCanvasCenter({
       )
     : null
   if (existingFocusPlacement) {
+    const size = canvasPresetDimensions(existingFocusPlacement.size ?? canvasDefaultPreset("person"))
     return {
-      x: existingFocusPlacement.x + WORKSPACE_CANVAS_PERSON_NODE_SIZE.width / 2,
+      x: existingFocusPlacement.x + size.width / 2,
       y:
-        existingFocusPlacement.y + WORKSPACE_CANVAS_PERSON_NODE_SIZE.height / 2,
+        existingFocusPlacement.y + size.height / 2,
     }
   }
 
   const existingPersonBounds = resolveNodeBounds(
-    nodes.filter((node) => node.type === "workspace-person")
+    nodes.filter((node) => particleBodyOf(node) === "workspace-person")
   )
   if (existingPersonBounds) {
     return {

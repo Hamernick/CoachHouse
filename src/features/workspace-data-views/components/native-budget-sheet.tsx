@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react"
 import { z } from "zod"
 import { Button } from "@/components/ui/button"
 import type { useWorkspaceDataViewsController } from "../hooks/use-workspace-data-views-controller"
@@ -9,9 +9,10 @@ import { useBudgetSheetLayout } from "../hooks/use-budget-sheet-layout"
 import { budgetGridPageRows } from "../lib/budget-grid-page"
 import { inferBudgetBlankType } from "../lib/budget-blank-value"
 import { parseDataCell } from "../lib/import"
+import { nativeTableColumnLimit } from "../lib/schema"
 import type { DataColumn, DataViewCommand, DataViewPage } from "../lib/schema"
 import { BudgetSheet } from "./budget-sheet"
-import { BudgetCellInput } from "./budget-cell-input"
+import { SavedCell } from "./saved-sheet-cell"
 
 const newCellReceipt = z.object({ viewId: z.uuid(), revision: z.int().positive(), rowId: z.uuid(), column: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/) })
 type SheetWrite = Extract<DataViewCommand, { action: "edit_cell" | "write_budget_grid" | "edit_table_column" }>
@@ -28,38 +29,17 @@ export function budgetViewColumns(data: DataViewPage): SheetColumn[] {
   return visible.every((c): c is SheetColumn => c?.type === "text" || c?.type === "number") ? visible : []
 }
 
-function SavedCell({ column, index, value, display, revision, pending, save }: {
-  column: SheetColumn; index: number; value: string; display: string; revision: string; pending: boolean
-  save: (value: string, revision: string) => Promise<boolean>
-}) {
-  const [draft, setDraft] = useState<{ value: string; revision: string } | null>(null)
-  const [error, setError] = useState("")
-  async function commit() {
-    if (!draft || pending) return
-    if (draft.value === value) { setDraft(null); return }
-    try {
-      parseDataCell(column, draft.value)
-      if (await save(draft.value, draft.revision)) setDraft(null)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not confirm this edit.") }
-  }
-  return <><BudgetCellInput aria-label={column.label + ", row " + (index + 1)} value={draft?.value ?? value} display={display}
-    currency={column.key === "amount"} inputMode={column.type === "number" ? "decimal" : "text"}
-    readOnly={pending} maxLength={4000} aria-invalid={Boolean(error)}
-    onChange={event => { setError(""); setDraft({ value: event.target.value, revision: draft?.revision ?? revision }) }}
-    onBlur={() => void commit()} onKeyDown={event => {
-      if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.blur() }
-      if (event.key === "Escape") { event.preventDefault(); setDraft(null); setError("") }
-    }} />
-    {error && <span role="alert">{error}</span>}
-    {draft && draft.revision !== revision && draft.value !== value && <span role="status">This row changed. Press Escape to use its saved value.</span>}
-  </>
-}
-
-export function NativeBudgetSheet({ organizationId, viewId, canvasId: suppliedCanvas, editable, blocked = false, controller }: {
-  organizationId: string; viewId: string; canvasId?: string; editable: boolean; blocked?: boolean
-  controller: ReturnType<typeof useWorkspaceDataViewsController>
+export function NativeBudgetSheet({ organizationId, viewId, canvasId: suppliedCanvas, editable, blocked = false, fillWindow = false, onCellDirty, controller }: {
+  organizationId: string; viewId: string; canvasId?: string; editable: boolean; blocked?: boolean; fillWindow?: boolean
+  onCellDirty?: (dirty: boolean) => void; controller: ReturnType<typeof useWorkspaceDataViewsController>
 }) {
   const { data, mutate, pending, uncertain, setError, page, setPage } = controller
+  const dirtyCells = useRef(new Set<string>())
+  const reportDirty = useCallback((key: string, dirty: boolean) => {
+    if (dirty) dirtyCells.current.add(key)
+    else dirtyCells.current.delete(key)
+    onCellDirty?.(dirtyCells.current.size > 0)
+  }, [onCellDirty])
   const canvasId = suppliedCanvas ?? controller.canvasId
   const [layout, setLayout] = useBudgetSheetLayout(organizationId, viewId)
   const canWrite = Boolean(editable && data?.canEdit && !pending && !blocked && !uncertain && data?.page === page)
@@ -94,7 +74,7 @@ export function NativeBudgetSheet({ organizationId, viewId, canvasId: suppliedCa
   }, [pending, uncertain, review])
   useEffect(() => () => { settle(recovery.current?.id, false) }, [])
   useEffect(() => {
-    if (pending || !uncertain || !("requestId" in uncertain) || uncertain.viewId !== viewId || uncertain.organizationId !== organizationId) return
+    if (pending || !uncertain || uncertain.action === "add_row" || uncertain.action === "save_view" || !("requestId" in uncertain) || uncertain.viewId !== viewId || uncertain.organizationId !== organizationId) return
     const replay = () => { void mutate(uncertain, recovery.current?.id === uncertain.requestId ? recovery.current.onReceipt : undefined).then(ok => { if (ok) settle(uncertain.requestId, true) }) }
     const timer = window.setTimeout(replay, 1200)
     window.addEventListener("online", replay)
@@ -131,7 +111,7 @@ export function NativeBudgetSheet({ organizationId, viewId, canvasId: suppliedCa
   const grid = extent !== undefined
   const sortedRows = budgetGridPageRows(data)
   const rows = sortedRows.map(row => row ? Object.fromEntries([
-    ...columns.map(c => [c.key, String(row.values[c.key] ?? "")]), ["id", row.id],
+    ...columns.map(c => [c.key, String(row.values[c.key] ?? "")]),
   ]) : {})
   const busy = pending || blocked || Boolean(uncertain) || data.page !== page
   const writable = editable && data.canEdit
@@ -203,11 +183,14 @@ export function NativeBudgetSheet({ organizationId, viewId, canvasId: suppliedCa
     }
     return ok
   }
-  return <><BudgetSheet history={history} title={view.name} columns={columns} rows={rows} layout={layout} onLayoutChange={writable ? setLayout : undefined} busy={busy}
-    maxRows={grid ? 25 : rows.length} maxColumns={grid ? 12 : columns.length} rowOffset={offset}
+  return <><BudgetSheet fillWindow={fillWindow} history={history} title={view.name} columns={columns} rows={rows} rowIds={sortedRows.map(row => row?.id)} layout={layout} onLayoutChange={writable ? setLayout : undefined} busy={busy}
+    maxRows={grid || fillWindow ? 25 : rows.length} maxColumns={grid ? 12 : columns.length + (writable && data.columns.length < nativeTableColumnLimit ? 1 : 0)} sort={grid ? undefined : view.config.sort} rowOffset={offset}
     isBlankRow={grid ? index => !sortedRows[index] : undefined}
     onBlankCommit={writable && grid ? commitBlank : undefined}
-    onBlankHeaderCommit={writable && grid ? (index, value) => commitBlank(null, index, value) : undefined}
+    onBlankHeaderCommit={writable ? (index, label) => grid ? commitBlank(null, index, label) : acknowledged({
+      ...base, action: "edit_table_column", ...(canvasId ? { canvasId } : {}), mode: "add", revision: view.revision,
+      column: "col_" + crypto.randomUUID().replaceAll("-", ""), label, type: "text", requestId: crypto.randomUUID(),
+    }) : undefined}
     onHeaderChange={writable ? (key, label) => {
       const column = columns.find(c => c.key === key)
       if (column?.writable && column.label !== label) void rename(key, column.label, label, column.type)
@@ -217,8 +200,8 @@ export function NativeBudgetSheet({ organizationId, viewId, canvasId: suppliedCa
       const column = columns.find(c => c.key === key)!
       const savedRow = sortedRows[index]
       if (!savedRow) return null
-      return writable && column.writable ? <SavedCell column={column} index={offset + index} value={row[key] ?? ""} display={display}
-        revision={savedRow.revision} pending={busy} save={(value, revision) => saveCell(index, key, value, revision)} />
+      return writable && column.writable ? <SavedCell rowId={savedRow.id} column={column} index={offset + index} value={row[key] ?? ""} display={display}
+        revision={savedRow.revision} onDirty={reportDirty} pending={busy} save={(value, revision) => saveCell(index, key, value, revision)} />
         : display
     }} />
     {totalPages > 1 && <nav aria-label="Table pages" className="flex items-center justify-end gap-2 border-t px-2 py-1 text-xs">

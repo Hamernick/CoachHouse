@@ -128,6 +128,77 @@ describe("confirmed Particle history", () => {
     ).toBe(true)
   })
 
+
+  it("rebases the graph inverse while retaining the Board move preconditions", async () => {
+    const before = graph()
+    const source = before.particles[0]
+    const history = createParticleHistory(WORKSPACE)
+    history.observe(before)
+    const boardMove = {
+      id: "organization-overview", groupId: "home",
+      from: { x: 12, y: 24 }, to: { x: 220, y: 24 },
+    }
+    const boardMoveInverse = { ...boardMove, from: boardMove.to, to: boardMove.from }
+    const resize = batch(600, [{
+      kind: "put_particle", particle: { ...source, size: "large" }, expectedRevision: source.revision,
+    }], before.revision)
+    const resized = await applyParticleBatch(before, resize, NOW)
+    if (!resized.ok) throw new Error(resized.error)
+    history.committed({ ...resize, boardMoves: [boardMove] }, { ...resized.value, boardMoveInverse: [boardMoveInverse] })
+
+    const next = resized.value.graph.particles[0]
+    const edit = batch(601, [{
+      kind: "put_particle", particle: { ...next, title: "Changed title" }, expectedRevision: next.revision,
+    }], resized.value.graph.revision)
+    const edited = await applyParticleBatch(resized.value.graph, edit, NOW)
+    if (!edited.ok) throw new Error(edited.error)
+    history.committed(edit, edited.value)
+    const undoEdit = history.prepare("undo", edited.value.graph, ID(602))!
+    const restored = await applyParticleBatch(edited.value.graph, undoEdit, NOW)
+    if (!restored.ok) throw new Error(restored.error)
+    history.committed(undoEdit, restored.value, "undo")
+
+    const undoGroup = history.prepare("undo", restored.value.graph, ID(603))
+    expect(undoGroup).toMatchObject({
+      requireExactRevision: true,
+      baseRevision: restored.value.graph.revision,
+      operations: [{
+        kind: "put_particle", expectedRevision: restored.value.graph.particles[0].revision,
+      }],
+      boardMoves: [boardMoveInverse],
+    })
+  })
+
+  it.each(["confirmed", "incomplete", "replayed"] as const)("keeps exact Board-only history when %s", (state) => {
+    const before = graph()
+    const after = { ...before, revision: before.revision + 1 }
+    const history = createParticleHistory(WORKSPACE)
+    const move = {
+      id: "organization-overview", groupId: "home",
+      from: { x: 16, y: 32 }, to: { x: 224, y: 32 },
+    }
+    const inverse = { ...move, from: move.to, to: move.from }
+    history.observe(before)
+    history.committed({ ...batch(610, [], before.revision), boardMoves: [move] }, {
+      graph: after, inverse: [], replayed: state === "replayed",
+      ...(state !== "incomplete" && { boardMoveInverse: [inverse] }),
+    })
+    if (state !== "confirmed") {
+      expect(history.prepare("undo", after, ID(612))).toBeNull()
+      return
+    }
+
+    const undo = history.prepare("undo", after, ID(612))!
+    expect(undo).toMatchObject({ operations: [], boardMoves: [inverse], requireExactRevision: true })
+    const restored = { ...after, revision: after.revision + 1 }
+    history.committed(undo, {
+      graph: restored, inverse: [], boardMoveInverse: [move], replayed: false,
+    }, "undo")
+    expect(history.prepare("redo", restored, ID(613))).toMatchObject({
+      operations: [], boardMoves: [move], requireExactRevision: true,
+    })
+  })
+
   it("undoes root creation, linking and deletion, then restores them through redo", async () => {
     const h = harness(graph([]))
     await h.commit([

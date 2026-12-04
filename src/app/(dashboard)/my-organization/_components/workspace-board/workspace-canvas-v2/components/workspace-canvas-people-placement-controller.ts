@@ -1,5 +1,9 @@
 "use client"
 
+import { canvasDefaultPreset, type PERSON_CANVAS_PRESETS } from "@/lib/workspace-canvas/particle-presets"
+import { useWorkspacePlacementResize } from "./use-workspace-placement-resize"
+import { toast } from "@/lib/toast"
+import { particleBodyOf } from "@/lib/workspace-canvas/particle-placement"
 import {
   useCallback,
   useEffect,
@@ -37,6 +41,7 @@ import {
 } from "./workspace-canvas-person-relationship-layout"
 import {
   buildWorkspacePeopleDropPlacements,
+  fitWorkspacePersonPlacementSizes,
   getWorkspaceCanvasPersonNodeId,
   isWorkspaceCanvasPersonNodeData,
   type WorkspaceCanvasPersonPlacement,
@@ -128,9 +133,9 @@ export function useWorkspaceCanvasPeoplePlacementController({
       )
       if (requestedIds.length === 0) return 0
 
-      const nextPlacements = buildWorkspacePeopleDropPlacements(
-        requestedIds,
-        flowInstance.screenToFlowPosition({ x: clientX, y: clientY })
+      const center = flowInstance.screenToFlowPosition({ x: clientX, y: clientY })
+      const nextPlacements = fitWorkspacePersonPlacementSizes(
+        buildWorkspacePeopleDropPlacements(requestedIds, center), workspacePersonPlacements, center
       )
       setFitRequest(null)
       commitWorkspacePersonPlacements((current) => {
@@ -144,7 +149,7 @@ export function useWorkspaceCanvasPeoplePlacementController({
       })
       return nextPlacements.length
     },
-    [canMutatePeople, commitWorkspacePersonPlacements, flowInstanceRef, workspacePersonById]
+    [canMutatePeople, commitWorkspacePersonPlacements, flowInstanceRef, workspacePersonById, workspacePersonPlacements]
   )
 
   const handleWorkspacePersonDropToCanvas = useCallback(
@@ -220,12 +225,12 @@ export function useWorkspaceCanvasPeoplePlacementController({
       })
       const nextPlacements =
         shiftWorkspacePeopleRelationshipPlacementsAwayFromWorkspaceCards({
-          placements: buildWorkspacePeopleRelationshipPlacementLayout({
+          placements: fitWorkspacePersonPlacementSizes(buildWorkspacePeopleRelationshipPlacementLayout({
             personIds: layoutPersonIds,
             peopleById: workspacePersonById,
             existingPlacements: layoutExistingPlacements,
             center,
-          }),
+          }), workspacePersonPlacements, center),
           nodes: graphNodes,
         })
       if (nextPlacements.length === 0) return 0
@@ -259,7 +264,7 @@ export function useWorkspaceCanvasPeoplePlacementController({
     (node: Node) => {
       if (
         !enabled ||
-        node.type !== "workspace-person" ||
+        particleBodyOf(node) !== "workspace-person" ||
         !isWorkspaceCanvasPersonNodeData(node.data)
       ) {
         return false
@@ -287,7 +292,7 @@ export function useWorkspaceCanvasPeoplePlacementController({
       const personNodePositions = nodes
         .filter(
           (node): node is Node<WorkspaceCanvasPersonNodeData> =>
-            node.type === "workspace-person" &&
+            particleBodyOf(node) === "workspace-person" &&
             isWorkspaceCanvasPersonNodeData(node.data)
         )
         .map((node) => ({
@@ -333,9 +338,30 @@ export function useWorkspaceCanvasPeoplePlacementController({
     [presentationMode, workspacePersonById, workspacePersonPlacements]
   )
 
+  type PersonSize = (typeof PERSON_CANVAS_PRESETS)[number]
+  const owned = useMemo(() => new Map(workspacePersonPlacements.map(item =>
+    [getWorkspaceCanvasPersonNodeId(item.personId), { ...item, size: item.size ?? canvasDefaultPreset("person") }])), [workspacePersonPlacements])
+  const { plan, preview, show } = useWorkspacePlacementResize(flowInstanceRef, owned)
+  const resize = useCallback((personId: string, size: PersonSize) => {
+    const result = plan(getWorkspaceCanvasPersonNodeId(personId), size)
+    if (!result) { toast.error("This size overlaps a fixed canvas item or group boundary."); return }
+    commitWorkspacePersonPlacements(current => current.map(item => {
+      const position = result.positions.get(getWorkspaceCanvasPersonNodeId(item.personId))
+      if (position) return { ...item, ...position }
+      return item.personId === personId ? { ...item, size } : item
+    }), particleSession.graph?.revision)
+  }, [plan, commitWorkspacePersonPlacements, particleSession.graph?.revision])
+  const renderedPlacements = useMemo(() => workspacePersonPlacements.map(item => {
+    const id = getWorkspaceCanvasPersonNodeId(item.personId)
+    const position = preview?.positions.get(id)
+    return { ...item, x: position?.x ?? item.x, y: position?.y ?? item.y,
+      size: preview?.source === id && preview.size !== "extra_large" ? preview.size : item.size,
+      onSize: canMutatePeople ? resize : undefined,
+      onSizePreview: canMutatePeople ? (personId: string, size: PersonSize | null) => show(getWorkspaceCanvasPersonNodeId(personId), size) : undefined }
+  }), [workspacePersonPlacements, canMutatePeople, resize, show, preview])
   return {
     workspacePersonById,
-    workspacePersonPlacements,
+    workspacePersonPlacements: renderedPlacements,
     placedWorkspacePersonIds,
     personRelationshipEdges,
     workspacePersonFitRequest: enabled ? fitRequest : null,

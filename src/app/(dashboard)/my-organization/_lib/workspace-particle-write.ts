@@ -1,3 +1,4 @@
+import { boardCanvasPreset } from "@/lib/workspace-canvas/particle-presets"
 import { assertParticleSourceReferenceAccess, assertParticleAudienceMutation } from "@/features/workspace-particles/server"
 import "server-only"
 import { formParticleBatchSchema, noteParticleBatchSchema } from "@/features/workspace-particles"
@@ -10,7 +11,6 @@ import { assertWorkspaceCanvasAccess } from "@/lib/organization/workspace-canvas
 
 import { workspaceIdSchema } from "@/features/workspace-management"
 
-import { revalidatePath } from "next/cache"
 import {
   readParticleGraph,
   particleCalendarChanged,
@@ -30,11 +30,12 @@ import {
   resolveActor,
 } from "./workspace-actions-support"
 import { persistWorkspaceBoardState } from "./workspace-board-state-write"
+import { applyParticleBoardMoves, readParticleBoardPlacements } from "./workspace-particle-board-moves"
 
 export async function writeWorkspaceParticleBatch(
   input: unknown,
   workspaceCanvasId?: string,
-  authorizedResearch?: { runId: string; objectiveId: string }
+  authorizedResearch?: { runId: string; objectiveId: string; grantCanvasPlan?: boolean }
 ): Promise<ParticleResult<ParticleCommit>> {
   if (workspaceCanvasId !== undefined && !workspaceIdSchema.safeParse(workspaceCanvasId).success) return { ok: false, code: "invalid", error: "Invalid workspace." }
   const actor = await resolveActor()
@@ -58,6 +59,7 @@ export async function writeWorkspaceParticleBatch(
     canEdit,
     now: new Date().toISOString(),
     authorizedResearch,
+    allowBoardMoves: !authorizedResearch,
     planningActor: { userId: actor.user.id, isOrganizationOwner: actor.activeOrg.role === "owner" },
   })
   if (!mutation.ok) return mutation
@@ -75,9 +77,10 @@ export async function writeWorkspaceParticleBatch(
       supabase,
       orgId: actor.activeOrg.orgId,
       workspaceCanvasId,
+      grantPlanRunId: authorizedResearch?.grantCanvasPlan ? authorizedResearch.runId : undefined,
       userId: actor.user.id,
       buildState: (persisted) => persisted ?? buildDefaultBoardState(),
-      updateParticleGraph: async (stored) => {
+      updateParticleGraph: async (stored, editBoardLayout) => {
         commit = mutation.value(stored)
         const previous = readParticleGraph(stored, actor.activeOrg.orgId)
         if (!previous.ok) throw new ParticleMutationError(previous.code, previous.error)
@@ -95,6 +98,13 @@ export async function writeWorkspaceParticleBatch(
           if (access.orgId !== actor.activeOrg.orgId || !access.canManageCalendar)
             throw new ParticleMutationError("scope", "You do not have permission to manage this calendar.")
         }
+        if (mutation.boardMoves && !commit.replayed) {
+          const moves = mutation.boardMoves
+          const revision = commit.graph.revision
+          const changedParticles = commit.graph.particles
+            .filter(particle => particle.revision === revision).map(particle => particle.id)
+          editBoardLayout(boardState => applyParticleBoardMoves(boardState, moves, Date.now(), changedParticles))
+        }
         return commit.graph
       },
     })
@@ -106,9 +116,6 @@ export async function writeWorkspaceParticleBatch(
         code: "unavailable",
         error: "Unable to save Particles. Try again.",
       }
-    revalidatePath("/workspace")
-    revalidatePath("/my-organization")
-    revalidatePath("/organization/workspace")
     // Recheck disclosure after persistence, including old values in undo.
     // A lost response remains recoverable through the existing batch receipt.
     let current = readParticleGraph(result.boardState.particleGraph, actor.activeOrg.orgId)
@@ -128,7 +135,26 @@ export async function writeWorkspaceParticleBatch(
     // Source/undo checks above may await other services. Recheck the canvas at
     // the final disclosure boundary too, even for an idempotent batch replay.
     await assertWorkspaceCanvasAccess({ supabase, orgId: actor.activeOrg.orgId, userId: actor.user.id, workspaceCanvasId })
-    return { ok: true, value: { ...commit, graph } }
+    // The caller installs this confirmed graph directly. Invalidating the page
+    // would rerun the entire workspace render on every canvas edit.
+    const moves = mutation.boardMoves
+    if (!moves) return { ok: true, value: { ...commit, graph } }
+    const boardPlacements = readParticleBoardPlacements(result.boardState, moves)
+    const undoable = !commit.replayed && graph.revision === commit.graph.revision &&
+      boardPlacements.length === moves.length && boardPlacements.every(({ id, position, widgetSize, toolSize }, index) => {
+        const move = moves[index]
+        return id === move.id && position.x === move.to.x && position.y === move.to.y &&
+          (!move.widgetSize || (toolSize ? boardCanvasPreset(id, toolSize) : widgetSize?.value) === move.widgetSize.to)
+      })
+    return { ok: true, value: {
+      ...commit, graph, boardPlacements,
+      ...(undoable
+        ? { boardMoveInverse: moves.map(move => ({
+            ...move, from: move.to, to: move.from, resizeReturn: undefined, expectedResizeReturn: undefined,
+            ...(move.widgetSize && { widgetSize: { from: move.widgetSize.to, to: move.widgetSize.from } }),
+          })) }
+        : { inverse: [] }),
+    } }
   } catch (error) {
     if (error instanceof ParticleMutationError)
       return { ok: false, code: error.code, error: error.message }
@@ -158,7 +184,6 @@ async function writeNotePlacement(input: unknown, actor: Exclude<Awaited<ReturnT
     await runNotePlacement(actor.user.id, { ...parsed.data.notePlacement, schemaVersion: 1,
       organizationId: actor.activeOrg.orgId, canvasId: workspaceCanvasId ?? null })
     await assertWorkspaceCanvasAccess({ supabase: actor.supabase, orgId: actor.activeOrg.orgId, userId: actor.user.id, workspaceCanvasId })
-    revalidatePath("/workspace"); revalidatePath("/my-organization"); revalidatePath("/organization/workspace")
     return { ok: true, value: { graph, inverse: [], replayed: false } }
   } catch (error) {
     if (error instanceof NoteSourceError) return { ok: false, code: error.code, error: error.message }
@@ -182,7 +207,6 @@ async function writeFormPlacement(input: unknown, actor: Exclude<Awaited<ReturnT
     if (!current.ok) throw new Error("Unconfirmed graph")
     const graph = await projectParticleGraphAudience(current.value, actor.user.id)
     await assertWorkspaceCanvasAccess({ supabase: actor.supabase, orgId: actor.activeOrg.orgId, userId: actor.user.id, workspaceCanvasId })
-    revalidatePath("/workspace"); revalidatePath("/my-organization"); revalidatePath("/organization/workspace")
     return { ok: true, value: { graph, inverse: [], replayed: false } }
   } catch (error) {
     if (error instanceof FormIntakeError) return { ok: false,

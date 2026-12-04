@@ -23,12 +23,13 @@ describe.skipIf(!databaseUrl)("native response view real browser/source writer",
    return result.code===0?{data:JSON.parse(result.stdout.trim()),error:null}:{data:null,error:{code:result.stderr.match(/ERROR:\s+([A-Z0-9]{5}):/)?.[1]??"XX000",message:result.stderr}}
   })
   server=await createServer({configFile:false,root:process.cwd(),cacheDir:mkdtempSync(path.join(tmpdir(),"ch-s11-native-views-vite-")),define:{"process.env":"{}"},optimizeDeps:{entries:["tests/acceptance/fixtures/workspace-response-data-views-browser.tsx"]},resolve:{alias:{"@":path.resolve("src")}},esbuild:{jsx:"automatic"},server:{host:"127.0.0.1",port:0},plugins:[{name:"native-view-test-bridge",enforce:"pre",transform(_code,module){
-   if(module.endsWith("/workspace-data-views/server/actions.ts"))return `export async function runDataViewCommand(command){return (await fetch('/fixture-command',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(command)})).json()}`
+   if(module.endsWith("/workspace-data-views/source-actions.ts"))return `export async function exportNativeTableCsv(){throw new Error("Unavailable in fixture")} export async function runDataViewCommand(command){return (await fetch('/fixture-command',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(command)})).json()}`
   },configureServer(instance){instance.middlewares.use(async(request,response,next)=>{
    if(request.url==="/"){response.setHeader("Content-Type","text/html");response.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/tests/acceptance/fixtures/workspace-response-data-views-browser.tsx"></script></body></html>');return}
    if(request.url!=="/fixture-command"||request.method!=="POST")return next()
    let body="";for await(const chunk of request)body+=chunk
    const command=dataViewCommandSchema.parse(JSON.parse(body))
+   if(command.action==="read")delete command.budgetGrid
    response.setHeader("Content-Type","application/json");response.end(JSON.stringify(await runResponseDataView(id(actor),command)))
   })}}]})
   await server.listen();origin=`http://127.0.0.1:${(server.httpServer!.address()as AddressInfo).port}`;browser=await chromium.launch({headless:true})
@@ -38,7 +39,7 @@ describe.skipIf(!databaseUrl)("native response view real browser/source writer",
   const page=await browser.newPage({viewport:{width:1100,height:850}}),errors:string[]=[];page.on("pageerror",error=>errors.push(error.message))
   page.setDefaultTimeout(5000)
   try {
-  await page.goto(origin);await page.getByRole("textbox",{name:"Response view name",exact:true}).fill("Private responses")
+  await page.goto(origin,{waitUntil:"domcontentloaded",timeout:20000});await page.getByRole("textbox",{name:"Response view name",exact:true}).fill("Private responses")
   await page.getByRole("button",{name:"Create response view",exact:true}).click()
   await page.getByRole("button",{name:"Edit Name",exact:true}).click()
   expect(await page.getByRole("textbox",{name:/^Name/}).evaluate(element => element === document.activeElement)).toBe(true)

@@ -38,7 +38,8 @@ describe("organization document files", () => {
     expect(route).toContain("@/lib/organization/document-storage")
     expect(route).toContain('file.type || "application/octet-stream"')
     expect(route).not.toContain("Only PDF files are supported")
-    expect(route).toContain("{ download: data.name || true }")
+    expect(route).toContain('download: request.nextUrl.searchParams.get("download") === "true"')
+    expect(route).toContain("createSignedUrl(data.storage_path, seconds)")
 
   })
 

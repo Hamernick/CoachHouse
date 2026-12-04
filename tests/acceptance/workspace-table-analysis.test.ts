@@ -35,11 +35,11 @@ const url=process.env.TABLE_ANALYSIS_DATABASE_URL
 const sql=(input:string)=>execFileSync("psql",["-XqAt","-v","ON_ERROR_STOP=1","-d",url!],{input,encoding:"utf8",env:{...process.env,PGOPTIONS:"-c statement_timeout=5000 -c coach_house.workspace_sharing_fixture=isolated-test-only"}}).trim()
 const auth=(actor=1)=>`set role authenticated;set request.jwt.claim.sub='${id(actor)}';`
 const quote=(value:unknown)=>`'${JSON.stringify(value).replaceAll("'","''")}'::jsonb`
-const command=(value:unknown)=>`${auth()}select public.workspace_data_view_command(${quote(value)});`
+const command=(value:unknown,actor=1)=>`${auth(actor)}select public.workspace_data_view_command(${quote(value)});`
 beforeEach(()=>{
  vi.clearAllMocks();dispatched=[];snapshot=base();mocks.context.mockResolvedValue(context);mocks.load.mockResolvedValue(context.graph.particles.map(particleKnowledgeRecord));mocks.user.mockResolvedValue({data:{user:{id:id(1)}},error:null})
  mocks.rpc.mockImplementation((name,params)=>({abortSignal:async()=>{
-   if(name==="read_workspace_table_analysis")return {data:snapshot,error:null}
+   if(name==="read_workspace_table_analysis" || (name==="read_workspace_table_analysis_in_context" && params.p_canvas==="default"))return {data:snapshot,error:null}
    if(name==="workspace_data_view_command"&&params.p_command.action==="read"){const {complete:_complete,...page}=snapshot;return {data:{...page,page:0,canEdit:true,provenance:null},error:null}}
    throw Error("Unexpected read")
  }}))
@@ -246,14 +246,20 @@ it.skipIf(Boolean(url))("qualifies the native snapshot against a disposable data
  expect(output).toContain('"nativeOwnerUnchanged":true')
 },120000)
 
-describe.skipIf(!url)("actual native SQL snapshot owner",()=>{
+describe.skipIf(!url)("actual native SQL snapshot owner",{ timeout: 30_000 },()=>{
+ const databaseRpc=(actor:number)=>(name:string,params:Record<string,unknown>)=>({abortSignal:async()=>{
+   try{
+    const query=name==="read_workspace_table_analysis_in_context"
+      ? `${auth(actor)}select public.read_workspace_table_analysis_in_context('${params.p_org}','${params.p_view}','${params.p_canvas}');`
+      : name==="read_workspace_table_analysis" ? `${auth(actor)}select public.read_workspace_table_analysis('${params.p_org}','${params.p_view}');` : command(params.p_command,actor)
+    return {data:JSON.parse(sql(query)),error:null}
+   }
+   catch{return {data:null,error:{code:"42501"}}}
+  }})
  beforeEach(()=>{
   sql("select public.fixture_data_views();")
   sql(command({action:"create_view",organizationId:id(1),viewId:id(2001),requestId:id(2100),name:"Board finance",source:{kind:"new_table",columns,rows:base().rows.map(row=>row.values),provenance:{kind:"new",filename:null,rowCount:3},audienceConfirmed:true}}))
-  mocks.rpc.mockImplementation((name,params)=>({abortSignal:async()=>{
-   try{return {data:JSON.parse(sql(name==="read_workspace_table_analysis"?`${auth()}select public.read_workspace_table_analysis('${params.p_org}','${params.p_view}');`:command(params.p_command))),error:null}}
-   catch{return {data:null,error:{code:"42501"}}}
-  }}))
+  mocks.rpc.mockImplementation(databaseRpc(1))
  })
  it("uses actual canonical writes, SQL snapshot, tools, model answer and history revalidation",async()=>{
   const answer=await boardAnswer();expect(answer.result?.dependencies?.tableAnalyses).toHaveLength(1)
@@ -262,6 +268,52 @@ describe.skipIf(!url)("actual native SQL snapshot owner",()=>{
   const current=await readTableAnalysisSnapshot(id(1),id(2001),id(1))
   sql(command({action:"edit_cell",organizationId:id(1),viewId:id(2001),requestId:id(2101),rowId:current.rows[0].id,revision:current.rows[0].revision,column:"actual",value:42}))
   await expect(assertResearchSourcesAccessible(context,answer.result!,"history")).rejects.toThrow()
+ })
+ it("enforces native resource, folder and field access on placement and preserves denied or stale writes",()=>{
+  sql(`begin;
+   set local request.jwt.claim.sub='${id(1)}';
+   do $proof$
+   declare
+     org constant uuid:='${id(1)}'; view_id constant uuid:='${id(2001)}'; folder constant uuid:='${id(2052)}';
+     source_table uuid; project uuid; original jsonb; saved jsonb; placed jsonb; card jsonb; bindings jsonb; original_rows jsonb;
+   begin
+     select table_id into strict source_table from public.organization_data_views where id=view_id;
+     select id into strict project from public.organization_projects where org_id=org order by id limit 1;
+     select state into strict original from public.organization_workspace_boards where org_id=org;
+     select jsonb_agg(to_jsonb(r) order by id) into original_rows from public.organization_data_rows r where table_id=source_table;
+     insert into public.project_asset_folder_libraries(project_id) values(project);
+     insert into public.project_asset_folders(project_id,id,name,position,audience,created_by) values(project,folder,'Synthetic restricted folder',0,'restricted',org);
+     insert into public.workspace_source_audiences(org_id,canvas_id) values(org,'default');
+     perform public.native_table_access(org,source_table,0,jsonb_build_array(jsonb_build_object('columnKey',null,'projectId',project,'folderId',folder)));
+     card:=jsonb_build_object('id',gen_random_uuid(),'type','activity','data',jsonb_build_object('widget',jsonb_build_object('kind','data_view','viewId',view_id)));
+     placed:=original||jsonb_build_object('particleGraph',jsonb_build_object('particles',jsonb_build_array(card)));
+     begin
+       update public.organization_workspace_boards set state=placed where org_id=org;
+       raise exception 'Restricted placement accepted';
+     exception when insufficient_privilege then null; end;
+     if (select state from public.organization_workspace_boards where org_id=org) is distinct from original then raise exception 'Board changed on denial'; end if;
+     insert into public.project_folder_workspace_grants(project_id,folder_id,org_id,canvas_id,capability) values(project,folder,org,'default','view');
+     update public.organization_workspace_boards set state=placed where org_id=org returning state into strict saved;
+     if saved is distinct from placed then raise exception 'Expected permitted reference';end if;
+     perform public.native_table_access(org,source_table,1,jsonb_build_array(
+       jsonb_build_object('columnKey',null,'projectId',null,'folderId',null),
+       jsonb_build_object('columnKey','budget','projectId',project,'folderId',folder)));
+     bindings:=public.native_table_access(org,source_table);
+     begin
+       perform public.native_table_access(org,source_table,1,'[{"columnKey":"budget","projectId":null,"folderId":null}]');
+       raise exception 'Stale access change accepted';
+     exception when serialization_failure then null; end;
+     if public.native_table_access(org,source_table) is distinct from bindings then raise exception 'Permissions changed on conflict';end if;
+     delete from public.project_folder_workspace_grants where project_id=project and folder_id=folder;
+     card:=jsonb_set(card,'{id}',to_jsonb(gen_random_uuid()));
+     begin
+       update public.organization_workspace_boards set state=jsonb_set(saved,'{particleGraph,particles}',(saved#>'{particleGraph,particles}')||jsonb_build_array(card)) where org_id=org;
+       raise exception 'Restricted sort field accepted';
+     exception when insufficient_privilege then null; end;
+     if (select state from public.organization_workspace_boards where org_id=org) is distinct from saved
+       or (select jsonb_agg(to_jsonb(r) order by id) from public.organization_data_rows r where table_id=source_table) is distinct from original_rows
+       then raise exception 'Denied placement changed saved data';end if;
+   end $proof$; rollback;`)
  })
  it("covers all pages, matches saved case-insensitive filters, and rejects >500 selected rows",async()=>{
   const current=await readTableAnalysisSnapshot(id(1),id(2001),id(1))
@@ -276,9 +328,7 @@ describe.skipIf(!url)("actual native SQL snapshot owner",()=>{
  it("rechecks the actual member grant after a retained calculation",async()=>{
   sql(`insert into public.organization_memberships(org_id,member_id,role) values('${id(1)}','${id(14)}','staff') on conflict(org_id,member_id) do update set role='staff';`)
   mocks.user.mockResolvedValue({data:{user:{id:id(14)}},error:null})
-  mocks.rpc.mockImplementation((_name,params)=>({abortSignal:async()=>{
-   try{return {data:JSON.parse(sql(`${auth(14)}select public.read_workspace_table_analysis('${params.p_org}','${params.p_view}');`)),error:null}}catch{return {data:null,error:{code:"42501"}}}
-  }}))
+  mocks.rpc.mockImplementation(databaseRpc(14))
   const member={...context,user:{id:id(14)}} as ResearchContext
   mocks.context.mockResolvedValue(member)
   const tools=createKnowledgeTools(member);expect((await tools.execute("read_workspace",args)).results[0]).toHaveProperty("content")

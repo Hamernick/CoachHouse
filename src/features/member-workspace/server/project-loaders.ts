@@ -152,6 +152,7 @@ export async function loadMemberWorkspaceProjectsPage({
           client: organizationView.client,
           durationLabel: organizationView.durationLabel,
           progress: organization.setupProgress,
+          primaryPersonId: organization.orgId,
           primaryPersonName: organization.ownerName,
           primaryPersonAvatarUrl: organization.ownerAvatarUrl,
           taskSummaryLabel: "Tasks",

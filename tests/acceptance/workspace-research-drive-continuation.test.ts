@@ -79,7 +79,7 @@ beforeEach(() => {
     if (!address.startsWith("https://www.googleapis.com/drive/v3/files/")) throw Error("Unexpected network destination")
     if (denied) return new Response("private provider error", { status: 403 })
     if (address.includes("fields=")) return Response.json({ id: section.driveSource.fileId, name: "Governance", mimeType: "application/vnd.google-apps.document",
-      version: providerVersion, modifiedTime: revision, webViewLink: section.driveSource.webViewLink })
+      capabilities: { canDownload: true }, version: providerVersion, modifiedTime: revision, webViewLink: section.driveSource.webViewLink })
     expect(address).toContain("/export?mimeType=text%2Fplain")
     afterBody?.()
     return new Response(body, { headers: { "content-type": "text/plain" } })

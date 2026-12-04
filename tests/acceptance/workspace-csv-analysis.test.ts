@@ -18,6 +18,8 @@ import { runResearchProvider } from "@/features/workspace-ai/server/research-pro
 import { assertInitialResearchRequestFits, hasResearchTableSources } from "@/features/workspace-ai/server/research-provider-request"
 import { researchResultSchema, type KnowledgeRecord } from "@/features/workspace-ai/research-types"
 import { tableAnalysisEvidenceSchema } from "@/lib/workspace/table-analysis-schema"
+import { calculateCsvCategorySummary } from "@/features/workspace-data-views/lib/table-analysis"
+import { requestsUploadedCsvAnalysis } from "@/features/workspace-ai/lib/uploaded-csv-budget"
 import { calculateCsvBudget, calculateCsvCategoryTotal } from "@/features/workspace-data-views"
 import type { ResearchContext } from "@/features/workspace-ai/server/research-context"
 import { graph, particle, ID, WORKSPACE } from "./fixtures/particle-fixtures"
@@ -215,6 +217,21 @@ describe("complete uploaded CSV analysis",()=>{
 const config={tariff:{version:"fixture",model:"fixture",inputMicrodollarsPerMillion:1,cachedMicrodollarsPerMillion:0,outputMicrodollarsPerMillion:1,microdollarsPerCredit:2000},maxSearchCalls:0,maxRounds:3,maxOutputTokens:1500,maxInputBytes:20000,maxCredits:20,maxCost:40000}
 
 describe("complete CSV category totals", () => {
+  it("keeps grouped totals exact and cites original records with quoted newlines", () => {
+    const csv = 'Category,USD,Note\r\nMaterials,0.30,"two\nlines"\r\nTravel,-1.00,bus\r\nMaterials,-0.01,refund\r\n'
+    const summary = calculateCsvCategorySummary(csv)
+    expect(summary.total).toBe("-0.71")
+    expect(summary.groups).toEqual([
+      { category: "Materials", amount: "0.29", rowNumbers: [2, 4] },
+      { category: "Travel", amount: "-1.00", rowNumbers: [3] },
+    ])
+    expect(summary.rows.map(([, start, end]) => csv.slice(start, end))).toEqual([
+      'Materials,0.30,"two\nlines"', "Travel,-1.00,bus", "Materials,-0.01,refund",
+    ])
+    const groups = Array.from({length: 21}, (_, index) => `Group ${index},1`)
+    expect(() => calculateCsvCategorySummary("Category,USD\n"+groups.join("\n"))).toThrow(/categories/)
+    expect(requestsUploadedCsvAnalysis("Show spending by category in March only")).toBe(false)
+  })
   it("sums exact decimals and includes only the contributing CSV records", () => {
     const first = '0.10,"Outreach, city","Two\nlines"'
     const second = '0.20,"Outreach, city",Supplies'

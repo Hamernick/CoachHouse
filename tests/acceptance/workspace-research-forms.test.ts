@@ -27,7 +27,10 @@ import type { ResponseTextDeltaEvent } from "openai/resources/responses/response
 
 const mocks = vi.hoisted(() => ({ context: vi.fn(), read: vi.fn(), load: vi.fn() }))
 vi.mock("@/features/workspace-ai/server/research-context", () => ({ loadResearchContext: mocks.context }))
-vi.mock("@/features/ai-credits", () => ({ readAiRun: mocks.read }))
+vi.mock(import("@/features/ai-credits"), async (original) => ({
+  ...await original(),
+  readAiRun: mocks.read,
+}))
 vi.mock("@/features/workspace-ai/server/knowledge-records", () => ({ knowledgeLoader: () => mocks.load }))
 import { prepareResearchApplication } from "@/features/workspace-ai/server/research-application"
 

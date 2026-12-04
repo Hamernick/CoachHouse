@@ -143,12 +143,14 @@ grant execute on function public.can_write_member_workspace_org(text) to authent
 \ir ../migrations/20261102230000_workspace_data_views.sql
 \ir ../migrations/20261125200000_native_table_columns.sql
 \ir ../migrations/20261125210000_native_budget_grid.sql
+\ir ../migrations/20261126110000_native_worksheet_columns.sql
+\ir ../migrations/20261126113000_native_workbook_import.sql
 create function public.fixture_data_views() returns void language plpgsql as $$
 begin
  perform public.fixture_closure_project_tasks();
  delete from public.organization_memberships where member_id=public.fixture_form_id(18);
  update public.organization_memberships set role='member' where member_id=public.fixture_form_id(14);
- truncate public.organization_data_view_receipts,public.organization_data_views,public.organization_data_rows,public.organization_data_tables;
+ truncate public.organization_data_view_receipts,public.organization_data_views,public.organization_data_rows,public.organization_data_tables cascade;
  delete from public.subscriptions;
  insert into public.subscriptions(user_id,status,stripe_subscription_id,metadata) values(public.fixture_form_id(1),'active','local-paid-one','{}'),(public.fixture_form_id(2),'active','local-paid-two','{}');
 end $$;

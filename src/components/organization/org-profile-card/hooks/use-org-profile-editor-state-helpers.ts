@@ -52,6 +52,7 @@ export function mapOrgProfileFieldErrors(
 
 export function prepareOrgProfileSave(company: OrgProfile, saved: OrgProfile) {
   const payload = prepareCoreDocumentProfileSave(company, saved)
+  delete payload.coreDocumentsUnavailable
   for (const key of Object.keys(payload) as Array<keyof typeof payload>) {
     if (["expectedOrganizationId", "expectedProfileRevision", "coreDocumentPublication", "narrativeRevisions"].includes(key)) continue
     if (JSON.stringify(company[key as keyof OrgProfile]) === JSON.stringify(saved[key as keyof OrgProfile])) delete payload[key]

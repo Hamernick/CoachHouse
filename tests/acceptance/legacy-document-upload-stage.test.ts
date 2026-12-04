@@ -26,7 +26,7 @@ describe("durable legacy upload stage transport", () => {
       p_org: orgId, p_kind: "w9", p_path: path, p_size: 3, p_actor: orgId, p_support: true,
     })
     expect(mocks.rpc.mock.invocationCallOrder[0]).toBeLessThan(mocks.upload.mock.invocationCallOrder[0])
-    expect(mocks.upload).toHaveBeenCalledExactlyOnceWith(path, Buffer.from("PDF"), { contentType: "application/pdf" })
+    expect(mocks.upload).toHaveBeenCalledExactlyOnceWith(path, Buffer.from("PDF"), { contentType: "application/pdf", cacheControl: "0" })
   })
   it.each(["lost", "denied", "malformed", "foreign", "committed"])("does not send bytes after a %s reservation response", async mode => {
     mocks.rpc.mockImplementation(async () => {

@@ -1,4 +1,6 @@
 import "server-only"
+import {grantCanvasPlanPlaceholder} from "@/lib/workspace/managed-grant-plan"
+import {withManagedGrantPlan} from "./managed-grant-plan"
 import { withResearchEditableForms } from "./research-form-edit-context"
 import { isResearchReply } from "../lib/research-response"
 import { researchPlacementSchema } from "../lib/research-placement"
@@ -14,6 +16,7 @@ import { assertResearchProvenance, assertResearchSourcesAccessible } from "./res
 import { applyResearchDraft, researchDraftSchema } from "../lib/research-draft"
 import { assertResearchCapabilities } from "../lib/research-capabilities"
 import { assertResearchOutputAvailability } from "./research-output-config"
+import { assertManagedCanvasPlanAccess } from "./managed-canvas-plan"
 import { requireResearchOutputDraft } from "./research-output-draft"
 import { inspectResearchDataViewEffects } from "./research-data-view-effects"
 import { researchFormTargetSchema } from "../research-types"
@@ -67,14 +70,18 @@ export async function loadResearchApplication(input: unknown) {
       run.target.organizationId !== request.organizationId || run.target.mode !== request.target?.mode || run.target.objectiveId !== request.objectiveId ||
       run.target.userId !== context.user.id || run.target.canvasId !== context.canvasId)
     throw new Error("This research is unavailable for this objective.")
-  const result = researchResultSchema.parse(JSON.parse(run.proposal))
+  const stored = researchResultSchema.parse(JSON.parse(run.proposal))
+  const fromGrantNotices = run.target.mode === "new_objective" && run.target.runtime === "managed_chat" && stored.summary === grantCanvasPlanPlaceholder
+  const result = fromGrantNotices ? researchResultSchema.parse(await withManagedGrantPlan(context,run.id,stored)) : stored
   if (isResearchReply(result)) throw new Error("Chat replies cannot be added to the board.")
+  if (run.target.mode === "new_objective" && run.target.runtime === "managed_chat")
+    await assertManagedCanvasPlanAccess(run.id, request.organizationId, context.user.id, context.canvasId)
   assertResearchProvenance(result, run.id, run.target)
-  return { request, context, run, result }
+  return { request, context, run, result, fromGrantNotices }
 }
 
 export async function prepareResearchApplication(input: unknown, { prepareSources = false } = {}) {
-  const { request, context, run, result } = await loadResearchApplication(input)
+  const { request, context, run, result, fromGrantNotices } = await loadResearchApplication(input)
   const edited = applyResearchDraft(result, request.draft)
   const operations = researchPlanOperations(context.graph, edited, context.user.id, new Date().toISOString(), randomUUID, "placement" in request ? request.placement : undefined)
   const objectiveId = operations.flatMap(operation => operation.kind === "put_particle" && operation.particle.type === "objective" ? [operation.particle.id] : [])[0]
@@ -91,12 +98,13 @@ export async function prepareResearchApplication(input: unknown, { prepareSource
     if (stagedFormEdits.some(edit => eligible.editableForms?.get(`particle:${edit.particleId}`)?.expectedRevision !== edit.expectedRevision))
       throw new Error("This form is unavailable for AI edits. Reopen its current editor.")
   }
-  await assertResearchSourcesAccessible(context, result)
+  // The grant receipt binds public-only inputs. The native graph compiler checks the exact target revision.
+  await assertResearchSourcesAccessible(context, result, fromGrantNotices ? "history" : "apply")
   if (dataViews) {
     await requireResearchOutputDraft(result, context.user.id, request.draft)
-    if (!prepareSources && (await inspectResearchDataViewEffects(edited)).some(effect => effect.status !== "created"))
+    if (!prepareSources && (await inspectResearchDataViewEffects(edited, context.canvasId)).some(effect => effect.status !== "created"))
       throw new Error("Some source effects are not confirmed. Recover the saved views before adding this plan.")
   }
   const batch: ParticleBatch = { id: randomUUID(), workspaceId: request.organizationId, baseRevision: context.graph.revision, requireExactRevision: true, operations }
-  return { context, batch, runId: run.id, objectiveId, sourceResult: edited }
+  return { context, batch, runId: run.id, objectiveId, sourceResult: edited, fromGrantNotices }
 }

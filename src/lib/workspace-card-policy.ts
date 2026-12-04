@@ -1,5 +1,3 @@
-import { WORKSPACE_MAP_FEATURE_ENABLED } from "@/lib/workspace-map-feature"
-
 export const WORKSPACE_DEPRECATED_CARD_IDS = [
   "brand-kit",
   "atlas",
@@ -32,20 +30,18 @@ export function isWorkspaceRestVisibleCardId(cardId: string) {
   return (WORKSPACE_REST_VISIBLE_CARD_IDS as readonly string[]).includes(cardId)
 }
 
-export function resolveWorkspaceAlwaysHiddenCardIds() {
-  const deprecatedHiddenCardIds = WORKSPACE_MAP_FEATURE_ENABLED
-    ? (["brand-kit"] as const)
-    : (["brand-kit", "atlas"] as const)
+export function isRemovedWorkspaceCard(cardId: string) {
+  return resolveWorkspaceAlwaysHiddenCardIds().some(id => id === cardId)
+}
 
-  return [
-    ...deprecatedHiddenCardIds,
-    ...WORKSPACE_TEMPORARILY_UNAVAILABLE_CARD_IDS,
-  ] as const
+export function resolveWorkspaceAlwaysHiddenCardIds() {
+  return ["brand-kit", "economic-engine", "atlas", "accelerator", "roadmap", "calendar", "communications"] as const
 }
 
 export function resolveWorkspaceDefaultHiddenCardIds() {
   return [
-    ...resolveWorkspaceAlwaysHiddenCardIds(),
+    ...WORKSPACE_DEPRECATED_CARD_IDS,
+    ...WORKSPACE_TEMPORARILY_UNAVAILABLE_CARD_IDS,
     ...WORKSPACE_OPTIONAL_DEFAULT_HIDDEN_CARD_IDS,
   ] as const
 }

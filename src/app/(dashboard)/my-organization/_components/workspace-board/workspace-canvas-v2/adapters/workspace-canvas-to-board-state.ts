@@ -13,6 +13,7 @@ export function applyWorkspaceCanvasOrgNodePositionToBoardState({
     node.id === "organization-overview"
       ? {
           ...node,
+          ...(node.x !== position.x || node.y !== position.y ? { resizeReturn: undefined } : {}),
           x: position.x,
           y: position.y,
         }

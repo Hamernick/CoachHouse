@@ -347,3 +347,97 @@ test('collapsed matches do not queue reads and reopen retains the loaded session
  await expect(page.getByRole('textbox',{name:'Public opportunity keywords'})).toBeEnabled()
  expect(await readCount()).toBe(2)
 })
+
+test("private application budget edits a cent amount and reopens against the cited notice", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-11-15T12:00:00Z"))
+  const noticeUrl = "https://www.grants.gov/search-results-detail/123"
+  let requestedCents = 20000
+  let writes = 0
+  let denied = false
+  await page.route("**/fixture-application-budget", async route => {
+    const { action, input } = route.request().postDataJSON()
+    if (denied) return route.fulfill({ json: { error: "The application budget is unavailable." } })
+    if (action === "save") {
+      expect(input.updatedAt).toBe("2026-12-01T12:00:00.123456Z")
+      requestedCents = input.budget.requestedCents
+      writes++
+    }
+    return route.fulfill({ json: { reviewRequired: false, draft: {
+      budget: { requestedCents, currency: "USD", period: null, eligibleUnfundedCost: { state: "unknown" }, matchingFunds: { state: "known", cents: 0 } },
+      budgetSource: { updatedAt: writes ? "2026-12-02T12:00:00.000003Z" : "2026-12-01T12:00:00.123456Z" },
+      notice: { url: noticeUrl },
+    } } })
+  })
+  await page.goto("/?matching")
+  await page.getByRole("button", { name: "Opportunities for Workshop" }).click()
+  await page.getByRole("textbox", { name: "Public opportunity keywords" }).fill("community")
+  await page.getByRole("button", { name: "Find", exact: true }).click()
+  await page.getByRole("button", { name: "Save match Fictional opportunity — browser test", exact: true }).click()
+  const open = page.getByRole("button", { name: "Open application budget", exact: true })
+  await open.click()
+  const budget = page.getByRole("region", { name: "Application budget" })
+  await expect(budget.getByRole("textbox", { name: "Matching funds" })).toHaveValue("0.00")
+  await expect(budget.getByRole("textbox", { name: "Eligible unfunded costs" })).toHaveValue("")
+  await budget.getByRole("textbox", { name: "Proposed request" }).fill("300.01")
+  await budget.getByRole("button", { name: "Save budget" }).click()
+  await expect(budget.getByRole("status")).toHaveText("Budget saved.")
+  await budget.getByRole("button", { name: "Close" }).click()
+  await open.click()
+  await expect(budget.getByRole("textbox", { name: "Proposed request" })).toHaveValue("300.01")
+  await expect(budget.getByRole("link", { name: "Official funding notice" })).toHaveAttribute("href", noticeUrl)
+  await budget.getByRole("button", { name: "Close" }).click()
+  denied = true
+  await open.click()
+  await expect(page.getByRole("alert")).toHaveText("The application budget is unavailable.")
+  await expect(budget).toHaveCount(0)
+  expect(writes).toBe(1)
+})
+
+test("saved application attaches a chosen version, reopens its file and removes only the attachment", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-11-15T12:00:00Z"))
+  const version = { fileId: "80000000-0000-4000-8000-000000000010", versionId: "80000000-0000-4000-8000-000000000011",
+    sequence: 2, title: "Orientation grant", format: "pptx", sha256: "b".repeat(64) }
+  let attached = false
+  let matchId: string | undefined
+  await page.route("**/fixture-application-files", route => {
+    const { action, input } = route.request().postDataJSON()
+    expect(input.matchId).toMatch(/^[\da-f-]{36}$/)
+    if (matchId) expect(input.matchId).toBe(matchId)
+    matchId = input.matchId
+    if (action === "list" || action === "choices") return route.fulfill({ json: {
+      files: attached === (action === "list") ? [version] : [], after: null,
+    } })
+    expect(input.fileId).toBe(version.fileId)
+    expect(input.versionId).toBe(version.versionId)
+    if (action === "open") {
+      expect(attached).toBe(true)
+      return route.fulfill({ json: { filename: "orientation.pptx", bytes: [4, 5], contentType: "application/octet-stream" } })
+    }
+    attached = action === "attach"
+    return route.fulfill({ json: action === "remove" ? { removed: true } : version })
+  })
+  await page.goto("/?matching")
+  const matches = page.getByRole("button", { name: "Opportunities for Workshop" })
+  await matches.click()
+  await page.getByRole("textbox", { name: "Public opportunity keywords" }).fill("community")
+  await page.getByRole("button", { name: "Find", exact: true }).click()
+  await page.getByRole("button", { name: "Save match Fictional opportunity — browser test", exact: true }).click()
+  const toggle = page.getByRole("button", { name: "Supporting files", exact: true })
+  await toggle.click()
+  const files = page.getByRole("region", { name: "Supporting files" })
+  await expect(files).toContainText("No files attached.")
+  await files.getByRole("button", { name: "Attach saved file" }).click()
+  await expect(files).toContainText("Orientation grant · PPTX · v2")
+  await files.getByRole("button", { name: "Attach", exact: true }).click()
+  await expect(files.getByRole("button", { name: "Download" })).toBeVisible()
+  await page.reload()
+  await matches.click()
+  await toggle.click()
+  const downloaded = page.waitForEvent("download")
+  await files.getByRole("button", { name: "Download" }).click()
+  expect((await downloaded).suggestedFilename()).toBe("orientation.pptx")
+  await files.getByRole("button", { name: "Remove" }).click()
+  await expect(files).toContainText("No files attached.")
+  await files.getByRole("button", { name: "Attach saved file" }).click()
+  await expect(files).toContainText("Orientation grant · PPTX · v2")
+})

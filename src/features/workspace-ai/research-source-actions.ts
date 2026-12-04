@@ -44,7 +44,7 @@ export async function readWorkspaceResearchSourceEffects(input: unknown) {
     const edited = applyResearchDraft(loaded.result, checkpoint.draft ?? undefined)
     const planApplied = loaded.context.graph.particles.some(item => item.type === "objective" &&
       [...(item.data.planning?.plans ?? []), ...(item.data.planning?.proposals ?? [])].some(plan => plan.researchRunId === loaded.run.id))
-    return researchSourceEffectsSchema.parse({ effects: await inspectResearchDataViewEffects(edited), planApplied })
+    return researchSourceEffectsSchema.parse({ effects: await inspectResearchDataViewEffects(edited, loaded.context.canvasId), planApplied })
   } catch { return { error: "Saved source effects could not be verified. No effects were run. Retry after restoring access." } }
 }
 
@@ -57,7 +57,7 @@ export async function applyWorkspaceResearchSourceEffects(input: unknown) {
     const draft = checkpoint.draft ?? createResearchDraft(loaded.result)
     const prepared = await prepareResearchApplication({ ...application, draft }, { prepareSources: true })
     // An already-applied plan is recovery only, even if a capability was disabled.
-    const effects = prepared.batch ? await applyResearchDataViewEffects(prepared.sourceResult) : await inspectResearchDataViewEffects(prepared.sourceResult)
+    const effects = prepared.batch ? await applyResearchDataViewEffects(prepared.sourceResult, prepared.context.canvasId) : await inspectResearchDataViewEffects(prepared.sourceResult, prepared.context.canvasId)
     return researchSourceEffectsSchema.parse({ effects, planApplied: prepared.batch === null })
   } catch { return { error: "Source application could not be verified. Earlier source effects may already be saved. Check status before retrying the same draft." } }
 }

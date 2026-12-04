@@ -84,7 +84,7 @@ export function WorkspaceMemberOptionRow({
 }) {
   return (
     <span className="flex min-w-0 flex-1 items-center gap-2">
-      <Avatar className="border-border/60 size-7 shrink-0 border">
+      <Avatar presenceKey={`user:${option.id}`} className="border-border/60 size-7 shrink-0 border">
         {option.avatarUrl ? (
           <AvatarImage src={option.avatarUrl} alt={option.primary} />
         ) : null}

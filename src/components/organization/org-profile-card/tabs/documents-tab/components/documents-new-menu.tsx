@@ -46,11 +46,6 @@ const NATIVE_CREATION_ITEMS = [
     href: "https://slides.new",
     icon: IconPresentation,
   },
-  {
-    label: "Folder",
-    href: "https://drive.google.com/drive/my-drive",
-    icon: IconFolder,
-  },
 ] as const
 
 type Props = {
@@ -59,8 +54,9 @@ type Props = {
   editMode: boolean
   driveConnected: boolean
   drivePending: boolean
+  onCreateFolder?: () => void
   creatingNote?: boolean
-  onCreateNote?: () => Promise<void>
+  onCreateNote?: () => void
   onUploadFiles: (files: File[]) => Promise<void>
   onGoogleDrive: () => void
 }
@@ -71,6 +67,7 @@ export function DocumentsNewMenu({
   editMode,
   driveConnected,
   drivePending,
+  onCreateFolder,
   creatingNote = false,
   onCreateNote,
   onUploadFiles,
@@ -116,6 +113,7 @@ export function DocumentsNewMenu({
           align="end"
           className="w-[min(16rem,calc(100vw-2rem))] rounded-xl p-1.5 shadow-xl dark:border-white/10 dark:bg-[#303030]"
         >
+          {onCreateFolder && <DropdownMenuItem onSelect={onCreateFolder} className="min-h-11 rounded-lg sm:min-h-9"><IconFolder aria-hidden />Folder</DropdownMenuItem>}
           {onCreateNote && <DropdownMenuItem disabled={creatingNote} aria-busy={creatingNote}
             className="min-h-11 rounded-lg text-base sm:min-h-9 sm:text-sm" onSelect={() => void onCreateNote()}>
             {creatingNote ? <IconLoader2 aria-hidden className="size-4 animate-spin motion-reduce:animate-none" /> : <IconNote aria-hidden className="size-4" />}

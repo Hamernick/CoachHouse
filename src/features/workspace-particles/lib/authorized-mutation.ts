@@ -2,6 +2,7 @@ import { DEFAULT_PROGRESS, summarizePlanWork } from "./particle-progress"
 import { particlePlanningPermissionError, type PlanningActor } from "./particle-plan-authority"
 import type { Json } from "@/lib/supabase"
 import type {
+  ParticleBoardMove,
   ParticleCommit,
   ParticleFailureCode,
   ParticleResult,
@@ -33,6 +34,7 @@ export async function prepareAuthorizedParticleMutation({
   now,
   planningActor,
   authorizedResearch,
+  allowBoardMoves = false,
 }: {
   input: unknown
   workspaceId: string
@@ -40,7 +42,8 @@ export async function prepareAuthorizedParticleMutation({
   now: string
   planningActor?: PlanningActor
   authorizedResearch?: { runId: string; objectiveId: string }
-}): Promise<ParticleResult<(stored: Json | undefined) => ParticleCommit>> {
+  allowBoardMoves?: boolean
+}): Promise<ParticleResult<(stored: Json | undefined) => ParticleCommit> & { boardMoves?: ParticleBoardMove[] }> {
   if (!canEdit)
     return {
       ok: false,
@@ -55,15 +58,20 @@ export async function prepareAuthorizedParticleMutation({
       code: "scope",
       error: "Particle operation belongs to another workspace.",
     }
+  const boardMoves = prepared.value.batch.boardMoves
+  if (boardMoves && !allowBoardMoves)
+    return { ok: false, code: "unsupported", error: "Board moves require the workspace Board writer." }
   return {
     ok: true,
+    ...(boardMoves ? { boardMoves } : {}),
     value: (stored) => {
       const graph = readParticleGraph(stored, workspaceId)
       if (!graph.ok) throw new ParticleMutationError(graph.code, graph.error)
       const result = applyPreparedParticleBatch(
         graph.value,
         prepared.value,
-        now
+        now,
+        allowBoardMoves
       )
       if (!result.ok) throw new ParticleMutationError(result.code, result.error)
       if (!result.value.replayed) {

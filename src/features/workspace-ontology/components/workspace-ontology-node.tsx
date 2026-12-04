@@ -34,6 +34,7 @@ import type {
 import { WorkspaceOntologyList } from "./workspace-ontology-list"
 
 export type WorkspaceOntologyNodeData = {
+  embedded?: boolean
   kind: "workspace-ontology"
   node: WorkspaceOntologyProjectedNode
   detailLevel: WorkspaceOntologyDetailLevel
@@ -84,10 +85,13 @@ const STATUS_META = {
   },
 } as const
 
-export const WorkspaceOntologyNode = memo(function WorkspaceOntologyNode({
+export const WorkspaceOntologyNode = memo(function WorkspaceOntologyNode(props: NodeProps<ReactFlowNode<WorkspaceOntologyNodeData>>) {
+  return <WorkspaceOntologyContent data={props.data} selected={props.selected} />
+})
+export function WorkspaceOntologyContent({
   data,
   selected,
-}: NodeProps<ReactFlowNode<WorkspaceOntologyNodeData>>) {
+}: { data: WorkspaceOntologyNodeData; selected?: boolean }) {
   const {
     node,
     detailLevel,
@@ -193,7 +197,7 @@ export const WorkspaceOntologyNode = memo(function WorkspaceOntologyNode({
   const content =
     node.presentation === "list" ? (
       <WorkspaceNodeFrameSurface className="flex h-full flex-col gap-2 overflow-visible">
-        <WorkspaceNodeFrameHeader className="min-h-8 items-center gap-2 px-2">
+        {!data.embedded && <WorkspaceNodeFrameHeader className="min-h-8 items-center gap-2 px-2">
           <span className="border-border/60 bg-background text-muted-foreground relative grid size-8 shrink-0 place-items-center rounded-xl border shadow-xs">
             <CategoryIcon className="size-4" aria-hidden="true" />
           </span>
@@ -212,7 +216,7 @@ export const WorkspaceOntologyNode = memo(function WorkspaceOntologyNode({
               ).length
             }
           </span>
-        </WorkspaceNodeFrameHeader>
+        </WorkspaceNodeFrameHeader>}
         <WorkspaceNodeFrameBody className="min-h-0 flex-1 overflow-visible">
           <WorkspaceOntologyList
             activeItemId={data.activeItemId}
@@ -224,7 +228,7 @@ export const WorkspaceOntologyNode = memo(function WorkspaceOntologyNode({
       </WorkspaceNodeFrameSurface>
     ) : (
       <WorkspaceNodeFrameSurface className="flex h-full flex-col gap-2 overflow-visible">
-        <WorkspaceNodeFrameHeader className="min-h-8 items-center gap-2 px-2">
+        {!data.embedded && <WorkspaceNodeFrameHeader className="min-h-8 items-center gap-2 px-2">
           <span className="border-border/60 bg-background text-muted-foreground relative grid size-8 shrink-0 place-items-center rounded-xl border shadow-xs">
             <CategoryIcon className="size-4" aria-hidden="true" />
           </span>
@@ -234,7 +238,7 @@ export const WorkspaceOntologyNode = memo(function WorkspaceOntologyNode({
           >
             {node.label}
           </p>
-        </WorkspaceNodeFrameHeader>
+        </WorkspaceNodeFrameHeader>}
         <WorkspaceNodeFrameBody className="min-h-0 flex-1 overflow-visible">
           {actionSurface}
         </WorkspaceNodeFrameBody>
@@ -252,6 +256,8 @@ export const WorkspaceOntologyNode = memo(function WorkspaceOntologyNode({
     }
     return () => nodeElement.removeAttribute("aria-expanded")
   }, [expanded, node.hasChildren])
+
+  if (data.embedded) return content
 
   return (
     <div
@@ -341,6 +347,6 @@ export const WorkspaceOntologyNode = memo(function WorkspaceOntologyNode({
       </WorkspaceNodeFrameRoot>
     </div>
   )
-})
+}
 
 WorkspaceOntologyNode.displayName = "WorkspaceOntologyNode"

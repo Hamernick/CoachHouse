@@ -378,6 +378,7 @@ test("budget previews save edited cells by keyboard Add and pointer drag, then r
     expect(drag).toMatchObject({ runId: entries[1].id, audienceConfirmed: true, positionMode: "manual", draft: {
       columns: expect.arrayContaining([{ key: "column_4", label: "Column F", type: "text" }]),
     } })
+    if (drag.draft.kind !== "budget_table") throw new Error("Expected a budget placement.")
     expect(drag.draft.rows).toHaveLength(12)
     expect(drag.draft.rows[11]).toEqual({ column_4: "0007" })
     expect(drag.position.x).toBeCloseTo(drop.x, 0)
@@ -414,5 +415,158 @@ test("budget previews save edited cells by keyboard Add and pointer drag, then r
     expect(issues).toEqual([])
   } finally {
     database.close()
+  }
+})
+
+test("particle corner actions stay outside the card and add one reference to the draft", async ({ page }) => {
+  const particle = { id: "00000000-0000-4000-8000-000000000001", workspaceId: "00000000-0000-4000-8000-000000000020",
+    title: "Workshop", type: "activity", revision: 3, status: "backlog", size: "medium", locked: false, positionMode: "manual",
+    createdAt: "2026-11-29T00:00:00Z", updatedAt: "2026-11-29T00:00:00Z", position: { x: 45, y: 90 }, data: { template: "task", steps: [] } }
+  await page.route("**/__fixture/budget-table/board", route => route.fulfill({ json: { workspaceId: particle.workspaceId,
+    schemaVersion: 1, revision: 3, rootId: null, minimumBaseRevision: 0, receipts: [], particles: [particle], connections: [] } }))
+  await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
+  await page.route("**/__fixture/quote", route => route.fulfill({ json: { maximumCredits: 10, availableCredits: 30, tariffVersion: "fixture-v1" } }))
+  await page.goto("/budget-table.html?corner-actions&chat=managed&staging-quote")
+  const input = page.getByRole("textbox", { name: "Message", exact: true })
+  await input.fill("Tell me about")
+  const frame = page.locator("[data-particle-frame]")
+  const actions = page.getByRole("button", { name: "Actions for Workshop" })
+  const add = page.getByRole("button", { name: "Add Workshop to chat" })
+  const edit = page.getByRole("button", { name: "Edit Workshop", exact: true })
+  const resize = page.getByRole("slider", { name: "Resize Workshop" })
+  await page.mouse.move(0, 0)
+  await expect(resize).toHaveCSS("opacity", "0")
+  const handle = page.locator(".react-flow__node .react-flow__handle.source").first()
+  await expect(handle).toHaveCSS("opacity", "0")
+  await frame.hover()
+  await expect(handle).toHaveCSS("opacity", "1")
+  await page.mouse.move(0, 0)
+  await expect(handle).toHaveCSS("opacity", "0")
+  await frame.hover()
+  await expect(resize).toHaveCSS("opacity", "1")
+  await expect(page.locator(".react-flow__node.selected")).toHaveCount(0)
+  await expect(add).toBeVisible()
+  const [card, menu, reference, pencil] = await Promise.all([frame, actions, add, edit].map(el => el.boundingBox()))
+  expect(menu!.y + menu!.height).toBeLessThanOrEqual(card!.y)
+  const cornerX = card!.x + card!.width
+  expect(menu!.x + menu!.width / 2).toBeLessThan(cornerX)
+  expect(reference!.x + reference!.width / 2).toBeGreaterThan(cornerX)
+  expect(reference!.y + reference!.height / 2).toBeLessThan(card!.y)
+  expect(pencil!.x).toBeGreaterThan(cornerX)
+  expect(pencil!.y).toBeGreaterThan(card!.y)
+  expect(pencil!.y).toBeGreaterThan(reference!.y)
+  const editX = pencil!.x + pencil!.width / 2
+  const editY = pencil!.y + pencil!.height / 2
+  await page.mouse.move(cornerX - 12, editY)
+  await page.mouse.move((cornerX + pencil!.x) / 2, editY, { steps: 8 })
+  await expect(edit.locator("..")).toHaveCSS("pointer-events", "auto")
+  await page.mouse.move(editX, editY, { steps: 8 })
+  await page.mouse.click(editX, editY)
+  const opened = page.getByLabel("Opened particle")
+  await expect(opened).toHaveText(`${particle.id}:edit`)
+  await actions.click()
+  await expect(page.getByRole("menuitem", { name: /Edit details/ })).toBeVisible()
+  await page.getByRole("menuitem", { name: "Share…" }).click()
+  await expect(opened).toHaveText(`${particle.id}:share`)
+  await add.click()
+  await expect(input).toHaveValue("Tell me about @{Workshop} ")
+  await expect(input).toBeFocused()
+  await add.click()
+  await expect(input).toHaveValue("Tell me about @{Workshop} ")
+  await input.fill("Review")
+  await page.getByRole("button", { name: "Select Planning group" }).focus()
+  const group = page.getByRole("button", { name: "Add Planning group to chat" })
+  await group.click()
+  await expect(input).toHaveValue("Review Planning (@{Workshop}) ")
+  await page.getByRole("button", { name: "Select Planning group" }).focus()
+  await group.click()
+  await expect(input).toHaveValue("Review Planning (@{Workshop}) ")
+  let content: unknown
+  await page.route("**/api/workspace-ai/chatkit", route => {
+    content = route.request().postDataJSON().params.input.content
+    return route.fulfill({ status: 503, body: "Fixture stopped after capturing the request" })
+  })
+  await input.press("Enter")
+  await expect.poll(() => content).toContainEqual({ type: "input_tag", id: `particle:${particle.id}`, data: { revision: "3" } })
+})
+
+test("Table removal preserves the draft and composer menus while the canvas save is pending", async ({ page }) => {
+  const workspaceId = "00000000-0000-4000-8000-000000000020"
+  const id = "00000000-0000-4000-8000-000000000001"
+  const particle = { id, workspaceId, title: "Table", type: "activity", revision: 3, status: "backlog",
+    size: "medium", locked: false, positionMode: "manual", position: { x: 45, y: 90 },
+    data: { template: "task", steps: [], widget: { kind: "data_view", viewId: id } },
+    createdAt: "2026-11-29T00:00:00Z", updatedAt: "2026-11-29T00:00:00Z" }
+  await page.route("**/__fixture/budget-table/board", route => route.fulfill({ json: { workspaceId,
+    schemaVersion: 1, revision: 3, rootId: null, minimumBaseRevision: 0, receipts: [], particles: [particle], connections: [] } }))
+  await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
+  await page.route("**/__fixture/quote", route => route.fulfill({ json: { maximumCredits: 10, availableCredits: 30, tariffVersion: "fixture-v1" } }))
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route("**/__fixture/budget-table/commit", async route => {
+    const { operations } = route.request().postDataJSON()
+    await held
+    await route.fulfill({ json: { ok: true, value: { replayed: false, inverse: [], graph: {
+      workspaceId, schemaVersion: 1, revision: 4, rootId: null, minimumBaseRevision: 0, receipts: [],
+      particles: [{ ...operations[0].particle, revision: 4 }], connections: [],
+    } } } })
+  })
+  await page.goto("/budget-table.html?corner-actions&context-pickers&chat=managed&staging-quote")
+  const editor = page.getByRole("textbox", { name: "Message", exact: true })
+  const send = page.getByRole("button", { name: "Send message" })
+  await editor.fill("Keep this draft")
+  await expect(send).toBeEnabled()
+  const remove = page.getByRole("menuitem", { name: "Remove from canvas" })
+  await page.getByRole("heading", { name: "Table", exact: true }).click({ button: "right" })
+  await expect(remove).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(page.getByLabel("Opened particle")).toBeEmpty()
+  await page.getByRole("button", { name: "Actions for Table" }).click()
+  const started = page.waitForRequest("**/__fixture/budget-table/commit")
+  await remove.click()
+  await started
+  try {
+    await expect(page.getByRole("heading", { name: "Table", exact: true })).toHaveCount(0)
+    await expect(send).toBeDisabled()
+    await page.getByRole("button", { name: "Add files and more", exact: true }).click()
+    await expect(page.getByRole("menuitem", { name: "Attach a file" })).toBeVisible()
+    await page.keyboard.press("Escape")
+    await page.getByRole("button", { name: "Objectives", exact: true }).click()
+    await expect(page.getByRole("dialog", { name: "Choose objective" })).toBeVisible()
+    await page.keyboard.press("Escape")
+    await editor.fill("Draft updated while saving")
+  } finally { release() }
+  await expect(send).toBeEnabled()
+  await expect(editor).toHaveValue("Draft updated while saving")
+})
+
+test("particle and group resize grips scale with the canvas corner buttons", async ({ page }) => {
+  const particle = { id: "00000000-0000-4000-8000-000000000001", workspaceId: "00000000-0000-4000-8000-000000000020",
+    title: "Workshop", type: "activity", revision: 3, status: "backlog", size: "medium", locked: false, positionMode: "manual",
+    createdAt: "2026-11-29T00:00:00Z", updatedAt: "2026-11-29T00:00:00Z", position: { x: 45, y: 90 }, data: { template: "task", steps: [] } }
+  await page.route("**/__fixture/budget-table/board", route => route.fulfill({ json: { workspaceId: particle.workspaceId,
+    schemaVersion: 1, revision: 3, rootId: null, minimumBaseRevision: 0, receipts: [], particles: [particle], connections: [] } }))
+  await page.goto("/budget-table.html?corner-actions&resize-zoom")
+  const resize = page.getByRole("slider", { name: "Resize Workshop" })
+  await expect(resize).toHaveCount(1)
+  const groupGrip = page.getByRole("button", { name: "Resize Planning group" })
+  const canvas = page.getByRole("region", { name: "Workspace canvas" })
+  const zoom = () => canvas.locator(".react-flow__viewport").evaluate(el => new DOMMatrix(getComputedStyle(el).transform).a)
+  const area = (await canvas.boundingBox())!
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2)
+  for (const delta of [-450, 900]) {
+    await page.mouse.wheel(0, delta)
+    await expect.poll(zoom)[delta < 0 ? "toBeGreaterThan" : "toBeLessThan"](delta < 0 ? 1.4 : 0.85)
+    for (const handle of [resize, groupGrip]) {
+      for (const [element, size] of [[handle, 44], [handle.locator("svg"), 28]] as const) {
+        const { width, height, buttonScale } = await element.evaluate(el => {
+          const button = el.closest(".react-flow")!.querySelector<HTMLElement>('[aria-label="Actions for Workshop"]')!
+          const { width, height } = el.getBoundingClientRect()
+          return { width, height, buttonScale: button.getBoundingClientRect().width / button.offsetWidth }
+        })
+        expect(width).toBeCloseTo(size * buttonScale, 1)
+        expect(height).toBeCloseTo(size * buttonScale, 1)
+      }
+    }
   }
 })

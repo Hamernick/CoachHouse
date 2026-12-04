@@ -6,6 +6,12 @@ const starterWorkspaces = [
   { id: "15ef1a52-7afd-4a82-8dfb-9dc90aa6d403", name: "Finance" },
 ] as const
 
+export function isStarterWorkspace(id: string | null) {
+  return id === null || starterWorkspaces.some(workspace => workspace.id === id.toLowerCase())
+}
+
+export const starterWorkspaceDeleteError = "Starting workspaces cannot be deleted."
+
 export function createStarterWorkspaceCatalog(now = new Date().toISOString()) {
   return {
     version: 1 as const,

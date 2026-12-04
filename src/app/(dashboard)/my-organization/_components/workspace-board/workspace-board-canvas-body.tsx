@@ -14,6 +14,7 @@ import type {
 
 import { WorkspaceBoardFlowSurface } from "./workspace-board-flow-surface"
 import { WorkspaceBoardInitialOnboardingSurface } from "./workspace-board-initial-onboarding-surface"
+import { WorkspaceTeamSidebarProvider } from "./workspace-team-sidebar"
 import { WorkspaceBoardTeamAccessHeaderAction } from "./workspace-board-team-access-header-action"
 import { resolveWorkspaceJourneyGuideState } from "./workspace-board-journey"
 import type {
@@ -36,7 +37,6 @@ export function WorkspaceBoardCanvasBody({
   allowEditing,
   boardState,
   invites,
-  cursorConnectionState,
   rightRailCurrentUser,
   layoutFitRequestKey,
   acceleratorFocusRequestKey,
@@ -66,8 +66,6 @@ export function WorkspaceBoardCanvasBody({
   onConnectCards,
   onDisconnectConnection,
   onDisconnectAllConnections,
-  onResetDefaultConnections,
-  onCursorConnectionStateChange,
   onTutorialCompletionExitHandled,
 }: {
   initialOnboardingActive: boolean
@@ -75,7 +73,6 @@ export function WorkspaceBoardCanvasBody({
   allowEditing: boolean
   boardState: WorkspaceBoardState
   invites: WorkspaceCollaborationInvite[]
-  cursorConnectionState: "connecting" | "live" | "degraded"
   rightRailCurrentUser: {
     id: string
     name: string
@@ -112,13 +109,10 @@ export function WorkspaceBoardCanvasBody({
   onConnectCards: (source: WorkspaceCardId, target: WorkspaceCardId) => void
   onDisconnectConnection: (connectionId: string) => void
   onDisconnectAllConnections: () => void
-  onResetDefaultConnections: () => void
-  onCursorConnectionStateChange: (
-    state: "connecting" | "live" | "degraded"
-  ) => void
   onTutorialCompletionExitHandled: () => void
 }) {
   const router = useRouter()
+  const roomName = `org:${seed.orgId}:workspace${boardState.workspaceCanvasId ? `:${boardState.workspaceCanvasId}` : ""}`
   const canvasState = useMemo(() => ({
     ...boardState,
     onboardingFlow: { ...boardState.onboardingFlow, active: false },
@@ -136,12 +130,15 @@ export function WorkspaceBoardCanvasBody({
   }
 
   return (
-    <>
+    <WorkspaceTeamSidebarProvider>
       <WorkspaceBoardTeamAccessHeaderAction
+        key={seed.orgId}
+        organizationId={seed.orgId}
         canInvite={seed.canInviteCollaborators}
         members={seed.members}
+        contacts={organizationEditorData.people}
+        canEditContacts={workspaceDataDrawerCanEdit && organizationEditorData.canEdit}
         invites={invites}
-        realtimeState={cursorConnectionState}
         currentUser={rightRailCurrentUser}
         tutorialCallout={null}
         onInvitesChange={onInvitesChange}
@@ -162,10 +159,11 @@ export function WorkspaceBoardCanvasBody({
           organizationEditorData={organizationEditorData}
           financeInput={financeInput}
           boardState={canvasState}
+          setupGuideActive={boardState.onboardingFlow.active}
           allowEditing={allowEditing}
           workspaceDataDrawerCanEdit={workspaceDataDrawerCanEdit}
           presentationMode={seed.presentationMode}
-          workspaceRoomName={`org:${seed.orgId}:workspace${boardState.workspaceCanvasId ? `:${boardState.workspaceCanvasId}` : ""}`}
+          workspaceRoomName={roomName}
           layoutFitRequestKey={layoutFitRequestKey}
           acceleratorFocusRequestKey={acceleratorFocusRequestKey}
           tutorialRestartRequestKey={tutorialRestartRequestKey}
@@ -191,11 +189,9 @@ export function WorkspaceBoardCanvasBody({
           onConnectCards={onConnectCards}
           onDisconnectConnection={onDisconnectConnection}
           onDisconnectAllConnections={onDisconnectAllConnections}
-          onResetDefaultConnections={onResetDefaultConnections}
-          onCursorConnectionStateChange={onCursorConnectionStateChange}
           onTutorialCompletionExitHandled={onTutorialCompletionExitHandled}
         />
       </div>
-    </>
+    </WorkspaceTeamSidebarProvider>
   )
 }

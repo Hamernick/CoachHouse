@@ -1,4 +1,4 @@
-import type { ParticleLibraryDocument } from "@/features/workspace-particles/client"
+import { savedEmailReference, type ParticleLibraryDocument } from "@/features/workspace-particles/client"
 import {
   isEmptyDocumentSlot,
   type LibraryItem,
@@ -66,6 +66,8 @@ export function documentParticleReference(
       size: item.row.policy.document.size || undefined,
       source: { kind: "policy", id: item.row.policy.id },
     }
+  if (item.row?.source === "roadmap" && item.row.section.particleKind === "email")
+    return savedEmailReference(item.row.section.id, item.name)
   if (item.row?.source === "roadmap" && item.hasContent)
     return {
       title,

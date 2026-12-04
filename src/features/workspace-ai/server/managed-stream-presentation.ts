@@ -3,11 +3,14 @@ import type { ManagedChatAuthority } from "../managed-conversation-types"
 import type { AgentSessionTurnItemAddedEvent, AgentSessionTurnItemDoneEvent } from "openai/resources/beta/agents/agents"
 import { type ManagedOutputText, conciseManagedSummary, hasAttachedText, managedProsePrefix } from "./managed-chat-stream-text"
 import { researchDataViewOutputsEnabled } from "./research-output-config"
+import { couldStartEmailDraft } from "../lib/managed-communication-draft"
+import { communicationDraftsEnabled, requestsGenericEmailTemplate } from "./managed-chat-output"
 import { managedAttachmentsEnabled } from "./managed-form-authoring"
 
 export function managedStreamPresentation(input: ManagedNormalChatInput, structured: boolean, prefix: string, signal: AbortSignal,
   read: () => Promise<Extract<ManagedChatAuthority, { state: "authorized" }>>) {
   const contentEligible = !input.nativeDisclosure && !input.port.nativeContext && !input.budgetReply && !input.funding && !hasAttachedText(input.port.prompt)
+  const awaitsEmail = !input.port.identity.parentRunId && contentEligible && structured && communicationDraftsEnabled() && requestsGenericEmailTemplate(input.port.prompt)
   let history: Promise<boolean> | undefined
   let published = prefix, lastTime = 0, checkedLength = prefix.length
   let pendingSummary: string | null = null, lastActivity = ""
@@ -26,10 +29,11 @@ export function managedStreamPresentation(input: ManagedNormalChatInput, structu
     if (!signal.aborted) { lastActivity = label; input.onActivity(label) }
   }
   async function output(text: string, force: boolean) {
-    if ((!input.onAnswerDelta && !input.onActivity) || !contentEligible) return
+    if ((!input.onAnswerDelta && !input.onActivity) || !contentEligible || awaitsEmail) return
     if (!force && lastTime && Date.now() - lastTime < 70 && text.length - checkedLength < 64) return
     const candidate = managedProsePrefix(text, structured)
     if (!candidate || !candidate.startsWith(published) || candidate === published) return
+    if (structured && communicationDraftsEnabled() && couldStartEmailDraft(candidate)) return
     // Old profiles may serialize a native table through the message branch.
     // Leave the table body to the final authoritative renderer.
     if (researchDataViewOutputsEnabled() && /(?:^|\n)[^\n]*\|/.test(candidate)) return

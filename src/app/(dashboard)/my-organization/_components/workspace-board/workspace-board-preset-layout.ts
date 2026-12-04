@@ -1,3 +1,4 @@
+import { isRemovedWorkspaceCard } from "@/lib/workspace-card-policy"
 import {
   WORKSPACE_CARD_IDS,
   type WorkspaceCardId,
@@ -124,7 +125,7 @@ export function buildPresetNodes(
   const rows = PRESET_GRID_ROWS[preset]
   const layout = buildGridLayout({ rows, sizeLookup })
 
-  return WORKSPACE_CARD_IDS.map((id) => {
+  return WORKSPACE_CARD_IDS.filter(id => !isRemovedWorkspaceCard(id)).map((id) => {
     const position = layout[id]
     return {
       id,

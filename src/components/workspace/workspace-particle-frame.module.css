@@ -1,0 +1,39 @@
+/* Shared geometry for Particle frames, their inset surfaces, and collections. */
+.geometry,
+.collection {
+  --particle-corner-radius: 22.5px;
+  --particle-curve: round;
+  --particle-frame-border: 1px;
+  --particle-frame-padding: 0.125rem;
+  corner-shape: var(--particle-curve);
+}
+
+@supports (corner-shape: superellipse(1.45)) {
+  .geometry,
+  .collection {
+    --particle-corner-radius: 28px;
+    --particle-curve: superellipse(1.45);
+  }
+}
+
+.flush {
+  --particle-frame-padding: 0px;
+}
+
+.insetCorner {
+  border-radius: max(0px, calc(var(--particle-corner-radius) - var(--particle-frame-padding) - var(--particle-frame-border)));
+  corner-shape: var(--particle-curve);
+}
+
+.flush > :global([data-workspace-node-part="body"]) {
+  padding: 0;
+  border-width: 0;
+  background: var(--card);
+}
+
+.collection {
+  --plan-padding: 0.75rem;
+  --plan-inset: calc(var(--plan-padding) + var(--particle-frame-border));
+  padding: var(--plan-padding);
+  border-radius: calc(var(--particle-corner-radius) + var(--plan-inset));
+}

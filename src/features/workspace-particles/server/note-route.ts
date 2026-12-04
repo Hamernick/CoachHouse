@@ -1,3 +1,4 @@
+import { documentListResponse } from "@/lib/organization/document-list-response"
 import { notePreview } from "@/lib/modules/note-content"
 import { sanitizeNoteContent } from "@/lib/modules/note-content-server"
 import { pageNotes } from "../lib/note-pagination"
@@ -80,10 +81,7 @@ export async function handleNotesGet(request: NextRequest, accessResolvers: { re
       if (!Number.isInteger(size) || size < 1 || (limit !== null && size > 50)) throw new Error()
       result = pageNotes(notes, size, request.nextUrl.searchParams.get("cursor"))
     } catch { return NextResponse.json({ error: "Invalid notes page." }, { status: 400 }) }
-    return NextResponse.json(
-      result,
-      { headers: { "Cache-Control": "private, no-store" } }
-    )
+    return documentListResponse(request, result)
   } catch (error) {
     return NextResponse.json(
       { error: "Unable to load notes. Try again." },

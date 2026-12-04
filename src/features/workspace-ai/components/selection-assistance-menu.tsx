@@ -24,6 +24,7 @@ export function SelectionAssistanceMenu({ editor, active = true, label = "Docume
   const [linkError, setLinkError] = useState("")
   const input = useRef<HTMLInputElement>(null)
   const review = useRef<HTMLDivElement>(null)
+  const selectionContainer = () => editor.view.dom.closest<HTMLElement>('[role="dialog"]') ?? document.body
   const enabled = process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true"
   const state = useEditorState({ editor, selector: ({ editor: current }) => ({
     bold: current.isActive("bold"), italic: current.isActive("italic"),
@@ -42,7 +43,7 @@ export function SelectionAssistanceMenu({ editor, active = true, label = "Docume
   return <>
     <Popover open={Boolean(ai.selection) && active} onOpenChange={open => { if (!open) ai.discard() }}>
       <PopoverAnchor virtualRef={{ current: { getBoundingClientRect: () => ai.selection?.anchor ?? new DOMRect() } }} />
-      <PopoverContent ref={review} align="start" side="top" sideOffset={8} className="w-auto max-w-[calc(100vw-1rem)] rounded-2xl p-1 shadow-none"
+      <PopoverContent portalContainer={ai.selection ? selectionContainer() : undefined} ref={review} align="start" side="top" sideOffset={8} className="w-auto max-w-[calc(100vw-1rem)] rounded-2xl p-1 shadow-none"
         onInteractOutside={event => event.preventDefault()} onOpenAutoFocus={event => { event.preventDefault(); input.current?.focus() }}
         onCloseAutoFocus={event => {
           event.preventDefault()
@@ -78,7 +79,7 @@ export function SelectionAssistanceMenu({ editor, active = true, label = "Docume
     </section> : null}
       </PopoverContent>
     </Popover>
-    <BubbleMenu editor={editor} updateDelay={100} appendTo={() => document.body}
+    <BubbleMenu editor={editor} updateDelay={100} appendTo={selectionContainer}
     options={{ placement: "top", offset: 8, flip: true, shift: { padding: 8 } }}
     shouldShow={({ state: current, element }) => active && !ai.selection && editor.isEditable && (link !== null ||
       ((editor.isFocused || element.contains(document.activeElement)) && current.selection instanceof TextSelection && !current.selection.empty && Boolean(current.doc.textBetween(current.selection.from, current.selection.to).trim())))}

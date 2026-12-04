@@ -1,30 +1,48 @@
 "use client"
 
-import { ParticleEmptyMessage } from "@/components/ui/particle-ui"
-import { FORM_QUESTION_LABELS, type FormDefinition } from "@/features/organization-forms"
+import { useMemo } from "react"
+import PlusIcon from "lucide-react/dist/esm/icons/plus"
+import { Empty } from "@/components/ui/empty"
+import { ParticleButton } from "@/components/ui/particle-ui"
+import { createFormSnapshot, publishedFormDefinitionSchema, type FormDefinition } from "@/features/organization-forms"
+import { OrganizationFormPreview } from "@/features/organization-forms/client"
 import { useParticleSurface } from "./particle-surface"
 
-export function ParticleFormPreview({ definition, expanded = false }: { definition: FormDefinition; expanded?: boolean }) {
+export function ParticleFormPreview({ definition, description, onBuild, readOnly }: {
+  readOnly?: boolean
+  definition: FormDefinition
+  description?: string
+  onBuild?: () => void
+}) {
   const surface = useParticleSurface()
-  const questions = expanded ? definition.questions : definition.questions.slice(0, 3)
+  const snapshot = useMemo(() => {
+    const parsed = publishedFormDefinitionSchema.safeParse(definition)
+    return parsed.success ? createFormSnapshot(parsed.data) : null
+  }, [definition])
+  const empty = definition.questions.length === 0
+
+  const editAction = onBuild && (
+    <ParticleButton type="button" color="primary" size="md" className="nodrag nopan rounded-full [@media(pointer:coarse)]:min-h-11" onClick={onBuild}>
+      {empty && <PlusIcon aria-hidden className="size-4" />}{empty ? "Build form" : "Continue editing"}
+    </ParticleButton>
+  )
   return (
-    <div {...surface()} className="flex min-w-0 flex-col gap-3">
-      {questions.length === 0 ? (
-        <div {...surface()}><ParticleEmptyMessage className="particle-ui min-h-28 gap-2 border-0 bg-transparent px-2 py-4 shadow-none"><ParticleEmptyMessage.Title>Create a custom form</ParticleEmptyMessage.Title><ParticleEmptyMessage.Description>Add questions and choose how people answer.</ParticleEmptyMessage.Description></ParticleEmptyMessage></div>
+    <div {...surface()} className="flex min-w-0 flex-col gap-2">
+      {description?.trim() && <p className="line-clamp-3 whitespace-pre-line break-words text-sm text-muted-foreground">{description}</p>}
+      {snapshot ? (
+        <OrganizationFormPreview key={JSON.stringify(snapshot)} snapshot={snapshot} compact readOnly={readOnly} />
+      ) : empty ? (
+        <Empty variant="subtle" size="sm" className="h-auto gap-2 rounded-xl px-3 py-5 shadow-none"
+          title="No questions yet" description={onBuild ? "Add a question to preview this form." : undefined} actions={editAction} />
       ) : (
-        <ol className="flex min-w-0 flex-col gap-3">
-          {questions.map((question, index) => (
-            <li key={question.id} className="flex min-w-0 items-start gap-2.5">
-              <span className="text-muted-foreground pt-0.5 text-xs tabular-nums">{index + 1}.</span>
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <p className="line-clamp-2 text-sm break-words">{question.label || `Question ${index + 1}`}{question.required && <span aria-label="required"> *</span>}</p>
-                <p className="text-muted-foreground text-xs">{FORM_QUESTION_LABELS[question.type]}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
+        <div className="grid justify-items-start gap-3 py-1">
+          <p className="text-base font-medium leading-snug">Finish your questions</p>
+          <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
+            {definition.questions.slice(0, 3).map((question, index) => <li key={question.id} className="break-words">{question.label.trim() || `Question ${index + 1}`}</li>)}
+          </ol>
+          {editAction}
+        </div>
       )}
-      {!expanded && definition.questions.length > 3 && <p className="text-muted-foreground text-xs">+{definition.questions.length - 3} more questions</p>}
     </div>
   )
 }

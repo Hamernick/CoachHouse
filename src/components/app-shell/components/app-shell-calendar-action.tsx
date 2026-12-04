@@ -1,13 +1,18 @@
 "use client"
 
+import { ComposerTooltip } from "@/components/workspace/composer-tooltip"
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useState,
   type ComponentProps,
   type MouseEvent,
 } from "react"
+import { createPortal } from "react-dom"
+import { useCalendarComposerHost } from "../calendar-composer-context"
+import { WorkspaceChatPanels } from "@/components/workspace/work-composer-context"
 import dynamic from "next/dynamic"
 import CalendarDaysIcon from "lucide-react/dist/esm/icons/calendar-days"
 import XIcon from "lucide-react/dist/esm/icons/x"
@@ -62,39 +67,50 @@ const WorkspaceTutorialCallout = dynamic<
 
 export function AppShellCalendarAction({
   placement = "header",
-}: { placement?: "header" | "sidebar" } = {}) {
+}: { placement?: "header" | "sidebar" | "composer" | "chat" } = {}) {
   const isMobile = useIsMobile()
+  const host = useCalendarComposerHost()
+  const panels = useContext(WorkspaceChatPanels)
+  const chat = placement === "chat" ? panels?.calendar : null
+  const delegated = placement !== "chat" && placement !== "sidebar" && Boolean(host?.hasAttribute("data-chat-calendar-slot"))
+  const composerHost = placement === "sidebar" || chat ? null : host
   const { tutorialCalendarButtonCallout, onTutorialCalendarButtonComplete } =
     useAppShellCalendarActionRegistration()
-  const [calendarOpen, setCalendarOpen] = useState(false)
+  const [popupOpen, setCalendarOpen] = useState(false)
+  const calendarOpen = chat?.expanded ?? popupOpen
   const [calendarHasOpened, setCalendarHasOpened] = useState(false)
   const [calendarView, setCalendarView] = useState<RoadmapCalendarView>()
   const calendarRegionId = useId()
   const [calendarRequest, setCalendarRequest] = useState(0)
+  const handleCalendarOpenChange = useCallback((open: boolean) => {
+    if (chat) {
+      if (chat.expanded !== open) chat.toggle()
+    } else {
+      setCalendarOpen(open)
+    }
+    if (open) setCalendarHasOpened(true)
+  }, [chat])
+
   useEffect(() => {
-    if (placement !== "header") return
+    if (placement === "sidebar" || delegated) return
     const open = (event: Event) => {
       if (!(event instanceof CustomEvent) || !Number.isFinite(event.detail?.at) || event.defaultPrevented) return
       event.preventDefault()
       const date = new Date(event.detail.at)
       setCalendarView({ month: date, selectedDate: date })
       setCalendarRequest(value => value + 1)
-      setCalendarHasOpened(true); setCalendarOpen(true)
+      handleCalendarOpenChange(true)
     }
     window.addEventListener(WORKSPACE_CALENDAR_OPEN, open)
     return () => window.removeEventListener(WORKSPACE_CALENDAR_OPEN, open)
-  }, [placement])
+  }, [placement, delegated, handleCalendarOpenChange])
   const tutorialCalendarButtonActive = tutorialCalendarButtonCallout !== null
 
-  const handleCalendarOpenChange = useCallback((open: boolean) => {
-    setCalendarOpen(open)
-    if (open) {
-      setCalendarHasOpened(true)
-    }
-  }, [])
+  if (delegated || (placement === "composer" && !composerHost)) return null
 
   const handleCalendarTriggerClick = (event: MouseEvent<HTMLButtonElement>) => {
     if (!onTutorialCalendarButtonComplete) {
+      if (chat) handleCalendarOpenChange(!calendarOpen)
       return
     }
 
@@ -106,16 +122,19 @@ export function AppShellCalendarAction({
   const calendarTrigger = (
     <Button
       type="button"
+      ref={chat?.register}
+      id={chat?.buttonId}
       variant="ghost"
       size={placement === "sidebar" ? "default" : "icon"}
       aria-label={calendarOpen ? "Hide calendar" : "Show calendar"}
       aria-expanded={calendarOpen}
-      aria-controls={calendarRegionId}
-      title={calendarOpen ? "Hide calendar" : "Show calendar"}
+      aria-controls={chat ? (calendarOpen ? chat.panelId : undefined) : calendarRegionId}
+      title={composerHost || chat ? undefined : calendarOpen ? "Hide calendar" : "Show calendar"}
       onClick={handleCalendarTriggerClick}
       className={cn(
         "relative",
-        placement === "header" && "max-md:hidden",
+        placement === "header" && !composerHost && "max-md:hidden",
+        (composerHost || chat) && "size-8 rounded-lg text-foreground/80 hover:bg-background/80 [@media(pointer:coarse)]:size-11",
         placement === "sidebar" && "min-h-11 w-full justify-start gap-2 px-2",
         calendarOpen &&
           "bg-accent text-accent-foreground hover:bg-accent hover:text-accent-foreground shadow-sm",
@@ -144,9 +163,20 @@ export function AppShellCalendarAction({
         indicatorSideOffset={6}
       />
     ) : null
+  const calendarButton = chat ? calendarTrigger : isMobile ? <DrawerTrigger asChild>{calendarTrigger}</DrawerTrigger> : <PopoverTrigger asChild>{calendarTrigger}</PopoverTrigger>
+  const trigger = (
+    <div className={cn("relative inline-flex", placement === "sidebar" && "w-full")}>
+      {tutorialCallout}
+      {(composerHost || chat) && !tutorialCalendarButtonActive
+        ? <ComposerTooltip label="Calendar">{calendarButton}</ComposerTooltip>
+        : calendarButton}
+    </div>
+  )
+  const anchoredTrigger = composerHost ? createPortal(trigger, composerHost) : trigger
+
   // Closed overlays must unmount so they release their interaction layer.
   // Keep only the selected view here, outside the popup's lifecycle.
-  const calendarBody = calendarHasOpened ? (
+  const calendarBody = (calendarHasOpened || chat?.expanded) ? (
     <RoadmapCalendar
       key={calendarRequest}
       hideHeaderCopy
@@ -157,6 +187,18 @@ export function AppShellCalendarAction({
     />
   ) : null
 
+  if (chat) {
+    return <>{trigger}{chat.expanded && panels?.calendarHost && createPortal(
+      <div className="m-auto w-full max-w-[23.5rem] shrink-0" onKeyDown={event => {
+        if (event.key !== "Escape" || event.defaultPrevented || !event.currentTarget.contains(event.target as Node)) return
+        event.preventDefault()
+        handleCalendarOpenChange(false)
+        chat.trigger?.focus({ preventScroll: true })
+      }}>{calendarBody}</div>,
+      panels.calendarHost
+    )}</>
+  }
+
   if (isMobile) {
     return (
       <Drawer
@@ -164,10 +206,7 @@ export function AppShellCalendarAction({
         onOpenChange={handleCalendarOpenChange}
         handleOnly
       >
-        <div className={cn("relative inline-flex", placement === "sidebar" && "w-full")}>
-          {tutorialCallout}
-          <DrawerTrigger asChild>{calendarTrigger}</DrawerTrigger>
-        </div>
+        {anchoredTrigger}
 
         {calendarHasOpened ? (
           <DrawerContent
@@ -207,17 +246,14 @@ export function AppShellCalendarAction({
 
   return (
     <Popover open={calendarOpen} onOpenChange={handleCalendarOpenChange}>
-      <div className="relative inline-flex">
-        {tutorialCallout}
-        <PopoverTrigger asChild>{calendarTrigger}</PopoverTrigger>
-      </div>
+      {anchoredTrigger}
 
       {calendarHasOpened ? (
         <PopoverContent
           id={calendarRegionId}
           role="region"
           aria-label="Workspace calendar"
-          side="bottom"
+          side={composerHost ? "top" : "bottom"}
           align="end"
           sideOffset={8}
           collisionPadding={16}

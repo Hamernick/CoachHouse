@@ -7,7 +7,7 @@ import type {
 } from "../types"
 import { particleGraphSchema } from "./particle-schema"
 import {
-  isWorkspaceToolId,
+  storedWorkspaceToolIdSchema,
   workspaceToolSourceHandleSchema,
   workspaceToolTargetHandleSchema,
 } from "./workspace-tool-contract"
@@ -112,8 +112,8 @@ export function validateParticleGraph(graph: ParticleGraph): string | null {
   for (const edge of graph.connections) {
     const source = particles.get(edge.source)
     const target = particles.get(edge.target)
-    const sourceTool = isWorkspaceToolId(edge.source)
-    const targetTool = isWorkspaceToolId(edge.target)
+    const sourceTool = storedWorkspaceToolIdSchema.safeParse(edge.source).success
+    const targetTool = storedWorkspaceToolIdSchema.safeParse(edge.target).success
     if ((!source && !sourceTool) || (!target && !targetTool))
       return "Connection references a missing Particle."
     if (sourceTool || targetTool) {

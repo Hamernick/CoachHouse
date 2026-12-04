@@ -18,7 +18,7 @@ type PickerBuilder = {
 type PickerNamespace = {
   Action: { PICKED: string; CANCEL: string }
   Feature: { MULTISELECT_ENABLED: string }
-  ViewId: { DOCS: string }
+  ViewId: { DOCS: string; SPREADSHEETS: string }
   DocsView: new (viewId: string) => unknown
   PickerBuilder: new () => PickerBuilder
 }
@@ -114,7 +114,8 @@ function loadPickerScript() {
 }
 
 export async function pickGoogleDriveFileReferences(
-  multiple = false
+  multiple = false,
+  kind: "all" | "spreadsheets" = "all"
 ): Promise<Array<{ id: string; name: string }>> {
   const response = await fetch("/api/integrations/google-drive/picker-token", {
     method: "POST",
@@ -145,7 +146,7 @@ export async function pickGoogleDriveFileReferences(
   if (!picker) throw new Error("Google Drive could not open. Try again.")
   return new Promise((resolve) => {
     const builder = new picker.PickerBuilder()
-      .addView(new picker.DocsView(picker.ViewId.DOCS))
+      .addView(new picker.DocsView(kind === "spreadsheets" ? picker.ViewId.SPREADSHEETS : picker.ViewId.DOCS))
       .setAppId(appId)
       .setDeveloperKey(developerKey)
       .setOAuthToken(accessToken)

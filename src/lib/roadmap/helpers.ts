@@ -1,3 +1,4 @@
+import { emailRecipientsSchema } from "./email-recipients"
 import { normalizeCoreDocumentDriveSource } from "./core-document-source"
 import { SECTION_DEFINITIONS } from "./definitions"
 import {
@@ -48,6 +49,8 @@ const STORED_SECTION_KEYS = new Set([
   "content",
   "driveSource",
   "documentSource",
+  "particleKind",
+  "emailRecipients",
   "publishedContent",
   "publicProfileStatusControlled",
   "budgetRows",
@@ -207,6 +210,8 @@ export function buildRoadmapSection(
     prompt,
     placeholder,
     content,
+    ...(stored?.particleKind === "email" ? { particleKind: "email" as const,
+      emailRecipients: emailRecipientsSchema.safeParse(stored.emailRecipients).data } : {}),
     driveSource: normalizeCoreDocumentDriveSource(stored?.driveSource),
     documentSource:
       stored?.documentSource === "editor" ||
@@ -300,6 +305,8 @@ export function serializeRoadmapSections(sections: RoadmapSection[]) {
     subtitle: section.subtitle,
     slug: section.slug,
     content: section.content,
+    ...(section.emailRecipients ? { emailRecipients: section.emailRecipients } : {}),
+    ...(section.particleKind ? { particleKind: section.particleKind } : {}),
     driveSource: section.driveSource ?? null,
     ...(section.documentSource
       ? { documentSource: section.documentSource }

@@ -1,5 +1,5 @@
 import type { createSupabaseRouteHandlerClient } from "@/lib/supabase/route"
-import { permanentlyPurgeDocument, reconcileAbandonedDocumentStages, type DocumentCleanupActor } from "@/features/document-editing/server"
+import { permanentlyPurgeDocument, purgeExpiredGeneratedDocuments, reconcileAbandonedDocumentStages, type DocumentCleanupActor } from "@/features/document-editing/server"
 const RETENTION_DAYS = 30
 
 export async function purgeExpiredFiles(
@@ -11,6 +11,7 @@ export async function purgeExpiredFiles(
  const admission = await admit("organization_storage_write_admitted", { p_org: orgId })
  if (admission.error || admission.data !== true) return
  await reconcileAbandonedDocumentStages(orgId, actor)
+ if (!actor.support) await purgeExpiredGeneratedDocuments(orgId, actor)
  const cutoff = new Date(Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString()
  const { data: expired, error } = await supabase.from("organization_document_files")
   .select("id, storage_path").eq("org_id", orgId).is("document_kind", null).lt("deleted_at", cutoff).limit(2)

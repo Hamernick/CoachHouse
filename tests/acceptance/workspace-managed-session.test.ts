@@ -1,5 +1,15 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { finishManagedChatReply, restoreBoundManagedReply } from "../../src/features/workspace-ai/server/managed-chat-delivery"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import OpenAI from "openai"
+import { bindManagedCanvasPlan } from "@/features/workspace-ai/server/managed-canvas-plan"
+import { financePlanPrompt, financePlanReply } from "./fixtures/managed-canvas-plan"
+import { researchDataViewCommands } from "@/features/workspace-ai/server/research-data-view-effects"
+import { researchPlanOperations } from "@/features/workspace-particles/lib/research-plan"
+import { researchResultSchema } from "@/features/workspace-ai/research-types"
+import { ID, NOW, WORKSPACE, graph } from "./fixtures/particle-fixtures"
+import { starterEmailDraft } from "@/features/workspace-ai/lib/managed-communication-draft"
+import { parseManagedDocumentDraft } from "@/features/workspace-ai/lib/managed-document-draft"
+import { normalizeManagedChatReply } from "@/features/workspace-ai/server/managed-chat-output"
 import { createHash } from "node:crypto"
 import type { AgentSessionEvent } from "openai/resources/beta/agents/agents"
 import { managedLocalStopRequestAllowed, managedNormalChatDeployment, refreshStoppedManagedChatTurn } from "@/features/workspace-ai/server/managed-chat-session"
@@ -608,6 +618,7 @@ function normalChatFixture(continuation = false, project = "proj_normal_fixture"
     configurationHash, accessRevision: "access-1", inputHash: "server-input-hash" }
   let sessionId: string | null = continuation ? "sess_normal" : null, rootTurnId: string | null = null, revoked = false, loseCreate = false
   let reply = "A normal reply", foreign = false
+  let rejected: { status: number; code: string } | undefined
   let outputEvents: Record<string, unknown>[] | undefined
   let pendingFunding: { action: object; duplicate?: boolean; terminal?: "failed"; resultStatus?: number } | undefined
   const http: Array<{ url: string; method: string; body: unknown; idempotencyKey: string | null }> = []
@@ -634,6 +645,9 @@ function normalChatFixture(continuation = false, project = "proj_normal_fixture"
     const method = options?.method ?? "GET", body = options?.body ? JSON.parse(String(options.body)) : null
     http.push({ url: String(url), method, body, idempotencyKey: new Headers(options?.headers).get("Idempotency-Key") })
     if (loseCreate) throw new Error("Private transport secret")
+    if (rejected && method === "POST") return new Response(JSON.stringify({ error: {
+      type: "invalid_request_error", code: rejected.code, message: "private provider error detail", param: "private-field-value",
+    } }), { status: rejected.status, headers: { "content-type": "application/json", "x-request-id": "req_schema" } })
     if (method === "POST" && String(url).endsWith("/events")) {
       const isToolResult = body?.events[0]?.type === "agent.session.input.tool_result"
       return new Response(null, { status: isToolResult ? pendingFunding?.resultStatus ?? 202 : 202, headers: { "x-request-id": "req_normal" } })
@@ -665,10 +679,125 @@ function normalChatFixture(continuation = false, project = "proj_normal_fixture"
       boundEvidence: null, maxCredits: 1, tariff: { model: "gpt-6.1-sol", version: "test", inputMicrodollarsPerMillion: 1,
         cachedMicrodollarsPerMillion: 0, outputMicrodollarsPerMillion: 1, microdollarsPerCredit: 1 } } }
   return { input, port, http, revoke: () => { revoked = true }, lost: () => { loseCreate = true },
+    reject: (status: number, code: string) => { rejected = { status, code } },
     foreign: () => { foreign = true }, reply: (text: string) => { reply = text },
     outputs: (frames: Record<string, unknown>[]) => { outputEvents = frames },
     pending: (request: NonNullable<typeof pendingFunding>) => { pendingFunding = request } }
 }
+
+describe("lost first-turn stream with a bound root", () => {
+  it.each(["complete", "socket error", "before root receipt", "ambiguous roots", "still running", "foreign root", "access withdrawn", "stopped"] as const)(
+    "retrieves the saved answer with the same session and root after %s", async mode => {
+      const f = normalChatFixture(), calls: string[] = []
+      let turnReads = 0
+      const root = { ...turn(), id: "turn_normal", session_id: "sess_normal", subagent_id: null }
+      const client = new OpenAI({ apiKey: "offline", project: f.input.providerProjectId, maxRetries: 0, fetch: async (url, init) => {
+        const path = new URL(String(url)).pathname
+        calls.push((init?.method ?? "GET") + " " + path)
+        if (path.endsWith("/sessions") && init?.method === "POST") {
+          const frames = [
+            { type: "agent.session.created", session: { id: "sess_normal" } },
+            { type: "agent.session.turn.created", turn: { ...root, status: "in_progress" }, session_id: root.session_id, turn_id: root.id },
+          ]
+          if (mode === "before root receipt" || mode === "ambiguous roots") frames.pop()
+          return new Response(new ReadableStream({ pull(controller) {
+            const next = frames.shift()
+            if (next) controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(next) + "\n\n"))
+            else if (mode === "socket error") controller.error(new Error("Connection interrupted"))
+            else controller.close()
+          } }), { headers: { "content-type": "text/event-stream" } })
+        }
+        if (path.endsWith("/turns")) return json({ object: "list", has_more: false,
+          data: mode === "ambiguous roots" ? [root, { ...root, id: "unexpected" }] : [root] })
+        if (path.endsWith("/turns/turn_normal")) {
+          turnReads++
+          if (mode === "still running" && turnReads < 3) return json({ ...root, status: "in_progress" })
+          return json(mode === "foreign root" ? { ...root, session_id: "another_session" } : root)
+        }
+        if (path.endsWith("/events") && init?.method === "GET")
+          return new Response("data: " + JSON.stringify({ type: "agent.session.turn.completed", turn: root }) + "\n\n", { headers: { "content-type": "text/event-stream" } })
+        if (path.endsWith("/items")) {
+          if (mode === "access withdrawn") f.revoke()
+          const message = { id: "item_1", type: "message", role: "assistant", status: "completed", phase: "final_answer", turn_id: root.id }
+          if (mode === "socket error" && !new URL(String(url)).searchParams.has("after"))
+            return json({ object: "list", has_more: true, data: [{ ...message, id: "cursor", phase: "commentary", content: [] }] })
+          if (mode === "socket error") expect(new URL(String(url)).searchParams.get("after")).toBe("cursor")
+          return json({ object: "list", has_more: false, data: [
+            { ...message, phase: "commentary", content: [{ type: "output_text", text: "Private progress" }] },
+            { ...message, id: "item_2", content: [{ type: "output_text", text: "Saved final reply" }] },
+          ] })
+        }
+        return new Response(null, { status: 202 })
+      } })
+      const onAnswerDelta = vi.fn()
+      const active = vi.fn(async () => mode !== "stopped")
+      const result = await runManagedNormalChatTurn({ ...f.input, port: { ...f.port, mayRestoreSavedReply: active }, onAnswerDelta, loadClient: async () => client })
+      expect(onAnswerDelta).not.toHaveBeenCalled()
+      if (mode === "stopped") expect(calls.some(call => call.startsWith("GET"))).toBe(false)
+      expect(calls.filter(call => call === "POST /v1/agents/sessions")).toHaveLength(1)
+      if (mode === "complete" || mode === "socket error" || mode === "before root receipt" || mode === "still running") {
+        expect(result).toMatchObject({ state: "recorded", snapshot: { result: { summary: "Saved final reply" } } })
+        expect(calls).toHaveLength(mode === "still running" ? 6 : mode === "socket error" || mode === "before root receipt" ? 4 : 3)
+        expect(f.port.cancel).not.toHaveBeenCalled()
+      } else {
+        expect(result.state).toBe("unknown")
+        expect(f.port.complete).not.toHaveBeenCalled()
+        if (mode === "foreign root") expect(calls.some(call => call.endsWith("/items"))).toBe(false)
+      }
+    })
+})
+
+it.each(["plain", "email", "starter"])("a fresh worker retrieves a bound %s answer without sending again", async kind => {
+  onTestFinished(() => vi.unstubAllEnvs())
+  const body = "Hi team,\n\nHere is the agenda."
+  const recovered = kind === "email" ? JSON.stringify({ result: { kind: "message", text: "Subject: Agenda\n\n" + body } }) : kind === "starter" ? JSON.stringify({ result: { kind: "message", text: "Hi there! What would you like help with today?" } }) : "Recovered answer"
+  const expected = kind === "email" ? JSON.stringify({ kind: "email_draft", subject: "Agenda", body }) : kind === "starter" ? JSON.stringify(starterEmailDraft) : recovered
+  if (kind !== "plain") {
+    vi.stubEnv("WORKSPACE_AI_DOCUMENT_OUTPUTS", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    vi.stubEnv("WORKSPACE_AI_COMMUNICATION_DRAFTS", "1")
+  }
+  const fixture = normalChatFixture(), sessionId = "sess_saved", rootTurnId = "turn_saved", requests: string[] = []
+  const { port, input } = fixture
+  await port.bind({ providerSessionId: sessionId, rootTurnId, providerRequestId: null, transport: "accepted" })
+  const client = new OpenAI({ apiKey: "offline", project: input.providerProjectId, maxRetries: 0, fetch: async (url, init) => {
+    expect(init?.method).toBe("GET")
+    const path = new URL(String(url)).pathname
+    requests.push(path)
+    if (path.endsWith("/turns/turn_saved")) return json({ ...turn(), id: rootTurnId, session_id: sessionId, subagent_id: null })
+    if (path.endsWith("/items")) return json({ object: "list", has_more: false, data: [{ id: "item", type: "message", role: "assistant",
+      status: "completed", phase: "final_answer", turn_id: rootTurnId, content: [{ type: "output_text", text: recovered }] }] })
+    throw Error("Unexpected provider request")
+  } })
+  const staging = { environment: "staging" as const, policyId: scope.runId, providerProjectId: input.providerProjectId }
+  const recover = { ...input, port: { ...port, prompt: kind === "starter" ? "draft me an email please - can be about anything like a template. make one up." : port.prompt, mayRestoreSavedReply: async () => true }, configuration: { ...input.configuration, staging } }
+  const binding = { sessionId, rootTurnId, requestId: null }
+  await expect(restoreBoundManagedReply(recover, client, binding)).resolves.toBe(true)
+  expect(requests).toHaveLength(2)
+  expect(port.complete).toHaveBeenCalledWith(expect.objectContaining({ providerSessionId: sessionId, rootTurnId, summary: expected }))
+  expect(port.reserve).not.toHaveBeenCalled()
+  expect(port.claim).not.toHaveBeenCalled()
+  expect(port.cancel).not.toHaveBeenCalled()
+})
+
+it.each([
+  ["ordinary clarification", JSON.stringify({ result: { kind: "message", text: "Which shifts?" } })],
+  ["provider refusal", JSON.stringify({ refusal: "Unable to complete this request." })],
+  ["malformed plan", JSON.stringify({ result: { kind: "canvas_plan", title: "Orientation", items: [] } })],
+])("withholds an explicit canvas plan on %s", async (_case, output) => {
+  const { input, port } = normalChatFixture()
+  const bindPlan = vi.fn(() => { throw Error("Incomplete plan") })
+  const publish = vi.fn()
+  const authority = await port.readAuthority()
+  if (authority.state !== "authorized") throw Error("Invalid fixture")
+  await finishManagedChatReply({ ...input, bindPlan }, await input.loadClient(),
+    { sessionId: "sess_normal", rootTurnId: "turn_normal", requestId: null }, {
+      read: async () => authority, signal: AbortSignal.timeout(1000), canRestore: false, structuredOutput: true,
+      streamLimit: 16000, finalText: output, terminal: "completed", usage: null, publish,
+    })
+  expect(port.complete).toHaveBeenCalledWith(expect.objectContaining({ outcome: "failed", summary: null }))
+  expect(publish).not.toHaveBeenCalled()
+})
 
 describe("authorized managed stream presentation", () => {
   afterEach(() => vi.unstubAllEnvs())
@@ -681,6 +810,54 @@ describe("authorized managed stream presentation", () => {
     vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "1")
     vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
   }
+  it("binds the ordinary Finance canvas-plan request to one reviewed native brief, exact budget and signup form", async () => {
+    structured()
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_ENABLED", "true")
+    vi.stubEnv("WORKSPACE_AI_FORM_OUTPUTS", "1")
+    const original = normalChatFixture()
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CANVAS_PLANS", "1")
+    const f = normalChatFixture()
+    expect(f.input.configuration.configurationHash).toBe(original.input.configuration.configurationHash)
+    const stage = { policyId: ID(44), providerProjectId: f.input.providerProjectId, environment: "staging" as const }
+    const hash = managedNormalChatConfigurationHash(f.input.providerProjectId, stage, false, undefined, false, true)
+    const normal = managedNormalChatConfigurationHash(f.input.providerProjectId, stage)
+    expect(hash).not.toBe(normal)
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CANVAS_PLAN_APPROVED_HASH", hash)
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CANVAS_PLAN_ORGANIZATION_ID", f.port.identity.organizationId)
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CANVAS_PLAN_ACTOR_ID", f.port.identity.actorId)
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CANVAS_PLAN_CANVAS_ID", "default")
+    Object.assign(f.input.configuration, { configurationHash: hash, staging: stage, generationEnabled:true, maxCredits:0 })
+    Object.assign(f.port.identity, { configurationHash: hash })
+    const target = { mode: "new_objective" as const, revision: 0, organizationId: WORKSPACE, canvasId: null }
+    const bind = (draft: unknown) => bindManagedCanvasPlan(draft, financePlanPrompt, f.port.identity.runId, target, "a".repeat(64))
+    const onActivity = vi.fn(), onAnswerDelta = vi.fn()
+    const input = { ...f.input, bindPlan: bind, onActivity, onAnswerDelta, port: { ...f.port, prompt: financePlanPrompt } }
+    f.reply(JSON.stringify({ result: financePlanReply }))
+    await expect(runManagedNormalChatTurn(input)).resolves.toMatchObject({ state: "recorded" })
+    expect(f.port.complete).toHaveBeenCalledTimes(1)
+    const terminal = vi.mocked(f.port.complete).mock.calls[0][0]
+    if (terminal.outcome !== "succeeded") throw Error("Expected a successful plan")
+    expect(onActivity.mock.calls.flat()).toEqual(["Thinking…", "Drafting your plan…", "Saving your plan…"])
+    expect(onAnswerDelta).not.toHaveBeenCalled()
+    const result = researchResultSchema.parse(terminal.canvasPlan)
+    expect(result.items.map(i => i.kind)).toEqual(["note", "data_view", "form"])
+    expect(result.items[2].form?.questions.map(q => q.label)).toEqual(["Name", "Preferred shift"])
+    expect(result.items[1].description).toContain("$300.00")
+    const [budget] = researchDataViewCommands(result, null)
+    expect(budget.command.source).toMatchObject({kind:"new_table", rows:[{amount:60},{amount:90},{amount:150}]})
+    let id = 100
+    const ops = researchPlanOperations(graph([]), result, ID(5), NOW, () => ID(id++))
+    const particles = ops.flatMap(op => op.kind === "put_particle" ? [op.particle] : [])
+    const objective = particles.find(p => p.type === "objective")
+    expect(objective?.data.planning?.proposals[0].particleIds).toHaveLength(3)
+    expect(particles.flatMap(p => p.type === "activity" ? [p.data.widget?.kind] : [])).toEqual(["notes","data_view","form"])
+    expect(() => bind({...financePlanReply, items:financePlanReply.items.map(item => item.kind === "budget" ? {...item, rows:[{ category:"Venue", amount:"299" }]} : item)})).toThrow("line count")
+    expect(() => bind({...financePlanReply, items:financePlanReply.items.filter(item => item.kind !== "form")})).toThrow("form")
+    const off = normalChatFixture()
+    off.reply(JSON.stringify({ result: financePlanReply }))
+    await runManagedNormalChatTurn(off.input)
+    expect(off.port.complete).toHaveBeenCalledWith(expect.objectContaining({ outcome:"failed" }))
+  })
   it("binds an explicitly requested concise summary to a distinct plain-chat profile and SDK request", async () => {
     vi.stubEnv("WORKSPACE_AI_MANAGED_REASONING_SUMMARY", "")
     const original = normalChatFixture(), originalHash = original.input.configuration.configurationHash
@@ -775,6 +952,23 @@ describe("staging managed funding turns", () => {
     if (pending) f.pending({ action })
     return { ...f, funding }
   }
+
+  it("binds argument-free public discovery to a distinct funding profile", async () => {
+    const original = fixture()
+    vi.stubEnv("WORKSPACE_AI_MANAGED_PUBLIC_GRANTS_ENABLED", "1")
+    const current = fixture()
+    expect(current.port.identity.configurationHash).not.toBe(original.port.identity.configurationHash)
+    current.pending({ action: { ...action, name: "search_public_grants", arguments: {} } })
+    expect(await runManagedNormalChatTurn(current.input)).toMatchObject({ state: "recorded", snapshot: { result: { summary: fundingReply } } })
+    expect(current.funding).toHaveBeenCalledExactlyOnceWith({ operation: "search_public" }, expect.any(AbortSignal))
+    expect(current.http[0].body).toMatchObject({ agent: { tools: expect.arrayContaining([
+      expect.objectContaining({ name: "search_public_grants", parameters: expect.objectContaining({ additionalProperties: false, properties: {} }) }),
+    ]) } })
+    const unexpectedArgs = fixture()
+    unexpectedArgs.pending({ action: { ...action, name: "search_public_grants", arguments: { keyword: "unsupplied terms" } } })
+    expect(await runManagedNormalChatTurn(unexpectedArgs.input)).toMatchObject({ state: "unknown" })
+    expect(unexpectedArgs.funding).not.toHaveBeenCalled()
+  })
 
   it("renders a standalone budget in a funding-capable chat only when no funding result was used", async () => {
     vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "1")
@@ -1118,6 +1312,132 @@ describe("production normal-message adapter with controlled ports", () => {
     } finally { vi.unstubAllEnvs() }
   })
 
+  it("keeps email authoring guidance on the agent and preserves the member message on every turn", async ({ onTestFinished }) => {
+    onTestFinished(() => vi.unstubAllEnvs())
+    vi.stubEnv("WORKSPACE_AI_DOCUMENT_OUTPUTS", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    vi.stubEnv("WORKSPACE_AI_COMMUNICATION_DRAFTS", "1")
+    const { managedChatCreateRequest, managedChatContinuationRequest } = await import("@/features/workspace-ai/server/managed-chat-session")
+    for (const prompt of [
+      "draft me an email please - can be about anything like a template. make one up.",
+      "Could you please write a short email to our volunteers?",
+      "I'd like you to compose an email about tomorrow's orientation.",
+    ]) {
+      const request = managedChatCreateRequest(prompt)
+      expect(request.agent?.instructions).toContain("leave the topic or audience up to you")
+      expect(request.input).toBe(prompt)
+      const next = managedChatContinuationRequest("run", prompt).events[0].input[0].content[0].text
+      expect(next).toBe(prompt)
+    }
+    for (const prompt of [
+      "What can I do with email drafts?", "How do I write an email?", "Do not draft me an email.",
+      "She asked ‘draft me an email’ yesterday.", "Draft an email policy for the team.",
+      "Write an email parser.", "Draft an email or a press release.", "What is 12 times 15?",
+    ]) {
+      expect(managedChatCreateRequest(prompt).input).toBe(prompt)
+      expect(managedChatContinuationRequest("run", prompt).events[0].input[0].content[0].text).toBe(prompt)
+    }
+    vi.stubEnv("WORKSPACE_AI_COMMUNICATION_DRAFTS", "")
+    expect(managedChatCreateRequest("Draft an email.").input).toBe("Draft an email.")
+  })
+
+  it("stores a complete email from the provider message branch without flashing a second plain-text copy", async ({ onTestFinished }) => {
+    onTestFinished(() => vi.unstubAllEnvs())
+    vi.stubEnv("WORKSPACE_AI_DOCUMENT_OUTPUTS", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    vi.stubEnv("WORKSPACE_AI_COMMUNICATION_DRAFTS", "1")
+    const body = "Hi [Name],\n\nCould you share an update?\n\nThanks,\n[Your Name]"
+    const text = "Subject: Checking In on [Project Name]\n\n" + body
+    const envelope = (text: string) => JSON.stringify({ result: { kind: "message", text } })
+    for (const continuation of [false, true]) {
+      const f = normalChatFixture(continuation)
+      const full = envelope(text), split = full.indexOf("Subject:") + 3
+      f.outputs([
+        { type: "agent.session.turn.item.added", item: { type: "message", id: "msg", role: "assistant", phase: "final_answer", turn_id: "turn_normal" } },
+        { type: "agent.session.turn.output_text.delta", delta: full.slice(0, split) },
+        { type: "agent.session.turn.output_text.done", text: full },
+      ])
+      const onAnswerDelta = vi.fn()
+      const completed = await runManagedNormalChatTurn({ ...f.input, onAnswerDelta, port: { ...f.port,
+        prompt: continuation ? "Make it a template." : "draft me an email please - can be about anything like a template. make one up." } })
+      expect(completed).toMatchObject({ snapshot: { result: { summary: JSON.stringify({ kind: "email_draft", subject: "Checking In on [Project Name]", body }) } } })
+      expect(onAnswerDelta).not.toHaveBeenCalled()
+    }
+    for (const ordinary of ["Here is how the Subject: header works.\n\n" + text, "Subject: A header example",
+      "Subject: Agenda\nTo: everyone@example.org\n\n" + body, "Subject: Draft\n\nBcc: someone@example.org\n" + body]) {
+      expect(normalizeManagedChatReply(envelope(ordinary), true)).toBe(ordinary)
+    }
+    vi.stubEnv("WORKSPACE_AI_COMMUNICATION_DRAFTS", "")
+    expect(normalizeManagedChatReply(envelope(text), true)).toBe(text)
+  })
+
+  it("offers a labeled template only for a fully delegated email after a generic provider reply", async ({ onTestFinished }) => {
+    onTestFinished(() => vi.unstubAllEnvs())
+    vi.stubEnv("WORKSPACE_AI_DOCUMENT_OUTPUTS", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    vi.stubEnv("WORKSPACE_AI_COMMUNICATION_DRAFTS", "1")
+    const delegated = "draft me an email please - can be about anything like a template. make one up."
+    const greeting = "Hi there! What would you like help with today?"
+    const question = "Who should I write to, and what should I write about?"
+    const starter = JSON.stringify(starterEmailDraft)
+    for (const [prompt, text, expected] of [
+      [delegated, question, starter], [delegated, greeting, starter], [delegated, "Let me know how I can help.", starter],
+      ["Write me an email. You choose the topic.", greeting, starter],
+      ["Draft an email about the spring gala.", greeting, greeting],
+      ["Draft me an email, can be about anything, but keep it in Spanish.", question, question],
+      ["Do not draft an email, can be about anything.", greeting, greeting],
+      ["What does 'draft an email about anything' mean?", question, question],
+      [delegated, "I can’t help with that request.", "I can’t help with that request."],
+    ]) {
+      const f = normalChatFixture()
+      f.reply(JSON.stringify({ result: { kind: "message", text } }))
+      const onAnswerDelta = vi.fn()
+      const result = await runManagedNormalChatTurn({ ...f.input, port: { ...f.port, prompt }, onAnswerDelta })
+      expect(result).toMatchObject({ snapshot: { result: { summary: expected } } })
+      if (expected === starter) expect(onAnswerDelta).not.toHaveBeenCalled()
+    }
+    const continuation = normalChatFixture(true)
+    continuation.reply(JSON.stringify({ result: { kind: "message", text: question } }))
+    expect(await runManagedNormalChatTurn({ ...continuation.input, port: { ...continuation.port, prompt: delegated } }))
+      .toMatchObject({ snapshot: { result: { summary: question } } })
+    expect(parseManagedDocumentDraft(starter)).toEqual({ kind: "email_draft", title: starterEmailDraft.subject,
+      body: starterEmailDraft.body, origin: "starter_template" })
+    expect(normalizeManagedChatReply(JSON.stringify({ result: starterEmailDraft }), true, true)).toBeNull()
+  })
+
+  it("returns editable email, announcement and short social drafts without delivery actions", async ({ onTestFinished }) => {
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    vi.stubEnv("WORKSPACE_AI_DOCUMENT_OUTPUTS", "1")
+    vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1")
+    vi.stubEnv("WORKSPACE_AI_COMMUNICATION_DRAFTS", "")
+    const baseline = managedNormalChatConfigurationHash("proj_normal_fixture")
+    const email = { kind: "email_draft", subject: "Friday volunteer shift", body: "Can you join us on Friday?" }
+    expect(normalizeManagedChatReply(JSON.stringify({ result: email }), true)).toBeNull()
+    vi.stubEnv("WORKSPACE_AI_COMMUNICATION_DRAFTS", "1")
+    expect(managedNormalChatConfigurationHash("proj_normal_fixture")).not.toBe(baseline)
+    const cases = [
+      { prompt: "Draft a volunteer email.", result: email, title: email.subject },
+      { prompt: "Make it an announcement.", result: { kind: "announcement_draft", headline: "Volunteers needed", body: "Meet Friday at noon." }, title: "Volunteers needed" },
+      { prompt: "Make a short social post.", result: { kind: "short_social_draft", title: "Volunteer call", body: "Join us Friday at noon. ".repeat(20).trim() }, title: "Volunteer call" },
+    ]
+    for (const { prompt, result, title } of cases) {
+      const f = normalChatFixture(result.kind !== "email_draft")
+      f.reply(JSON.stringify({ result }))
+      const onAnswerDelta = vi.fn()
+      const completed = await runManagedNormalChatTurn({ ...f.input, port: { ...f.port, prompt }, onAnswerDelta })
+      expect(completed).toMatchObject({ state: "recorded", snapshot: { status: "succeeded", result: { summary: JSON.stringify(result) } } })
+      expect(parseManagedDocumentDraft(JSON.stringify(result))).toEqual({ kind: result.kind === "email_draft" ? "email_draft" : "document_draft", title, body: result.body })
+      expect(onAnswerDelta).not.toHaveBeenCalled()
+      expect(f.http.every(call => call.url.includes("/agents/sessions"))).toBe(true)
+    }
+    for (const result of [
+      { ...email, to: "list@example.test" }, { ...email, subject: "Subject\nBcc: list" },
+      { ...cases[2].result, body: "a".repeat(1201) }, { ...cases[2].result, mediaUrl: "https://example.test/photo" },
+      { kind: "message", text: JSON.stringify(email) },
+    ]) expect(normalizeManagedChatReply(JSON.stringify({ result }), true)).toBeNull()
+    expect(normalizeManagedChatReply(JSON.stringify(email), false)).toBeNull()
+  })
+
   it("uses the Managed Agents JSON Schema format for a private document draft", async () => {
     const baseline = managedNormalChatConfigurationHash("proj_normal_fixture")
     vi.stubEnv("WORKSPACE_AI_DOCUMENT_OUTPUTS", "1")
@@ -1136,6 +1456,14 @@ describe("production normal-message adapter with controlled ports", () => {
           properties: { result: { anyOf: [expect.any(Object), expect.any(Object)] } } },
       } } } })
       expect(onAnswerDelta).not.toHaveBeenCalled()
+
+      const deck = normalChatFixture()
+      const presentation = { kind: "presentation_draft", title: "Spring fundraiser", body: "Goal\nRaise $25,000." }
+      deck.reply(JSON.stringify({ result: presentation }))
+      expect(await runManagedNormalChatTurn(deck.input)).toMatchObject({
+        state: "recorded", snapshot: { result: { summary: JSON.stringify(presentation) } },
+      })
+      expect(deck.http[0].body).toMatchObject({ agent: { instructions: expect.stringContaining("presentation_draft") } })
 
       const ordinary = normalChatFixture()
       ordinary.reply(JSON.stringify({ result: { kind: "message", text: "A plain reply" } }))
@@ -1413,6 +1741,23 @@ describe("explicit managed Stop terminal recovery", () => {
     expect(f.calls).toHaveLength(1)
   })
 
+  it("recovers only the funded project's original root and forwards its usage ticket", async () => {
+    const f = explicitStopFixture()
+    const configurationHash = managedNormalChatConfigurationHash(f.project)
+    const saved = { state: "commercial_pending" as const, runId: scope.runId, configurationHash,
+      providerSessionId: "sess_normal", rootTurnId: "turn_normal", stopRequestedAt: new Date().toISOString(), usageCheckId: scope.runId }
+    f.saved(saved)
+    const result = await refreshStoppedManagedChatTurn({ ...f.input, providerProjectId: "proj_wrong" })
+    expect(result).toBe(false)
+    expect(f.loadRecoveryClient).not.toHaveBeenCalled()
+    expect(await refreshStoppedManagedChatTurn({ ...f.input, providerProjectId: f.project })).toBe(true)
+    expect(f.calls.map(call => call.method)).toEqual(["GET"])
+    expect(f.recovery.finalize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      providerProjectId: f.project, commercialConfigurationHash: configurationHash, usageCheckId: scope.runId,
+      providerSessionId: saved.providerSessionId, rootTurnId: saved.rootTurnId, usage: { inputTokens: 8064, cachedInputTokens: 7929, outputTokens: 41 },
+    }))
+  })
+
   it("retains one claimed Sol input and one Stop across a lost connection", async () => {
     stubPlainCommercialFlags()
     const f = explicitStopFixture(true)
@@ -1463,6 +1808,75 @@ describe("explicit managed Stop terminal recovery", () => {
     expect(f.calls.slice(2).map(call => call.url)).toEqual(
       Array(2).fill("https://api.openai.com/v1/agents/sessions/sess_normal/turns/turn_normal"))
     expect(f.port.claim).toHaveBeenCalledTimes(1)
+    expect(f.port.complete).not.toHaveBeenCalled()
+  })
+
+  it("rejects an unsupported serialized format before reserving or dispatching an ordinary create", async () => {
+    const outputs = await import("@/features/workspace-ai/server/managed-chat-output")
+    const draft = { type:"object", properties:{}, required:[], additionalProperties:false }
+    const output = vi.spyOn(outputs,"managedChatOutputConfig").mockReturnValue({
+      instructions:"Controlled format", format:{type:"json_schema",schema:{type:"object",properties:{result:{oneOf:[draft]}},required:["result"],additionalProperties:false}},
+    })
+    try {
+      const f = normalChatFixture()
+      expect(await runManagedNormalChatTurn(f.input)).toMatchObject({state:"denied",reason:"invalid_request",reserved:false})
+      expect(f.port.reserve).not.toHaveBeenCalled()
+      expect(f.port.claim).not.toHaveBeenCalled()
+      expect(f.http).toEqual([])
+    } finally { output.mockRestore() }
+  })
+
+  it.each([
+    [400,"invalid_json_schema",false,true],
+    [400,"invalid_request_error",false,false],
+    [409,"invalid_json_schema",false,false],
+    [500,"invalid_json_schema",false,false],
+    [400,"invalid_json_schema",true,false],
+  ] as const)("classifies only the initial schema rejection (%s/%s/continuation=%s)", async (status,code,continuation,definite) => {
+    const f = normalChatFixture(continuation)
+    f.input.configuration = { ...f.input.configuration, maxCredits: 0, memberBillingEnabled: false,
+      staging: { environment:"staging", policyId:scope.runId, providerProjectId:f.input.providerProjectId } }
+    f.input.configuration.configurationHash = managedNormalChatConfigurationHash(f.input.providerProjectId,f.input.configuration.staging)
+    Object.assign(f.port.identity,{configurationHash:f.input.configuration.configurationHash})
+    f.reject(status,code)
+    vi.mocked(f.port.bind).mockImplementation(async receipt => ({ state:"recorded", runId:scope.runId,
+      ...(receipt.createRejection ? {createRejected:true as const} : {}) }))
+    const result = await runManagedNormalChatTurn(f.input)
+    if (definite) {
+      expect(result).toMatchObject({state:"denied",reason:"invalid_request"})
+      expect(f.port.bind).toHaveBeenCalledExactlyOnceWith({transport:"unknown",providerSessionId:null,rootTurnId:null,providerRequestId:"req_schema",
+        createRejection:{httpStatus:400,code:"invalid_json_schema",providerProjectId:f.input.providerProjectId}})
+      expect(f.port.cancel).not.toHaveBeenCalled()
+    } else {
+      expect(result.state).toBe("unknown")
+      expect(vi.mocked(f.port.bind).mock.calls.every(([r]) => !r.createRejection)).toBe(true)
+    }
+    expect(f.port.complete).not.toHaveBeenCalled()
+    expect(JSON.stringify([result,vi.mocked(f.port.bind).mock.calls])).not.toContain("private")
+  })
+
+  it("retains the request receipt after a transport loss before the first session event, with no automatic stop or replay", async () => {
+    const f = normalChatFixture()
+    const project = f.input.providerProjectId, staging = { environment: "staging" as const, policyId: scope.runId, providerProjectId: project }
+    const configurationHash = managedNormalChatConfigurationHash(project, staging)
+    Object.assign(f.port.identity, { configurationHash })
+    const fetch = vi.fn(async () => new Response("", { headers: { "content-type": "text/event-stream", "x-request-id": "req_lost_stream" } }))
+    const result = await runManagedNormalChatTurn({ ...f.input, configuration: { ...f.input.configuration, staging, configurationHash,
+      maxCredits: 0, memberBillingEnabled: false }, loadClient: async () => new OpenAI({ project, apiKey: "offline", fetch, maxRetries: 0 }) })
+    expect(result).toMatchObject({ state: "unknown", reserved: true })
+    expect(f.port.bind).toHaveBeenCalledWith({ providerSessionId: null, rootTurnId: null, providerRequestId: "req_lost_stream", transport: "unknown" })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(f.port.cancel).not.toHaveBeenCalled()
+    expect(f.port.complete).not.toHaveBeenCalled()
+  })
+
+  it("keeps a staging rejection unresolved when storage has not acknowledged the new disposition", async () => {
+    const f=normalChatFixture()
+    f.input.configuration={...f.input.configuration,maxCredits:0,staging:{environment:"staging",policyId:scope.runId,providerProjectId:f.input.providerProjectId}}
+    f.input.configuration.configurationHash = managedNormalChatConfigurationHash(f.input.providerProjectId,f.input.configuration.staging)
+    Object.assign(f.port.identity,{configurationHash:f.input.configuration.configurationHash})
+    f.reject(400,"invalid_json_schema")
+    expect((await runManagedNormalChatTurn(f.input)).state).toBe("unknown")
     expect(f.port.complete).not.toHaveBeenCalled()
   })
 
@@ -2082,4 +2496,63 @@ it("accepts a Python ChatKit partial receipt only for its authorized run, scope 
     expect(await verifyInterruptedReply("actor", "org", null, "other", text, proof)).toBe(false)
     expect(await verifyInterruptedReply("actor", "org", null, "run", text + "!", proof)).toBe(false)
   } finally { vi.unstubAllEnvs() }
+})
+
+describe("lost first-session acknowledgement", () => {
+  const run = "11111111-1111-4111-8111-111111111111", project = "proj_local"
+  async function probe(options: { sessions?: number; more?: boolean; roots?: number; incorrectMarker?: boolean; saved?: boolean; wrongProject?: boolean; rotateKey?: boolean } = {}) {
+    const { default: OpenAI } = await import("openai")
+    const { managedCreateMetadata, observeManagedCreate } = await import("@/features/workspace-ai/server/managed-session-discovery")
+    const { managedChatCreateRequest } = await import("@/features/workspace-ai/server/managed-chat-session")
+    vi.stubEnv("WORKSPACE_CHATKIT_BRIDGE_KEY", "a".repeat(64))
+    const metadata = managedCreateMetadata(run)!
+    const body = managedChatCreateRequest("Private fixture text", false, false, undefined, false, false, run)
+    expect(body.metadata).toEqual(metadata)
+    if (options.rotateKey) vi.stubEnv("WORKSPACE_CHATKIT_BRIDGE_KEY", "b".repeat(64))
+    expect(JSON.stringify(metadata)).not.toContain(run)
+    const requests: string[] = []
+    const client = new OpenAI({ apiKey: "offline-fixture", project, fetch: async (input, init) => {
+      const req = new Request(input, init), url = new URL(req.url)
+      expect(req.method).toBe("GET")
+      requests.push(url.pathname)
+      const session = { object: "agent.session", id: "session-verified", metadata: options.incorrectMarker ? {} : metadata }
+      const turn = { object: "agent.session.turn", id: "root-verified", session_id: session.id, status: "completed", subagent_id: null }
+      if (url.pathname.endsWith("/turns/root-verified")) return Response.json(turn)
+      if (url.pathname.endsWith("/turns")) return Response.json({ object: "list", has_more: false, data: Array(options.roots ?? 1).fill(turn) })
+      expect(url.pathname).toBe("/v1/agents/sessions")
+      expect(url.searchParams.get("metadata[coach_house_attempt]")).toBe(metadata.coach_house_attempt)
+      return Response.json({ object: "list", has_more: options.more ?? false, data: Array(options.sessions ?? 1).fill(session) })
+    } })
+    const observation = await observeManagedCreate({ client, project: options.wrongProject ? "another" : project, runId: run,
+      ...(options.rotateKey ? { savedCreateAttemptMarker: metadata.coach_house_attempt } : {}),
+      savedSessionId: options.saved ? "session-verified" : null, savedRootTurnId: options.saved ? "root-verified" : null })
+    return { observation, requests }
+  }
+  afterEach(() => vi.unstubAllEnvs())
+  it("uses the original scoped marker and exactly one provider session and root, via GET only", async () => {
+    expect(await probe()).toEqual({ observation: { sessionId: "session-verified", rootTurnId: "root-verified", terminal: true },
+      requests: ["/v1/agents/sessions", "/v1/agents/sessions/session-verified/turns"] })
+    expect((await probe({ saved: true })).requests).toEqual(["/v1/agents/sessions/session-verified/turns/root-verified"])
+  })
+  it("sends the same marker that was claimed even when the bridge key rotates before create", async () => {
+    vi.stubEnv("WORKSPACE_CHATKIT_BRIDGE_KEY", "a".repeat(64))
+    const f = normalChatFixture()
+    const claimed: string[] = []
+    vi.mocked(f.port.claim).mockImplementationOnce(async ({ createAttemptMarker }) => {
+      expect(createAttemptMarker).toMatch(/^[a-f0-9]{64}$/)
+      claimed.push(createAttemptMarker!)
+      vi.stubEnv("WORKSPACE_CHATKIT_BRIDGE_KEY", "b".repeat(64))
+      return { state: "claimed", runId: f.port.identity.runId, dispatch: true }
+    })
+    await runManagedNormalChatTurn(f.input)
+    expect(f.http).toHaveLength(1)
+    expect(f.http[0].body).toMatchObject({ metadata: { coach_house_attempt: claimed[0] } })
+  })
+  it("uses the claimed original marker after the deployment key rotates", async () => {
+    expect((await probe({ rotateKey: true })).observation).toEqual({ sessionId: "session-verified", rootTurnId: "root-verified", terminal: true })
+  })
+  it.each([{sessions:0},{sessions:2},{more:true},{roots:0},{roots:2},{incorrectMarker:true},{wrongProject:true}])(
+    "leaves incomplete, ambiguous and mismatched provider evidence unresolved: %o", async options => {
+      expect((await probe(options)).observation).toBeNull()
+    })
 })

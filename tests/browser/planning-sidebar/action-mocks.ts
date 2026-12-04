@@ -20,6 +20,11 @@ export async function callFixtureAction(name: string, input: Record<string, unkn
     localStorage.setItem("fixture-opportunity-order", JSON.stringify(ordered))
     return { items: ordered.map((id, index) => ({ id, feedPosition: index + 1, updatedAt: new Date().toISOString() })) }
   }
+  if (name === "getActiveWorkspaceOpportunities") {
+    const count = Number(localStorage.getItem("feed-refresh-count") ?? 0) + 1
+    localStorage.setItem("feed-refresh-count", String(count))
+    return { opportunities: [{ id: "00000000-0000-4000-8000-000000000050", title: "Community partnership", origin: "manual", status: "new", source: "Local foundation" }] }
+  }
   if (name === "getArchivedWorkspaceOpportunities") {
     if (localStorage.getItem("fail-archive-load")) { localStorage.removeItem("fail-archive-load"); return { error: "Fixture archive failed" } }
     const opportunity = JSON.parse(localStorage.getItem("archived-opportunity") ?? "null")

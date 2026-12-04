@@ -56,6 +56,68 @@ async function historyFixture(initial: Parameters<typeof startHistoryDatabase>[0
   return { connect, sends, listCursors, turnCursors, database }
 }
 
+test("a typed welcome draft can start a chat after staging access is restored", async ({ page }) => {
+  const history = await historyFixture([])
+  try {
+    await history.connect(page)
+    let authorized = false
+    await page.route("**/__fixture/quote", route => authorized ? route.fallback() : route.fulfill({
+      json: { error: "Chat is unavailable.", failure: { code: "staging_not_authorized" } },
+    }))
+    await page.goto(url)
+    await expect(page.getByText("What should we work on?", { exact: true })).toBeVisible()
+    const field = page.getByRole("textbox", { name: "Message" })
+    const send = button(page, "Send message")
+    await field.fill("Draft a volunteer email")
+    await expect(page.getByText("This chat is not authorized for staging. Your draft is saved.")).toBeVisible()
+    await expect(send).toBeDisabled()
+    authorized = true
+    await expect(send).toBeEnabled({ timeout: 12000 })
+    await expect(field).toHaveValue("Draft a volunteer email")
+    expect(history.sends).toHaveLength(0)
+    await send.click()
+    await expect(transcript(page).getByText("Shared saved response")).toBeVisible()
+    await expect(button(page, "Draft a volunteer email")).toHaveAttribute("aria-current", "page")
+    expect(history.sends).toHaveLength(1)
+  } finally {
+    history.database.close()
+  }
+})
+
+test("the first saved reply keeps the same composer while Recents refreshes", async ({ page }) => {
+  const history = await historyFixture([])
+  let releaseRecents!: () => void
+  const recentsPending = new Promise<void>(resolve => { releaseRecents = resolve })
+  try {
+    await history.connect(page)
+    const threadReads: string[] = []
+    await page.route("**/__fixture/conversation", async route => {
+      const { rootId } = route.request().postDataJSON()
+      if (rootId) threadReads.push(rootId)
+      else if (history.sends.length) await recentsPending
+      return route.fallback()
+    })
+    await page.goto(url)
+    const field = page.getByRole("textbox", { name: "Message" })
+    await field.fill("Volunteer update")
+    const original = await field.elementHandle()
+    await field.press("Enter")
+    await expect(transcript(page).getByText("Shared saved response")).toBeVisible()
+    await expect(field).toHaveValue("")
+    await expect(field).toBeEditable()
+    expect(await field.evaluate((current, prior) => current === prior, original)).toBe(true)
+    await field.fill("Follow-up draft")
+    releaseRecents()
+    await expect(button(page, "Volunteer update")).toHaveAttribute("aria-current", "page")
+    await expect(field).toHaveValue("Follow-up draft")
+    expect(history.sends).toHaveLength(1)
+    expect(threadReads).toEqual(history.sends)
+  } finally {
+    releaseRecents()
+    history.database.close()
+  }
+})
+
 test("a private chat can be created on one device, renamed on another, and deleted on both", async ({ browser, page, baseURL }) => {
   const remote = await browser.newPage({ baseURL })
   const history = await historyFixture([savedChat("Existing chat", 1)])
@@ -84,7 +146,23 @@ test("a private chat can be created on one device, renamed on another, and delet
     await expect(transcript(page).getByText("Shared saved response")).toBeVisible()
     await button(page, "Options for Shift coverage").click()
     await page.getByRole("menuitem", { name: "Delete" }).click()
-    await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click()
+    const dialog = page.getByRole("alertdialog")
+    let releaseDelete!: () => void
+    const deletion = new Promise<void>(resolve => { releaseDelete = resolve })
+    await page.route("**/__fixture/conversation-update", async route => {
+      await deletion
+      await route.fallback()
+    }, { times: 1 })
+    try {
+      await dialog.getByRole("button", { name: "Delete chat", exact: true }).click()
+      const pending = dialog.getByRole("button", { name: "Deleting…" })
+      await expect(pending).toBeDisabled()
+      await expect(pending.locator("svg")).toBeVisible()
+      await expect(dialog.getByRole("status")).toHaveText("Deleting chat…")
+      await page.keyboard.press("Escape")
+      await expect(dialog).toBeVisible()
+    } finally { releaseDelete() }
+    await expect(dialog).toHaveCount(0)
     await expect(button(page, "Shift coverage")).toHaveCount(0)
     await remote.evaluate(() => window.dispatchEvent(new Event("focus")))
     await expect(button(remote, "Shift coverage")).toHaveCount(0)
@@ -246,4 +324,65 @@ test("hydrated widgets render in chat with an external copy action after reload"
   } finally {
     history.database.close()
   }
+})
+
+test("a foreground device withdraws cached and in-flight text on a remote permission change, then recovers missed access on reconnect", async ({ page }) => {
+  const history = await historyFixture([savedChat("Protected", 1)])
+  let revision = "00000000-0000-0000-0000-000000000000"
+  let notify: (() => void) | undefined, disconnect: (() => void) | undefined
+  try {
+    await history.connect(page)
+    await page.route("**/__fixture/access-api/rest/v1/rpc/read_workspace_access_revision", route => {
+      expect(route.request().postDataJSON()).toEqual({p_org: creditOrg})
+      return route.fulfill({json: revision})
+    })
+    await page.routeWebSocket("**/__fixture/access-api/realtime/v1/websocket*", ws => {
+      ws.onMessage(message => {
+        const [joinRef, ref, topic, name, payload] = JSON.parse(String(message))
+        if (name !== "phx_join") return
+        const filters = payload.config.postgres_changes as { event: string; schema: string; table: string; filter: string }[]
+        expect(filters.map(f => [f.event, f.schema, f.table, f.filter])).toEqual(
+          ["INSERT", "UPDATE"].map(e => [e, "public", "workspace_access_revisions", "org_id=eq." + creditOrg]))
+        const send = (event: string, payload: unknown) => ws.send(JSON.stringify([joinRef, ref, topic, event, payload]))
+        send("phx_reply", {status: "ok", response: {postgres_changes: filters.map((f, i) => ({...f, id: i + 1}))}})
+        notify = () => send("postgres_changes", {ids: [2], data: {type: "UPDATE", schema: "public", table: "workspace_access_revisions",
+          record: {org_id: creditOrg, revision}, old_record: {}, columns: [], commit_timestamp: new Date().toISOString(), errors: null}})
+        disconnect = () => ws.close({code: 1012, reason: "fixture reconnect"})
+      })
+    })
+    // Keep the transport's already-queued data deliverable after AbortController
+    // fires, like a final frame that was decoded before withdrawal.
+    await page.addInitScript(() => {
+      const fetch = window.fetch.bind(window)
+      window.fetch = async (url, options) => {
+        if (String(url) !== "/api/workspace-ai/chatkit") return fetch(url, options)
+        const run = new Headers(options?.headers).get("x-chat-run")
+        return new Response(new ReadableStream({ start(controller) {
+          const send = (event: unknown) => controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify(event) + "\n\n"))
+          send({type: "client_effect", name: "interrupted_reply", data: {run, delta: "Sensitive pending text", proof: "a".repeat(64)}})
+          window.addEventListener("fixture-late-reply", () => {
+            send({type: "thread.item.done", item: {id: run + ":assistant", content: [{text: "Late withdrawn text"}]}})
+            controller.close()
+          }, {once: true})
+        } }), {headers: {"content-type":"text/event-stream"}})
+      }
+    })
+    await page.goto(url + "&access-realtime")
+    await expect(transcript(page).getByText("Protected answer 1", {exact: true})).toBeVisible()
+    await expect.poll(() => Boolean(notify)).toBe(true)
+    await page.getByRole("textbox", {name: "Message"}).fill("Continue using this private context")
+    await button(page, "Send message").click()
+    await expect(page.getByText("Sensitive pending text", {exact: true})).toBeVisible()
+    history.database.restrictCanvas(true)
+    revision = randomUUID()
+    notify!()
+    await expect(page.getByText("Protected answer 1", {exact: true})).toBeHidden()
+    await expect(page.getByText("Sensitive pending text", {exact: true})).toBeHidden()
+    await page.evaluate(() => window.dispatchEvent(new Event("fixture-late-reply")))
+    history.database.restrictCanvas(false)
+    revision = randomUUID()
+    disconnect!()
+    await expect(transcript(page).getByText("Protected answer 1", {exact: true})).toBeVisible()
+    await expect(page.getByText("Late withdrawn text", {exact: true})).toBeHidden()
+  } finally { history.database.close() }
 })

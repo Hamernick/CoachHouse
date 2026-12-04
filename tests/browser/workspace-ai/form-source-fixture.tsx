@@ -1,8 +1,10 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import type { ParticleGraph } from "@/features/workspace-particles"
 import { WorkspaceEditorStatusProvider, useWorkspaceWindowStatus } from "@/components/workspace/workspace-editor-status"
 import { ParticleLibrary } from "@/features/workspace-particles/components/particle-library"
 import { ParticlePresetEditor } from "@/features/workspace-particles/components/particle-preset-editor"
 import { PARTICLE_PRESETS } from "@/features/workspace-particles/lib/particle-presets"
+import { ParticleCard } from "@/features/workspace-particles/components/particle-card"
 import { ParticleInspector } from "@/features/workspace-particles/components/particle-inspector"
 import { createParticle } from "@/features/workspace-particles/lib/particle-registry"
 import type { Particle } from "@/features/workspace-particles/types"
@@ -12,8 +14,8 @@ const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")
 const noOp = () => {}
 export function FormSourceFixture() {
   const params = new URLSearchParams(location.search)
-  const content = params.has("saved-forms") ? <SavedFormsFixture /> : params.has("new-form") ? <NewFormFixture />
-    : params.has("canonical-form") ? <CanonicalFormFixture /> : <LegacyFormFixture />
+  const content = params.has("library") ? <LibraryFixture /> : params.has("new-form") ? <NewFormFixture />
+    : params.has("recorded-form") ? <RecordedFormFixture /> : params.has("canonical-form") ? <CanonicalFormFixture /> : <LegacyFormFixture />
   return <WorkspaceEditorStatusProvider>{content}<WindowStatus /></WorkspaceEditorStatusProvider>
 }
 function WindowStatus() {
@@ -30,18 +32,26 @@ function LegacyFormFixture() {
     onSave={async (next) => { setParticle(next); return true }} onClose={noOp} onDirtyChange={noOp} /></main>
 }
 
-function CanonicalFormFixture() {
+function RecordedFormFixture() {
+  const [graph, setGraph] = useState<ParticleGraph | null>(null)
+  useEffect(() => { void fetch("/fixture-canonical-form").then(r => r.json()).then(r => setGraph(r.value)) }, [])
+  return graph ? <CanonicalFormFixture initialGraph={graph} /> : null
+}
+
+function CanonicalFormFixture({ initialGraph }: { initialGraph?: ParticleGraph } = {}) {
+  const showCard = new URLSearchParams(location.search).has("card")
   const [stored] = useState(() => {
+    if (initialGraph) return initialGraph
     const item = createParticle("activity", { id: id(20), workspaceId: id(1), title: "Projected form", now: "2026-11-01T12:00:00Z" })
     if (item.type !== "activity") throw new Error("Expected activity")
     const graph = emptyParticleGraph(id(1))
     graph.particles = [{ ...item, data: { ...item.data, widget: {
-      kind: "form", definition: { questions: [{ id: id(90), type: "text", label: "Name", required: true }] },
+      kind: "form", definition: { questions: showCard ? [] : [{ id: id(90), type: "text", label: "Name", required: true }] },
       source: { schemaVersion: 1, kind: "workspace_form", organizationId: id(1), id: id(120) }, sourceRevision: "a".repeat(64),
     } } }]
     return graph
   })
-  const [dirty, setDirty] = useState(false), [closed, setClosed] = useState(false), [refresh, setRefresh] = useState("")
+  const [dirty, setDirty] = useState(false), [closed, setClosed] = useState(showCard), [refresh, setRefresh] = useState("")
   const session = useParticleSession({ workspaceId: id(1), stored, canEdit: true,
     transport: async (batch) => (await fetch("/fixture-board-write", { method: "POST", body: JSON.stringify(batch) })).json(),
     load: async () => (await fetch("/fixture-canonical-form")).json(),
@@ -54,6 +64,9 @@ function CanonicalFormFixture() {
     <button onClick={() => { void session.refresh().then((ok) => setRefresh(String(ok))) }}>Refresh projection</button>
     <button disabled={!particle} onClick={() => { if (particle) void session.commit([{ kind: "move_particles", mode: "manual", positions: [{ id: particle.id, expectedRevision: particle.revision, position: { x: 50, y: 50 } }] }]) }}>Move placement</button>
     {session.error && <p role="alert">{session.error}</p>}
+    {showCard && particle && closed && <div data-particle-size="medium" className="max-w-80">
+      <ParticleCard controls={false} data={{ particle, editable: session.editable, onOpen: () => setClosed(false), onEdit: noOp }} />
+    </div>}
     {particle && !closed && <ParticleInspector particle={particle} editable={session.editable} pending={session.pending}
       onSave={async () => { throw new Error("Canonical form content reached board save") }}
       onSourceSaved={session.refresh} onClose={() => setClosed(true)} onDirtyChange={setDirty} />}
@@ -72,19 +85,8 @@ function NewFormFixture() {
   </main>
 }
 
-function SavedFormsFixture() {
-  const [stored] = useState(() => emptyParticleGraph(id(1)))
-  const session = useParticleSession({ workspaceId: id(1), stored, canEdit: true,
-    transport: async batch => (await fetch("/fixture-placement", { method: "POST", body: JSON.stringify(batch) })).json(),
-    load: async () => (await fetch("/fixture-placement")).json(),
-  })
-  const item = session.graph?.particles[0]
-  return <main className="mx-auto max-w-xl p-3">
-    <ParticleLibrary workspaceId={id(1)} particles={session.graph?.particles ?? []} editable={session.editable} canEdit pending={session.pending} error={session.error}
-      onCreate={async () => false} onRetry={() => void session.retry()} onSaveForm={async () => { throw new Error("Not creating") }}
-      onFormSaved={session.refresh} unconfirmedPlacement={session.hasUnconfirmedWrite} onPlacementReview={session.refresh} onAddPreset={particle => session.add(particle.type, particle.title, { x: 100, y: 100 }, particle, { optimistic: false })} />
-    <button disabled={!item || !session.editable} onClick={() => { if (item) void session.commit([{ kind: "remove_particle", id: item.id, expectedRevision: item.revision }]) }}>Remove placement</button>
-    {session.error && <button onClick={() => void session.retry()}>Retry placement</button>}
-    <output className="block break-all" aria-label="Form placements">{JSON.stringify(session.graph?.particles ?? [])}</output>
-  </main>
+function LibraryFixture() {
+  return <ParticleLibrary workspaceId={id(1)} particles={[]} editable canEdit pending={false} error={null}
+    onCreate={async () => false} onRetry={noOp} onAddPreset={async () => true}
+    onSaveForm={async () => { throw new Error("Unexpected form save") }} />
 }

@@ -62,3 +62,20 @@ export async function prepareResourceOpportunityApplication(input:{id:string;upd
  if(!previous)localStorage.setItem(documentKey,JSON.stringify(document))
  return{matches,document,reviewRequired:false}
 }
+
+export async function getFundingApplicationBudget(input: unknown) {
+  const reply = await fetch("/fixture-application-budget", { method: "POST", body: JSON.stringify({ action: "read", input }) })
+  return reply.json()
+}
+export async function updateFundingApplicationBudget(input: unknown) {
+  const reply = await fetch("/fixture-application-budget", { method: "POST", body: JSON.stringify({ action: "save", input }) })
+  return reply.json()
+}
+
+async function fileAction(action: string, input: unknown) {
+  const response = await fetch("/fixture-application-files", { method: "POST", body: JSON.stringify({ action, input }) })
+  return response.json()
+}
+export const getFundingApplicationFiles = (input: unknown, mode: "list" | "choices") => fileAction(mode, input)
+export const changeFundingApplicationFile = (input: unknown, action: "attach" | "remove") => fileAction(action, input)
+export const downloadFundingApplicationFile = (input: unknown) => fileAction("open", input)

@@ -7,20 +7,22 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { WorkspaceFinanceInput } from "@/features/workspace-finance"
 
-import { WORKSPACE_EDGE_SPECS } from "./workspace-board-copy"
 import {
   areOrderedStringListsEqual,
   buildToggleCardVisibilityHandler,
+  isBoardStateContentEqual,
   type WorkspaceCardFocusRequest,
   type WorkspaceTutorialCompletionExitRequest,
   useWorkspaceJourneyAutoFocus,
   useWorkspaceTutorialCompletion,
 } from "./workspace-board-canvas-helpers"
-import { saveWorkspaceBoardStateAction } from "../../_lib/workspace-actions"
 import {
   logWorkspaceBoardDebug,
   summarizeWorkspaceBoardVisibility,
 } from "./workspace-board-debug"
+import { DashboardContext, type ConfirmedBoardPlacements } from "./workspace-canvas-v2/components/workspace-dashboard-context"
+import { applyConfirmedGroupPlacements } from "./workspace-board-confirmed-group-placements"
+import { emptyDashboardLayout, mergeDashboardLayouts, type DashboardLayout } from "./workspace-dashboard-layout"
 import { useWorkspaceNodePositionPersistence } from "./workspace-board-canvas-node-position-persistence"
 import {
   areWorkspaceOnboardingFlowStatesEqual,
@@ -86,9 +88,6 @@ export function WorkspaceBoardCanvas({
   const [invites, setInvites] = useState<WorkspaceCollaborationInvite[]>(
     seed.collaborationInvites
   )
-  const [cursorConnectionState, setCursorConnectionState] = useState<
-    "connecting" | "live" | "degraded"
-  >("connecting")
   const [layoutFitRequestKey, setLayoutFitRequestKey] = useState(0)
   const [acceleratorFocusRequestKey, setAcceleratorFocusRequestKey] =
     useState(0)
@@ -330,14 +329,36 @@ export function WorkspaceBoardCanvas({
     }))
   }, [allowEditing])
 
-  const handleResetDefaultConnections = useCallback(() => {
-    if (!allowEditing) return
-    setBoardState((previous) => ({
-      ...previous,
-      connections: WORKSPACE_EDGE_SPECS.map((edge) => ({ ...edge })),
-    }))
-  }, [allowEditing])
-
+  const updateDashboard = useCallback((patch: DashboardLayout) => {
+    if (!allowEditing || tutorialActive) return
+    setBoardState(previous => ({ ...previous, dashboardLayout: mergeDashboardLayouts(previous.dashboardLayout, patch) }))
+  }, [allowEditing, tutorialActive])
+  const waitForBoardPlacements = usePersistWorkspaceBoardState({
+    nodePositionSavePendingRef,
+    allowEditing,
+    boardState,
+    lastPersistedBoardContentRef,
+    persistRequestIdRef,
+    setBoardState,
+  })
+  const canArrangeBoardPlacements = useCallback((legacyId?: string) => allowEditing && !tutorialActive &&
+    (!legacyId || boardState.nodes.some(node => node.id === legacyId && node.positionMode === "manual")),
+  [allowEditing, boardState.nodes, tutorialActive])
+  const canCommitBoardPlacements = useCallback((legacyId?: string) => canArrangeBoardPlacements(legacyId) &&
+    !nodePositionSavePendingRef.current && isBoardStateContentEqual(boardState, lastPersistedBoardContentRef.current),
+  [boardState, canArrangeBoardPlacements])
+  const onBoardPlacements = useCallback((placements: ConfirmedBoardPlacements) => {
+    const persisted = lastPersistedBoardContentRef.current
+    const confirmed = applyConfirmedGroupPlacements(persisted, placements)
+    if (confirmed === persisted) return
+    lastPersistedBoardContentRef.current = confirmed
+    setBoardState(current => isBoardStateContentEqual(current, persisted)
+      ? { ...current, nodes: confirmed.nodes, dashboardLayout: confirmed.dashboardLayout }
+      : applyConfirmedGroupPlacements(current, placements, persisted))
+  }, [])
+  const dashboardContext = useMemo(() => ({ boardNodes: boardState.nodes, layout: boardState.dashboardLayout ?? emptyDashboardLayout,
+    update: updateDashboard, canArrangeBoardPlacements, waitForBoardPlacements, canCommitBoardPlacements, onBoardPlacements,
+  }), [boardState.nodes, boardState.dashboardLayout, updateDashboard, canArrangeBoardPlacements, waitForBoardPlacements, canCommitBoardPlacements, onBoardPlacements])
   const rightRailCurrentUser = useWorkspaceRightRailCurrentUser(seed)
 
   useWorkspaceJourneyAutoFocus({
@@ -347,24 +368,17 @@ export function WorkspaceBoardCanvas({
     disabled: tutorialActive || tutorialCompletionExitRequest !== null,
     preserveFocusKeyWhenDisabled: tutorialCompletionExitRequest !== null,
   })
-  usePersistWorkspaceBoardState({
-    nodePositionSavePendingRef,
-    allowEditing,
-    boardState,
-    lastPersistedBoardContentRef,
-    persistRequestIdRef,
-    setBoardState,
-  })
+
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <DashboardContext.Provider value={dashboardContext}>
       <WorkspaceBoardCanvasBody
         initialOnboardingActive={initialOnboardingActive}
         seed={seed}
         allowEditing={allowEditing}
         boardState={boardState}
         invites={invites}
-        cursorConnectionState={cursorConnectionState}
         rightRailCurrentUser={rightRailCurrentUser}
         layoutFitRequestKey={layoutFitRequestKey}
         acceleratorFocusRequestKey={acceleratorFocusRequestKey}
@@ -394,12 +408,11 @@ export function WorkspaceBoardCanvas({
         onConnectCards={handleConnectCards}
         onDisconnectConnection={handleDisconnectConnection}
         onDisconnectAllConnections={handleDisconnectAllConnections}
-        onResetDefaultConnections={handleResetDefaultConnections}
-        onCursorConnectionStateChange={setCursorConnectionState}
         onTutorialCompletionExitHandled={() =>
           setTutorialCompletionExitRequest(null)
         }
       />
+      </DashboardContext.Provider>
     </div>
   )
 }

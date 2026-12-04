@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react"
 import { ReplyAction, ReplyActions } from "./reply-actions"
+import { ManagedDocumentPresentation } from "./managed-document-presentation"
+import { ManagedDocumentPdf } from "./managed-document-pdf"
 import SaveIcon from "lucide-react/dist/esm/icons/save"
 import LoaderCircle from "lucide-react/dist/esm/icons/loader-circle"
 import { Button } from "@/components/ui/button"
@@ -63,6 +65,8 @@ export function ManagedDocumentCard({ draft, organizationId, canvasId, runId, di
         <Button asChild variant="outline" size="sm" className="touch-manipulation [@media(pointer:coarse)]:min-h-[var(--workspace-chat-touch-target,44px)]">
           <a href={getWorkspaceRoadmapDrawerPath(saved.id)}>Open document</a>
         </Button>
+        <ManagedDocumentPdf key={[organizationId, canvasId, runId].join("/")} {...scope} title={saved.title} />
+        <ManagedDocumentPresentation key={["slides", organizationId, canvasId, runId].join("/")} {...scope} title={saved.title} />
         <Button type="button" variant="ghost" size="sm"
           disabled={Boolean(pending)} onClick={() => void download()}>
           {pending === "export" && <LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none" />}

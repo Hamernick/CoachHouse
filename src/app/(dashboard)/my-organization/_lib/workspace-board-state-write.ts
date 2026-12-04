@@ -32,6 +32,11 @@ type WorkspaceBoardSnapshotWriteResult =
   | { status: "conflict" }
   | { status: "error"; error: string }
 
+type UpdateParticleGraph = (
+  stored: Json | undefined,
+  editBoardLayout: (update: (board: WorkspaceBoardState) => WorkspaceBoardState) => void,
+) => Json | Promise<Json>
+
 export async function commitWorkspaceBoardState({
   buildState,
   maxAttempts = MAX_WORKSPACE_BOARD_WRITE_ATTEMPTS,
@@ -42,7 +47,7 @@ export async function commitWorkspaceBoardState({
   buildState: (
     persistedState: WorkspaceBoardState | null
   ) => WorkspaceBoardState
-  updateParticleGraph?: (stored: Json | undefined) => Json | Promise<Json>
+  updateParticleGraph?: UpdateParticleGraph
   maxAttempts?: number
   readSnapshot: () => Promise<WorkspaceBoardSnapshotReadResult>
   writeSnapshot: (
@@ -54,13 +59,15 @@ export async function commitWorkspaceBoardState({
     const readResult = await readSnapshot()
     if ("error" in readResult) return readResult
 
-    const candidate = buildState(readResult.snapshot.state)
-    // Whole-board clients never own this field. Preserve even unknown versions;
-    // only the dedicated authenticated mutation path may replace it.
-    const { particleGraph: _untrustedParticleGraph, particles: _untrustedLegacyParticles, ...boardFields } = candidate
+    let candidate = buildState(readResult.snapshot.state)
+    // The authorized compiler can add layout updates to the same CAS attempt.
+    // Whole-board clients never own the graph or the legacy Particle payload.
     const particleGraph = updateParticleGraph
-      ? await updateParticleGraph(readResult.snapshot.state?.particleGraph)
+      ? await updateParticleGraph(readResult.snapshot.state?.particleGraph, update => {
+          candidate = update(candidate)
+        })
       : readResult.snapshot.state?.particleGraph
+    const { particleGraph: _untrustedParticleGraph, particles: _untrustedLegacyParticles, ...boardFields } = candidate
     const legacyParticles = readResult.snapshot.state?.particles
     const boardState = {
       ...boardFields,
@@ -96,6 +103,7 @@ export async function persistWorkspaceBoardState({
   buildState,
   orgId,
   workspaceCanvasId,
+  grantPlanRunId,
   supabase,
   userId,
   updateParticleGraph,
@@ -103,9 +111,10 @@ export async function persistWorkspaceBoardState({
   buildState: (
     persistedState: WorkspaceBoardState | null
   ) => WorkspaceBoardState
-  updateParticleGraph?: (stored: Json | undefined) => Json | Promise<Json>
+  updateParticleGraph?: UpdateParticleGraph
   orgId: string
   workspaceCanvasId?: string
+  grantPlanRunId?: string
   supabase: SupabaseClient<Database>
   userId: string
 }) {
@@ -148,14 +157,17 @@ export async function persistWorkspaceBoardState({
       // The database rechecks editor/closure authority under locks, then compares
       // both raw storage and the authorized projection. SQL removes canonical
       // form bodies and preserves hidden edges before delegating raw persistence.
-      const request = supabase.rpc("commit_workspace_board", {
+      const boardCommit = {
         p_org_id: orgId,
         p_actor_id: userId,
         p_expected_revision: snapshot.revision,
         p_expected_state: snapshot.exists ? snapshot.stored ?? null : null,
         p_state: state,
         p_expected_projection: snapshot.projection ?? null,
-      })
+      }
+      const request = grantPlanRunId
+        ? supabase.rpc("commit_grant_canvas_plan", { ...boardCommit, p_run_id: grantPlanRunId, p_canvas_id: workspaceCanvasId ?? null })
+        : supabase.rpc("commit_workspace_board", boardCommit)
       // Only this server compiler path may update the native graph. The
       // layout action never accepts a graph or forwards a request header.
       const { data, error } = await (updateParticleGraph

@@ -2,7 +2,8 @@
 
 import { createContext, useContext, useState } from "react"
 import { Check } from "lucide-react"
-import { ParticleAvatar, ParticleButton as Button } from "@/components/ui/particle-ui"
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
+import { ParticleButton as Button } from "@/components/ui/particle-ui"
 import { Command, CommandInput, CommandList, CommandEmpty, CommandGroup, CommandItem } from "@/components/ui/command"
 import { assigneeMatches, type ParticleAssignee } from "../lib/particle-assignees"
 import { EMPTY_RESPONSIBILITY, supportsParticleResponsibility, type ParticleResponsibility } from "../lib/particle-responsibility"
@@ -27,23 +28,37 @@ export function ParticleResponsibilitySelector({ value, disabled, onChange }: {
   disabled: boolean
   onChange: (value: ParticleResponsibility) => void
 }) {
+  const selected = [...(value.ownerId ? [value.ownerId] : []), ...value.contributorIds]
+  return <ParticleAssigneePicker selected={selected} disabled={disabled}
+    onChange={next => {
+      if (!value.ownerId && next.length > selected.length) {
+        onChange({ ...value, ownerId: next.at(-1) ?? null })
+        return
+      }
+      const [ownerId, ...contributorIds] = next
+      onChange({ ...value, ownerId: ownerId ?? null, contributorIds })
+    }} />
+}
+
+export function ParticleAssigneePicker({ selected, disabled, onChange, includeInvited = true }: {
+  selected: string[]
+  disabled: boolean
+  onChange: (ids: string[]) => void
+  includeInvited?: boolean
+}) {
   const people = useContext(ParticleResponsibilityPeople)
   const { error, retry } = useContext(ParticleResponsibilityPeopleState)
   const [query, setQuery] = useState("")
-  const selected = [...(value.ownerId ? [value.ownerId] : []), ...value.contributorIds]
-  const matching = (people ?? []).filter(person => `${person.name} ${person.email ?? ""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
-  const remove = (id: string) => {
-    const remaining = selected.filter(item => item !== id)
-    onChange({ ...value, ownerId: remaining[0] ?? null, contributorIds: remaining.slice(1) })
-  }
+  const eligible = (people ?? []).filter(person => includeInvited || !person.invited)
+  const matching = eligible.filter(person => `${person.name} ${person.email ?? ""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+  const remove = (id: string) => onChange(selected.filter(item => item !== id))
   const toggle = (person: ParticleAssignee) => {
     const existing = selected.find(id => assigneeMatches(person, id))
     if (existing) return remove(existing)
     if (selected.length >= 51) return
-    onChange(value.ownerId ? { ...value, contributorIds: [...value.contributorIds, person.id] }
-      : { ...value, ownerId: person.id, contributorIds: value.contributorIds.filter(id => id !== person.id) })
+    onChange([...selected, person.id])
   }
-  const unavailable = people === null ? [] : selected.filter(id => !people.some(person => assigneeMatches(person, id)))
+  const unavailable = people === null ? [] : selected.filter(id => !eligible.some(person => assigneeMatches(person, id)))
   return <div className="space-y-2" role="group" aria-label="Assign">
     <Command shouldFilter={false} className="rounded-lg border border-border bg-transparent">
       <CommandInput aria-label="Search team" placeholder="Search team…" value={query} onValueChange={setQuery} disabled={disabled || people === null} />
@@ -53,7 +68,10 @@ export function ParticleResponsibilitySelector({ value, disabled, onChange }: {
           {matching.map(person => {
             const checked = selected.some(id => assigneeMatches(person, id))
             return <CommandItem key={person.id} value={person.id} aria-checked={checked} disabled={disabled || (!checked && selected.length >= 51)} onSelect={() => toggle(person)}>
-              <span aria-hidden><ParticleAvatar className="particle-ui shrink-0" size={20} name={person.name} /></span>
+              <Avatar presenceKey={`user:${person.id}`} className="size-5">
+                {person.avatarUrl && <AvatarImage src={person.avatarUrl} alt="" />}
+                <AvatarFallback className="text-[9px]">{person.name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase()}</AvatarFallback>
+              </Avatar>
               <span className="min-w-0 flex-1 truncate">{person.name}</span>
               {person.invited && <span className="text-xs text-muted-foreground">Invited</span>}
               {checked && <Check aria-hidden className="size-4 shrink-0" />}

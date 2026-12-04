@@ -1,3 +1,4 @@
+import { canvasResizeDisplacementSchema } from "@/lib/workspace-canvas/resize-displacement"
 import { particleProgressConfigSchema, particleOutcomeConfirmationSchema } from "./particle-progress"
 import { particleResponsibilitySchema } from "./particle-responsibility"
 import { particlePlanningSchema } from "./particle-plan-schema"
@@ -5,7 +6,7 @@ import { PARTICLE_SIZE_NAMES, PARTICLE_SIZE_SUPPORT } from "./particle-size"
 import { particleWidgetSchema } from "./particle-widget-schema"
 import { z } from "zod"
 import {
-  workspaceToolIdSchema,
+  storedWorkspaceToolIdSchema,
   workspaceToolTargetHandleSchema,
 } from "./workspace-tool-contract"
 
@@ -98,6 +99,7 @@ export const particleDataSchemas = {
   activity: z.strictObject({
     template: z.enum(["task", "event"]),
     widget: particleWidgetSchema.optional(),
+    filesImageLinked: z.boolean().optional(),
     steps: checklist,
     source: source.optional(),
   }),
@@ -168,9 +170,11 @@ const base = {
   description: description.optional(),
   status: particleStatusSchema,
   position: particlePositionSchema,
+  resizeReturn: canvasResizeDisplacementSchema.optional(),
   positionMode: z.enum(["managed", "manual"]),
   locked: z.boolean(),
   canvasHidden: z.boolean().optional(),
+  canvasPinned: z.boolean().optional(),
   responsibility: particleResponsibilitySchema.optional(),
   revision: particleRevisionSchema,
   width: z.number().finite().min(240).max(960).optional(),
@@ -182,6 +186,7 @@ export const particleSchema = z.discriminatedUnion("type", [
   z.strictObject({
     ...base,
     type: z.literal("objective"),
+    updateCount: particleRevisionSchema.optional(),
     size: z.enum(PARTICLE_SIZE_SUPPORT.objective.supportedSizes).optional(),
     data: particleDataSchemas.objective,
   }),
@@ -230,8 +235,8 @@ export const particleSchema = z.discriminatedUnion("type", [
 ])
 export const particleConnectionSchema = z.strictObject({
   id: particleIdSchema,
-  source: z.union([particleIdSchema, workspaceToolIdSchema]),
-  target: z.union([particleIdSchema, workspaceToolIdSchema]),
+  source: z.union([particleIdSchema, storedWorkspaceToolIdSchema]),
+  target: z.union([particleIdSchema, storedWorkspaceToolIdSchema]),
   relationship: z.enum([
     "dependency",
     "sequence",

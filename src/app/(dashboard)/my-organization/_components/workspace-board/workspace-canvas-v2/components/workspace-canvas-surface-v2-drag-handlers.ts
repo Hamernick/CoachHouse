@@ -1,5 +1,6 @@
 "use client"
 
+import { particleBodyOf } from "@/lib/workspace-canvas/particle-placement"
 import { nativeWorkspaceDragEvent } from "@/lib/workspace-canvas/drag-events"
 import type { WorkspaceSelectionDragHandler } from "@/lib/workspace-canvas/drag-events"
 import { useCallback } from "react"
@@ -30,7 +31,7 @@ export function useWorkspaceCanvasSurfaceDragHandlers({
       handleWorkspacePersonNodesDragStop(draggedNodes)
 
       for (const draggedNode of draggedNodes) {
-        if (draggedNode.type === "workspace-person") continue
+        if (particleBodyOf(draggedNode) === "workspace-person") continue
         handleNodeDragStop(nativeWorkspaceDragEvent(event), draggedNode, draggedNodes)
       }
     },

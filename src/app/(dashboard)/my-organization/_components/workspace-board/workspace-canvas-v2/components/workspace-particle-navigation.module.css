@@ -1,0 +1,162 @@
+.anchor {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: calc(100% + 8px);
+  inset-inline-start: 0;
+}
+
+.surface {
+  position: relative;
+  pointer-events: auto;
+}
+
+.surface[data-state="open"] {
+  display: flex;
+  flex-direction: column;
+  width: min(248px, calc(100cqw - 24px));
+  max-height: var(--particle-navigation-room, calc(100dvh - 112px));
+  overflow: hidden;
+  padding: 6px;
+}
+
+.headerSlot {
+  position: relative;
+  flex: none;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-inline-start: 12px;
+}
+
+.title {
+  min-width: 0;
+  margin-inline-end: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.closeButton {
+  border-radius: 999px;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.item {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  justify-content: flex-start;
+  gap: 12px;
+  padding-inline: 12px;
+  border-radius: 999px;
+}
+
+.closeButton:focus-visible,
+.item:focus-visible {
+  outline-offset: -2px;
+}
+
+.list {
+  position: relative;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.list ul {
+  list-style: none;
+}
+
+.item {
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.item { cursor: grab; user-select: none; }
+.item[data-dragging] { cursor: grabbing; background: var(--accent); }
+
+.item[aria-current="true"] {
+  color: var(--foreground);
+  background: var(--accent);
+  font-weight: 600;
+}
+
+.marker {
+  --marker-color: var(--chart-2);
+  position: relative;
+  display: grid;
+  flex: 0 0 16px;
+  place-items: center;
+}
+
+.marker[data-type="objective"],
+.marker[data-type="decision"] {
+  --marker-color: var(--chart-1);
+}
+
+.marker[data-type="calendar"],
+.marker[data-type="workflow"] {
+  --marker-color: var(--chart-3);
+}
+
+.marker[data-type="metric"] {
+  --marker-color: var(--chart-4);
+}
+
+.marker[data-type="finance"] {
+  --marker-color: var(--chart-5);
+}
+
+.marker::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--marker-color) 55%, var(--background));
+}
+
+.item[aria-current="true"] .marker::before {
+  height: 22px;
+  background: var(--marker-color);
+}
+
+.empty {
+  padding: 8px 12px 10px;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+}
+
+@media (pointer: coarse) {
+  .closeButton {
+    width: 44px;
+    height: 44px;
+  }
+
+  .item {
+    min-height: 44px;
+  }
+}
+
+/* The managed toolbar leaves room for both navigation buttons on phones. */
+@container workspace-dock (width < 840px) {
+  :global([data-workspace-top-rail]):not(:has(:global([data-workspace-top-navigation]))) .anchor {
+    inset-block-start: 0;
+    inset-inline-start: calc(100% + 8px);
+  }
+  :global([data-workspace-top-rail]):not(:has(:global([data-workspace-top-navigation]))) .anchor:has(.surface[data-state="open"]) {
+    inset-block-start: calc(100% + 8px);
+    inset-inline-start: 0;
+  }
+}

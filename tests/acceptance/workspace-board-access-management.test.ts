@@ -158,15 +158,15 @@ describe("workspace board access management", () => {
     expect(markup).not.toContain("Remove")
   })
 
-  it("consolidates members and settings into the drawer", () => {
+  it("consolidates members and settings in Manage access", () => {
     const accessStateSource = readSource(
       "src/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-organization-access-state.ts"
     )
     const teamSectionSource = readSource(
       "src/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-invite-sheet-team-section.tsx"
     )
-    const hoverCardSource = readSource(
-      "src/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-team-access-hover-card.tsx"
+    const teamPanelSource = readSource(
+      "src/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-team-panel.tsx"
     )
 
     expect(accessStateSource).toContain("setMembers(result.members)")
@@ -177,9 +177,8 @@ describe("workspace board access management", () => {
     expect(teamSectionSource).toContain("OrganizationAccessPolicyControls")
     expect(teamSectionSource).toContain("Current members")
     expect(teamSectionSource).toContain("Access settings")
-    expect(hoverCardSource).toContain("manageAccess")
-    expect(hoverCardSource).not.toContain("Manage members")
-    expect(hoverCardSource).not.toContain("getWorkspaceEditorPath")
+    expect(teamPanelSource).not.toContain("Manage members")
+    expect(teamPanelSource).not.toContain("getWorkspaceEditorPath")
   })
 
   it("requires confirmation before removing a member", () => {

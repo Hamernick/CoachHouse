@@ -36,6 +36,7 @@ export async function proxy(request: NextRequest) {
   // These same-origin JSON handlers authenticate, refresh cookies and authorize
   // their explicit organization themselves. Avoid a second Auth request per poll.
   if (request.method === "POST" && [
+    "/api/workspace/canvas-access",
     "/api/account/workspace-support-presence",
     "/api/account/document-presence",
     "/api/account/document-collaboration",

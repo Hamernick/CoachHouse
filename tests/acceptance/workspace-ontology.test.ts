@@ -950,10 +950,6 @@ describe("workspace ontology integration contract", () => {
       "src/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-canvas.tsx",
       "utf8"
     )
-    const calendarCardSource = readFileSync(
-      "src/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-calendar-card.tsx",
-      "utf8"
-    )
     const calendarPanelSource = readFileSync(
       "src/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-calendar-card-strip-panel.tsx",
       "utf8"
@@ -1154,9 +1150,6 @@ describe("workspace ontology integration contract", () => {
     )
     expect(surfaceSource).toContain("handleOpenOntologyAction")
     expect(surfaceSource).toContain("ontologyActionRequest")
-    expect(calendarCardSource).toContain(
-      'actionRequest.target.kind === "calendar-event"'
-    )
     expect(calendarPanelSource).toContain("setEventDetailsOpen(true)")
     expect(programsRendererSource).toContain('request.target.kind !== "task"')
     expect(programsRendererSource).toContain(

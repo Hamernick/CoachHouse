@@ -7,7 +7,7 @@ import { ResearchPlanPresentation } from "./research-presentation"
 
 export type ResearchPlanContext = { title: string; members: { id: string; title: string }[] }
 
-export function ResearchReview({ result, plan, compact = false }: { result: ResearchResult; plan?: ResearchPlanContext; compact?: boolean }) {
+export function ResearchReview({ result, plan, shownSummary, compact = false }: { result: ResearchResult; plan?: ResearchPlanContext; shownSummary?: string | null; compact?: boolean }) {
   if (!researchPresentationEnabled && (result.formEdits?.length || result.items.some(item => item.kind === "form" || item.kind === "data_view")))
     return <p role="alert" className="text-sm text-muted-foreground">Working-output composition is unavailable. Your saved draft is retained.</p>
   const removed = result.removeReferences ?? []
@@ -21,10 +21,10 @@ export function ResearchReview({ result, plan, compact = false }: { result: Rese
   }
   return <div className="space-y-2">
     {(!compact || result.unfulfilled?.length || result.items.some(item => item.kind === "form" || item.kind === "data_view")) && <ResearchOutputCoverage result={result} />}
-    <p className="text-sm">{result.summary}</p>
+    {result.summary !== shownSummary && <p className="text-sm">{result.summary}</p>}
     {plan && <p className="text-xs text-muted-foreground">{result.formEdits?.length ? "The reviewed form questions and any note changes below apply on acceptance. Published versions and responses stay unchanged." : noteEdits.length ? "Only the note bodies shown below change; other content and completion stay unchanged." : "Existing content and completion stay unchanged."} Items not mentioned stay in {plan.title}.</p>}
     {result.questions.length > 0 && <ul className="list-disc space-y-1 pl-4 text-sm">{result.questions.map(question => <li key={question}>{question}</li>)}</ul>}
-    {researchPresentationEnabled ? <ResearchPlanPresentation result={result} plan={plan} /> : <ul aria-label="Proposed plan items" className="space-y-2 text-sm">{result.items.map(item => <li key={item.key}>
+    {researchPresentationEnabled ? <ResearchPlanPresentation result={result} plan={plan} canvasCards={compact} /> : <ul aria-label="Proposed plan items" className="space-y-2 text-sm">{result.items.map(item => <li key={item.key}>
       <span className="font-medium">{item.kind === "reference" && item.referenceId ? title(item.referenceId) : item.title}</span>
       {plan && <span className="ml-2 text-xs text-muted-foreground">{item.kind === "reference" && plan.members.some(member => `particle:${member.id}` === item.referenceId) ? "Existing" : "Add to plan"}</span>}
       {item.kind !== "reference" && <p className="text-xs text-muted-foreground">{item.description}</p>}

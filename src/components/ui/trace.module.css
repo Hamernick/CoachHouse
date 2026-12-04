@@ -1,0 +1,21 @@
+.track {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+/* Keep the transitioning track mounted so a second toggle reverses in place. */
+.content[data-state="closed"] > .track {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .track {
+    transition: grid-template-rows 260ms cubic-bezier(.4, 0, .2, 1), opacity 200ms ease-in-out, visibility 0s;
+  }
+
+  .content[data-state="closed"] > .track {
+    transition-delay: 0s, 0s, 260ms;
+  }
+}

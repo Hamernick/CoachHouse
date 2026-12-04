@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest"
+import { canvasResizeDisplacement, canvasResizeReturns } from "@/lib/workspace-canvas/resize-displacement"
+import { canvasDefaultPreset, canvasPresetDimensions } from "@/lib/workspace-canvas/particle-presets"
+import { applyConfirmedGroupPlacements } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-confirmed-group-placements"
+import { applyParticleBoardMoves, readParticleBoardPlacements } from "@/app/(dashboard)/my-organization/_lib/workspace-particle-board-moves"
+import { dashboardWidgetDimensions, filesSizeForGrid, starterCards } from "@/features/workspace-particles/dashboard-widgets"
 
 import {
   buildWorkspaceBoardStateWithPersistedNodePosition,
@@ -11,6 +16,145 @@ import {
 } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-layout"
 
 describe("workspace board state persistence", () => {
+  it("maps original dashboard sizes onto the shared presets and leaves room between starter particles", () => {
+    const cards = starterCards.map(card => {
+      const size = dashboardWidgetDimensions(card, "original")
+      expect(size).toEqual(canvasPresetDimensions(canvasDefaultPreset(card.id)))
+      return { ...card, ...size }
+    })
+    cards.forEach((a, index) => {
+      for (const b of cards.slice(index + 1)) {
+        expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true)
+      }
+    })
+  })
+
+  it("resizes a managed Board source in place while refusing to displace it as a peer", () => {
+    const base = buildDefaultBoardState()
+    const saved = normalizeWorkspaceBoardState({ ...base, nodes: base.nodes.map(node => node.id === "organization-overview"
+      ? { ...node, x: 180, y: 196, size: "md", positionMode: "managed" } : node) })
+    const source = saved.nodes.find(node => node.id === "organization-overview")!
+    const from = { x: source.x, y: source.y }
+    const resize = { id: source.id, groupId: null, from, to: from, widgetSize: { from: "large", to: "extra_large" } } as const
+    const next = applyParticleBoardMoves(saved, [resize], 5)
+    const placements = readParticleBoardPlacements(next, [resize])
+    expect(placements).toEqual([{ id: source.id, position: from, toolSize: "lg", toolPositionMode: "managed" }])
+    const confirmed = applyConfirmedGroupPlacements(saved, placements)
+    expect(confirmed.nodes.find(node => node.id === source.id)).toMatchObject({ ...from, size: "lg", positionMode: "managed" })
+    expect(() => applyParticleBoardMoves(saved, [{ ...resize, to: { x: 360, y: 196 } }], 6)).toThrow("changed")
+    expect(() => applyParticleBoardMoves(saved, [{ id: source.id, groupId: null, from, to: { x: 360, y: 196 } }], 6)).toThrow("changed")
+  })
+
+  it("keeps return slots through a Board reload and drops them after a manual move, including away and back", () => {
+    const base = buildDefaultBoardState()
+    const team = starterCards.find(card => card.id === "dashboard-team")!
+    const files = starterCards.find(card => card.id === "dashboard-files")!
+    const anchor = { x: team.x, y: team.y }
+    const from = { x: files.x, y: files.y }
+    const to = { x: files.x, y: files.y + 196 }
+    const groupId = "dashboard-home"
+    const resizeReturn = canvasResizeDisplacement(team.id, groupId, anchor, from, to)!
+    const move = { id: files.id, groupId, from, to, resizeReturn }
+    const saved = normalizeWorkspaceBoardState(JSON.parse(JSON.stringify(applyParticleBoardMoves(base, [move], 100))))
+    const members = [{ id: files.id, movable: true, bounds: { ...to, width: 338, height: 354 } }]
+    const placements = new Map([[files.id, { position: to, resizeReturn: saved.dashboardLayout?.positions[0].resizeReturn }]])
+    expect(canvasResizeReturns({ members, sourceId: team.id, groupId, anchor, placements })).toEqual([{ id: files.id, from, to }])
+    expect(canvasResizeReturns({ members, sourceId: team.id, groupId: null, anchor, placements })).toEqual([])
+    const further = { ...to, y: to.y + 196 }
+    const second = canvasResizeDisplacement(team.id, groupId, anchor, to, further, resizeReturn)
+    expect(second?.via).toEqual([to])
+    expect(canvasResizeDisplacement(team.id, groupId, anchor, further, to, second)).toEqual(resizeReturn)
+    expect(canvasResizeDisplacement(team.id, groupId, anchor, to, from, resizeReturn)).toBeUndefined()
+    const manual = applyParticleBoardMoves(saved, [{ id: files.id, groupId, from: to, to: further }], 101)
+    const back = applyParticleBoardMoves(manual, [{ id: files.id, groupId, from: further, to }], 102)
+    expect(back.dashboardLayout?.positions[0].resizeReturn).toBeUndefined()
+    expect(() => applyParticleBoardMoves(back, [{ id: files.id, groupId, from: to, to: from,
+      expectedResizeReturn: resizeReturn }], 103)).toThrow("changed")
+  })
+
+  it("updates former Home slots once, including a group that was moved intact", () => {
+    const base = buildDefaultBoardState()
+    const oldSlots = [
+      { id: "dashboard-team", x: -2600, y: 0 },
+      { id: "dashboard-objectives", x: -2332, y: 0 },
+      { id: "dashboard-activity", x: -2600, y: 196 },
+      { id: "dashboard-files", x: -2252, y: 196 },
+    ]
+    const positions = oldSlots.map(slot => ({ ...slot, x: slot.x + 200, y: slot.y + 80, at: 3 }))
+    const translated = normalizeWorkspaceBoardState({ ...base, dashboardLayout: { memberships: [], positions } }).dashboardLayout!
+    expect(translated.positions).toEqual(starterCards.map(card => ({ id: card.id, x: card.x + 200, y: card.y + 80, at: 3 })))
+    const custom = { ...oldSlots[0], x: 500, at: 4 }
+    const movedOut = { ...oldSlots[2], at: 4 }
+    const mixed = normalizeWorkspaceBoardState({ ...base, dashboardLayout: {
+      memberships: [{ id: movedOut.id, group: null, at: 3 }],
+      positions: [custom, { ...oldSlots[1], at: 4 }, movedOut],
+    } }).dashboardLayout!
+    expect(mixed.positions).toEqual([custom, { id: starterCards[1].id, x: starterCards[1].x, y: starterCards[1].y, at: 4 }, movedOut])
+    const manuallyPlaced = [{ ...oldSlots[1], at: 5 }]
+    expect(normalizeWorkspaceBoardState({ ...base, dashboardLayout: { ...mixed, positions: manuallyPlaced } }).dashboardLayout?.positions).toEqual(manuallyPlaced)
+  })
+
+  it("reads legacy Files capacity and retains an explicit preset when file density later changes", () => {
+    const base = buildDefaultBoardState()
+    const legacy = normalizeWorkspaceBoardState({ ...base, dashboardLayout: {
+      memberships: [], positions: [], filesSize: { capacity: 4, at: 1 },
+    } }).dashboardLayout!
+    expect(legacy.filesSize).toEqual({ ...filesSizeForGrid(2, 2), at: 1 })
+    expect(legacy.widgetSizes).toMatchObject([{ id: "dashboard-files", at: 1 }])
+    const onlyDensity = normalizeWorkspaceBoardState({ ...base, dashboardLayout: {
+      presetLayoutVersion: 1, memberships: [], positions: [], filesSize: { ...filesSizeForGrid(1, 1), at: 4 },
+    } }).dashboardLayout!
+    expect(onlyDensity.widgetSizes).toBeUndefined()
+    const updated = normalizeWorkspaceBoardState({ ...base, dashboardLayout: {
+      ...legacy, filesSize: { ...filesSizeForGrid(1, 1), at: 3 },
+      widgetSizes: starterCards.map(card => ({ id: card.id, size: "large", at: 2 })),
+    } }).dashboardLayout!
+    expect(updated.widgetSizes).toHaveLength(4)
+    expect(updated.widgetSizes?.find(card => card.id === "dashboard-files")?.size).toBe("large")
+    const { x, y } = starterCards.find(card => card.id === "dashboard-files")!
+    const resized = applyParticleBoardMoves({ ...base, dashboardLayout: updated }, [{
+      id: "dashboard-files", groupId: "dashboard-home", from: { x, y }, to: { x, y },
+      widgetSize: { from: "large", to: "extra_large" },
+    }], 5)
+    const reloaded = normalizeWorkspaceBoardState(resized).dashboardLayout!
+    expect(reloaded.widgetSizes?.find(card => card.id === "dashboard-files")).toEqual({ id: "dashboard-files", size: "extra_large", at: 5 })
+    expect(reloaded.filesSize).toEqual(updated.filesSize)
+  })
+
+  it("keeps dashboard group edits and positions across independent and legacy board saves", () => {
+    const base = buildDefaultBoardState()
+    const removed = { id: "dashboard-team", group: null, at: 2 }
+    const position = { id: "dashboard-files", x: 125, y: 240, at: 3 }
+    const persisted = normalizeWorkspaceBoardState({ ...base, dashboardLayout: { memberships: [removed], positions: [] } })
+    const incoming = normalizeWorkspaceBoardState({ ...base, dashboardLayout: {
+      memberships: [{ ...removed, group: { id: "old", title: "Old group" }, at: 1 }], positions: [position],
+    } })
+    const merged = mergeNewerPersistedWorkspaceNodeState({ incoming, persisted })
+    const legacy = mergeNewerPersistedWorkspaceNodeState({ incoming: base, persisted: merged })
+    expect(reconcileWorkspaceBoardSaveResult({ current: incoming, persisted: legacy }).dashboardLayout)
+      .toEqual({ presetLayoutVersion: 1, memberships: [removed], positions: [position] })
+  })
+
+  it("keeps an explicit widget size reset across older Board saves and independent moves", () => {
+    const base = buildDefaultBoardState()
+    const incoming = normalizeWorkspaceBoardState({ ...base, dashboardLayout: {
+      memberships: [],
+      positions: [{ id: "dashboard-team", x: 125, y: 240, at: 4 }],
+      widgetSizes: [{ id: "dashboard-team", size: "large", at: 1 }],
+    } })
+    const persisted = normalizeWorkspaceBoardState({ ...base, dashboardLayout: {
+      memberships: [], positions: [],
+      widgetSizes: [{ id: "dashboard-team", size: "original", at: 3 }],
+    } })
+    const merged = mergeNewerPersistedWorkspaceNodeState({ incoming, persisted })
+    expect(merged.dashboardLayout).toEqual({
+      presetLayoutVersion: 1,
+      memberships: [],
+      positions: [{ id: "dashboard-team", x: 125, y: 240, at: 4 }],
+      widgetSizes: [{ id: "dashboard-team", size: "original", at: 3 }],
+    })
+  })
+
   it("preserves newer persisted node positions when an older whole-board save arrives", () => {
     const incoming = {
       ...buildDefaultBoardState(),

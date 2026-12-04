@@ -3,6 +3,7 @@ import {
   parseWorkspaceFinanceCsv,
 } from "./csv-preview"
 import { WORKSPACE_FINANCE_RECORD_TYPES } from "./record-types"
+import { parseUnsignedRecordCents } from "./record-amount"
 
 export const MAX_WORKSPACE_FINANCE_CSV_IMPORT_BATCH = 200
 
@@ -293,7 +294,7 @@ function parseAmountCents(value: string | undefined, rowNumber: number) {
 
   const sign = parenthesized || normalized.startsWith("-") ? -1 : 1
   const unsigned = normalized.replace(/^[+-]/, "")
-  const cents = Math.round(Number(unsigned) * 100)
+  const cents = parseUnsignedRecordCents(unsigned)
   if (!Number.isSafeInteger(cents) || cents < 1) {
     throw new Error(`Row ${rowNumber}: Amount must be greater than zero.`)
   }

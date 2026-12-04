@@ -4,9 +4,7 @@ import type { WorkspaceCanvasV2CardId } from "./workspace-canvas-surface-v2-help
 const WORKSPACE_LIVE_CANVAS_CARD_IDS = [
   "organization-overview",
   "programs",
-  "brand-kit",
-  "economic-engine",
-  "communications",
+  "deck",
   "fiscal-sponsorship",
 ] as const satisfies readonly WorkspaceCanvasV2CardId[]
 

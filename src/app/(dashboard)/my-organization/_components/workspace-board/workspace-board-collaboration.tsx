@@ -198,7 +198,7 @@ export function WorkspaceBoardCollaboration({
             : participant.name
 
           return (
-            <Avatar
+            <Avatar presenceKey={`user:${participant.id}`}
               key={participant.id}
               className="h-8 w-8 border border-background"
               style={{ boxShadow: `0 0 0 1px ${participant.color}` }}

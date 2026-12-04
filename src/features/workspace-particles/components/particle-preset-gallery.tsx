@@ -19,8 +19,6 @@ import {
   particleLibraryLayout,
 } from "./particle-library-view"
 import { ParticleCard } from "./particle-card"
-import { ParticleEventCard } from "./particle-event-card"
-import { EMPTY_EVENT_DRAFT, eventDraftError, eventDraftInput } from "../lib/particle-event"
 import {
   buildParticlePreset,
   DEFAULT_PRESET_FIELDS,
@@ -30,6 +28,7 @@ import {
 
 export function ParticlePresetGallery({
   query,
+  catalog,
   disabled,
   workspaceId,
   onSelect,
@@ -38,6 +37,7 @@ export function ParticlePresetGallery({
   children,
 }: {
   children?: ReactNode
+  catalog?: readonly ParticlePreset[]
   query: string
   disabled: boolean
   workspaceId: string
@@ -49,49 +49,34 @@ export function ParticlePresetGallery({
   const [notesDraft, setNotesDraft] = useState({ workspaceId, content: "" })
   const notesContent =
     notesDraft.workspaceId === workspaceId ? notesDraft.content : ""
-  const [eventDraft, setEventDraft] = useState({ workspaceId, ...EMPTY_EVENT_DRAFT })
-  const event = eventDraft.workspaceId === workspaceId ? eventDraft : EMPTY_EVENT_DRAFT
-  const eventProblem = eventDraftError(event)
-  const eventInput = useMemo(() => eventDraftError(event) ? undefined : eventDraftInput(event), [event])
   const presets = useMemo(
     () =>
-      filterParticlePresets(query).map((preset) => ({
+      filterParticlePresets(query, catalog).map((preset) => ({
         preset,
         preview: buildParticlePreset(preset, {
           id: "00000000-0000-4000-8000-000000000001",
           workspaceId,
           now: "2026-10-12T00:00:00.000Z",
-          title: preset.id === "event" ? eventInput?.title ?? preset.label : preset.label,
+          title: preset.label,
           description: preset.hint,
           fields: {
             ...DEFAULT_PRESET_FIELDS,
-            expression: "0",
             ...(preset.id === "notes" ? { body: notesContent } : {}),
-            ...(preset.id === "event" ? eventInput?.fields : {}),
           },
         }),
       })),
-    [query, workspaceId, notesContent, eventInput]
+    [query, catalog, workspaceId, notesContent]
   )
   if (!presets.length && !children) return null
   return (
     <>
       <ul className={particleLibraryLayout()} aria-label="Available Particles">
         {presets.map(({ preset, preview }) => {
-          const notesFields =
+          const fields =
             preset.id === "notes" ? { body: notesContent } : undefined
-          const fields = preset.id === "event" ? eventInput?.fields : notesFields
-          const title = preset.id === "event" ? eventInput?.title ?? preset.label : preset.label
+          const title = preset.label
           const inlineNotes = preset.id === "notes"
-          const inlineEvent = preset.id === "event"
           const card = (
-            inlineEvent && preview.type === "activity" && preview.data.widget?.kind === "event" ?
-            <ParticleEventCard title={title} event={preview.data.widget} draft={event}
-              onChange={draft => setEventDraft({ workspaceId, ...draft })}
-              onClear={() => setEventDraft({ workspaceId, ...EMPTY_EVENT_DRAFT })}
-              onAdd={onAdd ? () => { if (eventInput) void placement.add(preset, eventInput.fields, eventInput.title) } : undefined}
-              disabled={disabled} pending={placement.adding}/>
-            :
             <ParticleCard
               controls={false}
               headerAction={
@@ -122,15 +107,14 @@ export function ParticlePresetGallery({
                 {(getPlacement) => (
                   <ParticleLibraryDragSource
                     getPlacement={getPlacement}
-                    touchHandleClassName={inlineEvent ? "top-0 right-0 bottom-auto left-auto" : undefined}
-                    disabled={disabled || placement.adding || !onAdd || (preset.id === "event" && Boolean(eventProblem))}
+                    disabled={disabled || placement.adding || !onAdd}
                     getItem={() => ({
                       request: {
                         kind: "preset",
                         particle: placement.prepare(preset, fields, title),
                       },
                       title: preset.label,
-                      preview: inlineEvent ? card : (
+                      preview: (
                         <ParticleCard
                           controls={false}
                           onNotesDraftChange={inlineNotes ? () => {} : undefined}
@@ -152,10 +136,10 @@ export function ParticlePresetGallery({
                     )}
 
                   >
-                    {inlineNotes || inlineEvent ? card : (
+                    {inlineNotes ? card : (
                       <InertPreview>{card}</InertPreview>
                     )}
-                    {!inlineNotes && !inlineEvent && (
+                    {!inlineNotes && (
                       <Button color="secondary" size="lg"
                       data-particle-drag-surface="true"
                       type="button"
@@ -185,12 +169,12 @@ export function ParticlePresetGallery({
                       </span>
                       </Button>
                     )}
-                    {onAdd && !inlineEvent && (
+                    {onAdd && (
                       <ParticleAddControl
                         title={preset.label}
-                        disabled={disabled || placement.adding || (preset.id === "event" && Boolean(eventProblem))}
+                        disabled={disabled || placement.adding}
                         onAdd={() => {
-                          if (preset.id !== "event" || eventInput) void placement.add(preset, fields, title)
+                          void placement.add(preset, fields, title)
                         }}
                       />
                     )}

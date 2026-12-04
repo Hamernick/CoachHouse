@@ -6,6 +6,12 @@ import { formReviewAccessCommands } from "./form-review-access"
 import { formVersionSchema } from "./form-version"
 
 export const formIntakeAudienceSchema = z.enum(["public", "guest"])
+export const formCardScopeSchema = z.strictObject({ pageId: z.uuid(), placementId: z.uuid() })
+export type FormCardScope = z.infer<typeof formCardScopeSchema>
+export const formCardResponsesCommandSchema = formCardScopeSchema.extend({
+  action: z.literal("card_responses"), versionId: z.uuid(), before: z.uuid().optional(),
+})
+export type FormCardResponsesCommand = z.infer<typeof formCardResponsesCommandSchema>
 export const formReceiptSchema = z.strictObject({
   id: z.uuid(), versionId: z.uuid(), submittedAt: z.iso.datetime({ offset: true }),
 })

@@ -11,8 +11,21 @@ import type {
 export type WorkspaceAccessPerson = {
   id: string
   name: string
+  email: string | null
   subtitle: string
   avatarUrl: string | null
+}
+
+export function findWorkspaceTeamContact<T extends { id: string; email?: string | null }>(
+  person: Pick<WorkspaceAccessPerson, "id" | "email">,
+  contacts: T[],
+) {
+  const exact = contacts.find(contact => contact.id === person.id)
+  if (exact) return exact
+  const email = person.email?.trim().toLowerCase()
+  if (!email) return null
+  const matches = contacts.filter(contact => contact.email?.trim().toLowerCase() === email)
+  return matches.length === 1 ? matches[0] : null
 }
 
 export function buildWorkspaceAccessPeople({
@@ -38,6 +51,7 @@ export function buildWorkspaceAccessPeople({
   pushPerson({
     id: currentUser.id,
     name: currentUser.name || "You",
+    email: members.find(member => member.userId === currentUser.id)?.email ?? null,
     subtitle: "You",
     avatarUrl: currentUser.avatarUrl,
   })
@@ -46,6 +60,7 @@ export function buildWorkspaceAccessPeople({
     pushPerson({
       id: member.userId,
       name: member.name?.trim() || member.email || "Member",
+      email: member.email,
       subtitle: member.isOwner ? "Owner" : member.role,
       avatarUrl: member.avatarUrl,
     })

@@ -11,31 +11,40 @@ import {
 } from "@/components/workspace/workspace-node-frame"
 import styles from "./particle-sizing.module.css"
 import { WORKSPACE_PARTICLE_CHROME } from "@/components/workspace/workspace-particle-chrome"
+import type { GraphCanvasParticleKind } from "../lib/canvas-particle-kinds"
 import { cn } from "@/lib/utils"
 
 export function ParticleFrame({
   children,
   selected,
+  kind,
+  flush,
   className,
   onKeyDown,
 }: {
   children?: ReactNode
   selected: boolean
+  kind?: GraphCanvasParticleKind
+  flush?: boolean
   className?: string
   onKeyDown?: ComponentProps<"article">["onKeyDown"]
 }) {
-  const surface = useParticleSurface()
+  const inspectionProps = useParticleSurface()
+  const surface = inspectionProps()
+  const publicKind = kind ?? surface["data-particle-kind"]
   return (
     <WorkspaceNodeFrameRoot
-      {...surface()}
+      {...surface}
+      data-particle-kind={publicKind}
 
       className={cn(
         "group/particle text-card-foreground",
         WORKSPACE_PARTICLE_CHROME.root,
         styles.frame,
-        selected && "ring-ring ring-2",
+        (flush ?? publicKind === "data_view") && WORKSPACE_PARTICLE_CHROME.flush,
         className
       )}
+      data-selected={selected}
       data-particle-frame="true"
       onKeyDown={onKeyDown}
     >
@@ -88,9 +97,10 @@ export function ParticleHeader({
   )
 }
 
-export function ParticleBody({ children }: { children: ReactNode }) {
+export function ParticleBody({ children, scrollLabel }: { children: ReactNode; scrollLabel?: string }) {
   return (
     <WorkspaceNodeFrameBody
+      role={scrollLabel ? "region" : undefined} aria-label={scrollLabel} tabIndex={scrollLabel ? 0 : undefined}
       className={cn("nowheel", WORKSPACE_PARTICLE_CHROME.body, styles.body)}
     >
       {children}

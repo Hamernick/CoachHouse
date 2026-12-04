@@ -17,9 +17,6 @@ describe("workspace roadmap card title", () => {
     const navigator = readSource(
       "src/components/roadmap/roadmap-navigator-section.tsx"
     )
-    const roadmapCard = readSource(
-      "src/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-node-tool-card-roadmap.tsx"
-    )
     const nodeCard = readSource(
       "src/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-node-card.tsx"
     )
@@ -133,19 +130,7 @@ describe("workspace roadmap card title", () => {
     expect(navigator).not.toContain(
       "text-xs font-semibold text-muted-foreground"
     )
-    expect(roadmapCard).toContain("showHeader={false}")
-    expect(roadmapCard).toContain("collapsed={collapsed}")
-    expect(roadmapCard).toContain('className="px-1 pb-3"')
     expect(navigator).toContain("requestWorkspaceRoadmapDrawer(next.slug)")
-    expect(roadmapCard).not.toContain(
-      'resolveCardDimensions(cardSize, "roadmap")'
-    )
-    expect(roadmapCard).not.toContain("ROADMAP_CARD_TOC_LEFT_OFFSET")
-    expect(roadmapCard).not.toContain("shouldShowConnectionCable")
-    expect(roadmapCard).not.toContain("railConnectionCableEndX")
-    expect(roadmapCard).not.toContain("showConnectionCable")
-    expect(roadmapCard).toContain('tocRailOffset="0.25rem"')
-    expect(roadmapCard).not.toContain("tocContentPaddingClassName")
     expect(nodeCard).toContain('cardId === "roadmap" ||')
     expect(nodeCard).toContain("roadmapNavigatorCollapsed")
     expect(resolvedRenderer).toContain("title={cardMeta.title}")
@@ -200,17 +185,17 @@ describe("workspace roadmap card title", () => {
     expect(resolvedRenderer).not.toContain(
       'titleIcon={cardId === "accelerator"'
     )
-    expect(resolvedRenderer).toContain('if (cardId === "accelerator")')
-    expect(resolvedRenderer).toContain("WorkspaceBoardAcceleratorCard")
+    expect(resolvedRenderer).not.toContain('if (cardId === "accelerator")')
+    expect(resolvedRenderer).not.toContain("WorkspaceBoardAcceleratorCard")
     expect(resolvedRenderer).toContain('if (cardId === "fiscal-sponsorship")')
-    expect(resolvedRenderer).toContain(
+    expect(resolvedRenderer).not.toContain(
       'aria-controls="roadmap-section-picker-trigger"'
     )
-    expect(resolvedRenderer).toContain("collapsed={roadmapNavigatorCollapsed}")
+    expect(resolvedRenderer).not.toContain("collapsed={roadmapNavigatorCollapsed}")
     expect(resolvedRenderer).not.toContain(
       "showConnectionCable={!isCanvasFullscreen && !presentationMode}"
     )
-    expect(resolvedRenderer).toContain(
+    expect(resolvedRenderer).not.toContain(
       "onRoadmapNavigatorCollapsedChange(!roadmapNavigatorCollapsed)"
     )
   })

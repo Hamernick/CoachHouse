@@ -9,14 +9,15 @@ import {
 
 // The collapsed detent includes the actual composer: wrapped input, errors and
 // the bottom safe area must never push the send control below the sheet.
-export function useWorkspaceComposerHeight() {
+export function useWorkspaceComposerHeight(docked: boolean) {
   const [element, setElement] = useState<HTMLDivElement | null>(null)
   const [height, setHeight] = useState(58)
   const [chrome, setChrome] = useState({ header: 8, total: 10, navigation: 42 })
   useLayoutEffect(() => {
     if (!element) return
+    let target: Element = element
     const measure = () => {
-      setHeight(Math.ceil(element.getBoundingClientRect().height))
+      setHeight(Math.ceil(target.getBoundingClientRect().height))
       const style = getComputedStyle(element)
       const header =
         parseFloat(style.getPropertyValue("--workspace-dock-padding-top")) ||
@@ -28,16 +29,29 @@ export function useWorkspaceComposerHeight() {
           : { header, total: header + 2, navigation }
       )
     }
-    measure()
     const observer = new ResizeObserver(measure)
-    observer.observe(element)
+    // The dock wrapper uses display: contents. Observe the actual input surface,
+    // including when the loading placeholder gives way to the editable form.
+    const sync = () => {
+      const next = docked ? element.querySelector("[data-managed-composer]") ?? element : element
+      if (target !== next) observer.unobserve(target)
+      target = next
+      observer.observe(target)
+      measure()
+    }
+    sync()
+    const replacements = new MutationObserver(() => {
+      if (target === element || !element.contains(target)) sync()
+    })
+    if (docked) replacements.observe(element, { childList: true, subtree: true })
     const pointer = window.matchMedia("(pointer: coarse)")
     pointer.addEventListener("change", measure)
     return () => {
+      replacements.disconnect()
       observer.disconnect()
       pointer.removeEventListener("change", measure)
     }
-  }, [element])
+  }, [element, docked])
   // Measure the input-mode-specific chrome; preserve the floating clearance.
   const composerPeek = `${chrome.total + 32 + height}px`
   const composerSnaps = useMemo(

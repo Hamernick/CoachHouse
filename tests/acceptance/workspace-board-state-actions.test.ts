@@ -10,25 +10,12 @@ function readSource(relativePath: string) {
 }
 
 describe("workspace board state actions", () => {
-  it("revalidates workspace routes after saving board state", () => {
-    const source = readSource(
-      "src/app/(dashboard)/my-organization/_lib/workspace-actions.ts"
-    )
-
-    expect(source).toContain('import { revalidatePath } from "next/cache"')
-    expect(source).toContain('revalidatePath("/workspace")')
-    expect(source).toContain('revalidatePath("/my-organization")')
-    expect(source).toContain('revalidatePath("/organization/workspace")')
-    expect(source.indexOf("revalidateWorkspaceBoardRoutes()")).toBeLessThan(
-      source.indexOf("export async function saveWorkspaceBoardStateAction")
-    )
-    const boardActionSource = source.slice(
-      source.indexOf("export async function saveWorkspaceBoardStateAction"),
-      source.indexOf("export async function saveWorkspaceNodePositionAction")
-    )
-    expect(
-      boardActionSource.indexOf("revalidateWorkspaceBoardRoutes()")
-    ).toBeGreaterThan(boardActionSource.indexOf("if (error) {"))
+  it("saves layout and position without invalidating the workspace page", () => {
+    const source = readSource("src/app/(dashboard)/my-organization/_lib/workspace-actions.ts")
+    const saves = source.slice(source.indexOf("export async function saveWorkspaceBoardStateAction"),
+      source.indexOf("export async function completeWorkspaceCanvasTutorialAction"))
+    expect(saves.match(/return persistWorkspaceBoardState\(/g)).toHaveLength(2)
+    expect(saves).not.toMatch(/revalidatePath|revalidateWorkspaceBoardRoutes/)
   })
 
   it("uses dedicated node-position persistence for dropped canvas nodes", () => {

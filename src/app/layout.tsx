@@ -1,3 +1,4 @@
+import { InitialDocument } from "@/components/providers/initial-document"
 import Script from "next/script"
 import reactGrabPackage from "react-grab/package.json"
 import type { Metadata } from "next"
@@ -65,11 +66,13 @@ export default async function RootLayout({
     <html lang={language} suppressHydrationWarning>
       <head>
         {process.env.NODE_ENV === "development" && (
-          <Script
-            src={`https://unpkg.com/react-grab@${reactGrabPackage.version}/dist/index.global.js`}
-            crossOrigin="anonymous"
-            strategy="beforeInteractive"
-          />
+          <InitialDocument>
+            <Script
+              src={`https://unpkg.com/react-grab@${reactGrabPackage.version}/dist/index.global.js`}
+              crossOrigin="anonymous"
+              strategy="beforeInteractive"
+            />
+          </InitialDocument>
         )}
       </head>
       <body className="bg-background min-h-screen font-sans antialiased">

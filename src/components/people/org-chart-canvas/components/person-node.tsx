@@ -10,8 +10,9 @@ import { initials } from "../helpers"
 import type { PersonNodeData } from "../types"
 
 export const PersonNode = memo(function PersonNode({
-  data,
+  id, data,
 }: {
+  id: string
   data: PersonNodeData
 }) {
   const img = data.image ?? null
@@ -21,7 +22,7 @@ export const PersonNode = memo(function PersonNode({
   return (
     <div className="relative w-[240px] rounded-lg border border-border/70 bg-card p-2">
       <div className="flex items-center gap-3 pl-2">
-        <Avatar
+        <Avatar presenceKey={`contact:${id}`}
           className={cn(
             "size-10",
             isSupporter && "rounded-xl bg-muted/60 ring-1 ring-border/60",

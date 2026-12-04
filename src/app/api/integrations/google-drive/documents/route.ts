@@ -26,7 +26,8 @@ export async function GET(request: NextRequest) {
       { ok: true, documents },
       200,
       requestId,
-      "documents_list"
+      "documents_list",
+      request
     )
   } catch (error) {
     return googleDriveFailure(error, requestId, "documents_list")
@@ -36,7 +37,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const requestId = googleDriveRequestId()
   try {
-    const { user, organization } = await requireGoogleDriveContext(
+    const { user, organization, recheck } = await requireGoogleDriveContext(
       request,
       new NextResponse(),
       true
@@ -44,13 +45,14 @@ export async function POST(request: NextRequest) {
     const input = (await request.json().catch(() => null)) as {
       fileIds?: unknown
     } | null
-    const attached = await attachGoogleDriveDocuments({
+    const documentIds = await attachGoogleDriveDocuments({
       userId: user.id,
       orgId: organization.orgId,
       fileIds: input?.fileIds,
     })
+    await recheck()
     return googleDriveJson(
-      { ok: true, attached },
+      { ok: true, attached: documentIds.length, documentIds },
       200,
       requestId,
       "documents_attach"

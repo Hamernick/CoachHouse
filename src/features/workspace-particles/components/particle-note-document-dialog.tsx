@@ -14,7 +14,7 @@ export function ParticleNoteDocumentDialog({ note, organizationId, editable, onC
     <DialogContent showCloseButton={false} onCloseAutoFocus={event => {
       if (!returnFocusRef?.current) return
       event.preventDefault()
-      returnFocusRef.current.focus()
+      returnFocusRef.current.focus({ preventScroll: true })
     }} className={fullScreen
       ? "inset-0 flex h-dvh w-full max-w-none translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none border-0 p-0 shadow-none sm:max-w-none"
       : "flex h-[min(720px,85dvh)] flex-col gap-0 overflow-hidden rounded-3xl p-0 shadow-none sm:max-w-[960px]"}>

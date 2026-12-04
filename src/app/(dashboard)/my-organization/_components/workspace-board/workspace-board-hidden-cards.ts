@@ -131,10 +131,6 @@ export function normalizeWorkspaceHiddenCardIds(
     }
   }
 
-  for (const cardId of ALWAYS_HIDDEN_CARD_IDS) {
-    hiddenSet.add(cardId)
-  }
-
   if (enforceFixedVisibleCards) {
     for (const cardId of FIXED_VISIBLE_CARD_IDS) {
       hiddenSet.delete(cardId)
@@ -149,6 +145,10 @@ export function normalizeWorkspaceHiddenCardIds(
     hiddenSet.has("roadmap")
   if (isLegacyToolingDefault) {
     hiddenSet.delete("roadmap")
+  }
+
+  for (const cardId of ALWAYS_HIDDEN_CARD_IDS) {
+    hiddenSet.add(cardId)
   }
 
   if (enforceFallbackVisibleCards) {

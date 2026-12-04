@@ -1,6 +1,9 @@
 "use server"
+import { readResearchOutputDraft } from "./server/research-output-draft"
+import { scopedWorkspaceAiEnabled } from "./server/config"
+import { worksheetGrantReady } from "./server/managed-worksheet-request"
 import { recoverBusyStagingChat } from "./server/managed-chat-recovery"
-import { managedChatRequestDeployment, managedChatStopRequestAllowed } from "./server/managed-chat-session"
+import { worksheetReportDeployment, managedChatRequestDeployment, managedChatStopRequestAllowed } from "./server/managed-chat-session"
 import { readManagedChatStagingPolicy, MANAGED_CHAT_STAGING_LIMITS, stagingSubmissionLimit } from "@/features/ai-credits/accounting"
 import { managedQuestionReadRequestSchema, managedQuestionDraftRequestSchema, managedQuestionCancelRequestSchema } from "./research-types"
 import type { ManagedQuestionReadRequest, ManagedQuestionDraftRequest, ManagedQuestionCancelRequest, ManagedQuestionRead, ManagedQuestionWrite, ManagedQuestionCancelActionResult, ManagedStagingChatQuote } from "./managed-types"
@@ -53,8 +56,9 @@ export async function quoteWorkspaceResearch(target:ResearchTarget, publicBrief?
     if (managedOnly && !managed.selected) return { error: "Managed chat is unavailable.", failure: { code: "ai_disabled" } }
     if (managed.localRequested && (!managed.localRequestAllowed || !managed.selected || !managed.configuration.generationEnabled))
       return { error: "Chat is unavailable.", failure: { code: "ai_disabled" } }
-    if (managed.selected) {
-      const context = await loadResearchContext(target, false)
+    const fundedResearch = !managedOnly && target.mode !== "new_objective" && scopedWorkspaceAiEnabled(target.organizationId)
+    if (managed.selected && !fundedResearch) {
+      const context = await loadResearchContext(target, false, { includeDataViewSources: false })
       const unavailable = (code: string) => ({ error: "Chat is unavailable.", failure: { code } })
       if (!managed.configuration.generationEnabled) return unavailable("ai_disabled")
       const binding = managed.configuration.staging
@@ -82,18 +86,20 @@ export async function quoteWorkspaceResearch(target:ResearchTarget, publicBrief?
       if (policy.state !== "ready" || policy.binding.policyId !== binding.policyId || policy.binding.environment !== binding.environment
         || policy.binding.providerProjectId !== managed.providerProjectId) return unavailable("admission_unavailable")
       if (managed.questionsEnabled && policy.questionProfileHash !== managed.configuration.configurationHash) return unavailable("staging_not_authorized")
+      const worksheet = worksheetReportDeployment(managed)
       if (managed.nativeContextEnabled && policy.nativeContextProfileHash !== managed.configuration.configurationHash) return unavailable("staging_not_authorized")
       if ("personalProfileHash" in policy && (!managed.localApproved || policy.personalProfileHash !== managed.configuration.configurationHash))
         return unavailable("staging_not_authorized")
       const quote: ManagedStagingChatQuote = { billingMode: "staging_allowance", maximumCredits: 0,
         tariffVersion: managed.configuration.tariff.version, provider: "OpenAI", model: MANAGED_CHAT_STAGING_LIMITS.model,
+        ...(worksheet && await worksheetGrantReady(context, worksheet.configuration) ? { worksheetReport: true as const } : {}),
         ...(managed.nativeContextEnabled ? { nativeContext: { sourceKind: "native_document" as const, maximumSources: 1 as const, maximumCharacters: 6000 as const } } : {}),
         ...("remainingSubmissions" in policy ? { stagingAllowance: { maximumSubmissions: stagingSubmissionLimit(binding.policyId),
           remainingSubmissions: policy.remainingSubmissions, expiresAt: policy.expiresAt, memberBilling: "disabled" } } : {}) }
       return quote
     }
     const approved = publicBrief === undefined ? undefined : researchPublicBriefSchema.parse(publicBrief)
-    const context=await loadResearchContext(target),{config}=resolveDocumentEmbeddingConfig(researchConfig(approved),configuredDocumentEmbedding())
+    const context=await loadResearchContext(target),{config}=resolveDocumentEmbeddingConfig(researchConfig(approved, target.organizationId),configuredDocumentEmbedding())
     assertInitialResearchRequestFits(context,{target,prompt:"",skill:"planning"},config)
     const account=await readAiAccount(target.organizationId,context.user.id)
     if(!account.enabled || account.paymentReview) throw new Error("Research is not enabled for this organization.")
@@ -165,8 +171,17 @@ export async function cancelManagedWorkspaceQuestion(input: ManagedQuestionCance
     : { error: "Question could not be stopped. Check status.", questionCanceled }
 }
 
-export async function getWorkspaceResearch(id:string,target:ResearchTarget) {
-  try {return {run:await readResearchRun(id,target,{recoverStopped:true})}} catch(error) {return researchRecoveryResponse(error)}
+export async function getWorkspaceResearch(id: string, target: ResearchTarget, includeDraft = false) {
+  try {
+    const run = await readResearchRun(id, target, { recoverStopped: true })
+    if (includeDraft !== true || run.applicability !== "review_required" || !run.result) return { run }
+    const actor = await resolveAuthenticatedAppContext()
+    if (actor.activeOrg.orgId !== target.organizationId) throw new Error("Scope changed")
+    // Keep the authorized transcript available if private draft storage is down.
+    // The editor can retry through its original revision-checked action.
+    const checkpoint = await readResearchOutputDraft(run.result, actor.user.id).catch(() => null)
+    return checkpoint ? { run, checkpoint } : { run }
+  } catch (error) { return researchRecoveryResponse(error) }
 }
 export async function listWorkspaceResearch(target: ResearchTarget) {
   try {
@@ -187,6 +202,11 @@ export async function stopWorkspaceResearch(id:string,target:ResearchTarget, par
     z.uuid().parse(target.organizationId)
     if (!await managedChatStopRequestAllowed()) return { error: "Research could not be stopped. Check status." }
     const actor = await resolveAuthenticatedAppContext()
+    if (target.mode === "new_objective" && process.env.WORKSPACE_AI_CONVERSATIONAL_MEMORY_ENABLED === "1") {
+      const { stopMemoryTurn } = await import("./server/conversational-memory")
+      const state = await stopMemoryTurn(actor, id, target)
+      if (state !== null) return { ok: true, requested: state === "canceled" }
+    }
     const bounded = await stopBoundedResponsesChat({ runId: id, organizationId: target.organizationId, actorId: actor.user.id })
     if (bounded !== "not_bounded") return bounded === "unknown"
       ? { error: "Research could not be stopped. Check status." }

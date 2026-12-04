@@ -1,3 +1,5 @@
+import { WORKSPACE_PARTICLE_CHROME } from "@/components/workspace/workspace-particle-chrome"
+import { workspaceToolIdSchema } from "@/features/workspace-particles/lib/workspace-tool-contract"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
@@ -28,6 +30,14 @@ import {
   NOW,
 } from "./fixtures/particle-fixtures"
 
+function savedNote(id: number, title: string, content = "") {
+  const record = particle(id, "activity")
+  if (record.type !== "activity") throw new Error("Expected activity storage")
+  record.title = title
+  record.data.widget = { kind: "notes", source: { kind: "workspace", content, contentEditedAt: "2026-10-09T00:00:00.000Z" } }
+  return record
+}
+
 describe("Particle library placement", () => {
   it("keeps the Tools catalog limited to reusable sources even when saved items are hidden", () => {
     const particles = [
@@ -51,31 +61,20 @@ describe("Particle library placement", () => {
     expect(JSON.stringify(particles)).toBe(original)
   })
 
-  it("omits a redundant empty Activity only when its preset is available", () => {
-    const blank = { ...particle(1), canvasHidden: true }
-    const props = {
-      workspaceId: WORKSPACE, particles: [blank], editable: true, canEdit: true,
+  it("keeps legacy records and saved Work objectives out of the canvas library", () => {
+    const records = (["activity", "workflow", "objective"] as const).map((type, i) => ({
+      ...particle(i + 1, type), canvasHidden: true, title: "Saved " + type,
+    }))
+    const html = renderToStaticMarkup(createElement(ParticleLibrary, {
+      workspaceId: WORKSPACE, particles: records, editable: true, canEdit: true,
       pending: false, error: null, onCreate: async () => true, onAddPreset: async () => true,
       onRetry: () => {}, onPlace: () => {},
-    }
-    const render = (extra = {}) => renderToStaticMarkup(createElement(ParticleLibrary, { ...props, ...extra }))
-    expect(render().match(/aria-label="Add Resource to canvas"/g)).toHaveLength(1)
-    expect(render()).toContain('aria-label="Add Resource to canvas"')
-    for (const extra of [
-      { connectedParticleIds: [blank.id] },
-      { onAddPreset: undefined },
-      { particles: [{ ...blank, title: "My activity" }] },
-      { particles: [{ ...blank, description: "Keep these details" }] },
-      { particles: [{ ...blank, locked: true }] },
-    ]) {
-      const title = extra.particles?.[0]?.title ?? blank.title
-      const count = extra.onAddPreset === undefined && "onAddPreset" in extra ? 1 : title === blank.title ? 2 : 1
-      expect(render(extra).split(`aria-label="Add ${title} to canvas"`).length - 1).toBe(count)
-    }
-    expect(blank.canvasHidden).toBe(true)
+    }))
+    for (const record of records) expect(html).not.toContain(record.title)
+    expect(html).toContain('aria-label="Add Notes to canvas"')
   })
-  it("flows presets and existing Activity cards through one shared library list", () => {
-    const activity = { ...particle(1, "activity"), canvasHidden: true, title: "Existing activity" }
+  it("flows presets and eligible saved cards through one shared library list", () => {
+    const activity = { ...savedNote(1, "Existing note"), canvasHidden: true }
     const props = {
       workspaceId: WORKSPACE, particles: [activity], editable: true, canEdit: true,
       pending: false, error: null, onCreate: async () => true, onAddPreset: async () => true,
@@ -86,9 +85,9 @@ describe("Particle library placement", () => {
     expect(html).toContain("columns-[280px]")
     expect(html).not.toContain('aria-label="Particle presets"')
     expect(html).toContain('aria-label="Add Form to canvas"')
-    expect(html).toContain('aria-label="Add Existing activity to canvas"')
-    const filtered = renderToStaticMarkup(createElement(ParticleLibrary, { ...props, externalQuery: "Existing activity" }))
-    expect(filtered).toContain('aria-label="Add Existing activity to canvas"')
+    expect(html).toContain('aria-label="Add Existing note to canvas"')
+    const filtered = renderToStaticMarkup(createElement(ParticleLibrary, { ...props, externalQuery: "Existing note" }))
+    expect(filtered).toContain('aria-label="Add Existing note to canvas"')
     expect(filtered).not.toContain("No matches")
   })
   it("keeps deliberate Organization removal through unrelated legacy visibility edits", () => {
@@ -129,6 +128,7 @@ describe("Particle library placement", () => {
       { kind: "particle", workspaceId: WORKSPACE, id: ID(1) },
       { kind: "tool", workspaceId: WORKSPACE, id: "organization-overview" },
       { kind: "tool", workspaceId: WORKSPACE, id: "programs" },
+      { kind: "dashboard", workspaceId: WORKSPACE, id: "dashboard-team" },
       { kind: "tool", workspaceId: WORKSPACE, id: "fiscal-sponsorship" },
     ])
       expect(readParticleDrag(JSON.stringify(payload), WORKSPACE)).toEqual(
@@ -136,6 +136,7 @@ describe("Particle library placement", () => {
       )
     for (const payload of [
       "broken",
+      JSON.stringify({ kind: "dashboard", workspaceId: WORKSPACE, id: "unknown" }),
       JSON.stringify({ kind: "tool", workspaceId: ID(500), id: "programs" }),
       JSON.stringify({
         kind: "tool",
@@ -154,12 +155,12 @@ describe("Particle library placement", () => {
   })
 
   it("persists a remove/restore round trip without deleting nested records or connections", async () => {
-    const record = particle(2, "activity")
+    const record = savedNote(2, "Meeting notes", "Next steps")
     if (record.type !== "activity") throw new Error("fixture")
     record.data.steps = [
       { id: ID(20), title: "Book venue", order: 0, status: "done" },
     ]
-    const initial = graph([particle(1, "objective"), record], [edge(10, 1, 2)])
+    const initial = graph([savedNote(1, "Agenda"), record], [edge(10, 1, 2)])
     const hidden = await applyParticleBatch(
       initial,
       batch(100, [
@@ -220,7 +221,16 @@ describe("Particle library placement", () => {
     expect(restored.canvasHidden).toBe(false)
   })
 
-  it.each(["organization-overview", "programs", "fiscal-sponsorship"] as const)(
+  const removedToolIds = ["brand-kit", "economic-engine", "atlas", "calendar", "communications", "roadmap", "accelerator"] as const
+  it.each(removedToolIds)("rejects stale %s placement requests", (id) => {
+    const initial = buildDefaultBoardState("balanced")
+    expect(initial.nodes.some(node => node.id === id)).toBe(false)
+    expect(normalizeWorkspaceBoardState({ ...initial, nodes: [...initial.nodes, { id, x: 0, y: 0, size: "sm" }] }).nodes.some(node => node.id === id)).toBe(false)
+    expect(placeWorkspaceTool(initial, id, true)).toBe(initial)
+    expect(resolveVisibleWorkspaceCanvasCardIds([])).not.toContain(id)
+  })
+
+  it.each(workspaceToolIdSchema.options)(
     "keeps %s placement after board normalization without moving other tools",
     (id) => {
       const initial = buildDefaultBoardState("balanced")
@@ -239,6 +249,9 @@ describe("Particle library placement", () => {
         y: 283,
       })
       expect(restored.hiddenCardIds).not.toContain(id)
+      const persisted = normalizeWorkspaceBoardState(JSON.parse(JSON.stringify(restored)))
+      expect(persisted.hiddenCardIds).not.toContain(id)
+      expect(persisted.nodes.find(node => node.id === id)).toMatchObject({ x: 437, y: 283, positionMode: "manual" })
       expect(restored.nodes.find((node) => node.id === id)).toMatchObject({
         x: 437,
         y: 283,
@@ -269,6 +282,7 @@ describe("Particle preview gallery", () => {
     expect(html).not.toContain("No Particles yet")
     expect(html).not.toContain("No available Particles")
     expect(html).toContain('aria-label="Add Form to canvas"')
+    expect(html).toContain(WORKSPACE_PARTICLE_CHROME.corner)
     const allPlaced = renderToStaticMarkup(createElement(ParticleLibrary, props))
     expect(allPlaced).toContain("No available Particles")
     const filtered = renderToStaticMarkup(createElement(ParticleLibrary, {
@@ -279,7 +293,7 @@ describe("Particle preview gallery", () => {
   })
 
   it("returns a removed card to available sources without replacing its identity", () => {
-    const saved = particle(1, "workflow")
+    const saved = savedNote(1, "Workflow notes")
     const hidden = placeParticle(saved, false)
     const html = renderToStaticMarkup(createElement(ParticleLibrary, {
       particles: [hidden], editable: true, canEdit: true, pending: false,
@@ -289,14 +303,8 @@ describe("Particle preview gallery", () => {
     expect(placeParticle(hidden, true)).toEqual({ ...saved, canvasHidden: false })
   })
 
-  it("renders actual checklist content in rounded previews, without editor links", () => {
-    const record = particle(1, "activity")
-    if (record.type !== "activity") throw new Error("fixture")
-    record.canvasHidden = true
-    record.title = "Community dinner"
-    record.data.steps = [
-      { id: ID(20), title: "Book venue", status: "done", order: 0 },
-    ]
+  it("renders saved note content in an inert preview with an accessible placement action", () => {
+    const record = { ...savedNote(1, "Community dinner", "Book venue"), canvasHidden: true }
     const html = renderToStaticMarkup(
       createElement(ParticleLibrary, {
         particles: [record],
@@ -310,29 +318,18 @@ describe("Particle preview gallery", () => {
       })
     )
     expect(html).toContain("Book venue")
-    expect(html).toContain("1 of 1 complete")
     expect(html).toContain("columns-[280px]")
     expect(html).not.toContain("columns-[320px]")
-    expect(html).toContain("rounded-[28px]")
     expect(html).not.toContain("On canvas")
     expect(html).toContain('aria-label="Add Community dinner to canvas"')
-    expect(html).not.toContain('aria-label="Open Community dinner"')
+    expect(html).not.toContain("href=")
     expect(html).not.toContain('type="search"')
     expect(html).toContain("inert=")
   })
 
   it("omits placed cards from the library while keeping available previews", () => {
-    const placed = particle(1, "activity")
-    if (placed.type !== "activity") throw new Error("fixture")
-    placed.title = "Placed activity"
-    placed.data.steps = [
-      { id: ID(20), title: "Must not appear", status: "done", order: 0 },
-    ]
-    const available = {
-      ...particle(2),
-      title: "Available objective",
-      canvasHidden: true,
-    }
+    const placed = savedNote(1, "Placed note", "Must not appear")
+    const available = { ...savedNote(2, "Available note"), canvasHidden: true }
     const html = renderToStaticMarkup(
       createElement(ParticleLibrary, {
         particles: [placed, available],
@@ -345,8 +342,8 @@ describe("Particle preview gallery", () => {
         onPlace: () => {},
       })
     )
-    expect(html).toContain("Available objective")
-    expect(html).not.toContain("Placed activity")
+    expect(html).toContain("Available note")
+    expect(html).not.toContain("Placed note")
     expect(html).not.toContain("Must not appear")
     expect(html).not.toContain('aria-label="Particles on canvas"')
     expect(html).not.toContain("On canvas")
@@ -354,7 +351,7 @@ describe("Particle preview gallery", () => {
     const placeholder = renderToStaticMarkup(
       createElement(ParticleLibraryTile, {
         id: ID(1),
-        title: "Placed activity",
+        title: "Placed note",
         subtitle: "Activity",
         visible: true,
         disabled: false,
@@ -367,7 +364,7 @@ describe("Particle preview gallery", () => {
     )
     expect(placeholder).not.toContain('draggable="true"')
     expect(placeholder).toContain(
-      'aria-label="Remove Placed activity from canvas"'
+      'aria-label="Remove Placed note from canvas"'
     )
   })
 

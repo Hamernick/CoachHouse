@@ -44,7 +44,20 @@ export const editableBudgetDraftSchema = managedBudgetTableSchema.extend({
 })
 export type EditableBudgetDraft = z.input<typeof editableBudgetDraftSchema>
 
-export function createBudgetViewCommand(draft: z.output<typeof editableBudgetDraftSchema>,
+const worksheetKey = z.string().regex(/^column_[1-9][0-9]?$/)
+const worksheetDraftSchema = z.strictObject({
+  kind: z.literal("worksheet"),
+  block: z.strictObject({ start: z.int().min(0).max(1500), end: z.int().positive().max(1500) }).refine(x => x.end > x.start).optional(),
+  title: z.string().trim().min(1).max(100),
+  columns: z.array(z.strictObject({ key: worksheetKey, label: z.string().trim().min(1).max(80), type: z.enum(["text", "number"]) })).min(1).max(26),
+  rows: z.array(z.record(worksheetKey, z.string().max(4000))).max(500),
+  sourceRunIds: z.array(z.uuid()).min(1).max(50),
+}).refine(draft => draft.columns.every((column, i) => column.key === "column_" + (i + 1))
+  && draft.rows.every(row => Object.keys(row).every(key => draft.columns.some(column => column.key === key && validBudgetCell(row[key], column.type)))),
+  "The worksheet columns changed. Reopen the draft.")
+export type WorksheetDraft = z.infer<typeof worksheetDraftSchema>
+
+export function createBudgetViewCommand(draft: z.output<typeof editableBudgetDraftSchema> | WorksheetDraft,
   organizationId: string, viewId: string, requestId: string): Extract<DataViewCommand, { action: "create_view" }> {
   return {
     action: "create_view", organizationId, viewId, requestId, name: draft.title,
@@ -64,12 +77,14 @@ export const managedBudgetTablePlacementInputSchema = z.strictObject({
   organizationId: z.uuid().toLowerCase(),
   canvasId: z.uuid().toLowerCase().nullable(),
   runId: z.uuid().toLowerCase(),
-  draft: editableBudgetDraftSchema,
+  draft: z.union([editableBudgetDraftSchema, worksheetDraftSchema, z.strictObject({ kind: z.literal("imported_sheet") })]),
   position: researchPlacementSchema,
   positionMode: z.enum(["managed", "manual"]),
   audienceConfirmed: z.literal(true),
 }).refine(input => {
   // The derived view and request IDs are also UUIDs with identical wire length.
+  if (input.draft.kind === "imported_sheet") return true
+  if (input.draft.kind === "worksheet" && input.draft.sourceRunIds[0] !== input.runId) return false
   const command = createBudgetViewCommand(input.draft, input.organizationId, input.runId, input.runId)
   return withinDataViewSizeLimit(input) && withinDataViewSizeLimit(command)
 }, "This table exceeds 1 MB. Shorten some cell values before adding it.")
@@ -79,8 +94,8 @@ export type ManagedBudgetTablePlacementResult =
   | { ok: true; value: ParticleCommit & { particleId: string } }
   | (Exclude<ParticleResult<ParticleCommit>, { ok: true }> & { draftEditable?: true })
 
-export async function budgetIdentity(kind: "particle" | "view" | "create" | "place", organizationId: string, runId: string) {
-  const bytes = new TextEncoder().encode(JSON.stringify(["chat-budget-table-v1", kind, organizationId.toLowerCase(), runId.toLowerCase()]))
+export async function budgetIdentity(kind: "particle" | "view" | "create" | "place" | "attachment", organizationId: string, runId: string, blockStart?: number) {
+  const bytes = new TextEncoder().encode(JSON.stringify(["chat-budget-table-v1", kind, organizationId.toLowerCase(), runId.toLowerCase(), ...(blockStart === undefined ? [] : [blockStart])]))
   const digest = await crypto.subtle.digest("SHA-256", bytes)
   const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")
   return [hash.slice(0, 8), hash.slice(8, 12), "8" + hash.slice(13, 16), "a" + hash.slice(17, 20), hash.slice(20, 32)].join("-")

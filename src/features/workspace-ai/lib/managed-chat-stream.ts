@@ -15,7 +15,8 @@ export async function readManagedChatStream(response: Response, runId: string, d
   let buffer = "", terminal = false
   function frame(raw: string) {
     const data = raw.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n")
-    if (!data || data === "[DONE]") return
+    if (terminal || !data) return
+    if (data === "[DONE]") throw new Error("The reply was interrupted. Checking for a saved response…")
     const event = JSON.parse(data)
     if (event.type === "client_effect" && event.data?.run === runId) {
       if (event.name === "interrupted_reply" && typeof event.data.delta === "string" && typeof event.data.proof === "string")
@@ -40,6 +41,7 @@ export async function readManagedChatStream(response: Response, runId: string, d
       let separator
       while ((separator = /\r?\n\r?\n/.exec(buffer))) {
         frame(buffer.slice(0, separator.index))
+        if (terminal) return
         buffer = buffer.slice(separator.index + separator[0].length)
       }
       if (buffer.length > 100_000) throw new Error("Chat event exceeded its limit.")
@@ -47,7 +49,9 @@ export async function readManagedChatStream(response: Response, runId: string, d
     }
     if (!terminal) throw new Error("The reply was interrupted. Checking for a saved response…")
   } finally {
-    await reader.cancel().catch(() => {})
+    // The application receipt ends the turn. A proxy may keep the transport
+    // open or delay cancellation after the saved reply has arrived.
+    void reader.cancel().catch(() => {})
     reader.releaseLock()
   }
 }

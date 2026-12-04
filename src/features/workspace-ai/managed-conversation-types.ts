@@ -15,6 +15,7 @@ export type ManagedConversationConfiguration = Pick<ManagedChatReserveInput,
     /** Absent for the unchanged plain profile; equals configurationHash when enabled. */
     questionProfileHash?: string
     /** Separate default-OFF customer-data profile; never inferred from source access. */
+    worksheetProfileHash?: string
     nativeContextProfileHash?: string
   }
 
@@ -202,6 +203,7 @@ export type ManagedQuestionPort = {
 }
 
 export type ManagedChatAuthority = {
+  startsProviderSessionAfterMemory?: true
   state: "authorized"
   identity: ManagedChatIdentity
   canvasId: string | null
@@ -230,6 +232,10 @@ export type ManagedChatCompleteInput = ManagedChatObservation & ({
   outcome: "succeeded"
   replyKind: "answer" | "clarify"
   summary: string
+  publicFunding?: import("@/lib/workspace/managed-public-grants").PublicGrantReceipt
+  canvasPlan?: Record<string, unknown>
+  publicGrantPlan?: import("@/lib/workspace/managed-grant-plan").GrantPlanBinding
+  worksheet?: {callId:string; evidence:import("@/lib/workspace/managed-worksheet-evidence").ManagedWorksheetEvidence}
 } | {
   outcome: "failed" | "canceled"
   replyKind: null
@@ -276,6 +282,8 @@ export type ManagedChatStopTerminalObservation = {
   providerSessionId: string
   rootTurnId: string
   providerStatus: "completed" | "failed" | "cancelled"
+  usageCheckId?: string
+  commercialConfigurationHash?: string
   providerRequestId: string | null
   observedAt: string
   providerCompletedAt: number | null
@@ -283,6 +291,7 @@ export type ManagedChatStopTerminalObservation = {
 }
 
 export type ManagedChatStopRecoveryRead = ManagedChatStopRecoveryPending | ManagedChatStopRecoverySettled
+  | (Omit<ManagedChatStopRecoveryPending, "state" | "providerProjectId"> & { state: "commercial_pending"; configurationHash: string; usageCheckId?: string })
   | { state: "not_requested"; runId: string } | ManagedChatAccountingUnknown
 
 export type ManagedChatStopRecoveryPort = {
@@ -310,6 +319,8 @@ export type ManagedChatPort = {
   readonly prompt: string
   /** Prove every prior immutable prompt was attachment-free before emitting live prose. */
   verifyFileFreeHistory?: () => Promise<boolean>
+  /** True only while the owned run has no recorded stop or settlement. */
+  mayRestoreSavedReply?: () => Promise<boolean>
   readBudgetHistory?: () => Promise<import("./lib/managed-budget-table-revision").ManagedBudgetVersion[] | null>
   /** Present only for the separately authorized question profile. */
   readonly questions?: ManagedQuestionPort
@@ -319,8 +330,9 @@ export type ManagedChatPort = {
   readonly nativeContextProfileHash?: string
   reserve(configuration: ManagedConversationConfiguration): Promise<ManagedChatAdmission>
   readAuthority(): Promise<ManagedChatAuthority>
-  claim(input: { kind: "start" | "continue" }): Promise<ManagedChatClaim>
+  claim(input: { kind: "start" | "continue"; createAttemptMarker?: string }): Promise<ManagedChatClaim>
   bind(input: {
+    createRejection?: import("@/features/ai-credits/accounting").ManagedCreateRejection
     providerSessionId: string | null
     rootTurnId: string | null
     providerRequestId: string | null

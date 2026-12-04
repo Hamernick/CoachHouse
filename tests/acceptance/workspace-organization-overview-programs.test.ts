@@ -159,7 +159,7 @@ describe("workspace organization overview programs", () => {
     expect(workspaceProgramsCard).toContain('"Untitled resource"')
     expect(workspaceProgramsCard).toContain("Open activity")
     expect(workspaceProgramsCard).toContain(
-      'className="bg-background rounded-[25px] p-3 shadow-none"'
+      'WORKSPACE_PARTICLE_CHROME.insetCorner'
     )
     expect(workspaceProgramsCard).not.toContain('<div className="pb-3">')
     expect(workspaceProgramsCard).not.toContain(
@@ -214,9 +214,9 @@ describe("workspace organization overview programs", () => {
       "headerAction={renderProgramsHeaderAction({"
     )
     expect(workspaceProgramsRenderer).toContain(
-      "footer={renderProgramsFooterAction({"
+      "footer={compactCarousel ? null : carouselControls}"
     )
-    expect(workspaceProgramsRenderer).toContain("compact")
+    expect(workspaceProgramsRenderer).toContain("headerMeta={compactCarousel ? carouselControls : undefined}")
     expect(workspaceProgramsRenderer).not.toContain(
       'shellInsetClassName="px-3 pt-3 pb-0"'
     )

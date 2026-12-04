@@ -10,33 +10,67 @@ const read = (): Store => JSON.parse(localStorage.getItem(key) ?? '{"pages":[],"
 const write = (store: Store) => localStorage.setItem(key, JSON.stringify(store))
 const record = (input: unknown) => { const store = read(); store.calls.push(input); write(store) }
 const scopeName = (id: string | null | undefined) => id ? "Named" : "Main"
+const isPreview = () => new URLSearchParams(location.search).has("share-preview")
+const itemTitle = (canvasId: string | null | undefined, id: string) => id === shareId(22) ? "Volunteer signup" : isPreview()
+  ? id === shareId(20) ? "Program overview" : "Partner outreach"
+  : `${scopeName(canvasId)} ${id === shareId(20) ? "first" : "second"}`
 function snapshot(canvasId: string | null | undefined, draft: WorkspacePage["draft"]): WorkspacePageSnapshot {
-  return { version: 1, brand: { name: "Fixture organization", organizationSlug: "fixture" }, title: draft.title, description: draft.description,
-    items: draft.particleIds.map((id) => ({ id, title: `${scopeName(canvasId)} ${id === shareId(20) ? "first" : "second"}`, content: { kind: "text" } })) }
+  return { version: 1, brand: { name: isPreview() ? "Community Literacy Partners" : "Fixture organization", organizationSlug: "fixture" }, title: draft.title, description: draft.description,
+    items: draft.particleIds.map((id) => ({ id, title: itemTitle(canvasId, id), content: id === shareId(22)
+      ? { kind: "form", definition: { questions: isPreview() ? [{ id: shareId(26), type: "text", label: "Which days can you volunteer?", required: true }] : [] } }
+      : isPreview() ? { kind: "notes", markdown: id === shareId(20)
+        ? "Reading groups meet Tuesdays at 4 p.m. at the East Branch Library."
+        : "Our library and school partners host the fall reading groups." } : { kind: "text" } })) }
 }
 export async function loadWorkspacePageEditorAction(input: unknown) {
   const request = pageEditorRequestSchema.parse(input); record({ action: "load", ...request })
+  const direct = isPreview()
+  if (direct && !read().pages.some(page => page.id === shareId(80))) {
+    const store = read(), now = new Date().toISOString()
+    store.pages.push({ id: shareId(80), orgId: shareId(1), canvasId: request.canvasId ?? null, linkId: shareId(80),
+      revision: 1, draft: { title: "Community reading program", description: "A brief for our community partners on the fall reading program.",
+        particleIds: [shareId(20), shareId(21)] }, visibility: "private", publishedSnapshot: null,
+      publishedAt: null, createdAt: now, updatedAt: now })
+    write(store)
+  }
   const pages = read().pages.filter(page => page.canvasId === (request.canvasId ?? null))
-  const page = request.pageId ? pages.find(item => item.id === request.pageId) : (request.initialParticleIds?.length ?? 1) === 1 ? pages.find(item => item.draft.particleIds.includes(request.particleId)) : undefined
-  const data: PageEditorData = { canvasId: request.canvasId ?? null, workspaceId: request.workspaceId, publishingEnabled: true,
+  const page = request.pageId ? pages.find(item => item.id === request.pageId) : direct ? pages.find(item => item.id === shareId(80)) : (request.initialParticleIds?.length ?? 1) === 1 ? pages.find(item => item.draft.particleIds.includes(request.particleId)) : undefined
+  const data: PageEditorData = { canvasId: request.canvasId ?? null, workspaceId: request.workspaceId, publishingEnabled: true, expirySupported: true,
+    organization: { name: isPreview() ? "Community Literacy Partners" : "Fixture organization" },
     page: page ?? null, suggestedPageId: crypto.randomUUID(), initialParticleIds: request.initialParticleIds ?? [request.particleId],
     pages: pages.map(page => ({ id: page.id, title: page.draft.title, visibility: page.visibility, particleIds: page.draft.particleIds })),
-    choices: [20,21].map(n => ({ id: shareId(n), title: `${scopeName(request.canvasId)} ${n === 20 ? "first" : "second"}`, reason: null })) }
+    choices: [20,21,22].map(n => ({ id: shareId(n), title: itemTitle(request.canvasId, shareId(n)), reason: null, kind: n === 22 ? "form" : n === 20 ? "notes" : "objective",
+      ...(isPreview() && { summary: n === 22 ? "Collect volunteer availability and contact details." : n === 20 ? "Fall reading groups and program dates." : "Library and school partnerships." }), ...(n === 22 && { isForm: true }) })) }
   return { ok: true as const, value: data }
+}
+async function reviewHash(pageId: string, revision: number, snapshot: WorkspacePageSnapshot, expires: string | null) {
+  const bytes = new TextEncoder().encode(JSON.stringify([pageId, revision, snapshot, expires]))
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
+  return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("")
 }
 export async function reviewWorkspacePageAction(input: unknown) {
   const request = workspacePageReviewInputSchema.parse(input); record({ action: "review", ...request })
-  return { ok: true as const, value: { page: null, snapshot: snapshot(request.canvasId, request.draft), reviewToken: "a".repeat(64) } }
+  const reviewed = snapshot(request.canvasId, request.draft)
+  return { ok: true as const, value: { page: null, snapshot: reviewed,
+    contentReviewToken: await reviewHash(request.pageId, request.expectedRevision, reviewed, null),
+    reviewToken: await reviewHash(request.pageId, request.expectedRevision, reviewed, request.publicExpiresAt ?? null) } }
 }
 export async function commitWorkspacePageAction(input: unknown) {
   const command = workspacePageCommandSchema.parse(input); record({ action: "commit", ...command })
   const store = read(), old = store.pages.find(page => page.id === command.pageId)
   if (store.retry === command.operationId && old) return { ok: true as const, value: { page: old, replayed: true } }
+  if (command.intent === "publish" || command.intent === "share_with_guests") {
+    const expires = command.intent === "publish" ? command.publicExpiresAt ?? null : null
+    if (command.reviewToken !== await reviewHash(command.pageId, command.expectedRevision, snapshot(command.canvasId, command.draft), expires) ||
+        (expires && Date.parse(expires) <= Date.now()))
+      return { ok: false as const, error: "Review the page again.", uncertain: false }
+  }
   const now = new Date().toISOString()
   const draft = command.intent === "make_private" ? old!.draft : command.draft
   const page: WorkspacePage = { id: command.pageId, orgId: shareId(1), canvasId: command.canvasId ?? null, linkId: command.pageId,
     guestSharingReady: command.intent === "share_with_guests" || old?.guestSharingReady,
     revision: (old?.revision ?? 0) + 1, draft, visibility: command.intent === "publish" ? "public" : command.intent === "make_private" ? "private" : old?.visibility ?? "private",
+    publicExpiresAt: command.intent === "publish" ? command.publicExpiresAt ?? null : command.intent === "make_private" ? null : old?.publicExpiresAt,
     publishedSnapshot: command.intent === "publish" ? snapshot(command.canvasId, draft) : old?.publishedSnapshot ?? null,
     publishedAt: command.intent === "publish" ? now : old?.publishedAt ?? null, createdAt: old?.createdAt ?? now, updatedAt: now }
   if (command.intent === "share_with_guests") store.guestSnapshots = { ...store.guestSnapshots, [page.id]: snapshot(command.canvasId, draft) }

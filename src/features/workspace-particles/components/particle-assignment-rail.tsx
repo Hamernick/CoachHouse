@@ -1,6 +1,8 @@
 "use client"
 
 import { useContext, useEffect, useRef, useState } from "react"
+import styles from "./particle-sizing.module.css"
+import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { ParticleAssigneeAvatars } from "./particle-assignee-avatars"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -13,7 +15,7 @@ import type { ParticleNodeData } from "./particle-node"
 type Scope = { key: string; label: string; revision: number; value: typeof EMPTY_RESPONSIBILITY; editable: boolean; membership?: MembershipResponsibility }
 type PendingAssignment = { scope: Scope; value: typeof EMPTY_RESPONSIBILITY; failed: boolean }
 /** One entry per placement; every selection uses the existing revision-checked writer. */
-export function ParticleAssignmentRail({ data }: { data: ParticleNodeData }) {
+export function ParticleAssignmentRail({ data, selected, compact }: { data: ParticleNodeData; selected: boolean; compact?: boolean }) {
   const { particle, assignment } = data
   const people = useContext(ParticleResponsibilityPeople)
   const memberships = (data.memberships ?? []).map(item => ({ ...item, membership: item }))
@@ -52,15 +54,19 @@ export function ParticleAssignmentRail({ data }: { data: ParticleNodeData }) {
     } catch { setPending({ scope, value: next, failed: true }) }
     finally { inFlight.current = false }
   }
-  const savedValue = current?.value ?? EMPTY_RESPONSIBILITY
-  const selectedIds = [...(savedValue.ownerId ? [savedValue.ownerId] : []), ...savedValue.contributorIds]
+  const displayedScopes = current ? [current] : scopes
+  const selectedIds = displayedScopes.flatMap(({ value }) => [...(value.ownerId ? [value.ownerId] : []), ...value.contributorIds])
   const label = selectedIds.length ? "Assigned" : "Assign"
   if (!scopes.length && !pending && !open) return null
-  return <div className="nodrag nopan nowheel flex h-[52px] min-w-0 items-start pt-2" data-particle-assignment-rail onDoubleClick={event => event.stopPropagation()}>
+  return <div className="nodrag nopan nowheel flex h-[52px] min-w-0 max-w-full justify-self-start items-start pt-2" data-particle-assignment-rail onDoubleClick={event => event.stopPropagation()}>
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild><Button type="button" variant="ghost" size="sm" className="border-border/65 bg-card hover:bg-muted/20 h-9 min-w-9 max-w-full gap-1.5 rounded-full border py-1 pl-1 pr-3 text-left font-normal transition-colors [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11" aria-label={`${label} people for ${particle.title}`} title={current?.membership ? current.label : label} aria-busy={saving}>
-        <ParticleAssigneeAvatars ids={selectedIds} people={people} />
-        <span className="min-w-0 truncate">{label}</span>
+      <PopoverTrigger asChild><Button type="button" variant="ghost" size="sm" className={cn(
+        "border-border/65 bg-card hover:bg-muted/20 h-9 min-w-9 max-w-full gap-1.5 overflow-hidden rounded-full border py-1 pl-1 pr-3 text-left font-normal transition-colors [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11",
+        compact && "gap-0 px-1",
+        !selectedIds.length && !open && !pending && styles.unassigned,
+      )} data-placement-selected={selected || undefined} aria-label={`${label} people for ${particle.title}`} title={current?.membership ? current.label : label} aria-busy={saving}>
+        <ParticleAssigneeAvatars ids={selectedIds} people={people} maxVisible={compact ? 1 : 4} />
+        {!compact && <span className="min-w-0 truncate">{label}</span>}
       </Button></PopoverTrigger>
       <PopoverContent align="start" className="nodrag nopan nowheel w-64 max-w-[calc(100vw-24px)] space-y-3 rounded-2xl p-3 text-left shadow-none">
         <p className="text-sm font-normal">Assign</p>

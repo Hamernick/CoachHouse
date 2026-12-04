@@ -47,6 +47,24 @@ describe("independent note source service (controlled transport; native roles se
     expect(() => parseNoteSourceResult({ action: "read", organizationId: org, noteId: id(22) }, source)).toThrow()
     expect(() => parseNoteSourceResult(command, { ...result, replayed: true, receipt: { ...result.receipt, revision: "b".repeat(64) } })).toThrow()
   })
+  it("lists history without bodies and reads only the requested canonical version", async () => {
+    const address = { organizationId: org, noteId }
+    const list = { action: "versions" as const, ...address }
+    const version = { action: "version" as const, ...address, revision }
+    const page = { ...address, next: null, versions: [{ version: 2, revision, updatedAt }] }
+    const value = { ...address, revision, body: { content: "Earlier", html: "<p>Earlier</p>" } }
+    mocks.rpc.mockResolvedValueOnce({ data: page, error: null }).mockResolvedValueOnce({ data: value, error: null })
+    expect(await executeNoteSourceAction(list, actor)).toEqual({ ok: true, value: page })
+    expect(await executeNoteSourceAction(version, actor)).toEqual({ ok: true, value })
+    expect(mocks.rpc).toHaveBeenCalledWith("read_organization_note_history", { p_actor_id: actor, p_command: version })
+    for (const invalid of [{ ...value, revision: "b".repeat(64) }, { ...value, noteId: id(90) },
+      { ...value, body: { content: "Earlier", html: "<script>Earlier</script>" } }]) {
+      mocks.rpc.mockResolvedValueOnce({ data: invalid, error: null })
+      expect(await executeNoteSourceAction(version, actor)).toMatchObject({ ok: false, code: "unavailable" })
+    }
+    mocks.rpc.mockResolvedValueOnce({ data: { ...page, next: 2 }, error: null })
+    expect(await executeNoteSourceAction(list, actor)).toMatchObject({ ok: false, code: "unavailable" })
+  })
   it("returns only validated create-conflict recovery, then reads the current source separately", async () => {
     const recovery = { kind: "created_note", organizationId: org, noteId, operationId, originalRevision: revision }
     mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: "40001", details: JSON.stringify(recovery) } })

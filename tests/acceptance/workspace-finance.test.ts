@@ -101,6 +101,13 @@ describe("workspace-finance feature contract", () => {
     ])
   })
 
+  it("rounds saved budget dollars once and preserves every supported cent", () => {
+    const values = ["90071992547409.91", "9.007199254740991e13", 1.005, "90071992547409.92", null]
+    const programs = values.map(budgetUsd => ({ id: "program", title: "Program", wizard_snapshot: { budgetUsd } }))
+    expect(buildWorkspaceFinanceProgramInputs(programs).map(program => program.budgetCents))
+      .toEqual([Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, 101, null, null])
+  })
+
   it("loads records and opportunities independently", async () => {
     await expect(
       loadWorkspaceFinanceReadModel({

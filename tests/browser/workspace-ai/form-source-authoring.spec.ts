@@ -117,15 +117,17 @@ test("conflicts require saved-form review; revocation preserves drafts and block
 
 test("migrated inspector saves its source identity and refreshes without a board mutation", async ({ page }) => {
   const sourceId = id(120), commands: Record<string, unknown>[] = []
+  let savedDefinition: typeof definition = { questions: [] }
   let title = "Independent source", revision = "a".repeat(64), boardWrites = 0, loads = 0
   await page.route("**/api/public/forms/intake", async route => {
     const command = route.request().postDataJSON(); commands.push(command)
     expect(command.formId).toBe(sourceId)
     if (command.action === "recoverable_forms") return route.fulfill({ json: { value: { forms: [], next: null } } })
     if (command.action === "source_access") return route.fulfill({ json: { value: { formId: sourceId, canEdit: true, canManageAccess: false } } })
-    if (command.action === "read_form_source") return route.fulfill({ json: { value: { ...source, formId: sourceId, title, revision } } })
+    if (command.action === "read_form_source") return route.fulfill({ json: { value: { ...source, definition: savedDefinition, formId: sourceId, title, revision } } })
     expect(command.action).toBe("save_form_source")
     expect(command.expectedRevision).toBe(revision)
+    savedDefinition = command.content.definition
     title = command.content.title; revision = "b".repeat(64)
     return route.fulfill({ json: { value: { formId: sourceId, operationId: command.operationId, revision } } })
   })
@@ -136,22 +138,52 @@ test("migrated inspector saves its source identity and refreshes without a board
       id: id(20), workspaceId: id(1), type: "activity", title, status: "backlog", revision: 0,
       position: { x: 0, y: 0 }, positionMode: "managed", locked: false,
       createdAt: "2026-11-01T12:00:00Z", updatedAt: "2026-11-01T12:00:00Z",
-      data: { template: "task", steps: [], widget: { kind: "form", definition,
+      data: { template: "task", steps: [], widget: { kind: "form", definition: savedDefinition,
         source: { schemaVersion: 1, kind: "workspace_form", organizationId: id(1), id: sourceId }, sourceRevision: revision } },
     }] }
     return route.fulfill({ json: { ok: true, value: graph } })
   })
-  await page.goto("/?form-source&canonical-form")
+  await page.goto("/?form-source&canonical-form&card")
+  await page.getByRole("button", { name: "Build form" }).click()
   const input = page.getByRole("textbox", { name: "Title", exact: true })
   await expect(input).toHaveValue("Independent source")
   await expect(page.getByLabel("Draft dirty")).toHaveText("false")
+  await page.getByRole("button", { name: "Add question" }).click()
+  await page.getByRole("textbox", { name: "Question 1 label" }).fill("Preferred shift")
+  await page.getByRole("button", { name: "Add question" }).click()
+  await page.getByRole("textbox", { name: "Question 1 label" }).fill("Volunteer name")
+  await page.getByRole("switch", { name: "Required", exact: true }).first().check()
   await input.fill("Saved independent source")
   await expect(page.getByLabel("Draft dirty")).toHaveText("true")
   await page.getByRole("button", { name: "Save form", exact: true }).click()
   await expect(page.getByLabel("Projection title")).toHaveText("Saved independent source")
   await expect(page.getByLabel("Draft dirty")).toHaveText("false")
+  await page.getByRole("button", { name: "Done", exact: true }).click()
+  const widget = page.getByRole("group", { name: "Form preview" })
+  await widget.getByRole("button", { name: "Next question" }).click()
+  await expect(widget.getByText("This question is required.", { exact: true })).toBeVisible()
+  await expect(widget.getByRole("textbox", { name: "Volunteer name" })).toBeFocused()
+  await widget.getByRole("textbox", { name: "Volunteer name" }).fill("Sam")
+  await widget.getByRole("button", { name: "Next question" }).click()
+  await expect(widget.getByRole("textbox", { name: "Preferred shift" })).toBeFocused()
+  await widget.getByRole("textbox", { name: "Preferred shift" }).fill("Morning")
+  await widget.getByRole("button", { name: "Check answers" }).click()
+  await expect(widget.getByRole("status").filter({ hasText: "Answers look good" })).toBeVisible()
+  await widget.getByRole("button", { name: "Back", exact: true }).click()
+  await expect(widget.getByRole("textbox", { name: "Volunteer name" })).toHaveValue("Sam")
+  await page.setViewportSize({ width: 320, height: 720 })
+  await expect(page.getByRole("article")).toBeVisible()
+  await page.getByRole("article").screenshot({ path: ".tmp/unified-delivery/finance-form-widget-dec03.png" })
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
+  await page.evaluate(() => { document.documentElement.classList.add("dark"); document.documentElement.dataset.theme = "dark" })
+  const card = page.getByRole("article")
+  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await card.screenshot({ path: ".tmp/unified-delivery/finance-form-widget-dark-dec03.png" })
+  await page.reload()
+  await page.getByRole("button", { name: "Refresh projection" }).click()
+  await expect(widget.getByRole("textbox", { name: "Volunteer name" })).toHaveValue("")
   expect(commands.filter(command => command.action === "save_form_source")).toHaveLength(1)
-  expect(boardWrites).toBe(0); expect(loads).toBe(1)
+  expect(boardWrites).toBe(0); expect(loads).toBe(2)
 })
 
 test("projection refresh neither replays an uncertain board write nor retains denied canvas data", async ({ page }) => {
@@ -224,53 +256,11 @@ test("manual form Save keeps exact retry identity and Add uses the confirmed sou
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
-
-test("saved form Add and unplace retain exact requests; reuse creates a fresh placement", async ({ page }) => {
-  const writes: { id: string; formPlacement: { operationId: string; formId: string; placementId: string; action: string; expectedSourceRevision?: string }; operations: { particle: Record<string, unknown> }[] }[] = []
-  let sourceRevision = "a".repeat(64)
-  let graph = { schemaVersion: 1, workspaceId: id(1), revision: 0, minimumBaseRevision: 0, rootId: null, receipts: [], connections: [], particles: [] as Record<string, unknown>[] }
-  await page.route("**/api/public/forms/intake", route => {
-    const command = route.request().postDataJSON()
-    return route.fulfill({ json: { value: command.action === "form_source_directory"
-      ? { forms: [{ formId: id(120), title: "Saved registration" }], next: null }
-      : { ...source, formId: id(120), title: "Saved registration", revision: sourceRevision } } })
-  })
-  await page.route("**/fixture-placement", async route => {
-    if (route.request().method() === "GET") return route.fulfill({ json: { ok: true, value: graph } })
-    const request = route.request().postDataJSON(); writes.push(request)
-    const intent = request.formPlacement
-    expect(intent.operationId).toBe(request.id); expect(intent.formId).toBe(id(120))
-    if (writes.length === 1 || writes.length === 7) graph = { ...graph, revision: graph.revision + 1, particles: [{ ...request.operations[0].particle, revision: 0 }] }
-    if (writes.length === 3) graph = { ...graph, revision: graph.revision + 1, particles: [] }
-    if (writes.length === 1 || writes.length === 3) return route.abort("connectionreset")
-    if (writes.length === 4) return route.fulfill({ json: { ok: false, code: "scope", error: "Restore access before retrying." } })
-    if (writes.length === 6) { sourceRevision = "b".repeat(64); return route.fulfill({ json: { ok: false, code: "conflict", error: "Form changed. Review its current draft." } }) }
-    return route.fulfill({ json: { ok: true, value: { graph, inverse: [], replayed: false } } })
-  })
-  await page.goto("/?form-source&saved-forms")
-  await page.getByRole("button", { name: "Saved forms", exact: true }).click()
-  const forms = page.getByRole("region", { name: "Saved forms", exact: true })
-  await forms.getByRole("button", { name: "Add to canvas", exact: true }).click()
-  await forms.getByRole("button", { name: "Retry Add", exact: true }).click()
-  await expect(forms.getByRole("button", { name: "On this canvas", exact: true })).toBeDisabled()
-  expect(writes[1]).toEqual(writes[0])
-  await page.getByRole("button", { name: "Remove placement", exact: true }).click()
-  await page.getByRole("button", { name: "Retry placement", exact: true }).click()
-  await expect(page.getByText("Restore access before retrying.").first()).toBeVisible()
-  await page.getByRole("button", { name: "Retry placement", exact: true }).click()
-  await expect(page.getByLabel("Form placements")).toHaveText("[]")
-  expect(writes[4]).toEqual(writes[2])
-  expect(writes[3]).toEqual(writes[2]); expect(writes[2].formPlacement.action).toBe("unplace_form_source")
-  await forms.getByRole("button", { name: "Add to canvas", exact: true }).click()
-  await forms.getByRole("button", { name: "Review saved forms", exact: true }).click()
-  await forms.getByRole("button", { name: "Add to canvas", exact: true }).click()
-  await expect(forms.getByRole("button", { name: "On this canvas", exact: true })).toBeDisabled()
-  expect(writes[6].formPlacement.formId).toBe(writes[0].formPlacement.formId)
-  expect(writes[6].formPlacement.expectedSourceRevision).toBe("b".repeat(64))
-  expect(writes[6].formPlacement.placementId).not.toBe(writes[0].formPlacement.placementId)
-  await forms.getByRole("button", { name: "Saved registration", exact: true }).click()
-  await page.getByRole("textbox", { name: "Description", exact: true }).fill("Unsaved library edit")
-  await expect(page.getByLabel("Window save state")).toHaveText("dirty")
-  await page.getByRole("button", { name: "Cancel", exact: true }).click()
-  await expect(page.getByLabel("Window save state")).toHaveText("clean")
+test("the Particle Library offers form configuration without saved form or table directories", async ({ page }) => {
+  await page.goto("/?form-source&library")
+  const particles = page.getByRole("region", { name: "Particles", exact: true })
+  await expect(particles.getByRole("textbox", { name: "Search Particles" })).toBeVisible()
+  await expect(page.getByRole("region", { name: /^Saved (forms|tables)$/, includeHidden: true })).toHaveCount(0)
+  await particles.getByRole("button", { name: "Configure Form", exact: true }).click()
+  await expect(page.getByRole("button", { name: "Save form", exact: true })).toBeVisible()
 })

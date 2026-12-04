@@ -23,6 +23,7 @@ import { verifyWorkspaceResearchDraftCanvas } from "./workspace-research-draft-c
 import { verifyWorkspaceGuestNoteCanvas } from "./workspace-guest-note-canvas.mjs"
 import { verifyWorkspaceChatCanvasAuthority } from "./workspace-chat-canvas-authority.mjs"
 import { verifyWorkspacePageCanvasAuthority } from "./workspace-page-canvas-authority.mjs"
+import { verifyDocumentLibraryFolders } from "./document-library-folders.mjs"
 import { verifyWorkspaceCanvasIsolation } from "./workspace-canvas-isolation.mjs"
 
 import { verifyTaskPlanningConcurrency } from "./task-planning-concurrency.mjs"
@@ -166,6 +167,9 @@ try {
   runSql("supabase/tests/document-folder-reads.assertions.sql")
   runSql("supabase/migrations/20260921002000_preserve_document_activity_actor.sql")
   runSql("supabase/migrations/20261106050000_document_file_folder_writes.sql")
+  runSql("supabase/tests/document-placement-legacy.fixture.sql")
+  runSql("supabase/migrations/20261123000000_folder_document_placements.sql")
+  runSql("supabase/migrations/20261123030000_bound_document_folder_placements.sql")
   runSql("supabase/tests/document-folder-writes.assertions.sql")
   await verifyDocumentFolderWriteConcurrency({ postgresDirectory, port, socketDirectory })
   runSql("supabase/tests/document-folder-storage.assertions.sql")
@@ -181,6 +185,7 @@ try {
   await verifyWorkspaceAiDispatchCanvas({ postgresDirectory, port, socketDirectory })
   await verifyWorkspaceAccessControls({ postgresDirectory, port, socketDirectory })
   verifyRetainedWorkspaceAccessDirectory({ postgresDirectory, port, socketDirectory })
+  verifyDocumentLibraryFolders({ postgresDirectory, port, socketDirectory })
   await verifyProjectFolderAccessControls({ postgresDirectory, port, socketDirectory })
   await verifyFolderWorkspaceAccessControls({ postgresDirectory, port, socketDirectory })
   console.log("[document-folder-storage] Exact stage, owner, revocation, spoofing, immutable bytes, path identity and fail-closed deletion passed.")

@@ -4,7 +4,6 @@ import React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
-import { WorkspaceBoardAcceleratorCard } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-accelerator-card"
 import { WorkspaceBoardCardFrame } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-card-frame"
 import { WorkspaceBoardNodeCardShell } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-node-card-shell"
 import { WorkspaceBoardOrganizationCardShell } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-organization-card-shell"
@@ -17,12 +16,6 @@ import {
   FramePanel,
   FrameTitle,
 } from "@/components/ui/frame"
-import type {
-  WorkspaceAcceleratorCardRuntimeActions,
-  WorkspaceAcceleratorCardRuntimeSnapshot,
-  WorkspaceAcceleratorCardStep,
-} from "@/features/workspace-accelerator-card"
-
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
     push: vi.fn(),
@@ -37,27 +30,6 @@ const ROOT = process.cwd()
 function readSource(relativePath: string) {
   return readFileSync(join(ROOT, relativePath), "utf8")
 }
-
-const ACCELERATOR_STEP = {
-  id: "workspace-onboarding-welcome:lesson",
-  moduleId: "workspace-onboarding-welcome",
-  moduleTitle: "Welcome",
-  stepKind: "lesson",
-  stepTitle: "Welcome to Workspace",
-  stepDescription: null,
-  href: "/accelerator/class/formation/module/welcome",
-  status: "in_progress",
-  stepSequenceIndex: 1,
-  stepSequenceTotal: 1,
-  moduleSequenceIndex: 1,
-  moduleSequenceTotal: 1,
-  groupTitle: "Formation",
-  videoUrl: null,
-  durationMinutes: null,
-  resources: [],
-  hasAssignment: false,
-  hasDeck: false,
-} satisfies WorkspaceAcceleratorCardStep
 
 describe("workspace board card frame", () => {
   it("keeps the Frame primitive slim and defines explicit header, body, and footer slots", () => {
@@ -259,114 +231,4 @@ describe("workspace board card frame", () => {
     expect(markup).not.toContain('data-slot="frame-panel-title"')
   })
 
-  it("renders the accelerator node through the fiscal-style Card shell", () => {
-    const source = readSource(
-      "src/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-accelerator-card.tsx"
-    )
-    const markup = renderToStaticMarkup(
-      React.createElement(WorkspaceBoardAcceleratorCard, {
-        input: {
-          steps: [ACCELERATOR_STEP],
-          size: "sm",
-        },
-        runtimeActions: null,
-        runtimeSnapshot: {
-          currentStep: ACCELERATOR_STEP,
-          currentIndex: 0,
-          totalSteps: 1,
-          canGoPrevious: false,
-          canGoNext: false,
-          currentModuleStepIndex: 1,
-          currentModuleStepTotal: 1,
-          currentModuleCompletedCount: 0,
-          isCurrentModuleCompleted: false,
-          isCurrentStepCompleted: false,
-          filteredStepCount: 1,
-          filteredProgressPercent: 10,
-        } as WorkspaceAcceleratorCardRuntimeSnapshot,
-        canEdit: true,
-        presentationMode: false,
-        isCanvasFullscreen: false,
-        tutorialCallout: null,
-        tutorialInteractionPolicy: null,
-        shouldTrackEmbeddedRuntime: false,
-        onRequestOpenStep: () => true,
-      })
-    )
-
-    expect(markup).toContain('data-workspace-card="accelerator"')
-    expect(markup).toContain('data-slot="card"')
-    expect(markup).toContain('data-slot="card-header"')
-    expect(markup).toContain(
-      "border-border/60 bg-muted relative w-full max-w-[42rem] rounded-[2rem] p-3 shadow-sm"
-    )
-    expect(markup).toContain('data-slot="card-content"')
-    expect(markup).toContain('data-slot="card-footer"')
-    expect(markup.indexOf('data-slot="card-header"')).toBeLessThan(
-      markup.indexOf('data-slot="card-content"')
-    )
-    expect(markup.indexOf('data-slot="card-content"')).toBeLessThan(
-      markup.indexOf('data-slot="card-footer"')
-    )
-    expect(source).toContain("CardHeader")
-    expect(source).toContain("CardTitle")
-    expect(source).toContain('"relative flex flex-col gap-2 px-3 pt-1.5 pb-2"')
-    expect(source).toContain(
-      '<div className="flex min-w-0 items-center justify-between gap-2">'
-    )
-    expect(source).toContain(
-      'className="bg-primary/10 text-primary h-6 rounded-full border-transparent px-2.5 py-0.5 text-[11px] leading-none"'
-    )
-    expect(source).not.toContain(
-      '"relative flex flex-col gap-3 px-4 pt-2 pb-4"'
-    )
-    expect(source).not.toContain(
-      '<div className="flex min-w-0 items-start justify-between gap-3">'
-    )
-    expect(source).not.toContain(
-      '<Badge variant="secondary" className="rounded-full px-3 py-1">'
-    )
-    expect(source).toContain(
-      '<CardFooter className="items-end justify-between gap-3 px-4 py-4">'
-    )
-    expect(source).not.toContain("px-4 pt-4 pb-1")
-    expect(markup).toContain("Accelerator")
-    expect(markup).toContain("1 step")
-    expect(markup).toContain("10% lessons complete")
-    expect(markup).toContain('aria-label="Lessons complete"')
-    expect(markup).toContain('aria-valuenow="10"')
-
-    expect(markup).toContain("nodrag nopan")
-    expect(source).not.toContain('from "lucide-react/dist/esm/icons/play"')
-    expect(source).not.toContain("disabled={!currentStep}")
-    expect(source).not.toContain('className="nodrag nopan rounded-full"')
-    expect(source).not.toContain("<PlayIcon")
-    expect(markup).not.toContain("Progress rail")
-    expect(markup).not.toContain('data-slot="frame"')
-    expect(markup).not.toContain('data-slot="frame-panel-title"')
-    expect(markup).toContain("workspace-card-drag-handle")
-    expect(markup).toContain("cursor-grab")
-  })
-
-  it("keeps the accelerator card shell non-draggable in presentation mode", () => {
-    const markup = renderToStaticMarkup(
-      React.createElement(WorkspaceBoardAcceleratorCard, {
-        input: {
-          steps: [ACCELERATOR_STEP],
-          size: "sm",
-        },
-        runtimeActions: null,
-        runtimeSnapshot: null,
-        canEdit: true,
-        presentationMode: true,
-        isCanvasFullscreen: false,
-        tutorialCallout: null,
-        tutorialInteractionPolicy: null,
-        shouldTrackEmbeddedRuntime: false,
-        onRequestOpenStep: () => true,
-      })
-    )
-
-    expect(markup).not.toContain("workspace-card-drag-handle")
-  })
 })

@@ -49,7 +49,7 @@ describe("Plan row canvas focus", () => {
     expect(state.fitView).not.toHaveBeenCalled()
     expect(state.setCenter).toHaveBeenCalledWith(1000, 596, expect.any(Object))
     const options = state.setCenter.mock.calls[0][2]!
-    expect(options).toMatchObject({ duration: 380, zoom: 1, interpolate: "linear" })
+    expect(options).toMatchObject({ duration: 320, zoom: 1, interpolate: "linear" })
     expect(options.ease!(0)).toBe(0)
     expect(options.ease!(0.25)).toBeLessThan(0.25)
     expect(options.ease!(0.75)).toBeGreaterThan(0.75)

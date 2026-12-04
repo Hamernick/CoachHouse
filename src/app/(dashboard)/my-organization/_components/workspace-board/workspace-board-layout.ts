@@ -1,3 +1,6 @@
+import { canvasResizeDisplacementSchema } from "@/lib/workspace-canvas/resize-displacement"
+import { isRemovedWorkspaceCard } from "@/lib/workspace-card-policy"
+import { dashboardLayoutSchema } from "./workspace-dashboard-layout"
 import { preserveParticleGraphJson } from "@/features/workspace-particles/client"
 import {
   buildDefaultWorkspaceOntologyState,
@@ -81,29 +84,11 @@ function normalizeWorkspaceAutoLayoutMode(
   return "timeline"
 }
 
-export function buildDefaultWorkspaceConnections(): WorkspaceConnectionState[] {
-  return WORKSPACE_EDGE_SPECS.map((edge) => ({
-    id: edge.id,
-    source: edge.source,
-    target: edge.target,
-  }))
-}
-
-const ORGANIZATION_ACCELERATOR_CONNECTION: WorkspaceConnectionState = {
-  id: "edge-organization-to-accelerator",
-  source: "organization-overview",
-  target: "accelerator",
-}
-
-const ACTIVITY_FISCAL_SPONSORSHIP_CONNECTION: WorkspaceConnectionState = {
-  id: "edge-activity-to-fiscal-sponsorship",
-  source: "programs",
-  target: "fiscal-sponsorship",
-}
-
-const LEGACY_ROADMAP_ACCELERATOR_CONNECTION_KEY = "roadmap->accelerator"
-const LEGACY_ORGANIZATION_FISCAL_SPONSORSHIP_CONNECTION_KEY =
-  "organization-overview->fiscal-sponsorship"
+const generatedConnectionIds = new Set([
+  ...WORKSPACE_EDGE_SPECS.map(edge => edge.id),
+  "edge-roadmap-to-accelerator",
+  "edge-organization-to-fiscal-sponsorship",
+])
 
 function getWorkspaceConnectionKey({
   source,
@@ -117,7 +102,7 @@ export function buildDefaultBoardState(
 ): WorkspaceBoardState {
   const autoLayoutMode: WorkspaceAutoLayoutMode = "timeline"
   const hiddenCardIds = [...DEFAULT_HIDDEN_CARD_IDS]
-  const connections = buildDefaultWorkspaceConnections()
+  const connections: WorkspaceConnectionState[] = []
   return {
     version: 1,
     preset,
@@ -125,7 +110,7 @@ export function buildDefaultBoardState(
     nodes: arrangeInitialWorkspaceNodes(buildAutoLayoutNodesForMode({
       mode: autoLayoutMode,
       hiddenCardIds,
-      connections,
+      connections: WORKSPACE_EDGE_SPECS,
     })),
     connections,
     communications: buildDefaultWorkspaceCommunicationsState(),
@@ -230,11 +215,13 @@ function normalizeNodeState(
     if (!fallback) continue
     const normalizedX = normalizeNumber(nodeRecord.x, fallback.x)
     const normalizedY = normalizeNumber(nodeRecord.y, fallback.y)
+    const receipt = nodeRecord.resizeReturn && canvasResizeDisplacementSchema.safeParse(nodeRecord.resizeReturn)
     seenNodeIds.add(normalizedNodeId)
     next.push({
       id: normalizedNodeId,
       x: normalizedX,
       y: normalizedY,
+      ...(receipt?.success && receipt.data.to.x === normalizedX && receipt.data.to.y === normalizedY && { resizeReturn: receipt.data }),
       size: normalizeNodeCardSize(
         normalizedNodeId,
         nodeRecord.size,
@@ -262,36 +249,23 @@ function normalizeNodeState(
 }
 
 function normalizeConnectionState(value: unknown): WorkspaceConnectionState[] {
-  const fallback = buildDefaultWorkspaceConnections()
-  if (!Array.isArray(value)) {
-    return fallback
-  }
+  if (!Array.isArray(value)) return []
 
   const dedupe = new Set<string>()
   const next: WorkspaceConnectionState[] = []
-  let sawLegacyRoadmapAcceleratorConnection = false
-  let sawLegacyOrganizationFiscalSponsorshipConnection = false
-
   for (const rawConnection of value) {
     if (!rawConnection || typeof rawConnection !== "object") continue
     const connectionRecord = rawConnection as Partial<WorkspaceConnectionState>
     const normalizedSource = normalizeWorkspaceCardId(connectionRecord.source)
     const normalizedTarget = normalizeWorkspaceCardId(connectionRecord.target)
-    if (!normalizedSource || !normalizedTarget) continue
+    if (!normalizedSource || !normalizedTarget || isRemovedWorkspaceCard(normalizedSource) || isRemovedWorkspaceCard(normalizedTarget)) continue
     if (normalizedSource === normalizedTarget) continue
 
     const key = getWorkspaceConnectionKey({
       source: normalizedSource,
       target: normalizedTarget,
     })
-    if (key === LEGACY_ROADMAP_ACCELERATOR_CONNECTION_KEY) {
-      sawLegacyRoadmapAcceleratorConnection = true
-      continue
-    }
-    if (key === LEGACY_ORGANIZATION_FISCAL_SPONSORSHIP_CONNECTION_KEY) {
-      sawLegacyOrganizationFiscalSponsorshipConnection = true
-      continue
-    }
+    if (typeof connectionRecord.id === "string" && generatedConnectionIds.has(connectionRecord.id)) continue
     if (dedupe.has(key)) continue
     dedupe.add(key)
 
@@ -306,24 +280,7 @@ function normalizeConnectionState(value: unknown): WorkspaceConnectionState[] {
     })
   }
 
-  if (sawLegacyRoadmapAcceleratorConnection) {
-    const organizationAcceleratorKey = getWorkspaceConnectionKey(
-      ORGANIZATION_ACCELERATOR_CONNECTION
-    )
-    if (!dedupe.has(organizationAcceleratorKey)) {
-      next.push(ORGANIZATION_ACCELERATOR_CONNECTION)
-    }
-  }
-  if (sawLegacyOrganizationFiscalSponsorshipConnection) {
-    const activityFiscalSponsorshipKey = getWorkspaceConnectionKey(
-      ACTIVITY_FISCAL_SPONSORSHIP_CONNECTION
-    )
-    if (!dedupe.has(activityFiscalSponsorshipKey)) {
-      next.push(ACTIVITY_FISCAL_SPONSORSHIP_CONNECTION)
-    }
-  }
-
-  return next.length > 0 ? next : fallback
+  return next
 }
 
 export function normalizeWorkspaceBoardState(
@@ -334,6 +291,7 @@ export function normalizeWorkspaceBoardState(
   }
 
   const record = value as Partial<WorkspaceBoardState>
+  const dashboard = dashboardLayoutSchema.safeParse(record.dashboardLayout)
   const particleGraph = preserveParticleGraphJson(record.particleGraph)
   const legacyParticles = preserveParticleGraphJson(record.particles)
   const preset: WorkspaceLayoutPreset =
@@ -366,6 +324,7 @@ export function normalizeWorkspaceBoardState(
   return {
     version: 1,
     ...(typeof record.workspaceCanvasId === "string" ? { workspaceCanvasId: record.workspaceCanvasId } : {}),
+    ...(dashboard.success ? { dashboardLayout: dashboard.data } : {}),
     ...(particleGraph !== undefined ? { particleGraph } : {}),
     ...(legacyParticles !== undefined ? { particles: legacyParticles } : {}),
     preset,

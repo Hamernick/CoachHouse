@@ -13,10 +13,6 @@ type WorkspaceAcceleratorHeaderPickerProps = ComponentProps<
   typeof import("@/features/workspace-accelerator-card").WorkspaceAcceleratorHeaderPickerComponent
 >
 
-type WorkspaceAcceleratorStepNodeCardProps = ComponentProps<
-  typeof import("@/features/workspace-accelerator-card").WorkspaceAcceleratorStepNodeCardComponent
->
-
 function WorkspaceBoardAcceleratorCardPanelFallback() {
   return (
     <div className="flex min-h-[28rem] flex-1 flex-col gap-3 p-4">
@@ -38,26 +34,6 @@ function WorkspaceBoardAcceleratorHeaderPickerFallback() {
   return <Skeleton className="h-8 w-[196px] rounded-xl" />
 }
 
-function WorkspaceBoardAcceleratorStepNodeCardFallback() {
-  return (
-    <div className="w-full rounded-[24px] border border-border/70 bg-background/80 p-4 shadow-sm">
-      <div className="flex items-center justify-between gap-3">
-        <Skeleton className="h-6 w-24 rounded-full" />
-        <div className="flex items-center gap-2">
-          <Skeleton className="h-8 w-8 rounded-lg" />
-          <Skeleton className="h-8 w-8 rounded-lg" />
-          <Skeleton className="h-8 w-8 rounded-lg" />
-        </div>
-      </div>
-      <div className="mt-4 space-y-3">
-        <Skeleton className="h-7 w-3/4 rounded-lg" />
-        <Skeleton className="h-4 w-full rounded-lg" />
-        <Skeleton className="h-4 w-5/6 rounded-lg" />
-      </div>
-    </div>
-  )
-}
-
 export const WorkspaceBoardLazyAcceleratorCardPanel =
   dynamic<WorkspaceAcceleratorCardPanelProps>(
     () => import("@/features/workspace-accelerator-card").then((mod) => mod.WorkspaceAcceleratorCardPanelComponent),
@@ -71,13 +47,5 @@ export const WorkspaceBoardLazyAcceleratorHeaderPicker =
     () => import("@/features/workspace-accelerator-card").then((mod) => mod.WorkspaceAcceleratorHeaderPickerComponent),
     {
       loading: () => <WorkspaceBoardAcceleratorHeaderPickerFallback />,
-    },
-  )
-
-export const WorkspaceBoardLazyAcceleratorStepNodeCard =
-  dynamic<WorkspaceAcceleratorStepNodeCardProps>(
-    () => import("@/features/workspace-accelerator-card").then((mod) => mod.WorkspaceAcceleratorStepNodeCardComponent),
-    {
-      loading: () => <WorkspaceBoardAcceleratorStepNodeCardFallback />,
     },
   )

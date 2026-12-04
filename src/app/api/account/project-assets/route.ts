@@ -232,6 +232,7 @@ export async function POST(request: NextRequest) {
         .from(BUCKET)
         .upload(objectName, buffer, {
           contentType: file.type || undefined,
+          cacheControl: "0",
         })
 
       if (uploadError) {

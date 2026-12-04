@@ -1,7 +1,7 @@
 import type { ComposerCommands } from "@/lib/workspace/composer-commands"
 import { filterParticlePresets, PARTICLE_PRESETS } from "./particle-presets"
 
-const createKinds = ["objective", "activity", "resource"] as const
+const createKinds = ["objective"] as const
 export type ManualParticleKind = typeof createKinds[number]
 
 export function particleChatCommands(onBrowse: (query: string) => void, onCreate?: (kind: ManualParticleKind) => void): ComposerCommands {
@@ -14,7 +14,6 @@ export function particleChatCommands(onBrowse: (query: string) => void, onCreate
         ...(onCreate ? createKinds.filter(kind => ("create " + kind).startsWith(term))
           .map(kind => ({ id: "create:" + kind, label: "Create " + kind })) : []),
         ...(onCreate && /^create(?:\s|$)/.test(term) ? [] : filterParticlePresets(term))
-          .toSorted((a, b) => Number(b.type === "objective") - Number(a.type === "objective"))
           .map(preset => ({ id: preset.id, label: preset.label, description: preset.hint })),
       ]
     },

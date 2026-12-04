@@ -10,6 +10,7 @@ export { useObjectivePlanningAccess } from "./hooks/use-objective-planning-acces
 
 export { PlanningSidebarSurface } from "./components/planning-sidebar-surface"
 
+export { WorkspaceObjectiveList } from "./components/workspace-objective-list"
 export { ObjectiveInlineTitle } from "./components/objective-inline-title"
 export { ParticleStatusLabel, ParticleStatusMark } from "./components/particle-status"
 export { WorkItemMenu, type WorkItemActions } from "./components/work-item-menu"

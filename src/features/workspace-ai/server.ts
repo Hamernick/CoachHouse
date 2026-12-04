@@ -9,6 +9,7 @@ export { readResearchFormRun } from "./server/research-run"
 export { handleWorkspaceChatKit } from "./server/chatkit"
 
 export { executeChatKitTurn } from "./server/chatkit-execution"
+export { downloadPrivateChatCsvSummary } from "./server/uploaded-csv-export"
 export { uploadPrivateChatAttachment } from "./server/private-chat-attachment"
 export { handleBoundedResponsesWebhook } from "./server/bounded-responses-webhook"
 export { budgetIdentity, createBudgetViewCommand, managedBudgetTablePlacementInputSchema } from "./lib/managed-budget-table-placement"

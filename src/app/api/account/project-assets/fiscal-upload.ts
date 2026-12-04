@@ -62,7 +62,7 @@ export async function uploadFiscalReviewerAssets({
       }
       pendingAssetId = assetId
       pendingPath = path
-      const uploaded = await admin.storage.from("project-assets").upload(path, body, { contentType: file.type || undefined })
+      const uploaded = await admin.storage.from("project-assets").upload(path, body, { contentType: file.type || undefined, cacheControl: "0" })
       if (uploaded.error) throw new Error("Unable to upload this file. Try again.")
       const registered = await admin.rpc("register_fiscal_guest_project_asset", {
         p_actor_id: actorId, p_project_id: project.id, p_asset_id: assetId,

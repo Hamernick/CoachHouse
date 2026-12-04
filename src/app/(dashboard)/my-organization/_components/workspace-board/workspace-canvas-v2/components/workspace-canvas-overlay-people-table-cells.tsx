@@ -9,6 +9,7 @@ import UserMinusIcon from "lucide-react/dist/esm/icons/user-minus"
 import UserPlusIcon from "lucide-react/dist/esm/icons/user-plus"
 
 import { updatePersonCategoryAction } from "@/actions/people"
+import { PersonPopoverHeader } from "@/components/people/person-popover"
 import { PersonSocialBrandIcon } from "@/components/people/person-social-brand-icon"
 import type { OrgPersonWithImage } from "@/components/people/supporters-showcase"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -52,7 +53,7 @@ const WorkspacePersonAvatar = memo(function WorkspacePersonAvatar({
   const isSupporter = person.category === "supporters"
 
   return (
-    <Avatar
+    <Avatar presenceKey={`contact:${person.id}`}
       className={cn(
         "border-border/70 bg-muted/70 size-8 border",
         isSupporter && "rounded-xl"
@@ -277,7 +278,8 @@ export function WorkspacePeopleDrawerActionCell({
           <EllipsisIcon aria-hidden />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48">
+      <DropdownMenuContent align="end" className="w-56">
+        <PersonPopoverHeader name={person.name} image={person.displayImage ?? person.image} subtitle={person.title} presenceKey={`contact:${person.id}`} />
         <DropdownMenuGroup>
           {placed ? (
             <DropdownMenuItem onSelect={() => onRemoveFromCanvas(person.id)}>

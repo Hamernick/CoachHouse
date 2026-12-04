@@ -1,36 +1,72 @@
 "use client"
 
-import type { ReactNode } from "react"
+import { useContext, useId, useRef, useState, type ReactNode, type Ref } from "react"
+import { WorkspaceChatPanels, type ChatPanelName, type ChatFileDestination, type ComposerFileLibraryScope } from "@/components/workspace/work-composer-context"
 import { FileText, Grid2X2, Rocket, Users } from "lucide-react"
+import { useWorkspaceTeamSidebar } from "../../workspace-team-sidebar"
 import { TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { WorkspaceDrawerTabsProps } from "./workspace-drawer-content-types"
 import styles from "./workspace-dock.module.css"
 
+const peopleTab = { value: "people", label: "People", Icon: Users } as const
 const items = [
-  { value: "people", label: "People", Icon: Users },
-  { value: "documents", label: "Documents", Icon: FileText },
+  peopleTab,
+  { value: "documents", label: "Files", Icon: FileText },
   { value: "tools", label: "Tools", Icon: Grid2X2 },
   { value: "accelerator", label: "Accelerator", Icon: Rocket },
 ] as const
 
-export function WorkspaceCanvasTopRail({ organization, zoom, children }: {
-  organization: ReactNode
-  zoom?: ReactNode
-  children: ReactNode
+type PanelControlName = ChatPanelName | "accelerator"
+
+function usePanelControl(name: PanelControlName, active: PanelControlName | null, toggle: (name: PanelControlName) => void) {
+  const id = useId()
+  const [trigger, register] = useState<HTMLButtonElement | null>(null)
+  return { buttonId: id + "-" + name + "-trigger", panelId: id + "-" + name + "-panel",
+    expanded: active === name, trigger, register, toggle: () => toggle(name) }
+}
+
+export function WorkspaceChatPanelsProvider({ enabled = true, taskLibraryScope, taskScope, activePanel, toggle, children }: {
+  taskLibraryScope: Pick<ComposerFileLibraryScope, "organizationId" | "userId">
+  enabled?: boolean; taskScope: string; activePanel: PanelControlName | null; toggle: (panel: PanelControlName) => void; children: ReactNode
 }) {
-  return <div role="group" aria-label="Workspace controls" data-workspace-top-rail
-    className={`canvas-glass canvas-planning-material nodrag nopan ${styles.topRail}`}>
+  const chatDestination = useRef<ChatFileDestination | null>(null)
+  const [host, registerHost] = useState<HTMLDivElement | null>(null)
+  const documents = usePanelControl("documents", activePanel, toggle)
+  const calendar = usePanelControl("calendar", activePanel, toggle)
+  const [calendarHost, registerCalendarHost] = useState<HTMLDivElement | null>(null)
+  const tasks = usePanelControl("tasks", activePanel, toggle)
+  const tools = usePanelControl("tools", activePanel, toggle)
+  const accelerator = usePanelControl("accelerator", activePanel, toggle)
+  return <WorkspaceChatPanels.Provider value={enabled ? {
+    activePanel: activePanel === "accelerator" ? null : activePanel,
+    accelerator, documents, tools, tasks, calendar, calendarHost, registerCalendarHost, taskLibraryScope, taskScope, chatDestination, host, registerHost,
+  } : null}>{children}</WorkspaceChatPanels.Provider>
+}
+
+export function WorkspaceCanvasTopRail({ organization, children, ref }: {
+  organization: ReactNode
+  children: ReactNode
+  ref?: Ref<HTMLDivElement>
+}) {
+  return <div ref={ref} role="group" aria-label="Workspace controls" data-workspace-top-rail
+    className={`nodrag nopan ${styles.topRail}`}>
     <div className={styles.railOrganization}>{organization}</div>
     {children}
-    <div className={styles.railZoom}>{zoom}</div>
   </div>
 }
 
 export function WorkspaceCanvasTopTabs({ tab, drawerCollapsed, handleTabOpen, handleTabChange, tabsListRef }: Pick<WorkspaceDrawerTabsProps, "tab" | "drawerCollapsed" | "handleTabOpen" | "handleTabChange" | "tabsListRef">) {
+  const teamSidebar = useWorkspaceTeamSidebar()
+  const chatPanels = useContext(WorkspaceChatPanels)
+  if (chatPanels) return null
+  function activateTab(value: WorkspaceDrawerTabsProps["tab"]) {
+    if (value === tab) handleTabOpen(value, true)
+    else handleTabChange(value)
+  }
   return (
     <div className={`canvas-glass canvas-planning-material ${styles.topNavigation}`} data-workspace-top-navigation>
       <TabsList ref={tabsListRef} aria-label="Workspace panels" className={styles.topTabList}>
-        {items.map(({ value, label, Icon }) => (
+        {items.filter(item => !(teamSidebar && item.value === "people")).map(({ value, label, Icon }) => (
           <TabsTrigger
             key={value}
             value={value}
@@ -42,13 +78,12 @@ export function WorkspaceCanvasTopTabs({ tab, drawerCollapsed, handleTabOpen, ha
             onMouseDown={(event) => { if (event.button === 0 && !event.ctrlKey) event.preventDefault() }}
             onClick={(event) => {
               event.currentTarget.focus({ preventScroll: true })
-              if (value === tab) handleTabOpen(value, true)
-              else handleTabChange(value)
+              activateTab(value)
             }}
             onKeyDown={(event) => {
-              if (value === tab && (event.key === "Enter" || event.key === " ")) {
+              if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault()
-                handleTabOpen(value, true)
+                activateTab(value)
               }
             }}
             className={styles.topTab}

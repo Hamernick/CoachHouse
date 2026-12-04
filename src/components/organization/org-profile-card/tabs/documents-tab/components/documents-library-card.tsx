@@ -3,13 +3,15 @@
 import { getDocumentEditorHref } from "@/lib/workspace/editor-navigation"
 
 import Link from "next/link"
-import { useId, type ReactNode } from "react"
+import { useContext, useId, type ReactNode } from "react"
 import {
-  IconCheck,
   IconDots,
+  IconArrowRight,
+  IconDownload,
   IconRestore,
   IconTrash,
 } from "@tabler/icons-react"
+import { WorkspaceChatPanels } from "@/components/workspace/work-composer-context"
 import { Button } from "@/components/ui/button"
 import { ParticleDocumentLibrarySource } from "@/features/workspace-particles/client"
 import { documentParticleReference } from "./documents-particle-reference"
@@ -19,11 +21,13 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
-import type { DocumentIndexRow } from "../types"
 import type { OrganizationDocumentFile } from "../hooks/use-organization-document-files"
+import { DocumentTileSelect, tileAction, tileCaption, tileMenu, tileSurface } from "./document-tile"
 import { DocumentThumbnail } from "./document-thumbnail"
+import { DocumentListIdentity, fileListDetail, listRow, rowCaption, rowDetail, rowMenu, rowThumbnail } from "./document-list-row"
 import { useDocumentSlotDrop } from "../hooks/use-document-slot-drop"
 import {
   formatCardDate,
@@ -32,6 +36,12 @@ import {
 } from "./documents-library-items"
 
 type DocumentsLibraryCardProps = {
+  spreadsheet?: import("@/lib/workspace/spreadsheet-file").WorkspaceSpreadsheetFile
+  menuExtras?: ReactNode
+  onDownload?: () => void
+  onDelete?: () => void
+  onMove?: () => void
+  folderDragType?: string
   organizationId?: string
   actions?: ReactNode
   item: LibraryItem
@@ -45,7 +55,7 @@ type DocumentsLibraryCardProps = {
   onOpen: (trigger: HTMLButtonElement) => void
   onDropFile?: (file: File) => void
   onToggle: () => void
-  renderRowActions?: (row: DocumentIndexRow) => ReactNode
+  viewerAvatar?: string
   pendingUploadedFileIds: string[]
   onRestoreUploadedFile: (file: OrganizationDocumentFile) => Promise<void>
   onTrashUploadedFile: (file: OrganizationDocumentFile) => Promise<void>
@@ -55,7 +65,13 @@ type DocumentsLibraryCardProps = {
 }
 
 export function DocumentsLibraryCard({
+  spreadsheet,
   organizationId,
+  folderDragType,
+  onMove,
+  onDownload,
+  menuExtras,
+  onDelete,
   actions,
   item,
   viewMode,
@@ -68,16 +84,18 @@ export function DocumentsLibraryCard({
   onOpen,
   onDropFile,
   onToggle,
-  renderRowActions,
+  viewerAvatar,
   pendingUploadedFileIds,
   onRestoreUploadedFile,
   onTrashUploadedFile,
   onPermanentlyDeleteUploadedFile,
 }: DocumentsLibraryCardProps) {
+  const navigation = useContext(WorkspaceChatPanels)
   const missingUpload = isEmptyDocumentSlot(item)
   const drop = useDocumentSlotDrop(onDropFile)
   const dropDescriptionId = useId()
   const cardDate = formatCardDate(item.deletedAt ?? item.updatedAt)
+  const detail = viewMode === "list" ? fileListDetail(item) : null
   const card = (
     <article
       {...(missingUpload ? drop.handlers : {})}
@@ -87,12 +105,9 @@ export function DocumentsLibraryCard({
       data-selected={selected || undefined}
       aria-busy={uploading || undefined}
       className={cn(
-        "group/card bg-muted/80 ring-border/60 relative flex aspect-square flex-col overflow-hidden rounded-xl ring-1 transition-[background-color,box-shadow,transform] duration-200 motion-reduce:transition-none sm:min-h-0",
-        "hover:bg-muted focus-within-visible:ring-ring/50 focus-within-visible:ring-2 hover:shadow-lg hover:shadow-black/5 dark:bg-[#303030] dark:hover:bg-[#363636]",
-        missingUpload &&
-          "hover:bg-muted/40 dark:hover:bg-muted/40 bg-transparent ring-0 hover:shadow-none dark:bg-transparent",
-        viewMode === "list" &&
-          "aspect-auto min-h-20 flex-row items-center gap-3 rounded-2xl px-4 pr-24 sm:min-h-20 group-data-[can-add-to-canvas=true]/document-source:pr-36"
+        "group/card relative min-w-0",
+        viewMode === "list" && listRow,
+        viewMode === "grid" && "flex flex-col"
       )}
     >
       {actions}
@@ -102,13 +117,12 @@ export function DocumentsLibraryCard({
         variant="ghost"
         className={cn(
           "absolute inset-0 z-0 h-auto w-auto rounded-xl border-2 border-transparent p-0 hover:bg-transparent focus-visible:ring-2",
-          missingUpload &&
-            "border-border hover:border-muted-foreground/60 border border-dashed",
+
           missingUpload &&
             drop.dragging &&
             "border-primary bg-primary/5 hover:bg-primary/5",
-          selected && "border-foreground",
-          viewMode === "list" && "rounded-2xl"
+
+          viewMode === "list" && "rounded-2xl dark:hover:bg-transparent"
         )}
         onClick={(event) =>
           selecting ? onToggle() : onOpen(event.currentTarget)
@@ -132,44 +146,51 @@ export function DocumentsLibraryCard({
           uploading
         }
       />
+      <div className={viewMode === "list" ? rowCaption : "contents"}>
       <h3
+        title={item.name}
         aria-label={item.name}
         className={cn(
-          "pointer-events-none relative z-10 line-clamp-2 px-3 pt-3 pr-11 text-sm leading-5 font-medium break-words",
-          viewMode === "list" && "min-w-0 flex-1 px-0 pt-0"
+          "pointer-events-none relative z-10",
+          viewMode === "list" ? "truncate text-sm leading-5 font-normal" : cn(tileCaption, "order-last")
         )}
       >
-        {item.row?.source === "roadmap" ? (
+        {item.row?.source === "roadmap" && !selecting ? (
           <Link
+            data-particle-drag-surface={folderDragType ? "true" : undefined}
+            draggable={folderDragType ? false : undefined}
             href={
               item.coreDriveSource?.webViewLink ??
               getDocumentEditorHref(item.row.section.slug)
             }
             target={item.coreDriveSource ? "_blank" : undefined}
             rel={item.coreDriveSource ? "noopener noreferrer" : undefined}
-            className="pointer-events-auto relative z-20 hover:underline"
+            className="pointer-events-auto relative z-20 min-w-0 truncate hover:underline"
             aria-label={`Open ${item.name}${item.coreDriveSource ? " in Google Drive" : " editor"}`}
           >
             {item.name}
           </Link>
         ) : (
-          item.name
+          <span className="truncate" title={item.name}>{item.name}</span>
         )}
       </h3>
+      {detail && <span className={rowDetail}>{detail}</span>}
+      </div>
       <div
+        data-library-surface={viewMode === "grid" ? "" : undefined}
         className={cn(
-          "text-foreground pointer-events-none relative z-10 flex min-h-0 flex-1 items-center justify-center",
-          viewMode === "grid" && missingUpload && "absolute inset-0",
-          viewMode === "list" && "order-first flex-none [&_svg]:size-5"
+          "pointer-events-none",
+          viewMode === "grid" ? cn(tileSurface,
+            missingUpload && "border border-dashed border-muted-foreground/40", drop.dragging && "border-primary bg-accent") :
+            cn(rowThumbnail, "[&_svg]:size-5")
         )}
       >
-        <DocumentThumbnail organizationId={organizationId} item={item} compact={viewMode === "list"} />
+        <DocumentThumbnail organizationId={organizationId} item={item} compact={viewMode === "list"} tile={viewMode === "grid"} />
       </div>
-      {cardDate ? (
+      {cardDate && !missingUpload ? (
         <div
           className={cn(
-            "text-muted-foreground pointer-events-none relative z-10 flex min-h-11 items-center px-3 pr-12 pb-1 text-xs",
-            viewMode === "list" && "hidden min-h-0 px-0 pb-0 sm:flex"
+            "sr-only", viewMode === "list" && "hidden"
           )}
         >
           <span className="truncate tabular-nums">
@@ -179,11 +200,7 @@ export function DocumentsLibraryCard({
       ) : (
         <div
           id={missingUpload ? dropDescriptionId : undefined}
-          className={
-            viewMode === "list"
-              ? "hidden"
-              : "text-muted-foreground pointer-events-none mt-auto min-h-11 px-3 pt-2 pb-2 text-xs"
-          }
+          className={missingUpload && viewMode === "grid" ? "pointer-events-none absolute inset-x-2 bottom-9 line-clamp-1 text-center text-xs text-muted-foreground" : "sr-only"}
         >
           {missingUpload
             ? uploading
@@ -198,25 +215,16 @@ export function DocumentsLibraryCard({
             : null}
         </div>
       )}
-      {viewMode === "list" && item.row && !selecting ? (
-        <div className="relative z-20 shrink-0">
-          {renderRowActions?.(item.row)}
-        </div>
-      ) : null}
-      {!actions && item.uploadedFile && canEdit && editMode ? (
+      {viewMode === "list" && <DocumentListIdentity mine={item.uploadedFile?.isMine || item.note?.source.kind === "module_note"} avatarUrl={viewerAvatar} />}
+      {!actions && !selecting && (menuExtras || onDownload || onMove || onDelete || (item.uploadedFile && canEdit && editMode)) ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              className={cn(
-                "absolute top-2 right-2 z-20 size-11 rounded-full bg-transparent opacity-100 hover:bg-black/5 focus-visible:ring-2 sm:size-8 sm:opacity-0 sm:group-hover/card:opacity-100 sm:focus:opacity-100 dark:hover:bg-white/10",
-                selected && "sm:opacity-100",
-                viewMode === "list" &&
-                  "top-1/2 right-12 -translate-y-1/2 sm:opacity-100"
-              )}
-              disabled={pendingUploadedFileIds.includes(item.uploadedFile.id)}
+              className={viewMode === "list" ? rowMenu : cn(tileAction, "top-1.5 right-1.5", selected && "sm:opacity-100")}
+              disabled={item.uploadedFile && pendingUploadedFileIds.includes(item.uploadedFile.id)}
               aria-label={`Manage ${item.name}`}
             >
               <IconDots className="size-4" aria-hidden />
@@ -224,10 +232,15 @@ export function DocumentsLibraryCard({
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="end"
-            className="w-48 rounded-xl p-1.5 shadow-xl dark:border-white/10 dark:bg-[#303030]"
+            className={tileMenu}
           >
             <DropdownMenuGroup>
-              {item.deleted ? (
+              {menuExtras}
+              {onDownload && <DropdownMenuItem onSelect={onDownload}><IconDownload aria-hidden />Download</DropdownMenuItem>}
+              {onMove && <DropdownMenuItem onSelect={onMove}><IconArrowRight aria-hidden />Move to folder</DropdownMenuItem>}
+              {(onMove || onDownload) && (onDelete || (item.uploadedFile && canEdit && editMode)) && <DropdownMenuSeparator />}
+              {onDelete && <DropdownMenuItem variant="destructive" onSelect={onDelete}><IconTrash aria-hidden />Delete</DropdownMenuItem>}
+              {item.uploadedFile && canEdit && editMode && (item.deleted ? (
                 <>
                   <DropdownMenuItem
                     className="min-h-11 rounded-lg text-base sm:min-h-9 sm:text-sm"
@@ -262,50 +275,29 @@ export function DocumentsLibraryCard({
                   onSelect={() => void onTrashUploadedFile(item.uploadedFile!)}
                 >
                   <IconTrash className="size-4" aria-hidden />
-                  Move to Recently Deleted
+                  Delete
                 </DropdownMenuItem>
-              )}
+              ))}
             </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
       ) : null}
-      {!missingUpload ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className={cn(
-            "absolute right-2 bottom-2 z-20 size-11 rounded-full bg-transparent p-0 opacity-100 transition-opacity hover:bg-transparent focus-visible:ring-2 sm:size-8 sm:opacity-0 sm:group-hover/card:opacity-100 sm:focus:opacity-100 dark:hover:bg-transparent",
-            selected && "opacity-100 sm:opacity-100",
-            viewMode === "list" &&
-              "top-1/2 bottom-auto -translate-y-1/2 sm:opacity-100"
-          )}
-          disabled={
-            pending ||
-            (item.row?.source === "upload" && !item.row.document?.path)
-          }
-          onClick={() => onToggle()}
-          aria-pressed={selected}
-          aria-label={`${selected ? "Deselect" : "Select"} ${item.name}`}
-        >
-          <span
-            className={cn(
-              "border-muted-foreground/45 flex size-4 items-center justify-center rounded-full border-[1.5px] transition-[background-color,border-color]",
-              selected && "border-foreground bg-foreground"
-            )}
-            aria-hidden
-          >
-            {selected ? (
-              <IconCheck className="text-background size-2.5" />
-            ) : null}
-          </span>
-        </Button>
-      ) : null}
+      {!missingUpload && <DocumentTileSelect drive={Boolean(item.driveDocument || item.coreDriveSource)} name={item.name} selected={selected} onToggle={onToggle} disabled={pending} list={viewMode === "list"} />}
     </article>
   )
   return (
     <ParticleDocumentLibrarySource
+      spreadsheet={spreadsheet}
+      libraryFile={folderDragType ? { type: folderDragType, id: item.id } : undefined}
       document={documentParticleReference(item)}
+      chatAction={navigation && !item.deleted && !missingUpload ? {
+        available: () => Boolean(navigation.chatDestination.current?.accepts(item)),
+        add: async () => {
+          const destination = navigation.chatDestination.current
+          if (!destination) throw new Error("Chat is unavailable.")
+          await destination.add(item)
+        },
+      } : undefined}
       layout={viewMode}
       disabled={pending || uploading || selecting}
     >

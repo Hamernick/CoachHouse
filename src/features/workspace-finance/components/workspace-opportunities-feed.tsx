@@ -5,14 +5,13 @@ import MoreHorizontal from "lucide-react/dist/esm/icons/ellipsis"
 import { ArrowLeft, Plus } from "lucide-react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { createPortal } from "react-dom"
-import { useRouter } from "next/navigation"
 import { AnimatePresence } from "framer-motion"
 import { OpportunityView, OpportunityViewControls } from "./opportunity-view-transition"
 import { reorderWorkspaceOpportunities } from "@/actions/workspace-opportunity-order"
 import { OpportunityFeedDrag, SortableOpportunity, type OpportunityCanvasDrop } from "./opportunity-feed-drag"
 import { OpportunityComposer } from "./opportunity-composer"
 import { useCallback, useEffect, useId, useRef, useState, useTransition } from "react"
-import { deleteWorkspaceOpportunity, getArchivedWorkspaceOpportunities } from "@/actions/workspace-opportunity-lifecycle"
+import { deleteWorkspaceOpportunity, getActiveWorkspaceOpportunities, getArchivedWorkspaceOpportunities } from "@/actions/workspace-opportunity-lifecycle"
 import { notifyOpportunityChanged } from "../lib/opportunity-events"
 import { toast } from "@/lib/toast"
 import { matchesOpportunityFilter, type OpportunityFeedFilter } from "../lib/opportunity-feed-filters"
@@ -29,7 +28,7 @@ import { OpportunityFeedStats } from "./opportunity-feed-stats"
 import { WorkspaceOpportunityCard } from "./workspace-opportunity-card"
 import { opportunityReportSources, readOpportunityReport } from "../lib/opportunity-report"
 
-export function WorkspaceOpportunitiesFeed({ sidebar = false, addTarget, onCreateStart, footerTarget, headerTarget, opportunities = [], state = "idle", canEdit = false, onCountChange, organizationId, onOpenSource, onAddToWorkspace, selectedResource }: {
+export function WorkspaceOpportunitiesFeed({ sidebar = false, addTarget, onCreateStart, footerTarget, headerTarget, opportunities: initialOpportunities, state: initialState = "idle", canEdit = false, onCountChange, organizationId, onOpenSource, onAddToWorkspace, selectedResource }: {
   sidebar?: boolean
   addTarget?: HTMLDivElement | null
   onCreateStart?: () => void
@@ -45,7 +44,16 @@ export function WorkspaceOpportunitiesFeed({ sidebar = false, addTarget, onCreat
   onAddToWorkspace?: (item: WorkspaceFinanceOpportunityInput, position?: OpportunityCanvasDrop) => Promise<boolean>
 }) {
   const planningComposer = usePlanningComposer()
-  const router = useRouter()
+  const [snapshot, setSnapshot] = useState<{
+    initial: typeof initialOpportunities
+    initialState: WorkspaceFinanceDataState
+    items?: WorkspaceFinanceOpportunityInput[]
+    state: WorkspaceFinanceDataState
+  }>()
+  const current = snapshot?.initial === initialOpportunities && snapshot?.initialState === initialState ? snapshot : undefined
+  const opportunities = current?.items ?? initialOpportunities ?? []
+  const state = current?.state ?? initialState
+  const refreshPending = useRef(false)
   const [retrying, retry] = useTransition()
   const panelId = useId()
   const [filter, setFilter] = useState<OpportunityFeedFilter>("all")
@@ -64,14 +72,27 @@ export function WorkspaceOpportunitiesFeed({ sidebar = false, addTarget, onCreat
   }, [organizationId])
   useEffect(() => { if (filter === "archived" && archiveState === "idle") void loadArchive() }, [filter, archiveState, loadArchive])
   const [view, setView] = useState<{ kind: "list" } | { kind: "create" } | { kind: "edit" | "detail"; item: WorkspaceFinanceOpportunityInput }>({ kind: "list" })
+  const refresh = useCallback(() => {
+    if (!organizationId || refreshPending.current || document.visibilityState !== "visible") return
+    refreshPending.current = true
+    retry(async () => {
+      try {
+        const result = await getActiveWorkspaceOpportunities(organizationId)
+        if (!result.opportunities) throw new Error("Opportunities unavailable")
+        setSnapshot({ initial: initialOpportunities, initialState, items: result.opportunities, state: "ready" })
+      } catch {
+        setSnapshot(previous => ({ initial: initialOpportunities, initialState,
+          items: previous?.initial === initialOpportunities ? previous?.items : undefined, state: "error" }))
+      } finally { refreshPending.current = false }
+    })
+  }, [organizationId, initialOpportunities, initialState])
   useEffect(() => {
-    if (view.kind !== "list") return
-    const refresh = () => { if (document.visibilityState === "visible") retry(() => router.refresh()) }
+    if (view.kind !== "list" || initialState === "idle") return
     const interval = window.setInterval(refresh, 60_000)
     window.addEventListener("focus", refresh)
     document.addEventListener("visibilitychange", refresh)
     return () => { window.clearInterval(interval); window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh) }
-  }, [view.kind, router])
+  }, [view.kind, initialState, refresh])
   const viewRoot = useRef<HTMLDivElement>(null)
   const returnTo = useRef<{ scroll: number; itemId?: string } | null>(null)
   const viewKey = "item" in view ? `${view.kind}:${view.item.id}` : view.kind
@@ -249,7 +270,7 @@ export function WorkspaceOpportunitiesFeed({ sidebar = false, addTarget, onCreat
   const addMenu = addTarget ? createPortal(addActions, addTarget) : addActions
   return <>{addMenu}<OpportunityFeedDrag items={visible} disabled={!canEdit || feedUnavailable || reordering || pending.size > 0} onReorder={(id, target) => void reorder(id, target)} onStage={moveTo} onCanvas={onAddToWorkspace ? (item, point) => void addToWorkspace(item, point) : undefined}><AnimatePresence initial={false} mode="wait">{editor ?? detail ?? <OpportunityView key="list" kind="list" rootRef={viewRoot} onEntered={restoreView}>
     {headerTarget ? createPortal(<OpportunityViewControls>{summary}</OpportunityViewControls>, headerTarget) : summary}{composer}
-    {filter !== "archived" && state === "error" && <div role="alert" className="px-2 py-4 text-center text-sm text-muted-foreground">Opportunities couldn’t be loaded.<Button type="button" variant="link" disabled={retrying} onClick={() => retry(() => router.refresh())}>{retrying ? "Retrying…" : "Retry"}</Button></div>}
+    {filter !== "archived" && state === "error" && <div role="alert" className="px-2 py-4 text-center text-sm text-muted-foreground">Opportunities couldn’t be loaded.<Button type="button" variant="link" disabled={retrying} onClick={refresh}>{retrying ? "Retrying…" : "Retry"}</Button></div>}
     {filter !== "archived" && state === "loading" && !visible.length && <p role="status" className="px-2 py-4 text-center text-sm text-muted-foreground">Loading opportunities…</p>}
     <div id={panelId} role="region" aria-label={filter === "archived" ? "Archived opportunities" : "Current opportunities"} tabIndex={0} className="flex min-w-0 flex-col gap-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
       {filter === "all" && matching}

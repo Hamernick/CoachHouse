@@ -109,7 +109,7 @@ export function WorkspaceFileTable({
         </Table>
       </div>
       {pages > 1 && (
-        <div className="nodrag nopan flex items-center justify-end gap-1">
+        <div className="nodrag nopan flex flex-wrap items-center justify-end gap-1">
           <Button
             type="button"
             variant="ghost"

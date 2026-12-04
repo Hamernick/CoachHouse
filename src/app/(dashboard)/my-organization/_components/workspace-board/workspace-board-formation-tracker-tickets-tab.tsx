@@ -142,7 +142,7 @@ function TrackerTicketRow({
               const member = memberById.get(userId)
               const name = member?.name?.trim() || member?.email || "Member"
               return (
-                <Avatar key={`${ticket.id}-${userId}`} className="h-5 w-5 border border-border/60">
+                <Avatar presenceKey={`user:${userId}`} key={`${ticket.id}-${userId}`} className="h-5 w-5 border border-border/60">
                   {member?.avatarUrl ? <AvatarImage src={member.avatarUrl} alt={name} /> : null}
                   <AvatarFallback className="text-[9px]">{toInitials(name)}</AvatarFallback>
                 </Avatar>

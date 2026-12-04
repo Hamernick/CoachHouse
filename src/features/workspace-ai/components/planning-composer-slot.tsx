@@ -1,5 +1,6 @@
 "use client"
 
+import { ComposerTooltip } from "@/components/workspace/composer-tooltip"
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import ArrowUp from "lucide-react/dist/esm/icons/arrow-up"
 import { Button } from "@/components/ui/button"
@@ -57,13 +58,13 @@ export function PlanningComposerSlot({ children, disabled, inlineObjective }: { 
         }} />
       <div data-composer-toolbar className="flex items-center justify-between">
         <div className="flex min-w-0 items-center gap-1">
-          {!intent.command && <Button type="button" variant="ghost" size="sm" aria-label={`Remove /${intent.kind} command`}
-            className="text-blue-700 hover:text-blue-800 dark:text-blue-300 dark:hover:text-blue-200"
-            disabled={planning.pending} onClick={planning.clear}>/{intent.kind} ×</Button>}
+          {!intent.command && <ComposerTooltip label="Remove"><Button type="button" variant="ghost" size="sm" aria-label={`Remove /${intent.kind} command`}
+            className="disabled:pointer-events-auto text-blue-700 hover:text-blue-800 dark:text-blue-300 dark:hover:text-blue-200"
+            disabled={planning.pending} onClick={planning.clear}>/{intent.kind} ×</Button></ComposerTooltip>}
           {workToolbar && <div ref={workToolbar} data-work-toolbar />}
         </div>
-        <Button type="submit" size="icon" aria-label={`Add ${intent.kind}`} className="size-9 rounded-full [@media(pointer:coarse)]:size-11"
-          disabled={disabled || planning.pending || !titleValue || titleValue.length > intent.maxLength}><ArrowUp aria-hidden /></Button>
+        <ComposerTooltip label="Create"><Button type="submit" size="icon" aria-label={`Add ${intent.kind}`} className="size-9 rounded-full disabled:pointer-events-auto [@media(pointer:coarse)]:size-11"
+          disabled={disabled || planning.pending || !titleValue || titleValue.length > intent.maxLength}><ArrowUp aria-hidden /></Button></ComposerTooltip>
       </div>
       {failed && <p role="alert" className="text-sm">Not saved. Your draft is kept.</p>}
     </form>}

@@ -143,7 +143,7 @@ export function NavUser({
                 variant="ghost"
                 className="h-auto w-full justify-start gap-3 rounded-lg px-2 py-2 text-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
               >
-                <Avatar className="h-8 w-8 rounded-lg group-data-[collapsible=icon]:h-8 group-data-[collapsible=icon]:w-8">
+                <Avatar presenceKey={"self"} className="h-8 w-8 rounded-lg group-data-[collapsible=icon]:h-8 group-data-[collapsible=icon]:w-8">
                   {displayAvatar ? (
                     <AvatarImage src={displayAvatar} alt={displayName} />
                   ) : null}

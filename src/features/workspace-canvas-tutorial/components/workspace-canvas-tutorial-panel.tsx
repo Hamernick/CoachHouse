@@ -37,6 +37,7 @@ import { WorkspaceTutorialPresentationSkeleton } from "./workspace-canvas-tutori
 import { resolveWorkspaceTutorialPresentationHandoffDelayMs, resolveWorkspaceTutorialPresentationMotionPreset, resolveWorkspaceTutorialPresentationTransitionKey, shouldWorkspaceTutorialAnimateInitialPresentation, type WorkspaceTutorialPresentationMotionPreset } from "./workspace-canvas-tutorial-panel-motion"
 
 type WorkspaceCanvasTutorialPanelProps = {
+  embedded?: boolean
   stepIndex: number
   openedStepIds: WorkspaceCanvasTutorialStepId[]
   attached: boolean
@@ -277,6 +278,7 @@ export function WorkspaceCanvasTutorialPanel({
   dragEnabled,
   dragHandleClassName,
   variant: _variant,
+  embedded = false,
   onPrevious,
   onNext,
   presentationContent,
@@ -389,6 +391,7 @@ export function WorkspaceCanvasTutorialPanel({
           attached && "rounded-b-[26px]",
           presentationChrome?.shellOverflow === "visible" && "overflow-visible",
           className,
+          embedded && "border-0 rounded-none",
         )}
       >
         <CardHeader
@@ -398,7 +401,7 @@ export function WorkspaceCanvasTutorialPanel({
           )}
         >
           <div className="flex items-start justify-between gap-4">
-            <div className="flex min-w-0 items-center gap-4">
+            {!embedded && <div className="flex min-w-0 items-center gap-4">
               <div className="border-border/70 bg-background/90 relative flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-[20px] border shadow-inner">
                 <Dithering
                   colorBack="#050816"
@@ -420,7 +423,7 @@ export function WorkspaceCanvasTutorialPanel({
                   {progressPercent}% complete
                 </p>
               </div>
-            </div>
+            </div>}
 
             <div className="flex items-center justify-end gap-2">
               {!isFirstStep ? (

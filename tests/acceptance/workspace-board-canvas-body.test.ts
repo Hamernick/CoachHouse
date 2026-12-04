@@ -42,7 +42,7 @@ describe("workspace board canvas body", () => {
     expect(bodySource).toContain("<WorkspaceBoardTeamAccessHeaderAction")
     expect(bodySource).toContain("tutorialCallout={null}")
     expect(bodySource).toContain("<WorkspaceSetupGuide")
-    expect(actionSource).toContain('<HeaderActionsPortal slot="right">')
+    expect(actionSource).toContain("createPortal(<WorkspaceBoardTeamAccessHeaderActionContent")
     expect(bodySource).not.toContain("useAppShellRightRailControls")
     expect(bodySource).not.toContain("setRightOpenAuto")
   })

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { applyParticleBatch, emptyParticleGraph } from "@/features/workspace-particles"
 import type { DataViewCommand } from "@/features/workspace-data-views"
+import { worksheetFromMarkdownBlock } from "@/features/workspace-ai/lib/managed-chat-worksheet"
 import { editBlankBudgetSlot } from "@/features/workspace-ai/lib/managed-budget-draft-grid"
 import { managedBudgetTablePlacementInputSchema, type ManagedBudgetTablePlacementInput } from "@/features/workspace-ai/lib/managed-budget-table-placement"
 import { placeManagedBudgetTable } from "../../src/app/(dashboard)/my-organization/_lib/workspace-budget-table-actions"
@@ -45,11 +46,13 @@ beforeEach(() => {
     if (commit.ok) graph = commit.value.graph
     return commit
   })
-  let source: Extract<DataViewCommand, { action: "create_view" }> | undefined
+  const savedViews = new Map<string, Extract<DataViewCommand, { action: "create_view" }>>()
   boundary.dataView.mockImplementation(async (command: DataViewCommand) => {
+    if (!("viewId" in command)) return { ok: false, code: "denied" }
+    const source = savedViews.get(command.viewId)
     if (command.action === "create_view") {
       if (source && JSON.stringify(command) !== JSON.stringify(source)) return { ok: false, code: "conflict", error: "Request changed." }
-      source = command
+      savedViews.set(command.viewId, command)
       return { ok: true, data: { viewId: command.viewId, revision: 1 } }
     }
     if (command.action === "read" && source?.viewId === command.viewId) {
@@ -71,7 +74,7 @@ describe("placing a generated chat budget", () => {
       action: "create_view", organizationId, name: original.title, viewId: particle.data.widget.viewId,
       source: expect.objectContaining({ kind: "new_table", audienceConfirmed: true, rows: [{ category: "Space", amount: 520.17 }] }),
     }))
-    expect(boundary.readRun).toHaveBeenCalledWith(runId, { mode: "new_objective", revision: 0, organizationId, canvasId: null }, { requireManagedChat: true })
+    expect(boundary.readRun).toHaveBeenCalledWith(runId, { mode: "new_objective", revision: 0, organizationId, canvasId: null }, { requireManagedChat: true, standaloneTablePlacement: true })
   })
 
   it("places edited titles and typed extra cells, and replays the same expanded table", async () => {
@@ -177,6 +180,14 @@ describe("placing a generated chat budget", () => {
     expect(boundary.write).toHaveBeenCalledTimes(2)
   })
 
+  it("checks an imported table in the destination canvas before writing a placement", async () => {
+    boundary.dataView.mockResolvedValue({ ok: false, code: "denied", error: "Access changed." })
+    const placed = await placeManagedBudgetTable({ ...request, draft: { kind: "imported_sheet" } })
+    expect(boundary.dataView).toHaveBeenCalledWith({ action: "read", organizationId, viewId: runId, canvasId: "default", budgetGrid: true })
+    expect(placed).toMatchObject({ ok: false, code: "scope" })
+    expect(boundary.write).not.toHaveBeenCalled()
+  })
+
   it("checks the current chat authority even when a table already exists", async () => {
     expect(await placeManagedBudgetTable(request)).toMatchObject({ ok: true })
     boundary.readRun.mockRejectedValue(new Error("Chat was revoked"))
@@ -192,6 +203,38 @@ describe("placing a generated chat budget", () => {
     boundary.readRun.mockResolvedValueOnce({ status: "succeeded", result: { ...result, dependencies: { records: [{ id: "private" }] } } })
     expect(await placeManagedBudgetTable(request)).toMatchObject({ ok: false })
     expect(boundary.dataView).not.toHaveBeenCalled()
+  })
+
+  it("saves two tables in one answer with independent placements", async () => {
+    const first = "| Team | Seats |\n| --- | --- |\n| Pantry | 4 |"
+    const second = "| Team | Hours |\n| --- | --- |\n| Pantry | 12 |"
+    const summary = "### Capacity\n" + first + "\n\n### Volunteer hours\n" + second
+    boundary.readRun.mockResolvedValue({ status: "succeeded", result: { ...result, summary } })
+    const ids = new Set<string>()
+    for (const text of [first, second]) {
+      const start = summary.indexOf(text), end = start + text.length
+      const parsed = worksheetFromMarkdownBlock(runId, summary, start, end)!
+      expect(parsed.title).toBe(text === first ? "Capacity" : "Volunteer hours")
+      const draft = { kind: "worksheet", block: { start, end }, title: parsed.title, sourceRunIds: [runId],
+        columns: [{ key: "column_1", label: "Team", type: "text" }], rows: [{ column_1: "Pantry" }] }
+      const placed = await placeManagedBudgetTable({ ...request, draft })
+      expect(placed.ok).toBe(true)
+      if (placed.ok) ids.add(placed.value.particleId)
+    }
+    expect(ids.size).toBe(2)
+  })
+
+  it("checks every worksheet revision before copying any cells to the workspace", async () => {
+    const later = "10000000-0000-4000-8000-000000000015"
+    const draft = { kind: "worksheet", title: "Roster", sourceRunIds: [runId, later],
+      columns: [{ key: "column_1", type: "text", label: "Name" }], rows: [{ column_1: "Volunteer" }] }
+    const answer = { ...result, summary: "| Name | City |\n| --- | --- |\n| Volunteer | Chicago |" }
+    boundary.readRun.mockResolvedValueOnce({ status: "succeeded", result: answer })
+      .mockResolvedValueOnce({ status: "succeeded", result: { ...answer, dependencies: { records: [], personalMemory: {} } } })
+    expect(await placeManagedBudgetTable({ ...request, draft })).toMatchObject({ ok: false })
+    expect(boundary.readRun.mock.calls.map(call => call[0])).toEqual([runId, later])
+    expect(boundary.dataView).not.toHaveBeenCalled()
+    expect(boundary.write).not.toHaveBeenCalled()
   })
 
   it("does not read or save a draft for another organization or a read-only member", async () => {

@@ -9,16 +9,23 @@ export const tableAnalysisGroupLabelSchema = z.string().min(1).max(120).refine(
   value => value.trim() === value && value.normalize("NFC") === value && !/[\p{Cc}\p{Cf}]/u.test(value),
   "Group labels must be explicit, unambiguous text")
 /** Explicit monthly, major-unit amounts. No guessed locale, FX or period coercion. */
-export const tableAnalysisRequestSchema = z.strictObject({
-  id: z.string().regex(/^(?:particle|file):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
+const parameters = z.strictObject({
   budgetColumn: column, actualColumn: column, currencyColumn: column, periodColumn: column,
   currency: z.enum(["USD", "EUR", "GBP", "CAD", "AUD"]), amountUnit: z.literal("major"),
   period: month,
   compareToPeriod: month.nullable().optional(),
   groupByColumn: column.nullable().optional(),
-}).refine(value => new Set([value.budgetColumn,value.actualColumn,value.currencyColumn,value.periodColumn]).size === 4, "Choose four distinct typed columns")
+})
+function checkParameters<S extends z.ZodType<z.infer<typeof parameters>>>(schema:S) {
+  return schema.refine(value => new Set([value.budgetColumn,value.actualColumn,value.currencyColumn,value.periodColumn]).size === 4, "Choose four distinct typed columns")
   .refine(value => !value.compareToPeriod || value.compareToPeriod < value.period, "Comparison month must precede the selected month")
   .refine(value => !value.groupByColumn || (![value.budgetColumn,value.actualColumn,value.currencyColumn,value.periodColumn].includes(value.groupByColumn) && !value.compareToPeriod), "Grouping requires a distinct column and one month")
+}
+export const tableAnalysisParametersSchema = checkParameters(parameters)
+export const tableAnalysisRequestSchema = checkParameters(z.strictObject({
+  id: z.string().regex(/^(?:particle|file):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
+  ...parameters.shape,
+}))
 export type TableAnalysisRequest = z.infer<typeof tableAnalysisRequestSchema>
 export const tableAnalysisEvidenceSchema = z.strictObject({
   request: tableAnalysisRequestSchema,

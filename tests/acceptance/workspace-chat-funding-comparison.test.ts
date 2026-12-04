@@ -8,6 +8,7 @@ import { noticeFingerprint } from "@/features/workspace-finance/server/match-rev
 const mocks = vi.hoisted(() => ({
   actor: vi.fn(), view: vi.fn(), manage: vi.fn(), projection: vi.fn(), canvases: vi.fn(),
   audience: vi.fn(), rpc: vi.fn(), detail: vi.fn(),
+  discover: vi.fn(), canvasAccess: vi.fn(),
   financeSource: vi.fn(), financeTable: vi.fn(),
 }))
 vi.mock("@/lib/auth/request-context", () => ({ resolveAuthenticatedAppContext: mocks.actor }))
@@ -19,9 +20,10 @@ vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc
 vi.mock("@/features/workspace-management", () => ({ allWorkspaceStates: mocks.canvases }))
 vi.mock("@/features/workspace-particles/server", () => ({ projectParticleGraphAudience: mocks.audience }))
 vi.mock("@/features/workspace-finance/server/opportunity-discovery", () => ({
-  discoverOfficialOpportunities: vi.fn(),
+  discoverOfficialOpportunities: mocks.discover,
   fetchOfficialOpportunity: mocks.detail,
 }))
+vi.mock("@/features/workspace-ai/server/research-canvas-access", () => ({ assertResearchCanvasAccess: mocks.canvasAccess }))
 
 import { loadChatFundingComparison, refreshSavedChatFundingComparison } from "@/features/workspace-finance/server"
 import { parseManagedFundingReply } from "@/features/workspace-ai/lib/managed-funding-reply"
@@ -72,7 +74,7 @@ beforeEach(() => {
   mocks.financeSource.mockResolvedValue({ data: { id: ID(40) }, error: null })
 })
 
-afterEach(() => vi.useRealTimers())
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
 
 describe("adding verified funding to Work", () => {
   const request = { ...scope, id: ID(10), updatedAt: rowRevision }
@@ -242,6 +244,37 @@ describe("funding through an ordinary chat turn", () => {
     })
     return { context, signal, addToWork, compare }
   }
+
+  it("queries only designated public terms and retains verified source facts in the saved reply", async () => {
+    vi.stubEnv("WORKSPACE_AI_MANAGED_PUBLIC_GRANTS_ENABLED", "1")
+    const options = await setup()
+    const original = notice()
+    const evidence = ["title", "status", "deadlineDate"].map(field => ({ field, path: field, url: original.originalUrl, verifiedAt: now }))
+    mocks.discover.mockResolvedValue({ observedAt: now, notices: [{ ...original, evidence }], unavailable: 0 })
+    const summary = await runManagedFundingOperation({ ...options, prompt: 'Search Grants.gov for “youth arts”.', args: { operation: "search_public" } })
+    expect(mocks.discover).toHaveBeenCalledExactlyOnceWith({ keyword: "youth arts", limit: 2 })
+    expect(mocks.canvasAccess).toHaveBeenCalledTimes(2)
+    expect(parseManagedFundingReply(summary)?.text).toContain(`[${original.title}](${original.originalUrl}) · posted · deadline ${original.deadlineDate}`)
+    expect(mocks.audience).not.toHaveBeenCalled()
+    expect(options.addToWork).not.toHaveBeenCalled()
+  })
+
+  it("withholds outbound requests without a directly designated search and rechecks revocation before publishing", async () => {
+    const options = await setup()
+    const run = (prompt: string) => runManagedFundingOperation({ ...options, prompt, args: { operation: "search_public" } })
+    const direct = 'Search Grants.gov for "youth arts"'
+    await run(direct)
+    vi.stubEnv("WORKSPACE_AI_MANAGED_PUBLIC_GRANTS_ENABLED", "1")
+    for (const prompt of ['Search Grants.gov using my plan', JSON.stringify({ attachedText: direct }), `Quoted text: ${direct}`]) await run(prompt)
+    expect(mocks.discover).not.toHaveBeenCalled()
+    mocks.canvasAccess.mockRejectedValueOnce(new Error("Revoked"))
+    await expect(run(direct)).rejects.toThrow("Revoked")
+    expect(mocks.discover).not.toHaveBeenCalled()
+    mocks.discover.mockResolvedValue({ observedAt: now, notices: [], unavailable: 0 })
+    mocks.canvasAccess.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Revoked"))
+    await expect(run(direct)).rejects.toThrow("Revoked")
+    expect(mocks.discover).toHaveBeenCalledTimes(1)
+  })
 
   it("uses a normal reply with current official links and checks access when read again", async () => {
     const { context, compare } = await setup()

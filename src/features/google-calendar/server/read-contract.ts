@@ -57,7 +57,7 @@ export const eventPageSchema = z.object({
   items: z.array(providerEventSchema).max(250),
   nextPageToken: z.string().min(1).max(4096).optional(),
   timeZone: zone,
-  accessRole: z.enum(["none", "freeBusyReader", "reader", "writer", "owner"]),
+  accessRole: z.enum(["none", "freeBusyReader", "reader", "writerWithoutPrivateAccess", "writer", "owner"]),
 })
 export const freeBusySchema = z.object({
   timeMin: instant, timeMax: instant,

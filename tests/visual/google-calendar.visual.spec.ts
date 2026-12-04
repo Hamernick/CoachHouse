@@ -33,6 +33,7 @@ async function mockCalendar(
     const operation = new URL(request.url()).pathname.split("/").pop()!
     requests.push(operation)
     let result: unknown = state
+    if (operation === "actions") result = { actions: [] }
     if (operation === "calendars")
       result = {
         calendars: [
@@ -160,7 +161,10 @@ for (const width of [390, 1440])
           )
           await page.getByRole("button", { name: /Today, Tuesday, September 8th, 2026/ }).click()
         }
-        await page
+        await expect(page.getByRole("button", { name: /(?:Connect|Manage) Google Calendar/ })).toHaveCount(0)
+        await page.goto("/visual-regression/workspace-tools")
+        await page.evaluate(dark => document.documentElement.classList.toggle("dark", dark), scheme === "dark")
+        await page.getByRole("region", { name: "Installed" })
           .getByRole("button", { name: "Manage Google Calendar" })
           .click()
         const dialog = page.getByRole("dialog", { name: "Google Calendar" })
@@ -186,6 +190,7 @@ for (const width of [390, 1440])
           dialog.getByRole("switch", { name: "Calendar sync", exact: true })
         ).not.toBeChecked()
         await page.keyboard.press("Escape")
+        await page.goto("/visual-regression/google-calendar")
         await expect(
           page.getByRole("link", {
             name: "Open Personal appointment in Google Calendar",
@@ -208,7 +213,6 @@ test("Tools controls the same Calendar connection and disconnect preserves Googl
   await expect(
     page.getByRole("button", { name: "Manage", exact: true })
   ).toHaveCount(0)
-  await page.goto("/visual-regression/google-calendar")
   await page
     .getByRole("button", { name: "Manage Google Calendar", exact: true })
     .click()
@@ -234,6 +238,9 @@ test("The Tools switch starts setup and stays off when setup is canceled", async
     email: null,
     selectedCalendars: [],
   })
+  await page.goto("/visual-regression/google-calendar")
+  await expect(page.getByRole("grid")).toBeVisible()
+  await expect(page.getByRole("button", { name: /(?:Connect|Manage) Google Calendar/ })).toHaveCount(0)
   await page.goto("/visual-regression/workspace-tools")
   const toggle = page.getByRole("switch", { name: "Google Calendar sync" })
   await expect(
@@ -296,8 +303,8 @@ test("An open setup cannot redirect board export after a workspace switch", asyn
   page,
 }) => {
   const { requests, setWorkspace } = await mockCalendar(page)
-  await page.goto("/visual-regression/google-calendar")
-  await page.getByRole("button", { name: "Manage Google Calendar" }).click()
+  await page.goto("/visual-regression/workspace-tools")
+  await page.getByRole("region", { name: "Installed" }).getByRole("button", { name: "Manage Google Calendar" }).click()
   const dialog = page.getByRole("dialog", { name: "Google Calendar" })
   await dialog
     .getByRole("checkbox", { name: "Export this workspace’s board events" })
@@ -323,10 +330,21 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 })
     await mockCalendar(page)
     await page.goto("/visual-regression/google-calendar?surface=shell")
+    const reload = await page.reload()
+    const headerHasCalendar = await page.evaluate(html =>
+      Boolean(new DOMParser().parseFromString(html, "text/html").querySelector('header button[aria-label="Show calendar"]')),
+      await reload!.text()
+    )
+    expect(headerHasCalendar).toBe(false)
     const calendar = page.getByRole("region", { name: "Workspace calendar" })
-    await page
-      .getByRole("button", { name: "Show calendar", exact: true })
-      .click()
+    const bar = page.locator("[data-composer-context-bar]")
+    const trigger = bar.getByRole("button", { name: "Show calendar", exact: true })
+    await expect(trigger).toBeVisible()
+    await expect(page.locator("header").getByRole("button", { name: "Show calendar" })).toHaveCount(0)
+    const bounds = await bar.boundingBox()
+    const button = await trigger.boundingBox()
+    expect(Math.abs(bounds!.x + bounds!.width - button!.x - button!.width)).toBeLessThan(16)
+    await trigger.click()
     await calendar
       .getByRole("button", {
         name: "Wednesday, September 9th, 2026",
@@ -366,15 +384,7 @@ for (const width of [390, 1440]) {
     await calendar
       .getByRole("button", { name: "Friday, October 9th, 2026", exact: true })
       .click()
-    await calendar
-      .getByRole("button", { name: "Manage Google Calendar", exact: true })
-      .click()
-    const setup = page.getByRole("dialog", {
-      name: "Google Calendar",
-      exact: true,
-    })
-    await setup.getByRole("button", { name: "Close", exact: true }).click()
-    await expect(setup).toHaveCount(0)
+    await expect(calendar.getByRole("button", { name: /(?:Connect|Manage) Google Calendar/ })).toHaveCount(0)
     await calendar
       .getByRole("button", {
         name: "Saturday, October 10th, 2026",

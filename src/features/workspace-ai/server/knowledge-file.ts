@@ -1,3 +1,4 @@
+import { isSearchableCsv, ordinaryFileTextLimit } from "../lib/knowledge-availability"
 import "server-only"
 import { NATIVE_DOCUMENT_READER_CHARACTERS } from "@/lib/workspace/research-source-schema"
 import { createHash } from "node:crypto"
@@ -46,7 +47,7 @@ async function readPdfDownload(stream: ReadableStream<Uint8Array>, expectedBytes
 
 /** Preserve ordinary file text reads; calculations request complete CSV separately. */
 export async function readKnowledgeFile(context:ResearchContext,record:KnowledgeRecord,cache?:Map<string,KnowledgeRecord>,signal?:AbortSignal,pdfStartPage?:number):Promise<KnowledgeRecord> {
-  return readKnowledgeFileContent(context,record,cache,signal,false,pdfStartPage)
+  return readKnowledgeFileContent(context,record,isSearchableCsv(record.file) ? undefined : cache,signal,false,pdfStartPage)
 }
 export async function readKnowledgeCsvFile(context:ResearchContext,record:KnowledgeRecord,signal?:AbortSignal) {
   const detail = await readKnowledgeFileContent(context,record,undefined,signal,true)
@@ -131,7 +132,7 @@ async function readKnowledgeFileContent(context:ResearchContext,record:Knowledge
   if(current.updated_at!==file.updated_at||current.storage_path!==file.storage_path||current.mime_type!==file.mime_type||current.size_bytes!==file.size_bytes||(csv&&current.name!==file.name))throw new KnowledgeChangedError()
   await assertPrivateOrganizationReadWindow(target.organizationId)
   if(!content.trim())return {...unavailable("No readable text was found; images and scanned pages are not transcribed.","empty"),...(pdfText?{content:"",contentScope:"text" as const,pdfText,fileText}:{})}
-  let end=fileText?NATIVE_DOCUMENT_READER_CHARACTERS:20000
+  let end=fileText?NATIVE_DOCUMENT_READER_CHARACTERS:ordinaryFileTextLimit
   if(fileText && /[\uD800-\uDBFF]/.test(content[end-1]??""))end--
   const result:FileDetail={...record,content:requireCsv?content:content.slice(0,end),contentAvailable:true,contentTruncated:!requireCsv&&content.length>end,contentScope:docx?"document_body":"text",...(fileText?{fileText}:{}),...(pdfText?{pdfText}:{}),...(csvBytes?{csvBytes}:{})}
   signal?.throwIfAborted()

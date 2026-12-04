@@ -1,4 +1,4 @@
-import { tableAnalysisSnapshotSchema } from "./table-analysis"
+import { tableAnalysisSnapshotSchema, type calculateCsvCategorySummary } from "./table-analysis"
 import { dataColumnsSchema, type DataColumn } from "./schema"
 
 export const TABLE_CSV_MAX_BYTES = 1_000_000
@@ -25,12 +25,19 @@ function validCell(column: DataColumn, value: unknown) {
   return true
 }
 
-function csvCell(value: string | number | boolean | null | undefined) {
+export function csvCell(value: string | number | boolean | null | undefined) {
   const text = value == null ? "" : String(value)
   // Quoting alone does not neutralize spreadsheet formulas. Preserve genuine
   // numeric negatives while escaping text and headers, even after whitespace.
   const safe = typeof value === "string" && /^[\s\u0000-\u001f]*[=+@-]/u.test(text) ? `'${text}` : text
   return `"${safe.replaceAll('"', '""')}"`
+}
+
+export function serializeCsvCategorySummary(summary: ReturnType<typeof calculateCsvCategorySummary>) {
+  const header = ["Category", "USD", "Source rows"].map(csvCell).join(",")
+  // The calculator returns exact decimal strings, including signed refunds.
+  const rows = summary.groups.map(group => [csvCell(group.category), group.amount, csvCell(group.rowNumbers.join(", "))].join(","))
+  return "\ufeff" + [header, ...rows, `"Total",${summary.total},""`].join("\r\n") + "\r\n"
 }
 
 /** Complete saved native selection, never the current page or a page walk.

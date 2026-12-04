@@ -17,8 +17,8 @@ export async function handleWorkspaceAiDocument(request: Request) {
     return Response.json({ error: "Request origin not allowed." }, { status: 403 })
   let reservedId: string | null = null
   try {
-    const config = workspaceAiConfig()
     const input = aiDocumentRequestSchema.parse(await readAiRequestBody(request))
+    const config = workspaceAiConfig(input.target.organizationId)
     if (input.tariffVersion !== config.tariff.version || input.maximumCredits < config.maxCredits)
       throw new Error("The AI price changed. Review the current maximum before continuing.")
     const selection = input.selection

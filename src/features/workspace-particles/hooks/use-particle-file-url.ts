@@ -1,7 +1,8 @@
 "use client"
 
+import { emailRecipientsSchema, type EmailRecipients } from "@/lib/roadmap/email-recipients"
 import { privateFileUrlSchema } from "@/lib/organization/private-file-url"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useInView } from "motion/react"
 import { z } from "zod"
 import { readImageResponse } from "../lib/particle-image"
@@ -21,7 +22,7 @@ export function useParticleFileUrl(
   const inView = useInView(ref, { margin: "200px" })
   const active = inView || expanded
   const [url, setUrl] = useState<string | null>(null)
-  const [text, setText] = useState<string | null>(null)
+  const [detail, setDetail] = useState<{ title?: string; contentHtml: string | null; emailRecipients?: EmailRecipients } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
   const endpoint = particleDocumentEndpoint(workspaceId, file)
@@ -32,7 +33,7 @@ export function useParticleFileUrl(
     const timeout = setTimeout(() => controller.abort(), 15000)
     let current = true
     setUrl(null)
-    setText(null)
+    setDetail(null)
     setError(null)
     void fetch(endpoint, {
       signal: controller.signal,
@@ -44,11 +45,13 @@ export function useParticleFileUrl(
           const result = z
             .object({
               detail: z.object({
+                title: z.string().optional(),
+                emailRecipients: emailRecipientsSchema.optional(),
                 contentHtml: z.string().max(1_000_000).nullable(),
               }),
             })
             .parse(body)
-          if (current) setText(htmlToMarkdown(result.detail.contentHtml ?? ""))
+          if (current) setDetail(result.detail)
           return
         }
         const result = z
@@ -66,11 +69,13 @@ export function useParticleFileUrl(
       controller.abort()
     }
   }, [active, endpoint, roadmap, attempt])
+  const text = useMemo(() => detail && !file.particleKind ? htmlToMarkdown(detail.contentHtml ?? "") : null, [detail, file.particleKind])
   return {
     ref,
     active,
     url: particleDocumentOriginal(file) ?? url,
     text,
+    detail,
     error,
     retry: () => setAttempt((value) => value + 1),
   }

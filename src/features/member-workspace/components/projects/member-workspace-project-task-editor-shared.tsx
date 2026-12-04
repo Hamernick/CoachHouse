@@ -248,7 +248,7 @@ function TaskAssigneeOptionRow({
 
   return (
     <div className="flex min-w-0 flex-1 items-center gap-3">
-      <Avatar className="border-border/60 size-9 border">
+      <Avatar presenceKey={option ? `user:${option.id}` : undefined} className="border-border/60 size-9 border">
         <AvatarImage src={option?.avatarUrl ?? undefined} alt={label} />
         <AvatarFallback className="text-[11px] font-semibold">
           {initialsFor(label)}

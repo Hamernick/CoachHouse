@@ -15,6 +15,12 @@
   height: 100%;
   min-height: 0;
 }
+/* Keep fixed-size cards inside their row above the shared assignment footer. */
+:global([data-assignment-footer]) > .frame {
+  position: absolute;
+  inset: 0;
+  height: auto;
+}
 :global([data-particle-size]) > .frame > .body {
   flex: 1;
   min-height: 0;
@@ -22,18 +28,6 @@
   overscroll-behavior: contain;
 }
 /* The canvas frame supplies the table's outer border and bottom corners. */
-:global([data-particle-size]) > .frame[data-particle-kind="data_view"] {
-  padding: 0;
-}
-:global([data-particle-size]) > .frame[data-particle-kind="data_view"] > .body {
-  padding: 0;
-  border: 0;
-  border-bottom-left-radius: inherit;
-  border-bottom-right-radius: inherit;
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-  background: var(--card);
-}
 :global([data-particle-size]) > .frame[data-particle-kind="data_view"] > .body > [role="region"] {
   height: 100%;
   border: 0;
@@ -43,6 +37,7 @@
 :global([data-particle-size]) > .frame[data-particle-kind="data_view"] > .body > [role="region"]:has(> div > table) {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
 }
 :global([data-particle-size]) > .frame[data-particle-kind="data_view"] > .body > [role="region"] table {
   min-width: 100%;
@@ -59,6 +54,41 @@
 :global([data-particle-size]) > .frame[data-particle-kind="data_view"] > .body thead {
   height: 1px; /* Keep headings compact when a short table fills a tall card. */
 }
+/* A canvas excerpt reads from its first line. The editor owns scrolling. */
+:global([data-particle-size]) > .frame > .body:has(> [data-workspace-note-opener]) {
+  overflow: clip;
+}
+:global([data-particle-size]) > .frame > .body > [data-workspace-note-opener] {
+  container: note-preview / size;
+}
+
+/* Notes use the usable height above their caption; their editors also appear off canvas. */
+:global([data-particle-size]) > .frame[data-particle-kind="notes"] > .body > :is(button, :global(.particle-ui-textarea), [data-module-notes]) {
+  min-height: 0;
+  height: 100%;
+}
+:global([data-particle-size]) > .frame[data-particle-kind="notes"] [data-module-notes] > :global(.particle-ui-textarea) {
+  flex: 1;
+  min-height: 2.75rem;
+}
+:global([data-particle-size]) > .frame[data-particle-kind="notes"] :global(.particle-ui-textarea) > textarea {
+  min-height: 0;
+  height: 100%;
+}
+:global([data-particle-size]) > .frame[data-particle-kind="notes"] [data-module-notes] > [role="status"] {
+  flex-shrink: 0;
+}
+/* Keep the source action visible on short table particles, including touch devices. */
+:global([data-particle-size="small"]) > .frame [data-table-source-empty],
+:global([data-particle-size="medium"]) > .frame [data-table-source-empty] {
+  min-height: min-content;
+  gap: 0.25rem;
+  padding: 0.25rem;
+}
+:global([data-particle-size="small"]) > .frame [data-table-source-empty] > div:first-child,
+:global([data-particle-size="medium"]) > .frame [data-table-source-empty] > div:first-child {
+  display: none;
+}
 :global([data-particle-size]) > .frame :global(.particle-file-figure) {
   display: flex;
   flex-direction: column;
@@ -72,7 +102,7 @@
   aspect-ratio: auto !important;
 }
 :global([data-particle-size]) > .frame figcaption {
-  flex-shrink: 0;
+  display: none; /* The canvas node renders its own caption below the surface. */
 }
 @container (max-width: 220px) {
   .body {
@@ -111,5 +141,21 @@
 @media (prefers-reduced-motion: no-preference) {
   :global([data-particle-expanded="true"]) > .frame > .body {
     animation: inspection-reveal 160ms ease-out;
+  }
+}
+
+.unassigned {
+  opacity: 0;
+  pointer-events: none;
+}
+:global(.group\/placement:hover) .unassigned,
+.unassigned:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none), (pointer: coarse) {
+  .unassigned[data-placement-selected] {
+    opacity: 1;
+    pointer-events: auto;
   }
 }

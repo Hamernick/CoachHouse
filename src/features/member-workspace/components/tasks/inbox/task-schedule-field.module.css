@@ -1,0 +1,74 @@
+.popover {
+  width: min(320px, calc(100vw - 16px));
+  padding: 0 8px;
+  border-color: var(--border);
+  border-radius: 12px;
+}
+
+.arrow {
+  overflow: visible;
+  pointer-events: none;
+  fill: var(--popover);
+}
+
+.arrow path[fill="none"] {
+  stroke: var(--border);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.wheels {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  isolation: isolate;
+  font-variant-numeric: tabular-nums;
+}
+
+.wheels::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 50% 0 auto;
+  height: 34px;
+  transform: translateY(-50%);
+  border-radius: 8px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.wheels [data-rwp] {
+  mask-image: linear-gradient(transparent, rgb(0 0 0 / 18%) 15%, rgb(0 0 0 / 70%) 34%, black 45% 55%, rgb(0 0 0 / 70%) 66%, rgb(0 0 0 / 18%) 85%, transparent);
+}
+
+.wheels [data-rwp]:first-child {
+  flex: 2.55;
+}
+
+.wheels [data-rwp]:first-child :is([data-rwp-option], [data-rwp-highlight-item]) {
+  justify-content: flex-end;
+  padding-inline-end: 4px;
+}
+
+.wheels :is([data-rwp-option], [data-rwp-highlight-item]) {
+  font-size: 16px;
+  white-space: nowrap;
+}
+
+.wheels [data-rwp-option] {
+  color: var(--muted-foreground);
+}
+
+.wheels [data-rwp-highlight-wrapper] {
+  background: transparent;
+  color: var(--accent-foreground);
+  box-shadow: none;
+}
+
+.wheels [data-rwp]:focus-visible [data-rwp-highlight-wrapper] {
+  border-radius: 6px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}

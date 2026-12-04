@@ -1,6 +1,6 @@
 import { isResearchReply, validateResearchResponse } from "./research-response"
 import { z } from "zod"
-import { researchHistorySchema, researchResultSchema, researchFormResultSchema, managedQuestionProjectionSchema } from "../research-types"
+import { researchHistorySchema, researchReadResultSchema, researchFormResultSchema, managedQuestionProjectionSchema } from "../research-types"
 import { formSourceReferenceSchema, formSourceRevisionSchema } from "@/features/organization-forms"
 import { researchProcessingSchema } from "./research-processing"
 
@@ -28,7 +28,7 @@ export const researchSnapshotSchema = z.strictObject({
   status: researchHistorySchema.element.shape.status,
   credits: z.number().nonnegative().nullable(),
   processing: researchProcessingSchema.optional(),
-  result: researchResultSchema.nullable(),
+  result: researchReadResultSchema.nullable(),
   appliedObjectiveId: z.uuid().optional(),
   // Durable waiting state is never a completed reply or an application receipt.
   pendingQuestion: managedQuestionProjectionSchema.optional(),

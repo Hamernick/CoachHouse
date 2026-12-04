@@ -10,6 +10,7 @@ import type {
   OnMoveStart,
   OnNodesChange,
   ReactFlowInstance,
+  Viewport,
 } from "@xyflow/react"
 
 import type { DocumentsTabData } from "@/components/organization/org-profile-card/tabs/documents-tab/data"
@@ -30,10 +31,12 @@ import type {
 import type { WorkspaceCanvasNode } from "./workspace-canvas-surface-v2-helpers"
 
 export type WorkspaceCanvasSurfaceV2ViewProps = {
+  initialViewport?: Viewport | null
   particleSession: ParticleSession
   libraryCardData: Record<WorkspaceToolId, WorkspaceBoardNodeData>
   hiddenToolIds: readonly string[]
   onPlaceWorkspaceTool: PlaceWorkspaceTool
+  onFocusCard: (cardId: "organization-overview") => void
   nodes: WorkspaceCanvasNode[]
   edges: ReturnType<typeof useWorkspaceCanvasConnectionsController>["edges"]
   allowEditing: boolean

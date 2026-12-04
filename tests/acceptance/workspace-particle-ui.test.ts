@@ -59,6 +59,7 @@ import { useWorkspaceDrawerNavigation } from "@/app/(dashboard)/my-organization/
 
 import { resolveWorkspaceContentWindowGeometry } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-content-window-geometry"
 import { useWorkspaceContentWindow } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/use-workspace-content-window"
+import { particleOpensFullscreen } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/use-workspace-particle-drawer-request"
 import { WorkspaceContentWindow } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-content-window"
 import { Tabs } from "@/components/ui/tabs"
 import { WorkspaceRetainedPanel } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-retained-panel"
@@ -294,9 +295,9 @@ describe("Particle presentation boundary", () => {
     )
     expect(html).toContain('aria-label="Add Particle"')
     expect(html).toContain("Objective")
-    expect(html).toContain("Activity")
+    expect(html).not.toContain("Resource")
     expect(html).not.toContain("Workflow")
-    expect(html.match(/disabled=""/g)).toHaveLength(2)
+    expect(html.match(/disabled=""/g)).toHaveLength(1)
   })
 
   it("keeps command errors and retry visible and announces pending saves", () => {
@@ -484,6 +485,24 @@ describe("Particle presentation boundary", () => {
 })
 
 describe("responsive content window geometry", () => {
+  it("opens Share across the entire desktop or narrow canvas and returns to the selected Particle's detail size", () => {
+    const selected = particle(1, "objective")
+    for (const [canvasWidth, canvasHeight] of [[1440, 900], [390, 760]]) {
+      for (const sharing of [true, false]) {
+        const maximized = particleOpensFullscreen(selected, sharing)
+        const geometry = resolveWorkspaceContentWindowGeometry({ canvasWidth, canvasHeight, dockHeight: 100, maximized })
+        const markup = renderToStaticMarkup(createElement(WorkspaceContentWindow, {
+          title: sharing ? "Share page" : selected.title,
+          collapsed: false, maxWidth: sharing ? 720 : particleInspectorMaxWidth(selected),
+          windowState: { geometry, maximized, onClose() {}, onMinimize() {}, onToggleMaximize() {} },
+        }))
+        expect(markup.includes('data-workspace-window-maximized="true"')).toBe(sharing)
+        expect(markup).toContain(`width:${sharing ? canvasWidth : Math.min(560, canvasWidth - 16)}px`)
+        if (sharing) expect(markup).toContain(`height:${canvasHeight}px`)
+        expect(markup).toContain('aria-label="Close content window"')
+      }
+    }
+  })
   it("uses compact widths for simple editors and roomier widths for structured records", () => {
     for (const type of ["objective", "people", "metric", "finance"] as const)
       expect(particleInspectorMaxWidth(particle(1, type))).toBe(560)
@@ -719,6 +738,7 @@ describe("content window actions", () => {
         activeSnapPoint: snap,
         onSnap,
         leaveParticle,
+        navigationRef: { current: null },
         tabsListRef: { current: null },
       })
       return null

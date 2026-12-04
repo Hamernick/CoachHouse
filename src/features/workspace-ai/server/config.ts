@@ -4,8 +4,12 @@ import { z } from "zod"
 
 // Proposed tariff, versioned independently of subscription grants. This feature
 // also requires the explicit database policy and organization wallet allowlist.
-export function workspaceAiConfig() {
-  if (process.env.WORKSPACE_AI_ENABLED !== "true") throw new Error("AI assistance is not enabled yet.")
+export function scopedWorkspaceAiEnabled(organizationId?: string) {
+  return Boolean(organizationId && process.env.WORKSPACE_AI_ENABLED_ORG_ID === organizationId)
+}
+
+export function workspaceAiConfig(organizationId?: string) {
+  if (process.env.WORKSPACE_AI_ENABLED !== "true" && !scopedWorkspaceAiEnabled(organizationId)) throw new Error("AI assistance is not enabled yet.")
   if (!process.env.OPENAI_API_KEY) throw new Error("AI assistance is unavailable.")
   const proposed: AiRateCard = {
     version: "2026-10-22-proposed", model: "gpt-6.1-sol",

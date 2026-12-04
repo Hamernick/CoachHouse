@@ -49,6 +49,27 @@ beforeEach(()=>{
 })
 afterEach(()=>vi.unstubAllGlobals())
 describe("bounded connected Sheet budget analysis",()=>{
+ it.each(["schema", "totals"])("withholds %s when a collaborator removes the Sheet during the Google read", async kind => {
+  mocks.fetch.mockImplementationOnce(async () => {
+    mocks.context.mockResolvedValue({ ...context, graph: graph([context.objective!]) })
+    return Response.json(body)
+  })
+  const tools = createKnowledgeTools(context)
+  const result = await tools.execute("read_workspace", kind === "totals" ? args : { ids: [record.id] })
+  expect(mocks.fetch).toHaveBeenCalledOnce()
+  expect(result.results[0]).toMatchObject({ status: "unavailable" })
+  expect(result.results[0]).not.toHaveProperty("content")
+  expect(tools.dependencies().tableAnalyses).toBeUndefined()
+ })
+ it("withdraws totals when the placement remains but its source access changes during the read", async () => {
+  mocks.fetch.mockImplementationOnce(async () => {
+    mocks.context.mockResolvedValue({ ...context, inaccessibleParticleIds: new Set([record.id]) })
+    return Response.json(body)
+  })
+  const result = await createKnowledgeTools(context).execute("read_workspace", args)
+  expect(result.results[0]).toMatchObject({ status: "unavailable" })
+  expect(result.results[0]).not.toHaveProperty("content")
+ })
  it.each(["label","filter","account","access"])("groups the complete Sheet filter without case merging and invalidates %s",async kind=>{
   const tools=createKnowledgeTools(context),tableAnalysis={...request,groupByColumn:"column_5"}
   const output=await tools.execute("read_workspace",{...args,tableAnalysis}),item=output.results[0]

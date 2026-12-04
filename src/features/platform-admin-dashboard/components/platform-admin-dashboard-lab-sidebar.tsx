@@ -159,7 +159,7 @@ export function PlatformAdminDashboardLabSidebar({
       <SidebarFooter className="border-t border-border/60 p-3">
         <div className="space-y-3 rounded-2xl border border-border/70 bg-muted/25 p-3">
           <div className="flex items-center gap-3">
-            <Avatar className="h-9 w-9 rounded-xl border border-border/70">
+            <Avatar presenceKey={"self"} className="h-9 w-9 rounded-xl border border-border/70">
               {controller.user.avatar ? (
                 <AvatarImage src={controller.user.avatar} alt={displayName} />
               ) : null}

@@ -27,7 +27,7 @@ export function WorkspaceCardShortcutsMobile({
     "canvas-glass h-11 w-11 rounded-2xl border"
 
   return (
-    <div className="pointer-events-auto md:hidden">
+    <div className="pointer-events-auto">
       <ClientOnly
         fallback={
           <Button

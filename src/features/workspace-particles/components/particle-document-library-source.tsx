@@ -1,11 +1,15 @@
 "use client"
 
-import { ParticleButton as Button } from "@/components/ui/particle-ui"
+import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import MessageSquareIcon from "lucide-react/dist/esm/icons/message-square"
+import PanelsTopLeftIcon from "lucide-react/dist/esm/icons/panels-top-left"
 
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import PlusIcon from "lucide-react/dist/esm/icons/plus"
 
 import { toast } from "@/lib/toast"
+import { WORKSPACE_LIBRARY_ENTRY_TYPE } from "@/lib/workspace/library-entry-drag"
 import { cn } from "@/lib/utils"
 import { ParticleLibraryDragContext } from "./particle-library-drag-context"
 import { ParticleLibraryDragSource } from "./particle-library-drag-source"
@@ -20,11 +24,17 @@ import { particleSchema } from "../lib/particle-schema"
 
 export function ParticleDocumentLibrarySource({
   children,
+  chatAction,
+  libraryFile,
+  spreadsheet,
   document,
   disabled,
   layout = "grid",
 }: {
   children: ReactNode
+  chatAction?: { available: () => boolean; add: () => Promise<void> }
+  libraryFile?: { type: string; id: string }
+  spreadsheet?: import("@/lib/workspace/spreadsheet-file").WorkspaceSpreadsheetFile
   document: ParticleLibraryDocument | null
   disabled: boolean
   layout?: "grid" | "list"
@@ -32,6 +42,8 @@ export function ParticleDocumentLibrarySource({
   const controller = useContext(ParticleLibraryDragContext)
   const root = useRef<HTMLDivElement>(null)
   const inFlight = useRef(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [addingToChat, setAddingToChat] = useState(false)
   const [adding, setAdding] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
   const nativeNote = document?.source?.kind === "organization_note"
@@ -113,49 +125,68 @@ export function ParticleDocumentLibrarySource({
     if (applied && active()) setConfirmed(true)
     return applied
   }
+  async function addToWorkspace() {
+    if (inFlight.current || !controller?.place) return
+    const scope = controller.scope
+    const active = () => mounted.current && (!nativeNote || latestController.current?.scope === scope)
+    inFlight.current = true
+    setAdding(true)
+    try {
+      if (!(await (nativeNote ? addNote() : controller.place(getItem().request))) && active())
+        toast.error(
+          "Document could not be added. Check the workspace message and retry."
+        )
+    } catch {
+      if (!active()) return
+      toast.error(
+        "Document could not be added. Reload its library and try again."
+      )
+    } finally {
+      if (active()) { inFlight.current = false; setAdding(false) }
+    }
+  }
   return (
     <ParticleLibraryDragSource
       ref={root}
       data-can-add-to-canvas={available || undefined}
       disabled={disabled || adding || !available || nativeNote}
-      getItem={getItem}
+      getItem={() => ({ ...getItem(), libraryFile, spreadsheet })}
+      onNativeDragStart={libraryFile && !disabled && (!available || nativeNote) ? event => {
+        event.dataTransfer.effectAllowed = "copy"
+        event.dataTransfer.setData(libraryFile.type, libraryFile.id)
+        event.dataTransfer.setData(WORKSPACE_LIBRARY_ENTRY_TYPE, libraryFile.id)
+      } : undefined}
       className="group/document-source relative min-w-0 data-[draggable=true]:cursor-grab"
     >
       {children}
-      {available && (
-        <Button color="secondary" uniform
-          variant="ghost"
-          size="lg"
-          className={cn(
-            "nodrag nopan bg-card text-card-foreground border-border/60 pointer-events-none absolute top-2 left-2 z-30 size-8 rounded-full border opacity-0 transition-opacity duration-100 group-hover/document-source:pointer-events-auto group-hover/document-source:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 motion-reduce:transition-none [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(pointer:coarse)]:size-11",
-            layout === "list" && "top-1/2 right-24 left-auto -translate-y-1/2"
-          )}
-          title={confirmed ? "Added to canvas" : "Add to canvas"}
-          aria-label={`${confirmed ? "Added" : retained.current ? "Retry adding" : "Add"} ${document?.title ?? document?.name} to canvas`}
-          disabled={disabled || adding || confirmed}
-          onClick={async () => {
-            if (inFlight.current || !controller?.place) return
-            const scope = controller.scope
-            const active = () => mounted.current && (!nativeNote || latestController.current?.scope === scope)
-            inFlight.current = true
-            setAdding(true)
-            try {
-              if (!(await (nativeNote ? addNote() : controller.place(getItem().request))) && active())
-                toast.error(
-                  "Document could not be added. Check the workspace message and retry."
-                )
-            } catch {
-              if (!active()) return
-              toast.error(
-                "Document could not be added. Reload its library and try again."
-              )
-            } finally {
-              if (active()) { inFlight.current = false; setAdding(false) }
-            }
-          }}
-        >
-          <PlusIcon aria-hidden className="size-4" />
-        </Button>
+      {document && (available || chatAction) && (
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="ghost" size="icon"
+              className={cn(
+                "nodrag nopan bg-card text-card-foreground border-border/60 pointer-events-none absolute top-2 left-2 z-30 size-8 rounded-full border opacity-0 transition-opacity duration-100 group-hover/document-source:pointer-events-auto group-hover/document-source:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 motion-reduce:transition-none [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(pointer:coarse)]:size-11",
+                layout === "list" && "top-1/2 right-11 left-auto -translate-y-1/2"
+              )}
+              title="Add to…" aria-label={`Add ${document.title ?? document.name} to…`}
+              disabled={disabled || adding || addingToChat}>
+              <PlusIcon aria-hidden className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" onPointerDown={event => event.stopPropagation()}>
+            <DropdownMenuItem disabled={!chatAction?.available()} onSelect={async () => {
+              if (!chatAction || addingToChat) return
+              setAddingToChat(true)
+              try { await chatAction.add() }
+              catch (cause) {
+                if (mounted.current && !(cause instanceof DOMException && cause.name === "AbortError"))
+                  toast.error(cause instanceof Error ? cause.message : "Could not add the file to chat.")
+              } finally { if (mounted.current) setAddingToChat(false) }
+            }}><MessageSquareIcon aria-hidden />Add to chat</DropdownMenuItem>
+            <DropdownMenuItem disabled={!available || confirmed} onSelect={() => void addToWorkspace()}>
+              <PanelsTopLeftIcon aria-hidden />{confirmed ? "Added to Workspace" : "Add to Workspace"}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
     </ParticleLibraryDragSource>
   )

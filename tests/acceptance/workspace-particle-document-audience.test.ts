@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { graph, ID, NOW, particle, WORKSPACE } from "./fixtures/particle-fixtures"
-import { createLibraryDocumentParticle } from "@/features/workspace-particles/lib/particle-library-document"
+import { createLibraryDocumentParticle, savedEmailReference } from "@/features/workspace-particles/lib/particle-library-document"
 import type { ResearchContext } from "@/features/workspace-ai/server/research-context"
 
 const mocks = vi.hoisted(() => ({ admin: vi.fn(), rpc: vi.fn(), profile: vi.fn(), eq: vi.fn() }))
@@ -54,6 +54,13 @@ it("withholds referenced titles and dependent plans, resolves slugs to canonical
   })
   expect(mocks.eq).toHaveBeenCalledWith("user_id", WORKSPACE)
   expect(value).toEqual(original)
+})
+it("removes a shared email from the board projection when access to the saved draft is revoked", async () => {
+  const email = createLibraryDocumentParticle(WORKSPACE, savedEmailReference("private-section", "Private email"), ID(1), NOW)
+  const value = graph([email])
+  expect((await projectParticleGraphAudience(value, member)).particles).toEqual([])
+  revoked = false
+  expect((await projectParticleGraphAudience(value, member)).particles).toEqual([email])
 })
 it("rechecks grants and revocation while retaining owner access", async () => {
   const value = fixture()

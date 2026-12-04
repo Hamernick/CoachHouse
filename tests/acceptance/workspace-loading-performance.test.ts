@@ -2,8 +2,16 @@ import { describe, expect, it, vi } from "vitest"
 import { timelineModuleDetails } from "@/lib/modules/detail-rows"
 import { getClassModulesForUser } from "@/lib/modules/service"
 
-const mocks = vi.hoisted(() => ({ layout: vi.fn(), content: vi.fn() }))
-vi.mock("@/lib/auth/request-context", () => ({ resolveOptionalAuthenticatedAppContext: vi.fn().mockResolvedValue(null) }))
+const mocks = vi.hoisted(() => ({
+  layout: vi.fn(),
+  content: vi.fn(),
+  context: vi.fn(),
+  milestone: vi.fn().mockResolvedValue({ ok: true }),
+  after: vi.fn<(callback: () => Promise<void>) => void>(),
+}))
+vi.mock("@/lib/auth/request-context", () => ({ resolveOptionalAuthenticatedAppContext: mocks.context }))
+vi.mock("next/server", () => ({ after: mocks.after }))
+vi.mock("@/lib/user-journey", () => ({ trackUserJourneyMilestone: mocks.milestone }))
 vi.mock("@/components/app-shell/dashboard-layout-state", () => ({ resolveDashboardLayoutState: mocks.layout }))
 vi.mock("@/app/(dashboard)/my-organization/_lib/my-organization-page-content", () => ({ default: mocks.content }))
 vi.mock("@/lib/performance/server-timing", () => ({ measureServerStep: (_name: string, work: () => unknown) => work() }))
@@ -18,6 +26,22 @@ describe("workspace loading", () => {
     expect(mocks.content).toHaveBeenCalledOnce()
     release({ userPresent: true, isAdmin: true })
     expect(await page).toBe("workspace content")
+    expect(mocks.after).not.toHaveBeenCalled()
+  })
+
+  it("returns the signed-in member board before recording its view", async () => {
+    mocks.content.mockResolvedValueOnce("workspace content")
+    mocks.layout.mockResolvedValueOnce({ userPresent: true, isAdmin: false, showMemberWorkspace: true })
+    mocks.context.mockResolvedValueOnce({ user: { id: "member" }, activeOrg: { orgId: "org" } })
+
+    expect(await WorkspacePage({})).toBe("workspace content")
+    expect(mocks.milestone).not.toHaveBeenCalled()
+    expect(mocks.after).toHaveBeenCalledOnce()
+    await mocks.after.mock.calls[0][0]()
+    expect(mocks.milestone).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      userId: "member", orgId: "org",
+      eventName: "workspace_viewed", checkpoint: "workspace_first_viewed",
+    }))
   })
 
   it("shares three lesson-detail queries across classes and isolates the signed-in user's submissions", async () => {

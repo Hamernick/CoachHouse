@@ -71,6 +71,53 @@ select pg_temp.stage_check(pg_temp.stage_call('reserve','fc100000-0000-4000-8000
 select pg_temp.stage_check(pg_temp.stage_call('reserve','fc100000-0000-4000-8000-000000000002',pg_temp.stage_payload('fc100000-0000-4000-8000-000000000002'))->>'reason'='staging_capacity_busy','one new concurrent application turn');
 select pg_temp.stage_check(pg_temp.stage_call('claim','fc100000-0000-4000-8000-000000000001',pg_temp.stage_payload('fc100000-0000-4000-8000-000000000001')||'{"kind":"start","providerSessionId":null}')->>'state'='claimed','sole atomic staging claim');
 select pg_temp.stage_check(pg_temp.stage_call('claim','fc100000-0000-4000-8000-000000000001',pg_temp.stage_payload('fc100000-0000-4000-8000-000000000001')||'{"kind":"start","providerSessionId":null}')->>'state'='existing','lost claim cannot redispatch');
+-- Called inside the staging fixture immediately after the original start claim.
+savepoint rejected_create;
+create function pg_temp.reject_schema(id uuid, request_id text default 'req_invalid_schema') returns jsonb language sql as $$
+  select pg_temp.stage_call('bind',id,pg_temp.stage_payload(id)||jsonb_build_object('transport','unknown','providerSessionId',null,
+    'rootTurnId',null,'providerRequestId',request_id,'createRejection',jsonb_build_object('code','invalid_json_schema','httpStatus',400,'providerProjectId','proj_stage_fixture')))
+$$;
+savepoint accepted_before_reject;
+select pg_temp.stage_call('bind','fc100000-0000-4000-8000-000000000001',pg_temp.stage_payload('fc100000-0000-4000-8000-000000000001')||
+  '{"transport":"accepted","providerSessionId":"sess_started","rootTurnId":null,"providerRequestId":"req_accepted"}');
+do $$ begin
+  perform pg_temp.reject_schema('fc100000-0000-4000-8000-000000000001');
+  raise exception 'Accepted create was reclassified';
+exception when invalid_parameter_value then null;
+end $$;
+rollback to accepted_before_reject;
+do $$ begin
+  perform pg_temp.stage_call('bind','fc100000-0000-4000-8000-000000000001',pg_temp.stage_payload('fc100000-0000-4000-8000-000000000001')||
+    '{"transport":"unknown","providerSessionId":null,"rootTurnId":null,"providerRequestId":"req_wrong","createRejection":{"code":"invalid_json_schema","httpStatus":500,"providerProjectId":"proj_stage_fixture","message":"body text"}}');
+  raise exception 'Ambiguous or free-form error accepted';
+exception when invalid_parameter_value then null;
+end $$;
+select pg_temp.stage_check(pg_temp.reject_schema('fc100000-0000-4000-8000-000000000001')->'createRejected'='true','explicit rejected create');
+select pg_temp.stage_check(pg_temp.reject_schema('fc100000-0000-4000-8000-000000000001')->'createRejected'='true','exact replay');
+do $$ begin
+  perform pg_temp.stage_call('bind','fc100000-0000-4000-8000-000000000001',pg_temp.stage_payload('fc100000-0000-4000-8000-000000000001')||
+    '{"transport":"accepted","providerSessionId":"sess_conflict","rootTurnId":"turn_conflict","providerRequestId":"req_other"}');
+  raise exception 'Late session overwrote terminal create rejection';
+exception when invalid_parameter_value then null;
+end $$;
+reset role;
+select pg_temp.stage_check((select status='failed' and charged_credits=0 and settled_at is not null and provider_response_id is null
+  and provider_microdollars=0 and provider_cost_state='unconfirmed' and usage#>>'{managed,binding,rootTurnId}' is null
+  and usage#>>'{managed,binding,receipts,input,createRejection,code}'='invalid_json_schema'
+  from public.workspace_ai_runs where id='fc100000-0000-4000-8000-000000000001'),'no fabricated provider identifiers, cost or usage');
+set local role service_role;
+select pg_temp.stage_check(pg_temp.stage_call('reserve','fc100000-0000-4000-8000-000000000002',
+  pg_temp.stage_payload('fc100000-0000-4000-8000-000000000002'))->>'state'='reserved','fresh normal chat admission');
+select pg_temp.stage_call('claim','fc100000-0000-4000-8000-000000000002',pg_temp.stage_payload('fc100000-0000-4000-8000-000000000002')||'{"kind":"start","providerSessionId":null}');
+select pg_temp.stage_call('bind','fc100000-0000-4000-8000-000000000002',pg_temp.stage_payload('fc100000-0000-4000-8000-000000000002')||
+  '{"transport":"unknown","providerSessionId":null,"rootTurnId":null,"providerRequestId":"req_old"}');
+do $$ begin
+  perform pg_temp.reject_schema('fc100000-0000-4000-8000-000000000002','req_old');
+  raise exception 'Historical unknown was reclassified';
+exception when invalid_parameter_value then null;
+end $$;
+select pg_temp.stage_check(pg_temp.stage_read()->>'reason'='staging_capacity_busy','uncertain old run still occupies capacity');
+rollback to rejected_create;
 select pg_temp.stage_call('bind','fc100000-0000-4000-8000-000000000001',pg_temp.stage_payload('fc100000-0000-4000-8000-000000000001')||'{"providerSessionId":"stage-session","rootTurnId":"stage-root","providerRequestId":"req_stage","transport":"accepted"}');
 select pg_temp.stage_call('result','fc100000-0000-4000-8000-000000000001',pg_temp.stage_payload('fc100000-0000-4000-8000-000000000001')||
  '{"outcome":"succeeded","replyKind":"clarify","replyText":"Which goal?","usage":null,"observationSequence":1,"providerSessionId":"stage-session","rootTurnId":"stage-root"}');

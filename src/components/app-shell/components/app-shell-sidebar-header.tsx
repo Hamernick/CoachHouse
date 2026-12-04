@@ -4,7 +4,7 @@ import XIcon from "lucide-react/dist/esm/icons/x"
 
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Button } from "@/components/ui/button"
-import { SidebarHeader, useSidebar } from "@/components/ui/sidebar"
+import { SidebarHeader, SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
 import { SidebarBrand } from "./sidebar-brand"
 
 export function AppShellSidebarHeader({
@@ -16,11 +16,16 @@ export function AppShellSidebarHeader({
   brandHref: string
   showCalendar?: boolean
 }) {
-  const { setOpenMobile } = useSidebar()
+  const { state, setOpenMobile } = useSidebar()
   return (
     <SidebarHeader className="shrink-0 group-data-[collapsible=icon]:px-2 md:min-h-14">
-      <div className="flex min-w-0 items-center justify-between gap-2 group-data-[collapsible=icon]:justify-center">
+      <div className="flex min-w-0 items-center justify-between gap-2 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-0">
         {children ?? <SidebarBrand href={brandHref} />}
+        <SidebarTrigger
+          className="hidden size-8 shrink-0 rounded-md text-sidebar-foreground/80 hover:bg-sidebar-accent md:inline-flex"
+          aria-label="Toggle sidebar"
+          aria-expanded={state === "expanded"}
+        />
         <Button
           type="button"
           variant="ghost"

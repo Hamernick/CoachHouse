@@ -46,7 +46,7 @@ function place(box: Rect, occupied: Rect[], frame?: Rect) {
 
 export function projectWorkParticles<N extends Node>(nodes: N[], particles: readonly Particle[], view: WorkParticleView,
   extra: readonly Node[] = [], dragged: ReadonlySet<string> = new Set()) {
-  const work = particles.filter(isWorkItem).filter(particle => particle.type === "activity" || particle.status !== "done")
+  const work = particles.filter(isWorkItem).filter(particle => !particle.canvasPinned).filter(particle => particle.type === "activity" || particle.status !== "done")
   const managed = new Set(work.flatMap(p => [p.id, ...(p.type === "objective" ? p.data.planning?.plans ?? [] : []).flatMap(plan => plan.particleIds)]))
   const byId = new Map(nodes.filter(n => !n.hidden).map(n => [n.id,n]))
   const positioned = new Map<string, Rect>()

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache"
 import { resolveOptionalAuthenticatedAppContext } from "@/lib/auth/request-context"
 import { canEditOrganization } from "@/lib/organization/active-org"
 import { changeWorkspaceCatalog, summarizeWorkspaces, workspaceCommandSchema } from "../lib"
+import { isStarterWorkspace, starterWorkspaceDeleteError } from "../lib/starter-catalog"
 import { saveRestrictedWorkspaceCatalog } from "./restricted-catalog"
 
 export async function saveWorkspaceCommand(input: unknown) {
@@ -14,10 +15,10 @@ export async function saveWorkspaceCommand(input: unknown) {
   const { supabase, activeOrg, profileAudience, user } = context
   if (parsed.data.orgId !== activeOrg.orgId) return { error: "Your organization changed. Refresh before saving." }
   if (!profileAudience.isAdmin && !canEditOrganization(activeOrg.role)) return { error: "You do not have permission to manage workspaces." }
+  if (parsed.data.kind === "delete" && isStarterWorkspace(parsed.data.id)) return { error: starterWorkspaceDeleteError }
   try {
     const ready = await supabase.rpc("workspace_canvas_storage_version")
     if (ready.error || typeof ready.data !== "number" || ready.data < 1) return { error: "Workspace changes are not available yet. Please try again later." }
-    if (parsed.data.kind === "delete" && parsed.data.id === null && ready.data < 2) return { error: "Deleting the starting workspace is not available yet. Please try again later." }
     for (let attempt = 0; attempt < 4; attempt++) {
       const read = await supabase.from("organization_workspace_boards").select("state, updated_at").eq("org_id", activeOrg.orgId).maybeSingle()
       if (read.error?.code === "42501" && ["Board source access required.", "Workspace audience access required."].includes(read.error.message)) {

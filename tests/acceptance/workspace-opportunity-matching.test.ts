@@ -121,6 +121,23 @@ describe("official notice normalization and discovery", () => {
     const value = raw(); value.data.synopsis.awardFloor = "1.001"
     expect(() => normalizeGrantsGovDetail(value, "123", now)).toThrow(/amount/)
   })
+  it("keeps an official notice with unpublished award limits and a separate published funding pool", () => {
+    const detail = raw()
+    Object.assign(detail.data.synopsis, {
+      awardFloor: "none", awardCeiling: "none", estimatedFunding: "5600000",
+      responseDateStr: "2076-11-10-00-00-00", responseDate: "Nov 10, 2076 12:00:00 AM EST",
+      responseDateDesc: "Proposals accepted anytime",
+    })
+    const notice = normalizeGrantsGovDetail(detail, "123", now)
+    expect(notice).toMatchObject({
+      awardFloorCents: null, awardCeilingCents: null, fundingPoolCents: 560000000,
+      deadlineDate: "2076-11-10", deadlineDescription: "Proposals accepted anytime",
+    })
+    expect(notice.evidence.map(item => item.field)).not.toContain("awardCeilingCents")
+    expect(notice.evidence).toContainEqual({
+      field: "fundingPoolCents", path: "data.synopsis.estimatedFunding", url: notice.originalUrl, verifiedAt: now,
+    })
+  })
   it("rejects contradictory published dates instead of silently choosing one", () => {
     const value = raw()
     const synopsis = { ...value.data.synopsis, postingDate: "Oct 02, 2026", responseDateStr: "2026-12-01-00-00-00", responseDate: "Dec 02, 2026" }
@@ -203,12 +220,42 @@ describe("official notice normalization and discovery", () => {
     const calls: string[] = []
     const fetchImpl: typeof fetch = async url => {
       calls.push(String(url))
-      if (String(url).endsWith("search2")) return Response.json({ errorcode: 0, data: { oppHits: [{ id: "123", title: "Fixture", oppStatus: "posted" }, { id: "123", title: "Duplicate", oppStatus: "posted" }, { id: "124", title: "Unavailable", oppStatus: "posted" }] } })
+      if (String(url).endsWith("search2")) return Response.json({ errorcode: 0, data: { hitCount: 3, oppHits: [{ id: "123", title: "Fixture", oppStatus: "posted" }, { id: "123", title: "Duplicate", oppStatus: "posted" }, { id: "124", title: "Unavailable", oppStatus: "posted" }] } })
       return calls.length === 2 ? Response.json(raw()) : new Response("Unavailable", { status: 503 })
     }
     const result = await discoverOfficialOpportunities({ keyword: "community", observedAt: now, fetchImpl })
     expect(result.notices).toHaveLength(1); expect(result.unavailable).toBe(1); expect(calls).toHaveLength(3)
     await expect(discoverOfficialOpportunities({ keyword: "community", limit: 6, fetchImpl })).rejects.toThrow()
+  })
+  it("loads later hits after an expired detail and checks repeated IDs once", async () => {
+    const offsets: number[] = [], details: number[] = []
+    const fetchImpl: typeof fetch = async (url, init) => {
+      const request = JSON.parse(String(init?.body))
+      if (String(url).endsWith("search2")) {
+        offsets.push(request.startRecordNum)
+        const ids = request.startRecordNum === 0 ? [123, 124] : [124, 125]
+        return Response.json({ errorcode: 0, data: { hitCount: 4, oppHits: ids.map(id => ({ id, title: "Notice", oppStatus: "posted" })) } })
+      }
+      const detail = raw(), id = request.opportunityId
+      details.push(id)
+      return Response.json({ ...detail, data: { ...detail.data, id, synopsis: { ...detail.data.synopsis, opportunityId: id,
+        ...(id === 123 ? { responseDateStr: "2026-10-01-00-00-00" } : {}) } } })
+    }
+    const result = await discoverOfficialOpportunities({ keyword: "community", limit: 2, observedAt: now, fetchImpl })
+    expect(offsets).toEqual([0, 2])
+    expect(details).toEqual([123, 124, 125])
+    expect(result.notices.map(notice => notice.externalId)).toEqual(["124", "125"])
+    expect(result).toMatchObject({ checked: 3, rejected: 2, unavailable: 0 })
+  })
+  it("reports a partial search when its three-page budget is exhausted", async () => {
+    const offsets: number[] = []
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      offsets.push(JSON.parse(String(init?.body)).startRecordNum)
+      return Response.json({ errorcode: 0, data: { hitCount: 30, oppHits: [null, null] } })
+    }
+    const result = await discoverOfficialOpportunities({ keyword: "community", limit: 2, observedAt: now, fetchImpl })
+    expect(offsets).toEqual([0, 2, 4])
+    expect(result).toMatchObject({ incomplete: true, unavailable: 6, notices: [] })
   })
   it("excludes an expired forecast using its official estimated deadline", async () => {
     const value=raw()

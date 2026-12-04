@@ -289,30 +289,10 @@ export default async function MyOrganizationPage({
     )
   }
 
-  const [acceleratorTimeline, fiscalWorkflow, financeInput] = await Promise.all(
-    [
-      loadAcceleratorTimeline(),
-      measureServerStep(
-        "workspace.content.load_fiscal_workflow",
-        () => loadMyOrganizationFiscalSponsorshipWorkflow({ orgId, supabase }),
-        { thresholdMs: 750 }
-      ),
-      measureServerStep(
-        "workspace.content.load_finance_input",
-        () =>
-          loadOrganizationWorkspaceFinanceInput({
-            canManageAccess: role === "owner" && orgId === user.id,
-            orgId,
-            programs: programsResult ?? [],
-            supabase,
-          }),
-        { thresholdMs: 750 }
-      ),
-    ]
-  )
-  const { fiscalSponsorshipProjectId, fiscalSponsorshipWorkflowSummary } =
-    fiscalWorkflow
-  const [workspaceSeed, organizationEditorData] = await Promise.all([
+  // The board and its independent readers can start while timeline and editor
+  // resources load. Only accelerator activity depends on the timeline.
+  const acceleratorTimeline = loadAcceleratorTimeline()
+  const [workspaceSeed, organizationEditorData, financeInput] = await Promise.all([
     measureServerStep(
       "workspace.content.build_workspace_seed",
       () =>
@@ -349,8 +329,13 @@ export default async function MyOrganizationPage({
     ),
     measureServerStep(
       "workspace.content.build_organization_editor_data",
-      () =>
-        buildWorkspaceOrganizationEditorData({
+      async () => {
+        const { fiscalSponsorshipProjectId, fiscalSponsorshipWorkflowSummary } = await measureServerStep(
+          "workspace.content.load_fiscal_workflow",
+          () => loadMyOrganizationFiscalSponsorshipWorkflow({ orgId, supabase }),
+          { thresholdMs: 750 }
+        )
+        return buildWorkspaceOrganizationEditorData({
           ...resolveFiscalApplicantPrefillIdentity({ profileAudience, user }),
           canAccessRoadmapDocuments: entitlements.hasAcceleratorAccess,
           canEdit,
@@ -369,8 +354,19 @@ export default async function MyOrganizationPage({
           programs: programsResult,
           publicSlug: orgRow?.public_slug ?? null,
           roadmapSections,
-        }),
+        })
+      },
       { thresholdMs: 1_000 }
+    ),
+    measureServerStep(
+      "workspace.content.load_finance_input",
+      () => loadOrganizationWorkspaceFinanceInput({
+        canManageAccess: role === "owner" && orgId === user.id,
+        orgId,
+        programs: programsResult ?? [],
+        supabase,
+      }),
+      { thresholdMs: 750 }
     ),
   ])
 
@@ -381,7 +377,7 @@ export default async function MyOrganizationPage({
         upcomingEvents, stored: workspaceSeed.boardState.particleGraph, orgId, now: nowIso,
       }),
     },
-    acceleratorTimeline
+    workspaceSeed.acceleratorTimeline
   )
   const workspaceSeedForRender = applyWorkspaceOnboardingStageToSeed(
     hydratedWorkspaceSeed,

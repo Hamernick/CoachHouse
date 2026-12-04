@@ -106,6 +106,35 @@ describe("Google Drive roadmap authorization", () => {
 
 })
 
+describe("Drive file downloads", () => {
+  it.each([
+    ["application/vnd.google-apps.document", "Board", "Board.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+    ["application/vnd.google-apps.spreadsheet", "Budget", "Budget.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+    ["application/pdf", "Minutes.pdf", "Minutes.pdf", null],
+  ])("downloads %s with the current viewer's token", async (mimeType, name, filename, exported) => {
+    const bytes = new Uint8Array([0, 255, 19])
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ id: "file", webViewLink: "https://drive.google.com/open?id=file", name, mimeType, capabilities: { canDownload: true } }))
+      .mockResolvedValueOnce(new Response(bytes))
+    vi.stubGlobal("fetch", fetchMock)
+    const { openDriveDownload } = await import("@/features/google-drive/server/file-content")
+    const result = await openDriveDownload("viewer-token", "file", new AbortController().signal)
+    expect(new Uint8Array(await result.arrayBuffer())).toEqual(bytes)
+    expect(result.headers.get("content-disposition")).toContain(filename)
+    const [url, options] = fetchMock.mock.calls[1]
+    expect(url.searchParams.get(exported ? "mimeType" : "alt")).toBe(exported ?? "media")
+    expect(options.headers.authorization).toBe("Bearer viewer-token")
+  })
+
+  it("honors the provider's download restriction before fetching bytes", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ id: "file", webViewLink: "https://drive.google.com/open?id=file", name: "Board", mimeType: "application/pdf", capabilities: { canDownload: false } }))
+    vi.stubGlobal("fetch", fetchMock)
+    const { openDriveDownload } = await import("@/features/google-drive/server/file-content")
+    await expect(openDriveDownload("token", "file", new AbortController().signal)).rejects.toMatchObject({ status: 403 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe("Google Drive roadmap content", () => {
   function stubDocument(content: string, mimeType = "application/vnd.google-apps.document", name = "Strategy") {
     const fetchMock = vi.fn()
@@ -785,14 +814,16 @@ describe("Drive library connection origin", () => {
     vi.stubGlobal("window", { location: { assign } })
     const fetchMock = vi.fn().mockResolvedValue(Response.json({ authorizationUrl: "https://accounts.google.com/oauth" }))
     vi.stubGlobal("fetch", fetchMock)
-    let connect: (() => Promise<void>) | undefined
+    let connect: ReturnType<typeof useGoogleDriveLibrary>["connectOrPick"] | undefined
     function Harness() {
       connect = useGoogleDriveLibrary({ enabled: true, inWorkspace, scope: { organizationId: "current-org", userId: "current-user" } }).connectOrPick
       return null
     }
     renderToStaticMarkup(createElement(Harness))
     if (!connect) throw new Error("Missing connection action")
-    await connect()
+    const rememberFolder = vi.fn()
+    await connect(rememberFolder)
+    expect(rememberFolder).toHaveBeenCalledOnce()
     expect(fetchMock).toHaveBeenCalledOnce()
     expect(fetchMock).toHaveBeenCalledWith("/api/integrations/google-drive/connect?organizationId=current-org&expectedUserId=current-user", expect.objectContaining({
       method: "POST", body: JSON.stringify({ returnPath }),

@@ -4,7 +4,6 @@ import type { OrgPersonWithImage } from "@/components/people/supporters-showcase
 
 import {
   buildWorkspaceCanvasPersonNode,
-  toWorkspaceCanvasPersonNodePerson,
   type WorkspaceCanvasPersonNodeData,
   type WorkspaceCanvasPersonPlacement,
 } from "./workspace-canvas-person-node-model"
@@ -31,7 +30,7 @@ function areWorkspaceCanvasPersonNodeDataEqual(
   return (
     left.kind === right.kind &&
     left.canEdit === right.canEdit &&
-    left.onRemove === right.onRemove &&
+    left.onRemove === right.onRemove && left.onSize === right.onSize && left.size === right.size &&
     areWorkspaceCanvasPersonNodePeopleEqual(left.person, right.person)
   )
 }
@@ -68,17 +67,12 @@ export function reconcileWorkspacePersonNode({
     existingPersonNode.position.y === nextPosition.y
   const sameWidth = existingPersonNode.style?.width === nextNode.style?.width
   const sameHeight =
-    existingPersonNode.style?.minHeight === nextNode.style?.minHeight
+    existingPersonNode.style?.height === nextNode.style?.height
   const sameDraggable = existingPersonNode.draggable === nextNode.draggable
   const sameSelectable = existingPersonNode.selectable === nextNode.selectable
   const sameData = areWorkspaceCanvasPersonNodeDataEqual(
     existingPersonNode.data as WorkspaceCanvasPersonNodeData,
-    {
-      kind: "workspace-person",
-      person: toWorkspaceCanvasPersonNodePerson(person),
-      canEdit: allowPeopleCanvasInteraction,
-      onRemove: onRemoveWorkspacePerson,
-    }
+    nextNode.data
   )
 
   if (

@@ -1,11 +1,13 @@
 "use client"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import { useWorkspaceEditorStatus } from "@/components/workspace/workspace-editor-status"
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
+import { DataViewCanvasContext } from "../hooks/data-view-canvas-context"
 import { useWorkspaceDataViewsController } from "../hooks/use-workspace-data-views-controller"
+import { WorkbookTabs } from "./workbook-tabs"
 import { DataViewSourcePicker } from "./data-view-source-picker"
 import { DataViewToolbar } from "./data-view-toolbar"
-import { NativeBudgetSheet, isBudgetView } from "./native-budget-sheet"
+import { NativeBudgetSheet, budgetViewColumns, isBudgetView } from "./native-budget-sheet"
 import { DataViewTable } from "./data-view-table"
 import type { DataColumn, DataViewPage } from "../lib/schema"
 import { DataViewResponseCell } from "./data-view-response-cell"
@@ -16,24 +18,33 @@ import { TABLE_CSV_MAX_BYTES } from "../lib/table-csv"
 
 type WorkspaceDataViewsPanelProps = {
   organizationId: string; viewId: string; canvasId?: string; editable?: boolean; showTitle?: boolean; onDirtyChange?: (dirty: boolean) => void
-  creationMode?: "native-table"; onCancelCreate?: () => void
+  fillWindow?: boolean
+  savedAction?: ReactNode; initialFile?: File; creationMode?: "native-table"; onCancelCreate?: () => void
 }
 
 export function WorkspaceDataViewsPanel(props: WorkspaceDataViewsPanelProps) {
-  return <WorkspaceDataViewsEditor key={`${props.organizationId}:${props.viewId}`} {...props} />
+  const activeCanvas = useContext(DataViewCanvasContext)
+  const canvasId = props.canvasId ?? activeCanvas
+  return <WorkbookEditor key={JSON.stringify([props.organizationId, props.viewId, canvasId])} {...props} canvasId={canvasId} />
 }
 
-function WorkspaceDataViewsEditor({ organizationId, viewId, canvasId, editable = true, showTitle = true, onDirtyChange, creationMode, onCancelCreate }: WorkspaceDataViewsPanelProps) {
+function WorkbookEditor(props: WorkspaceDataViewsPanelProps) {
+  const [viewId, setViewId] = useState(props.viewId)
+  return <WorkspaceDataViewsEditor key={viewId} {...props} viewId={viewId} onSelectSheet={setViewId} />
+}
+
+function WorkspaceDataViewsEditor({ organizationId, viewId, canvasId, editable = true, showTitle = true, fillWindow = false, onDirtyChange, creationMode, onCancelCreate, initialFile, savedAction, onSelectSheet }: WorkspaceDataViewsPanelProps & { onSelectSheet: (id: string) => void }) {
   const [dirty, setDirty] = useState<Record<string, boolean>>({})
-  const hasDrafts = Object.values(dirty).some(Boolean)
-  const hasCellDrafts = Object.entries(dirty).some(([key, value]) => key !== "settings" && value)
+  const [sheetDirty, setSheetDirty] = useState(false)
+  const hasDrafts = Object.values(dirty).some(Boolean) || sheetDirty
+  const hasCellDrafts = sheetDirty || Object.entries(dirty).some(([key, value]) => key !== "settings" && value)
   const controller = useWorkspaceDataViewsController(organizationId, viewId, hasDrafts, { canvasId })
   const { data, pending: sourcePending, error, uncertain, mutate, load, page, setPage, setError } = controller
   const view = data?.view
   const [exporting, setExporting] = useState(false)
   const [exportMessage, setExportMessage] = useState<{ text: string; failed: boolean } | null>(null)
   const exportRequest = useRef<object | null>(null)
-  const exportScope = JSON.stringify([organizationId, viewId, view?.id, view?.tableId, view?.revision])
+  const exportScope = JSON.stringify([organizationId, viewId, controller.canvasId, view?.id, view?.tableId, view?.revision])
   const currentExportScope = useRef(exportScope)
   currentExportScope.current = exportScope
   const changingPage = Boolean(data && data.page !== page)
@@ -53,7 +64,9 @@ function WorkspaceDataViewsEditor({ organizationId, viewId, canvasId, editable =
     return () => window.removeEventListener("beforeunload", warn)
   }, [hasDrafts, uncertain])
   const isBudget = Boolean(data && isBudgetView(data))
+  const usesSheetEditor = Boolean(data && budgetViewColumns(data).length)
   const target = { organizationId, viewId }
+  const tableScope = view?.source === "table" && controller.canvasId ? { canvasId: controller.canvasId } : {}
   const writable = Boolean(editable && data?.canEdit && !uncertain)
   async function downloadCsv() {
     if (exportRequest.current || pending || hasDrafts || uncertain || view?.source !== "table" || !view.tableId || view.id.toLowerCase() !== viewId.toLowerCase()) return
@@ -61,7 +74,8 @@ function WorkspaceDataViewsEditor({ organizationId, viewId, canvasId, editable =
     exportRequest.current = request; setExporting(true); setExportMessage(null)
     const current = () => exportRequest.current === request && currentExportScope.current === scope
     try {
-      const result = await exportNativeTableCsv({ ...target, tableId: view.tableId, viewRevision: view.revision })
+      const result = await exportNativeTableCsv({ ...target, tableId: view.tableId, viewRevision: view.revision,
+        ...(controller.canvasId ? { canvasId: controller.canvasId } : {}) })
       if (!current()) return
       if (!result.ok) {
         setExportMessage({ text: result.code === "conflict" ? "The saved view changed during export." : result.error, failed: true })
@@ -100,30 +114,33 @@ function WorkspaceDataViewsEditor({ organizationId, viewId, canvasId, editable =
       value={view?.source === "responses" && key === "submitted_at" && value != null ? new Date(String(value)).toLocaleString() : value}
       revision={row.revision} writable={writable} pending={pending} canStartEdit={!hasDrafts} onDirty={onDirty}
       onSave={(next, revision) => mutate({
-        ...target, action: "edit_cell", requestId: crypto.randomUUID(), rowId: row.id, revision, column: key, value: next,
+        ...target, ...tableScope, action: "edit_cell", requestId: crypto.randomUUID(), rowId: row.id, revision, column: key, value: next,
       })}
     />
   }
 
-  return <section aria-label="Saved data view" className="nodrag nopan nowheel flex min-w-0 flex-col gap-3">
+  return <section aria-label="Saved data view" className={fillWindow ? "nodrag nopan nowheel flex min-h-0 min-w-0 flex-1 flex-col overflow-auto bg-background [&>[role=alert]]:px-3 [&>[role=status]]:px-3" : "nodrag nopan nowheel flex min-w-0 flex-col gap-3"}>
     {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
-    {uncertain && !isBudget && <Button size="md" color="secondary" variant="outline" className="self-start" disabled={pending} onClick={() => void mutate(uncertain)}>Retry the same request</Button>}
+    {uncertain && (!usesSheetEditor || uncertain.action === "add_row" || uncertain.action === "save_view") && <Button size="md" color="secondary" variant="outline" className="self-start" disabled={pending} onClick={() => void mutate(uncertain)}>Retry the same request</Button>}
     {!data ? !error && <p role="status" className="text-muted-foreground text-sm">Loading saved view…</p>
-      : !view ? editable && data.canEdit ? <DataViewSourcePicker {...target} pending={pending || Boolean(uncertain)} nativeOnly={creationMode === "native-table"} onDirty={markSourceDirty} onCancel={onCancelCreate} onCreate={mutate} onError={setError} /> : <p className="text-muted-foreground text-sm">An editor can configure this saved view.</p>
+      : !view ? editable && data.canEdit ? <DataViewSourcePicker canvasId={controller.canvasId} initialFile={initialFile} {...target} pending={pending || Boolean(uncertain)} nativeOnly={creationMode === "native-table"} onDirty={markSourceDirty} onCancel={onCancelCreate} onCreate={mutate} onError={setError} /> : <p className="text-muted-foreground text-sm">An editor can configure this saved view.</p>
       : <>
         {showTitle && <h3 className="min-w-0 truncate font-medium" title={view.name}>{view.name}</h3>}
-        <DataViewToolbar
+        {savedAction}
+        <DataViewToolbar compact={fillWindow}
           config={view.config} revision={view.revision} columns={data.columns} editable={editable && data.canEdit}
           blocked={pending || hasCellDrafts || Boolean(uncertain)} exporting={exporting}
           sheetUrl={data.sheetSource?.url} onDirty={markSettingsDirty}
-          onSave={(config, revision) => mutate({ ...target, action: "save_view", requestId: crypto.randomUUID(), revision, config })}
+          onSave={(config, revision) => mutate({ ...target, ...tableScope, action: "save_view", requestId: crypto.randomUUID(), revision, config })}
           onExport={view.source === "table" ? () => void downloadCsv() : undefined}
           onAddRow={!isBudget && editable && data.canEdit && view.source === "table" ? () => void mutate({
-            ...target, action: "add_row", requestId: crypto.randomUUID(), values: {},
+            ...target, ...tableScope, action: "add_row", requestId: crypto.randomUUID(), values: {},
           }) : undefined}
         />
         {exportMessage && <p role={exportMessage.failed ? "alert" : "status"} className="text-sm">{exportMessage.text}</p>}
-        {isBudget ? <NativeBudgetSheet {...{ organizationId, viewId, canvasId, editable, controller }} blocked={exporting || hasDrafts} /> : <DataViewTable data={data} view={view} loading={changingPage} blocked={pending || hasDrafts || Boolean(uncertain)} onPageChange={setPage} renderCell={renderCell} />}
+        {usesSheetEditor ? <NativeBudgetSheet fillWindow={fillWindow} {...{ organizationId, viewId, canvasId, editable, controller }} onCellDirty={setSheetDirty} blocked={exporting || Object.values(dirty).some(Boolean)} /> : <DataViewTable fillWindow={fillWindow} data={data} view={view} loading={changingPage} blocked={pending || hasDrafts || Boolean(uncertain)} onPageChange={setPage} renderCell={renderCell} />}
+        {typeof data.provenance?.workbookId === "string" ? <WorkbookTabs {...target} canvasId={controller.canvasId}
+          blocked={hasDrafts || pending || Boolean(uncertain)} onSelect={onSelectSheet} /> : null}
       </>}
   </section>
 }

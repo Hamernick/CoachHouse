@@ -7,8 +7,7 @@ export async function readAiRequestBody(request: Request, raw = false) {
   return raw ? body : JSON.parse(body) as unknown
 }
 
-export async function readAiRequestBytes(request: Request) {
-  const limit=12000
+export async function readAiRequestBytes(request: Request, limit = 12000) {
   if (Number(request.headers.get("content-length"))>limit) throw new Error("Request is too large.")
   const reader=request.body?.getReader()
   if (!reader) throw new Error("Enter a request.")

@@ -59,7 +59,7 @@ for (const protocol of ["json", "stream"] as const) test(`private conversation r
   await input.fill("Plan a community garden")
   await input.press("Enter")
   await page.getByRole("button", { name: "Generate plan", exact: true }).click()
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeEnabled()
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toBeEnabled()
   if (protocol === "stream") {
     const activity = page.locator("details").filter({ has: page.getByText("Activity", { exact: true }) })
     await activity.locator("summary").press("Enter")
@@ -109,10 +109,10 @@ for (const protocol of ["json", "stream"] as const) test(`private conversation r
   await expect(input).toHaveAttribute("contenteditable", "true")
   await input.fill("Keep typing during revalidation")
   await expect(page.getByRole("button", { name: "Generate plan", exact: true })).toBeDisabled()
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeDisabled()
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toBeDisabled()
   releaseRead(); readGate = undefined
   await expect.poll(() => threadReads).toBe(beforeFocusThreads + 1)
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeEnabled()
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toBeEnabled()
   await expect(input).toHaveText("Keep typing during revalidation")
   await input.fill("")
   const readsBeforeReopen = threadReads
@@ -162,16 +162,16 @@ for (const protocol of ["json", "stream"] as const) test(`private conversation r
     await page.setViewportSize({width:1100,height:950})
   }
   await page.getByRole("button", { name: "New chat", exact: true }).click()
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toHaveCount(0)
   await expect(input).toHaveText("")
   await input.fill("Plan another community project")
   await input.press("Enter")
   await expect.poll(() => turns.length).toBe(3)
   expect(turns[2].request.parentRunId).toBeUndefined()
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeEnabled()
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toBeEnabled()
   await page.getByRole("complementary", { name: "App sidebar" }).getByRole("button", { name: "Smaller garden pilot", exact: true }).click()
   await expect(page.getByRole("region", { name: "Chat conversation" }).getByText("Smaller garden pilot", { exact: true })).toBeVisible()
-  await page.getByRole("button", { name: "Add to board", exact: true }).click()
+  await page.getByRole("button", { name: "Add whole plan to canvas", exact: true }).click()
   const state = async () => JSON.parse(await page.getByTestId("revision-state").textContent() ?? "{}")
   await expect.poll(async () => (await state()).particles.length).toBe(2)
   expect((await state()).particles.find((particle: { type: string }) => particle.type === "objective").title).toBe("Smaller garden pilot")
@@ -377,10 +377,10 @@ for (const protocol of ["json", "stream", "board"] as const) test(`reopened chat
       await expect(summary).toHaveValue("Prepare the garden with our volunteers.")
       await review.getByRole("button", { name: "Review changes" }).click()
       if (protocol === "board") {
-        await expect(review.getByRole("button", { name: "Add to board" })).toBeEnabled()
+        await expect(review.getByRole("button", { name: "Add whole plan to canvas" })).toBeEnabled()
         return
       }
-      await expect(review.getByRole("button", { name: "Add to board" })).toHaveCount(0)
+      await expect(review.getByRole("button", { name: "Add whole plan to canvas" })).toHaveCount(0)
     }
     await page.goto(`/?revisions&new-objective&chat=workspace&thread=${turns[0].request.id}`)
   }
@@ -389,7 +389,10 @@ for (const protocol of ["json", "stream", "board"] as const) test(`reopened chat
   await input.fill("Plan a garden"); await input.press("Enter")
   await page.getByRole("button", { name: "Generate plan", exact: true }).click()
   if (protocol !== "stream") {
-    await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeEnabled()
+    await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toBeEnabled()
+    const inlinePlan = page.getByRole("form", {name:"Plan a new objective"})
+    expect(await inlinePlan.evaluate(el => parseFloat(getComputedStyle(el).maxWidth))).toBeLessThan(390)
+    if (process.env.MANAGED_CANVAS_PLAN_FIXTURE === "1") await expect(inlinePlan.locator('[data-chat-plan-particle="notes"]')).toHaveCount(2)
     await openSavedReview()
   }
   if (protocol === "board") {
@@ -401,7 +404,7 @@ for (const protocol of ["json", "stream", "board"] as const) test(`reopened chat
       })
     })
   }
-  await page.getByRole("button", { name: "Add to board", exact: true }).click()
+  await page.getByRole("button", { name: "Add whole plan to canvas", exact: true }).click()
   if (protocol === "board") {
     await expect.poll(async () => (await graph()).particles.length).toBe(3)
     const added = (await graph()).particles
@@ -418,7 +421,7 @@ for (const protocol of ["json", "stream", "board"] as const) test(`reopened chat
     }
     await page.reload()
     expect((await graph()).particles).toEqual(added)
-    await expect(page.getByRole("button", { name: "Add to board" })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: "Add whole plan to canvas" })).toHaveCount(0)
     await expect(page.getByRole("button", { name: "Open Garden pilot on board" })).toBeVisible()
     return
   }
@@ -543,7 +546,7 @@ for (const protocol of ["json", "stream"] as const) test(`answers and clarificat
   await page.getByRole("button", { name: "Generate plan", exact: true }).click()
   await expect(chat.getByText("A pilot tests a small version first.", { exact: true })).toBeVisible()
   await expect(input).toBeEnabled()
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toHaveCount(0)
   await input.fill("Plan a volunteer pilot"); await input.press("Enter")
   await expect(chat.getByText("How many volunteers will attend?", { exact: true })).toBeVisible()
   expect(turns[1].request.parentRunId).toBe(turns[0].request.id)
@@ -553,11 +556,11 @@ for (const protocol of ["json", "stream"] as const) test(`answers and clarificat
   await expect(chat.getByText("How many volunteers will attend?", { exact: true })).toBeVisible()
   await expect(chat.getByText("A pilot tests a small version first.", { exact: true })).toBeVisible()
   await expect(page.getByRole("button", { name: "Edit preview", exact: true })).toHaveCount(0)
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toHaveCount(0)
   expect(draftReads).toBe(0)
   await input.fill("Five volunteers"); await input.press("Enter")
   await expect(chat.getByText("Welcome five volunteers", { exact: true })).toBeVisible()
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeEnabled()
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toBeEnabled()
   expect(turns[2].request.parentRunId).toBe(turns[1].request.id)
   expect(turns).toHaveLength(3)
 })
@@ -746,11 +749,12 @@ test("native context capability bounds selection and preserves plain chat and ex
   const requests: ResearchRequest[] = []
   const turns: { request: ResearchRequest; rootId: string; summary: string }[] = []
   const items = [
-    { id: "document:mission", revision: null, title: "Mission", group: "Documents", available: true },
-    { id: "document:budget", revision: "2", title: "Budget", group: "Documents", available: true },
+    { id: "document:mission", revision: null, title: "Mission", group: "Documents", sourceKind: "native_document", available: true },
+    { id: "document:budget", revision: "2", title: "Budget", group: "Documents", sourceKind: "native_document", available: true },
     { id: "document:drive-policy", revision: "3", title: "Drive policy", group: "Documents", detail: "Google Drive", available: true },
     { id: "file:upload", revision: "4", title: "Uploaded policy", group: "Documents", detail: "Uploaded file", available: true },
     { id: "document:linked", revision: "5", title: "Linked file", group: "Documents", available: true },
+    { id: "document:changed", revision: "6", title: "Changed document", group: "Documents", sourceKind: "native_document", available: true },
   ]
   await page.route("**/__fixture/quote", route => route.fulfill({ json: {
     billingMode: "staging_allowance", maximumCredits: 0, tariffVersion: "native-fixture-v1", provider: "OpenAI", model: "gpt-6.1-sol",
@@ -781,7 +785,7 @@ test("native context capability bounds selection and preserves plain chat and ex
     requests.push(request)
     if (request.parentRunId === old) return route.fulfill({ status: 409, json: { reserved: false, failure: { code: "managed_profile_changed" },
       error: "Start a new chat to use the updated AI capabilities. Your previous chat is saved." } })
-    if (request.context?.some(reference => reference.id === "document:linked")) return route.fulfill({ status: 409, json: { reserved: false,
+    if (request.context?.some(reference => reference.id === "document:changed")) return route.fulfill({ status: 409, json: { reserved: false,
       failure: { code: "native_source_unavailable" }, error: "This document has no native text. Choose a Coach House native document." } })
     const parent = turns.find(turn => turn.request.id === request.parentRunId)
     const turn = { request, rootId: parent?.rootId ?? request.id,
@@ -820,6 +824,9 @@ test("native context capability bounds selection and preserves plain chat and ex
   await expect(unsupported).toBeVisible(); expect(requests).toHaveLength(1)
   await remove("Uploaded policy")
   await select("Linked file"); await generate.click()
+  await expect(unsupported).toBeVisible(); expect(requests).toHaveLength(1)
+  await remove("Linked file")
+  await select("Changed document"); await generate.click()
   await expect(page.getByText("This document has no native text. Choose a Coach House native document.", { exact: true })).toBeVisible()
   expect(turns).toHaveLength(1)
   await input.fill("Use the native Mission document"); await select("Mission"); await generate.click()
@@ -986,7 +993,7 @@ test("an uncertain plain reply recovers the same run and a late read cannot repl
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Start with a small pilot.")
   await chat.getByRole("button", { name: "Copy response" }).last().click()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Recovered advice for the first chat.")
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toHaveCount(0)
   expect(requests).toHaveLength(1)
   expect(draftReads).toBe(0)
 })

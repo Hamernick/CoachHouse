@@ -78,7 +78,7 @@ describe("bounded paid Responses plain chat", () => {
     const recoveryWire = vi.fn<typeof globalThis.fetch>(async () => Response.json(receipt))
     const observed = await retrieveBoundedResponses(sdk(recoveryWire), project, responseId)
     expect(observed).toEqual({
-      state: "terminal", providerStatus: "completed", runId, responseId,
+      state: "terminal", providerStatus: "completed", runId, responseId, providerModel: receipt.model,
       requestHash: prepared.requestHash, correlationNonce: nonce, replyText: reply,
       usage: { inputTokens: 1000, cachedInputTokens: 128, outputTokens: 100 },
     })

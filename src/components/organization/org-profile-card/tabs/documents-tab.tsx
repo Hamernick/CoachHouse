@@ -1,6 +1,8 @@
 "use client"
 
 import { useWorkspaceWindowHeader } from "@/components/workspace/workspace-window-header-slots"
+import { toast } from "@/lib/toast"
+import { useDocumentFilesDrop } from "./documents-tab/hooks/use-document-slot-drop"
 import { Button } from "@/components/ui/button"
 
 import { FeatureUpgradeNotice } from "@/components/paywall/feature-upgrade-notice"
@@ -8,6 +10,7 @@ import { FeatureUpgradeNotice } from "@/components/paywall/feature-upgrade-notic
 import { useMemo, useRef, useState } from "react"
 
 import { useCoreDocumentSource } from "@/components/roadmap/core-document-source/use-core-document-source"
+import { useDocumentFolders } from "./documents-tab/hooks/use-document-folders"
 import { useProfileDocumentLibrary } from "./documents-tab/hooks/use-profile-document-library"
 import { ParticleNoteDocumentDialog, useNoteDocuments } from "@/features/workspace-particles/client"
 import { useCreateOrganizationNote } from "./documents-tab/hooks/use-create-organization-note"
@@ -26,7 +29,8 @@ import type {
 } from "./documents-tab/components/documents-library-grid"
 import type { DocumentsViewMode } from "./documents-tab/components/documents-toolbar-types"
 import { useDocumentsTabController } from "./documents-tab/hooks"
-import { DocumentRowActions } from "./documents-tab/components/document-row-actions"
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { ExternalLink, Pencil, Trash2 } from "lucide-react"
 import { useGoogleDriveLibrary } from "./documents-tab/hooks/use-google-drive-library"
 import { useOrganizationDocumentFiles } from "./documents-tab/hooks/use-organization-document-files"
 import type { DocumentsTabProps } from "./documents-tab/types"
@@ -40,13 +44,14 @@ export type {
 export function DocumentsTab(props: DocumentsTabProps) {
   return (
     <ScopedDocumentsTab
-      key={`${props.userId}:${props.organizationId}`}
+      key={`${props.userId}:${props.organizationId}:${props.workspaceCanvasId ?? "default"}`}
       {...props}
     />
   )
 }
 
 function ScopedDocumentsTab({
+  workspaceCanvasId = "default",
   organizationId,
   userId,
   documents,
@@ -57,6 +62,7 @@ function ScopedDocumentsTab({
   initialFocusKey,
   focusRequestId,
 }: DocumentsTabProps) {
+  const folders = useDocumentFolders({ organizationId, userId }, workspaceCanvasId)
   const noteDocuments = useNoteDocuments({ organizationId, userId })
   const refreshKey = useMemo(() => JSON.stringify([documents, policyEntries, roadmapSections]), [documents, policyEntries, roadmapSections])
   const profileLibrary = useProfileDocumentLibrary({ organizationId, userId }, refreshKey)
@@ -69,9 +75,12 @@ function ScopedDocumentsTab({
   const inWindowHeader = useWorkspaceWindowHeader()
   const documentsRootRef = useRef<HTMLElement>(null)
   const noteCreation = useCreateOrganizationNote({ organizationId, userId }, profileCanEdit && editMode)
+  const documentFiles = useOrganizationDocumentFiles({ organizationId, userId }, refreshKey)
   const controller = useDocumentsTabController({
+    aliases: folders.library.data?.aliases,
     userId,
     library: profileLibrary,
+    refreshFiles: documentFiles.reload,
     policyProgramOptions: current?.policyProgramOptions ?? [],
     policyPeopleOptions: current?.policyPeopleOptions ?? [],
     roadmapSections: current?.roadmapSections ?? [],
@@ -84,19 +93,6 @@ function ScopedDocumentsTab({
     useState<DocumentsLibraryFileType>("all")
   const [showDeleted, setShowDeleted] = useState(false)
   const googleDrive = useGoogleDriveLibrary({ scope: { organizationId, userId }, enabled: canEdit && editMode, inWorkspace: inWindowHeader })
-  const storageRefreshKey = JSON.stringify([
-    controller.documentsState,
-    controller.policiesState.map((policy) => policy.document),
-  ])
-  const documentFiles = useOrganizationDocumentFiles({ organizationId, userId }, storageRefreshKey)
-  const visibleDriveDocuments = useMemo(() => {
-    const query = controller.searchQuery.trim().toLocaleLowerCase()
-    if (!query) return googleDrive.documents
-    return googleDrive.documents.filter((document) =>
-      document.name.toLocaleLowerCase().includes(query)
-    )
-  }, [controller.searchQuery, googleDrive.documents])
-
   useOrganizationDeepLinkFocus({
     focusKey: initialFocusKey,
     requestId: focusRequestId,
@@ -111,14 +107,50 @@ function ScopedDocumentsTab({
     setShowDeleted(false)
   }
 
+  const folderId = folders.openId
+  const canFileHere = profileCanEdit && editMode && Boolean(folders.library.data?.canEdit &&
+    folders.library.data.folders.some(folder => folder.id === folderId))
+  async function placeInFolder(destination: string, keys: string[]) {
+    for (let start = 0; start < keys.length; start += 100) {
+      if (!await folders.save({ action: "add", folderId: destination, items: keys.slice(start, start + 100) })) {
+        toast.error("Files were saved to All files. Use Add documents to finish adding them to the folder.")
+        return
+      }
+    }
+  }
+  async function uploadToSlot(...args: Parameters<typeof controller.handleUpload>) {
+    await controller.handleUpload(...args)
+    folders.library.revalidate()
+  }
+  async function uploadHere(files: File[]) {
+    if (folderId && !canFileHere) return
+    const ids = await documentFiles.uploadFiles(files)
+    if (folderId && ids?.length) {
+      await placeInFolder(folderId, ids.map(id => "uploaded:" + id))
+      documentFiles.revalidate()
+    }
+  }
+  async function addFromDrive() {
+    if (folderId && !canFileHere) return
+    const ids = await googleDrive.connectOrPick(folderId ? folders.rememberDriveDestination : undefined)
+    if (folderId && ids?.length) await placeInFolder(folderId, ids.map(id => "drive:" + id))
+  }
+  const folderDrop = useDocumentFilesDrop(canFileHere && documentFiles.hasStorageAccess && !documentFiles.uploading
+    ? uploadHere : undefined)
+
   return (
     <section
       ref={documentsRootRef}
-      className="pb-6"
+      className={folderId ? "min-h-full rounded-lg pb-6 data-[dragging=true]:ring-2 data-[dragging=true]:ring-inset data-[dragging=true]:ring-primary" : "pb-6"}
+      onDragEnterCapture={folderId ? folderDrop.handlers.onDragEnter : undefined}
+      onDragOverCapture={folderId ? folderDrop.handlers.onDragOver : undefined}
+      onDragLeaveCapture={folderId ? folderDrop.handlers.onDragLeave : undefined}
+      onDropCapture={folderId ? folderDrop.handlers.onDrop : undefined}
+      data-dragging={folderDrop.dragging || undefined}
       aria-labelledby={inWindowHeader ? undefined : "documents-title"}
       aria-label={inWindowHeader ? "Documents" : undefined}
     >
-      <DocumentsBanner canEdit={profileCanEdit} uploading={documentFiles.uploading}>
+      <DocumentsBanner wide fullWidth={viewMode === "list"} canEdit={profileCanEdit} uploading={documentFiles.uploading}>
         <DocumentsToolbar
           searchQuery={controller.searchQuery}
           tab={libraryTab}
@@ -131,17 +163,18 @@ function ScopedDocumentsTab({
           canUpload={documentFiles.hasStorageAccess}
           driveConnected={googleDrive.connected}
           drivePending={googleDrive.pending}
+          onCreateFolder={folders.library.data?.canEdit ? () => { resetLibrary(); folders.create(true) } : undefined}
           creatingNote={noteCreation.creating}
           onCreateNote={noteCreation.create}
           onSearchQueryChange={controller.setSearchQuery}
-          onTabChange={setLibraryTab}
+          onTabChange={tab => { if (tab === "favorites") { folders.open(null); setShowDeleted(false) }; setLibraryTab(tab) }}
           onViewModeChange={setViewMode}
           onSourceChange={setLibrarySource}
           onFileTypeChange={setLibraryFileType}
           onShowDeletedChange={setShowDeleted}
           onReset={resetLibrary}
-          onUploadFiles={documentFiles.uploadFiles}
-          onGoogleDrive={() => void googleDrive.connectOrPick()}
+          onUploadFiles={uploadHere}
+          onGoogleDrive={() => void addFromDrive()}
         />
 
         {noteCreation.error && <p role="alert" className="py-2 text-sm">{noteCreation.error}</p>}
@@ -157,7 +190,7 @@ function ScopedDocumentsTab({
             limitBytes={documentFiles.limitBytes}
             loading={documentFiles.loading}
           />
-        ) : !documentFiles.loading && !documentFiles.error ? (
+        ) : documentFiles.storageAccess === false ? (
           <FeatureUpgradeNotice title="Your files, connected">
             Use Google Drive for free. Upgrade to create and edit documents.
           </FeatureUpgradeNotice>
@@ -165,38 +198,35 @@ function ScopedDocumentsTab({
 
         <div id="documents-index" className="mt-4" aria-live="polite">
           <DocumentsLibraryGrid
+            loadingItems={profileLibrary.loading || documentFiles.loading || noteDocuments.loading || googleDrive.loading}
+            folders={folders}
+            onUploadFiles={uploadHere}
+            onAddFromDrive={addFromDrive}
+            drivePending={googleDrive.pending}
             organizationId={organizationId}
             notes={noteDocuments.notes}
             coreSource={coreSource}
             hasStorageAccess={documentFiles.hasStorageAccess}
             viewMode={viewMode}
-            renderRowActions={(row) => (
-              <DocumentRowActions
-                row={row}
-                canEdit={profileCanEdit && documentFiles.hasStorageAccess}
-                editMode={editMode}
-                publicSlug={current?.publicSlug}
-                uploadingKind={controller.uploadingKind}
-                deletingKind={controller.deletingKind}
-                viewingKind={controller.viewingKind}
-                downloadingKind={controller.downloadingKind}
-                deletingPolicyId={controller.deletingPolicyId}
-                viewingPolicyDocumentId={controller.viewingPolicyDocumentId}
-                downloadingPolicyDocumentId={
-                  controller.downloadingPolicyDocumentId
-                }
-                onUpload={controller.handleUpload}
-                onDeleteUpload={controller.handleDelete}
-                onViewUpload={controller.handleView}
-                onDownloadUpload={controller.handleDownload}
-                onEditPolicy={controller.openEditPolicyDialog}
-                onDeletePolicy={controller.handleDeletePolicy}
-                onViewPolicyDocument={controller.viewPolicyDocument}
-                onDownloadPolicyDocument={controller.downloadPolicyDocument}
-              />
-            )}
+            viewerAvatar={current?.viewerAvatar}
+            renderRowActions={row => {
+              if (row.source === "roadmap") return current?.publicSlug && row.visibility === "public" ? (
+                <DropdownMenuItem asChild><a href={`/${current.publicSlug}/roadmap#${row.section.slug}`} target="_blank" rel="noreferrer"><ExternalLink aria-hidden />Open public page</a></DropdownMenuItem>
+              ) : null
+              if (row.source === "upload") return row.document?.path && <DropdownMenuItem disabled={controller.viewingKind === row.definition.kind}
+                onSelect={() => void controller.handleView(row.definition)}><ExternalLink aria-hidden />View file</DropdownMenuItem>
+              const editable = profileCanEdit && editMode && documentFiles.hasStorageAccess
+              return <>
+                {row.policy.document?.path && <DropdownMenuItem disabled={controller.viewingPolicyDocumentId === row.policy.id}
+                  onSelect={() => void controller.viewPolicyDocument(row.policy)}><ExternalLink aria-hidden />View policy file</DropdownMenuItem>}
+                <DropdownMenuItem onSelect={() => controller.openEditPolicyDialog(row.policy)}><Pencil aria-hidden />{editable ? "Edit" : "View policy"}</DropdownMenuItem>
+                {editable && <DropdownMenuItem variant="destructive" disabled={controller.deletingPolicyId === row.policy.id}
+                  onSelect={() => void controller.handleDeletePolicy(row.policy)}><Trash2 aria-hidden />Delete policy</DropdownMenuItem>}
+              </>
+            }}
             rows={current ? controller.filteredRows : []}
-            driveDocuments={visibleDriveDocuments}
+            allRows={current ? controller.allRows : []}
+            driveDocuments={googleDrive.documents}
             uploadedFiles={documentFiles.files}
             searchQuery={controller.searchQuery}
             uploadingFiles={documentFiles.uploading}
@@ -213,7 +243,7 @@ function ScopedDocumentsTab({
             onEditPolicy={controller.openEditPolicyDialog}
             onViewPolicyDocument={controller.viewPolicyDocument}
             onViewUpload={controller.handleView}
-            onUpload={controller.handleUpload}
+            onUpload={uploadToSlot}
             uploadingKind={controller.uploadingKind}
             onViewUploadedFile={documentFiles.openFile}
             onDownloadUploadedFile={documentFiles.downloadFile}

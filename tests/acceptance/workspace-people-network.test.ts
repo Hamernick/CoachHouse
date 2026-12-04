@@ -1,4 +1,6 @@
 import { createElement, type ComponentProps } from "react"
+import { PersonPresenceContext } from "@/components/people/person-presence-context"
+import { PersonPopoverHeader } from "@/components/people/person-popover"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import {
@@ -20,6 +22,22 @@ const groups = [
 ]
 
 describe("People network", () => {
+  it.each([
+    [new Map([["contact:p", true]]), "Online"],
+    [new Map([["contact:p", false]]), "Offline"],
+    [new Map(), "No linked account"],
+    [null, "Status unavailable"],
+  ] as const)("shows the contact identity and its authorized status in the person menu", (states, status) => {
+    const html = renderToStaticMarkup(createElement(PersonPresenceContext.Provider, {
+      value: { states, watch: () => () => {} },
+    }, createElement(PersonPopoverHeader, { presenceKey: "contact:p", name: "Maya Ellis" })))
+    expect(html).toContain('data-slot="avatar-fallback"')
+    expect(html).toContain("ME")
+    expect(html).toContain(`aria-label="${status}"`)
+    expect(html).toContain(`>${status}</p>`)
+    expect(html.includes("bg-emerald-500")).toBe(status === "Online")
+  })
+
   it("uses saved memberships, keeps overlaps, excludes missing and filtered people", () => {
     const rings = networkRings(groups, ["p2", "p3", "p4"], 0)
     expect(rings.map((ring) => ring.memberIds)).toEqual([

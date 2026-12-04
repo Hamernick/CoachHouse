@@ -16,7 +16,7 @@ export function WorkspaceBoardExecutionCardHeaderControls({
   onLessonGroupChange?: ((lessonGroupKey: string) => void) | null
 }) {
   return (
-    <div className="flex items-center gap-2">
+    <div data-workspace-task-controls className="flex items-center gap-2">
       <TabsList className="inline-flex w-fit items-center rounded-full border border-border/70 bg-background/70 p-1">
         <TabsTrigger
           value="roadmap"

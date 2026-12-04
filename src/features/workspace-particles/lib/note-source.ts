@@ -28,9 +28,19 @@ export const noteCreateRecoverySchema = z.strictObject({
   kind: z.literal("created_note"), ...address, operationId: z.uuid(), originalRevision: noteSourceRevisionSchema,
 })
 export type NoteCreateRecovery = z.infer<typeof noteCreateRecoverySchema>
+const versionNumber = z.int().min(1).max(9007199254740990)
+const noteVersionsSchema = z.strictObject({
+  ...address, versions: z.array(z.strictObject({
+    version: versionNumber, revision: noteSourceRevisionSchema, updatedAt: z.iso.datetime(),
+  })).max(50), next: versionNumber.nullable(),
+})
+const historicalNoteSchema = z.strictObject({ ...address, revision: noteSourceRevisionSchema, body: noteSourceBodySchema })
+
 export const noteSourceCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("create"), organizationId: z.uuid(), operationId: z.uuid(), body: noteSourceBodySchema }),
   z.strictObject({ action: z.literal("read"), ...address }),
+  z.strictObject({ action: z.literal("versions"), ...address, beforeVersion: versionNumber.optional() }),
+  z.strictObject({ action: z.literal("version"), ...address, revision: noteSourceRevisionSchema }),
   z.strictObject({ action: z.literal("save"), ...address, operationId: z.uuid(), expectedRevision: noteSourceRevisionSchema, body: noteSourceBodySchema }),
   z.strictObject({ action: z.literal("list"), organizationId: z.uuid(), after: z.uuid().optional(), query: z.string().max(240).optional() }),
 ])
@@ -40,7 +50,9 @@ export type NoteSourceBody = z.infer<typeof noteSourceBodySchema>
 export type NoteSourceWriteResult = z.infer<typeof noteSourceWriteResultSchema>
 export type NoteSourceDirectory = z.infer<typeof noteSourceDirectorySchema>
 export type NoteSourceResult<A extends NoteSourceCommand["action"]> =
-  A extends "list" ? NoteSourceDirectory : A extends "read" ? NoteSource : NoteSourceWriteResult
+  A extends "list" ? NoteSourceDirectory : A extends "read" ? NoteSource :
+  A extends "versions" ? z.infer<typeof noteVersionsSchema> :
+  A extends "version" ? z.infer<typeof historicalNoteSchema> : NoteSourceWriteResult
 export type NoteSourceActionReply<A extends NoteSourceCommand["action"]> =
   { ok: true; value: NoteSourceResult<A> } |
   { ok: false; error: string; code: "invalid" | "scope" | "conflict" | "unavailable"; retryable: boolean; recovery?: NoteCreateRecovery }
@@ -55,6 +67,23 @@ export function parseNoteCreateRecovery(command: NoteSourceCommand, input: unkno
 
 /** Validate both shape and requested identity before any consumer accepts a save. */
 export function parseNoteSourceResult<C extends NoteSourceCommand>(command: C, input: unknown): NoteSourceResult<C["action"]> {
+  if (command.action === "versions") {
+    const page = noteVersionsSchema.parse(input)
+    let last = command.beforeVersion ?? Number.MAX_SAFE_INTEGER
+    for (const entry of page.versions) {
+      if (entry.version >= last) throw new Error("Note history order changed")
+      last = entry.version
+    }
+    if (page.organizationId !== command.organizationId || page.noteId !== command.noteId ||
+      (page.next !== null && (page.versions.length !== 50 || page.next !== last))) throw new Error("Unconfirmed note history")
+    return page as NoteSourceResult<C["action"]>
+  }
+  if (command.action === "version") {
+    const version = historicalNoteSchema.parse(input)
+    if (version.organizationId !== command.organizationId || version.noteId !== command.noteId || version.revision !== command.revision)
+      throw new Error("Unconfirmed note version")
+    return version as NoteSourceResult<C["action"]>
+  }
   if (command.action === "list") {
     const value = noteSourceDirectorySchema.parse(input)
     if (value.notes.some(note => note.organizationId !== command.organizationId)) throw new Error("Note organization changed")

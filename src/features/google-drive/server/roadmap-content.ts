@@ -5,12 +5,11 @@ import { resolveRoadmapSections } from "@/lib/roadmap"
 import { resolveCoreDocumentSource } from "@/lib/roadmap/core-document-source"
 import { filterAiDocumentCopies } from "@/lib/organization/document-ai-copies"
 import { requireGoogleDriveContext } from "./context"
-import { getGoogleDriveFileContent } from "./service"
+import { downloadForDriveViewer, getGoogleDriveFileContent } from "./service"
 import { GoogleDriveError } from "../types"
 
-export async function readRoadmapGoogleDriveContent(
-  request: NextRequest,
-  response: NextResponse
+async function readBoundRoadmapFile<T>(
+  request: NextRequest, response: NextResponse, read: (actor: string, fileId: string) => Promise<T>
 ) {
   const { supabase, user, organization, recheck } = await requireGoogleDriveContext(request, response)
   const query = request.nextUrl.searchParams
@@ -33,10 +32,23 @@ export async function readRoadmapGoogleDriveContent(
     return section.driveSource.fileId
   }
   const fileId = await readSource()
-  const content = await getGoogleDriveFileContent({ userId: user.id, fileId })
-  await recheck()
-  // A provider read can outlast a source replacement or access reduction.
-  // Re-read canonical binding and known copy authority before releasing bytes.
-  await readSource()
-  return content
+  const content = await read(user.id, fileId)
+  try {
+    await recheck()
+    // A provider read can outlast a source replacement or access reduction.
+    // Re-read canonical binding and known copy authority before releasing bytes.
+    await readSource()
+    return content
+  } catch (error) {
+    if (content instanceof Response) await content.body?.cancel()
+    throw error
+  }
+}
+
+export function readRoadmapGoogleDriveContent(request: NextRequest, response: NextResponse) {
+  return readBoundRoadmapFile(request, response, (userId, fileId) => getGoogleDriveFileContent({ userId, fileId }))
+}
+
+export function downloadRoadmapDriveFile(request: NextRequest, response: NextResponse) {
+  return readBoundRoadmapFile(request, response, (userId, fileId) => downloadForDriveViewer(userId, fileId, request.signal))
 }

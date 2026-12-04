@@ -1,8 +1,10 @@
+import { isRemovedWorkspaceCard } from "@/lib/workspace-card-policy"
 import {
   workspaceToolIdSchema,
   type WorkspaceToolId,
 } from "@/features/workspace-particles"
 import type { ParticlePosition } from "@/features/workspace-particles"
+import { DEFAULT_CARD_SIZES } from "./workspace-board-layout-config"
 import type { WorkspaceBoardState } from "./workspace-board-types"
 
 export type PlaceWorkspaceTool = (
@@ -18,16 +20,16 @@ export function placeWorkspaceTool(
   visible: boolean,
   position?: ParticlePosition
 ): WorkspaceBoardState {
-  if (
-    !workspaceToolIdSchema.safeParse(id).success ||
-    !state.nodes.some((node) => node.id === id)
-  )
-    return state
+  if (isRemovedWorkspaceCard(id)) return state
+  if (!workspaceToolIdSchema.safeParse(id).success) return state
   if (
     position &&
     (!Number.isFinite(position.x) || !Number.isFinite(position.y))
   )
     return state
+  const nodes = visible && !state.nodes.some(node => node.id === id)
+    ? [...state.nodes, { id, size: DEFAULT_CARD_SIZES[id], x: position?.x ?? 0, y: position?.y ?? 0, positionMode: "manual" as const }]
+    : state.nodes
   const hiddenCardIds = visible
     ? state.hiddenCardIds.filter((item) => item !== id)
     : [...new Set([...state.hiddenCardIds, id])]
@@ -39,15 +41,15 @@ export function placeWorkspaceTool(
       ...(id === "organization-overview"
         ? { organizationHiddenExplicitly: !visible }
         : {}),
-      allCardsHiddenExplicitly: state.nodes.every((node) =>
+      allCardsHiddenExplicitly: nodes.every((node) =>
         hiddenCardIds.includes(node.id)
       ),
     },
     nodes:
       visible && position
-        ? state.nodes.map((node) =>
-            node.id === id ? { ...node, ...position } : node
+        ? nodes.map((node) =>
+            node.id === id ? { ...node, ...position, resizeReturn: undefined, positionMode: "manual" as const } : node
           )
-        : state.nodes,
+        : nodes,
   }
 }

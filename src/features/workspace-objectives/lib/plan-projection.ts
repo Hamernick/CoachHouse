@@ -1,3 +1,4 @@
+import { PLAN_STEP_DIMENSIONS } from "@/lib/workspace-canvas/particle-projection-size"
 import type { ObjectivePlan } from "../plan-types"
 
 // Expand only explicit connections or shared canonical steps; titles never imply a relationship.
@@ -25,7 +26,7 @@ export async function layoutPlanSteps(ids: string[], edges: { source: string; ta
   try {
     const result = await elk.layout({
       id: "objective-plans", layoutOptions: { "elk.algorithm": "layered", "elk.direction": "RIGHT", "elk.spacing.nodeNode": "40", "elk.layered.spacing.nodeNodeBetweenLayers": "100", "elk.separateConnectedComponents": "true" },
-      children: ids.map(id => ({ id, width: 260, height: heights.get(id) ?? 120 })),
+      children: ids.map(id => ({ id, width: PLAN_STEP_DIMENSIONS.width, height: heights.get(id) ?? PLAN_STEP_DIMENSIONS.height })),
       edges: edges.map(edge => ({ id: edge.id, sources: [edge.source], targets: [edge.target] })),
     })
     return new Map((result.children ?? []).map(node => [node.id, { x: node.x ?? 0, y: node.y ?? 0 }]))

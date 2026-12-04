@@ -2,6 +2,7 @@
 
 import LoaderCircleIcon from "lucide-react/dist/esm/icons/loader-circle"
 import { useState, useTransition, type FormEvent } from "react"
+import { formatSignedRecordCents } from "../lib/record-amount"
 import { toast } from "sonner"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -284,7 +285,7 @@ export function WorkspaceFinanceCorrectionForm({
 }
 
 function formatAmount(amountCents: number | null | undefined) {
-  return typeof amountCents === "number" ? (amountCents / 100).toFixed(2) : ""
+  return typeof amountCents === "number" && Number.isSafeInteger(amountCents) ? formatSignedRecordCents(amountCents) : ""
 }
 
 function getInitialType(recordType: string | null | undefined) {

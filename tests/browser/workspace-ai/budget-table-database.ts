@@ -56,7 +56,7 @@ export async function budgetTableDatabase() {
     const supabase = {
       auth: { getUser: () => ({ data: { user: { id: organizationId } }, error: null }) },
       rpc(name: string, args: { p_command: unknown }) {
-        if (name !== "workspace_data_view_command" && name !== "workspace_edit_table_column" && name !== "workspace_budget_grid" && name !== "workspace_create_budget_grid") throw new Error("Unexpected fixture RPC")
+        if (name !== "workspace_data_view_command" && name !== "workspace_edit_table_column" && name !== "workspace_budget_grid" && name !== "workspace_workbook" && name !== "workspace_create_budget_grid") throw new Error("Unexpected fixture RPC")
         return { abortSignal() {
           try {
             const data = JSON.parse(sql(`begin; set local role authenticated; set local request.jwt.claim.sub=${org};

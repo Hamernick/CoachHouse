@@ -56,26 +56,12 @@
   -webkit-backdrop-filter: none;
 }
 
-.topRail::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  border: 1px solid var(--canvas-overlay-border);
-  border-radius: 999px;
-  background: var(--canvas-overlay-solid);
-  opacity: var(--workspace-rail-joined);
-  transition: opacity 150ms ease-out;
-}
-
 .railOrganization {
   display: flex;
   justify-self: start;
   min-width: 0;
   max-width: 100%;
 }
-
-.railZoom { justify-self: end; }
 
 .organizationTrigger.organizationTriggerRail {
   position: relative;
@@ -94,7 +80,6 @@
   transform: none;
 }
 
-.viewportControlsRail { pointer-events: none; }
 .viewportControlsSurface { transition: background-color 140ms ease-out; }
 
 .viewportButton {
@@ -103,6 +88,10 @@
   border-radius: 999px;
   touch-action: manipulation;
   transition: background-color 140ms ease-out;
+}
+
+@container workspace-canvas (width < 840px) {
+  .viewportButton { width: 44px; height: 44px; }
 }
 
 .topTab .topTabIcon { display: none; }
@@ -217,15 +206,21 @@
 @container workspace-dock (width < 840px) {
   .topRail[data-workspace-top-rail] {
     --workspace-rail-joined: 1;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    top: var(--workspace-canvas-top, 8px);
+    inset-inline: var(--workspace-canvas-left, 8px) var(--workspace-account-actions-inset, 8px);
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .topRail[data-workspace-top-rail]:has(> .topNavigation) {
+    --workspace-rail-joined: 1;
+    inset-inline-end: var(--workspace-account-actions-inset, 8px);
+    grid-template-columns: auto minmax(0, 1fr);
     gap: 4px;
     padding: 5px;
     pointer-events: auto;
   }
 
   .topRail .topNavigation,
-  .topRail .viewportControlsSurface,
-  .topRail .organizationTrigger {
+  .topRail:has(> .topNavigation) .organizationTrigger {
     border: 0;
     padding: 0;
     background: transparent;
@@ -251,13 +246,11 @@
     height: 44px !important;
     justify-content: safe center;
   }
-  .topRail .topTab,
-  .topRail .viewportButton {
+  .topRail .topTab {
     min-width: 44px;
     min-height: 44px;
     height: 44px;
   }
-  .topRail .viewportControlsSurface { gap: 0; }
   .railOrganization .planningSidebarHome {
     position: static;
     width: 44px;
@@ -272,8 +265,8 @@
 }
 
 @container workspace-dock (width < 360px) {
-  .topRail[data-workspace-top-rail] {
-    inset-inline: 4px;
+  .topRail[data-workspace-top-rail]:has(> .topNavigation) {
+    inset-inline-start: var(--workspace-canvas-left, 4px);
     gap: 0;
     padding-inline: 0;
   }
@@ -282,6 +275,7 @@
 
 /* Override the animated window's inline pointer style while a modal locks input. */
 :global(body[style*="pointer-events: none"]) .dockHost [data-workspace-organization-trigger],
+:global(body[style*="pointer-events: none"]) .dockHost [data-workspace-particle-navigation],
 :global(body[style*="pointer-events: none"]) .topRail,
 :global(body[style*="pointer-events: none"]) .topNavigation,
 :global(body[style*="pointer-events: none"]) .viewportControlsSurface,
@@ -427,7 +421,6 @@
     transform: none !important;
   }
 
-  .topRail::before,
   .topTab,
   .organizationTriggerRail,
   .viewportControlsSurface,

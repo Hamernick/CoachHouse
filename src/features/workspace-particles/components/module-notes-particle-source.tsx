@@ -1,5 +1,6 @@
 "use client"
 
+import { WORKSPACE_LIBRARY_ENTRY_TYPE } from "@/lib/workspace/library-entry-drag"
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
 
 import { useContext, useRef, useState, type ReactNode } from "react"
@@ -38,6 +39,7 @@ export function ModuleNotesParticleSource({
     })
     return {
       request: { kind: "preset" as const, particle },
+      libraryFile: { type: WORKSPACE_LIBRARY_ENTRY_TYPE, id: "note:" + moduleId },
       title,
       preview: children(null, true),
     }

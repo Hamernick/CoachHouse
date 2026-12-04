@@ -25,12 +25,13 @@ describe.skipIf(!databaseUrl)("linked Sheet browser with actual SQL and controll
    return result.code===0?{data:result.stdout.trim()?JSON.parse(result.stdout.trim()):null,error:null}:{data:null,error:{code:result.stderr.match(/ERROR:\s+([A-Z0-9]{5}):/)?.[1]??"XX000"}}
   })
   server=await createServer({configFile:false,root:process.cwd(),cacheDir:mkdtempSync(path.join(tmpdir(),"ch-s11-sheet-views-vite-")),define:{"process.env":"{}"},optimizeDeps:{entries:["tests/acceptance/fixtures/workspace-sheet-data-views-browser.tsx"]},resolve:{alias:{"@":path.resolve("src")}},esbuild:{jsx:"automatic"},server:{host:"127.0.0.1",port:0},plugins:[{name:"sheet-view-test-bridge",enforce:"pre",transform(_code,module){
-   if(module.endsWith("/workspace-data-views/server/actions.ts"))return `export async function runDataViewCommand(command){return(await fetch('/fixture-command',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(command)})).json()}`
+   if(module.endsWith("/workspace-data-views/source-actions.ts"))return `export async function exportNativeTableCsv(){throw new Error("Unavailable in fixture")} export async function runDataViewCommand(command){return(await fetch('/fixture-command',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(command)})).json()}`
   },configureServer(instance){instance.middlewares.use(async(request,response,next)=>{
    if(request.url==="/"){response.setHeader("Content-Type","text/html");response.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module" src="/tests/acceptance/fixtures/workspace-sheet-data-views-browser.tsx"></script></body></html>');return}
    if(request.url!=="/fixture-command"||request.method!=="POST")return next()
    let body="";for await(const chunk of request)body+=chunk
-   const command=dataViewCommandSchema.parse(JSON.parse(body));let result=await runSheetDataView(id(1),command)
+   const command=dataViewCommandSchema.parse(JSON.parse(body))
+   if(command.action==="read")delete command.budgetGrid;let result=await runSheetDataView(id(1),command)
    if(result===null){const sql=await db.query(`set role authenticated;set request.jwt.claim.sub='${id(1)}';select public.workspace_data_view_command(${quote(command)})`);result=sql.code===0?{ok:true,data:JSON.parse(sql.stdout.trim())}:{ok:false,code:"denied",error:"Source unavailable"}}
    response.setHeader("Content-Type","application/json");response.end(JSON.stringify(result))
   })}}]})
@@ -40,7 +41,7 @@ describe.skipIf(!databaseUrl)("linked Sheet browser with actual SQL and controll
  it("creates, pages and refreshes a linked range, persists filters and clears revoked data",async()=>{
   const page=await browser.newPage({viewport:{width:1100,height:850}}),errors:string[]=[];page.on("pageerror",error=>errors.push(error.message));page.setDefaultTimeout(5000)
   try{
-   await page.goto(origin,{waitUntil:"domcontentloaded"});await page.getByRole("combobox",{name:"Source",exact:true}).selectOption({ label: "Linked Google Sheet…" })
+   await page.goto(origin,{waitUntil:"domcontentloaded",timeout:20000});await page.getByRole("combobox",{name:"Source",exact:true}).selectOption({ label: "Linked Google Sheet…" })
    await page.getByRole("textbox",{name:"Spreadsheet ID"}).fill("isolated-sheet-fixture")
    await page.getByRole("spinbutton",{name:"Sheet tab ID (gid)"}).fill("7");await page.getByRole("spinbutton",{name:"Column count"}).fill("2")
    await page.getByRole("textbox",{name:"View name"}).fill("Linked records")

@@ -4,8 +4,8 @@ import { workspaceAiConfig, listAiDocuments, loadAiDocument } from "@/features/w
 import { aiPlanApplicationSchema, type AiPlanTarget } from "../ai-plan-types"
 import { loadAiPlan, loadPlanObjective } from "./ai-plan-context"
 export async function quoteAiPlan(target: AiPlanTarget) {
-  const config = workspaceAiConfig()
   const actor = await loadPlanObjective(target)
+  const config = workspaceAiConfig(actor.orgId)
   // Fail before reserving credits if the plan migration is not available.
   const capability = await actor.client.rpc("read_workspace_objective_plans_v2", { p_org_id: actor.orgId })
   if (capability.error) throw new Error("AI planning is not available yet.")

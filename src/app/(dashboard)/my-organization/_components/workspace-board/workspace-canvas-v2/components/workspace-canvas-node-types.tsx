@@ -1,52 +1,43 @@
-import dynamic from "next/dynamic"
-import type { ComponentProps } from "react"
+import { CANVAS_PARTICLE_TYPE, type ParticleBody } from "@/lib/workspace-canvas/particle-placement"
+import { memo } from "react"
+import type { NodeProps, NodeTypes } from "@xyflow/react"
+
 import {
   ParticleNode,
   ParticleEdge,
 } from "@/features/workspace-particles/client"
-import {
-  WorkspaceOntologyEdge,
-  WorkspaceOntologyNode,
-} from "@/features/workspace-ontology"
 
 import {
-  WorkspaceBoardAcceleratorStepNode,
   WorkspaceBoardNode,
 } from "../../workspace-board-node"
-import { WorkspaceBoardOnboardingGuideNode } from "../../workspace-board-onboarding-guide-node"
 import { WorkspaceCanvasPersonNode } from "./workspace-canvas-person-node"
+import { WorkspaceDashboardDocumentNode } from "./workspace-dashboard-document-node"
+import { WorkspaceDashboardParticle } from "./workspace-dashboard-particle"
 import {
   WORKSPACE_CANVAS_PERSON_RELATIONSHIP_EDGE_TYPE,
   WorkspaceCanvasPersonRelationshipEdge,
 } from "./workspace-canvas-person-relationship-edges"
 
-const WorkspaceCanvasTutorialNode = dynamic<
-  ComponentProps<
-    typeof import("@/features/workspace-canvas-tutorial").WorkspaceCanvasTutorialNode
-  >
->(
-  () =>
-    import("@/features/workspace-canvas-tutorial").then(
-      (mod) => mod.WorkspaceCanvasTutorialNode
-    ),
-  {
-    loading: () => null,
-  }
-)
-
-export const WORKSPACE_CANVAS_V2_NODE_TYPES = Object.freeze({
+const particleBodies = Object.freeze({
   "workspace-particle": ParticleNode,
   workspace: WorkspaceBoardNode,
-  "accelerator-step": WorkspaceBoardAcceleratorStepNode,
-  "onboarding-guide": WorkspaceBoardOnboardingGuideNode,
   "workspace-person": WorkspaceCanvasPersonNode,
-  "workspace-tutorial": WorkspaceCanvasTutorialNode,
-  "workspace-ontology": WorkspaceOntologyNode,
+  dashboardDocument: WorkspaceDashboardDocumentNode,
+  workspaceDashboard: WorkspaceDashboardParticle,
+} satisfies Record<ParticleBody, NodeTypes[string]>)
+
+const WorkspaceCanvasParticle = memo(function WorkspaceCanvasParticle(props: NodeProps) {
+  const body = props.data.particleBody as ParticleBody
+  const Body: NodeTypes[string] = particleBodies[body]
+  return <Body {...props} type={body} />
+})
+
+export const WORKSPACE_CANVAS_V2_NODE_TYPES: Readonly<NodeTypes> = Object.freeze({
+  [CANVAS_PARTICLE_TYPE]: WorkspaceCanvasParticle,
 })
 
 export const WORKSPACE_CANVAS_V2_EDGE_TYPES = Object.freeze({
   "workspace-particle": ParticleEdge,
   [WORKSPACE_CANVAS_PERSON_RELATIONSHIP_EDGE_TYPE]:
     WorkspaceCanvasPersonRelationshipEdge,
-  "workspace-ontology": WorkspaceOntologyEdge,
 })

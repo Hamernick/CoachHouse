@@ -4,12 +4,12 @@ import {
   memo,
   startTransition,
   useCallback,
-  useEffect,
   useMemo,
   useRef,
   useState,
 } from "react"
 import { useRouter } from "next/navigation"
+import boardStyles from "./workspace-board-particle.module.css"
 
 import {
   areWorkspaceAcceleratorRuntimeSnapshotsEqual,
@@ -55,9 +55,10 @@ import { useWorkspaceCanvasOverlayDrawerRequest } from "./workspace-canvas-v2/co
 
 // eslint-disable-next-line max-lines-per-function
 export const WorkspaceBoardCard = memo(function WorkspaceBoardCard({
-  data,
+  data, organizationCanvasSelected,
 }: {
   data: WorkspaceBoardNodeData
+  organizationCanvasSelected?: boolean
 }) {
   const router = useRouter()
   const openWorkspaceDataDrawer = useWorkspaceCanvasOverlayDrawerRequest()
@@ -208,15 +209,6 @@ export const WorkspaceBoardCard = memo(function WorkspaceBoardCard({
     },
     [onAcceleratorRuntimeActionsChange]
   )
-  const handleProgramsCreateOpenChange = useCallback(
-    (open: boolean) => {
-      setProgramsCreateOpen(open)
-      if (!open) {
-        router.refresh()
-      }
-    },
-    [router]
-  )
   const handleAcceleratorRequestOpenStep = useCallback(
     ({
       step,
@@ -253,14 +245,6 @@ export const WorkspaceBoardCard = memo(function WorkspaceBoardCard({
       seed.hasAcceleratorAccess,
     ]
   )
-  const acceleratorFullscreenBaseHref = useMemo(
-    () => buildWorkspaceAcceleratorFullscreenHref({}),
-    []
-  )
-  useEffect(() => {
-    if (!seed.hasAcceleratorAccess) return
-    router.prefetch(acceleratorFullscreenBaseHref)
-  }, [acceleratorFullscreenBaseHref, router, seed.hasAcceleratorAccess])
   const acceleratorReadinessSummary = useMemo(
     () =>
       resolveWorkspaceAcceleratorReadinessSummary({
@@ -332,24 +316,30 @@ export const WorkspaceBoardCard = memo(function WorkspaceBoardCard({
     useOrganizationMapCardAction(data)
   return (
     <div
+      data-canvas-preset={data.canvasPreset}
+      onWheelCapture={data.canvasPreset ? event => {
+        if (event.ctrlKey || event.metaKey) return
+        const scroller = event.target instanceof Element
+          ? event.target.closest<HTMLElement>("[data-workspace-task-list], [data-workspace-node-part='body'], [data-slot='frame-panel-content']")
+          : null
+        if (scroller && scroller.scrollHeight > scroller.clientHeight) event.stopPropagation()
+      } : undefined}
       className={cn(
         "relative min-h-0 w-full min-w-0 origin-center transition-[box-shadow,filter,opacity,transform] duration-200",
         (cardId === "accelerator" || cardId === "deck") &&
           acceleratorRuntimeSnapshot?.isModuleViewerOpen === true &&
           "z-20",
-        cardId === "accelerator" ||
-          cardId === "deck" ||
-          cardId === "organization-overview" ||
-          cardId === "programs" ||
-          cardId === "calendar" ||
-          cardId === "fiscal-sponsorship"
-          ? "h-auto"
-          : "h-full"
+        data.canvasPreset ? boardStyles.preset :
+          cardId === "accelerator" || cardId === "deck" || cardId === "organization-overview" ||
+          cardId === "programs" || cardId === "calendar" || cardId === "fiscal-sponsorship"
+            ? "h-auto" : "h-full"
       )}
     >
       <WorkspaceCardErrorBoundary cardId={cardId}>
         {cardId === "organization-overview"
           ? renderOrganizationOverviewCard({
+              canvasSelected: organizationCanvasSelected,
+              onRemove: data.onReturnToLibrary,
               size: effectiveCardSize,
               presentationMode,
               canEdit,
@@ -403,7 +393,7 @@ export const WorkspaceBoardCard = memo(function WorkspaceBoardCard({
                 setExecutionActiveTab(
                   nextValue === "accelerator" ? "accelerator" : "roadmap"
                 ),
-              onProgramsCreateOpenChange: handleProgramsCreateOpenChange,
+              onProgramsCreateOpenChange: setProgramsCreateOpen,
               onRequestOpenAcceleratorStep: handleAcceleratorRequestOpenStep,
               onRoadmapNavigatorCollapsedChange: setRoadmapNavigatorCollapsed,
               onSizeChange,

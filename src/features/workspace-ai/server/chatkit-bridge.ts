@@ -1,7 +1,6 @@
 import "server-only"
 import { createHmac, timingSafeEqual } from "node:crypto"
-import { readFile } from "node:fs/promises"
-import { join } from "node:path"
+import { workspaceChatKitBridgeKey } from "./chatkit-bridge-key"
 
 import { env } from "@/lib/env"
 import { ACTIVE_ORGANIZATION_COOKIE } from "@/lib/organization/active-org-cookie"
@@ -27,9 +26,8 @@ export function chatKitEndpoint() {
 }
 
 async function signature(timestamp: string, purpose: string, body: string, cookie: string) {
-  const key = process.env.WORKSPACE_CHATKIT_BRIDGE_KEY ?? (local
-    ? (await readFile(join(process.cwd(), ".next/cache/chatkit-bridge.key"), "utf8")).trim() : "")
-  if (!/^[a-f0-9]{64}$/.test(key)) throw new Error("Missing ChatKit bridge key")
+  const key = workspaceChatKitBridgeKey()
+  if (!key) throw new Error("Missing ChatKit bridge key")
   return createHmac("sha256", key).update(JSON.stringify([timestamp, purpose, cookie, body])).digest("hex")
 }
 

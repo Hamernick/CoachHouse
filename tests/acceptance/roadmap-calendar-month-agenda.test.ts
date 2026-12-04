@@ -202,7 +202,7 @@ describe("roadmap calendar month agenda", () => {
       'id="site-header-actions-right"'
     )
     const calendarActionIndex = appShellHeader.indexOf(
-      "<AppShellCalendarAction"
+      "<AppShellCalendarAction", headerActionSlotIndex
     )
     const notificationsIndex = appShellHeader.indexOf("<NotificationsMenu")
 

@@ -11,6 +11,8 @@ import { readConversationTurn } from "./research-conversation"
 import { loadResearchContext, type ResearchContext } from "./research-context"
 import { ResearchRecoveryError, researchRecoveryResponse } from "./research-recovery"
 
+import { readMemoryProviderRoute } from "./conversational-memory"
+
 const headers = { "Cache-Control": "no-store" }
 const terminal = new Set(["succeeded", "failed", "canceled"])
 const runStatus = z.object({
@@ -30,17 +32,27 @@ async function previousTurn(context: ResearchContext, input: ResearchRequest, ta
   }
   const { raw, snapshot, target: previousTarget } = await readConversationTurn(context, input.parentRunId)
   const previous = raw.target.conversation
-  if (!previous || raw.target.mode !== "new_objective" || raw.target.runtime !== "bounded_responses_chat" ||
+  const memory = raw.target.mode === "new_objective" && raw.target.runtime === undefined
+    ? await readMemoryProviderRoute(input.parentRunId, target.organizationId, context.user.id, target.canvasId, "bounded_responses_chat") : null
+  if (!previous || raw.target.mode !== "new_objective" || (raw.target.runtime !== "bounded_responses_chat" && !memory) ||
       !terminal.has(snapshot.status) || previousTarget.mode !== "new_objective" ||
       previousTarget.organizationId !== target.organizationId || previousTarget.canvasId !== target.canvasId ||
       previousTarget.revision !== target.revision) throw new ResearchRecoveryError("conversation_changed")
-  const result = snapshot.result
-  if (snapshot.status === "succeeded" && (!result || !isResearchReply(result) || result.sources.length || !raw.prompt))
+  const provider = memory
+    ? memory.providerParentId ? await readConversationTurn(context, memory.providerParentId) : null
+    : { raw, snapshot }
+  if (provider && (provider.raw.target.mode !== "new_objective" || provider.raw.target.runtime !== "bounded_responses_chat"
+      || provider.raw.target.conversation?.id !== previous.id || provider.raw.target.canvasId !== target.canvasId
+      || provider.raw.target.organizationId !== target.organizationId || provider.raw.target.revision !== target.revision
+      || !terminal.has(provider.snapshot.status))) throw new ResearchRecoveryError("conversation_changed")
+  const result = provider?.snapshot.result
+  if (provider?.snapshot.status === "succeeded" && (!result || !isResearchReply(result) || result.sources.length || !provider.raw.prompt))
     throw new ResearchRecoveryError("conversation_changed")
-  const history = result && raw.prompt
-    ? [{ role: "user" as const, text: raw.prompt }, { role: "assistant" as const, text: result.summary }]
+  const history = result && provider?.raw.prompt
+    ? [{ role: "user" as const, text: provider.raw.prompt }, { role: "assistant" as const, text: result.summary }]
     : []
-  return { conversation: { id: previous.id, parentId: input.parentRunId, turn: previous.turn + 1, draftRevision: 0 }, history }
+  const historyMemory = provider?.raw.target.mode === "new_objective" ? provider.raw.target.boundedMemoryRevisions : undefined
+  return { conversation: { id: previous.id, parentId: input.parentRunId, turn: previous.turn + 1, draftRevision: 0 }, history, historyMemory }
 }
 
 export async function handleBoundedResponsesChat(request: Request, input: ResearchRequest, readRun: SnapshotReader, reportPhase?: (phase: ResearchPhase) => void) {

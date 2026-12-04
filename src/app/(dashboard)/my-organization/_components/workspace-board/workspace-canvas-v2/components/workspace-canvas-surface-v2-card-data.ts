@@ -30,6 +30,7 @@ import { buildWorkspaceCanvasV2CardDataLookup } from "./workspace-canvas-surface
 export function useWorkspaceCanvasCardDataLookup({
   allowEditing,
   presentationMode,
+  useCanvasPresets,
   acceleratorState,
   communications,
   tracker,
@@ -65,6 +66,7 @@ export function useWorkspaceCanvasCardDataLookup({
   ontologyActionRequest,
 }: {
   allowEditing: boolean
+  useCanvasPresets?: boolean
   presentationMode: boolean
   acceleratorState: WorkspaceBoardAcceleratorState
   communications: WorkspaceCommunicationsState
@@ -113,6 +115,7 @@ export function useWorkspaceCanvasCardDataLookup({
       buildWorkspaceCanvasV2CardDataLookup({
         allowEditing,
         presentationMode,
+        useCanvasPresets,
         acceleratorState,
         communications,
         tracker,
@@ -179,6 +182,7 @@ export function useWorkspaceCanvasCardDataLookup({
       ontologyRootControls,
       ontologyActionRequest,
       presentationMode,
+      useCanvasPresets,
       seed,
       tutorialStepId,
       tracker,

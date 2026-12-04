@@ -1,9 +1,10 @@
+import { documentListResponse } from "@/lib/organization/document-list-response"
 import { filterDocumentFileAudience } from "@/lib/organization/document-file-audience"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { PRIVATE_FILE_HEADERS, privateFileContentUrl, privateStorageResponse } from "@/lib/organization/private-storage-response"
 import { requireOrganizationDocumentStorage, resolveOrganizationDocumentStorageAccess } from "@/lib/organization/document-storage-access"
 import { purgeExpiredFiles } from "./file-cleanup"
-import { permanentlyPurgeDocument } from "@/features/document-editing/server"
+import { permanentlyPurgeDocument, setGeneratedDocumentTrash } from "@/features/document-editing/server"
 import { resolveOrganizationDocumentAccess } from "@/lib/organization/document-access"
 import { randomUUID } from "node:crypto"
 
@@ -45,7 +46,7 @@ export async function GET(request: NextRequest) {
       request.nextUrl.searchParams.get("organizationId")
     )
     if ("error" in access)
-      return NextResponse.json({ error: access.error }, { status: 403 })
+      return NextResponse.json({ error: access.error }, { status: "code" in access && access.code === "unavailable" ? 503 : 403 })
     supabase = access.supabase
     const { orgId, role } = access
     const expectedOrganizationId = request.nextUrl.searchParams.get("expectedOrganizationId")
@@ -105,7 +106,7 @@ export async function GET(request: NextRequest) {
       supabase
         .from("organization_document_files")
         .select(
-          "id, name, mime_type, size_bytes, storage_path, deleted_at, created_at, updated_at"
+          "id, name, mime_type, size_bytes, storage_path, deleted_at, created_by, created_at, updated_at"
         )
         .eq("org_id", orgId)
         .is("document_kind", null)
@@ -130,19 +131,20 @@ export async function GET(request: NextRequest) {
       )
     }
 
-    return NextResponse.json(
+    const readableIds = new Set((await filterDocumentFileAudience([...(files ?? []), ...(usage ?? [])], user.id)).map(row => row.id))
+    return documentListResponse(request,
       {
         hasStorageAccess: storageAccess.hasStorageAccess,
-        files: (await filterDocumentFileAudience(files ?? [], user.id)).map(fileResponse),
+        files: (files ?? []).filter(file => readableIds.has(file.id)).map(file => fileResponse(file, user.id)),
         quota: {
-          usedBytes: (await filterDocumentFileAudience(usage ?? [], user.id)).reduce(
+          usedBytes: (usage ?? []).filter(file => readableIds.has(file.id)).reduce(
             (total, file) => total + file.size_bytes,
             0
           ),
           limitBytes: storageAccess.hasStorageAccess ? QUOTA_BYTES : 0,
         },
       },
-      { status: 200, headers: PRIVATE_FILE_HEADERS }
+      PRIVATE_FILE_HEADERS
     )
   } catch (routeError: unknown) {
     return NextResponse.json(
@@ -233,7 +235,7 @@ export async function POST(request: NextRequest) {
     const buffer = Buffer.from(await file.arrayBuffer())
     const { error: uploadError } = await supabase.storage
       .from(BUCKET)
-      .upload(objectName, buffer, { contentType: mimeType })
+      .upload(objectName, buffer, { contentType: mimeType, cacheControl: "0" })
 
     if (uploadError) {
       return NextResponse.json({ error: uploadError.message }, { status: 500 })
@@ -252,7 +254,7 @@ export async function POST(request: NextRequest) {
         created_by: user.id,
       })
       .select(
-        "id, name, mime_type, size_bytes, storage_path, deleted_at, created_at, updated_at"
+        "id, name, mime_type, size_bytes, storage_path, deleted_at, created_by, created_at, updated_at"
       )
       .single<FileRow>()
 
@@ -290,7 +292,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    return NextResponse.json({ file: fileResponse(data) }, { status: 200 })
+    return NextResponse.json({ file: fileResponse(data, user.id) }, { status: 200 })
   } catch (routeError: unknown) {
     if (uploadedPath) {
       await supabase.storage
@@ -351,6 +353,11 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: storageAccess.error }, { status: 403 })
     }
 
+    if (Object.hasOwn(payload, "generatedVersionId")) {
+      const result = await setGeneratedDocumentTrash(orgId, user.id, fileId, payload.generatedVersionId, action)
+      return NextResponse.json(result.body, { status: result.status })
+    }
+
     const { data: current, error: fileError } = await loadFile(
       supabase,
       orgId,
@@ -375,7 +382,7 @@ export async function PATCH(request: NextRequest) {
       .eq("id", current.id)
       .eq("org_id", orgId)
       .select(
-        "id, name, mime_type, size_bytes, storage_path, deleted_at, created_at, updated_at"
+        "id, name, mime_type, size_bytes, storage_path, deleted_at, created_by, created_at, updated_at"
       )
       .single<FileRow>()
 
@@ -386,7 +393,7 @@ export async function PATCH(request: NextRequest) {
       )
     }
 
-    return NextResponse.json({ file: fileResponse(data) }, { status: 200 })
+    return NextResponse.json({ file: fileResponse(data, user.id) }, { status: 200 })
   } catch (routeError: unknown) {
     return NextResponse.json(
       {

@@ -24,7 +24,7 @@ export async function loadMyOrganizationProfileContext({
 
   if (error) throw supabaseErrorToError(error, "Unable to load organization setup.")
   const { profile, roadmapSections } = await projectReadableDocumentProfile(
-    cleanupOrgProfileHtml(orgRow?.profile ?? {}).nextProfile, orgId, actorId,
+    cleanupOrgProfileHtml(orgRow?.profile ?? {}).nextProfile, orgId, actorId, undefined, "omit",
   )
 
   const initialProfile = buildInitialOrganizationProfile({
@@ -33,6 +33,8 @@ export async function loadMyOrganizationProfileContext({
     profile,
     organization: orgRow ?? null,
   })
+
+  if (!roadmapSections.length) initialProfile.coreDocumentsUnavailable = true
 
   return {
     initialProfile,

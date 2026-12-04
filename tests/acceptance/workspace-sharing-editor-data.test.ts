@@ -10,6 +10,7 @@ vi.mock("@/features/workspace-sharing/server/page-context", async (original) => 
 }))
 vi.mock("@/features/workspace-particles/server", () => ({ projectStoredParticleGraphAudience: mocks.project }))
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: mocks.canvas }) }))
+vi.mock("@/lib/feature-flags", async (original) => ({ ...await original<typeof import("@/lib/feature-flags")>(), publicSharingEnabled: true }))
 const query = { gt: vi.fn().mockReturnThis(), is: vi.fn().mockReturnThis(), select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), order: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), abortSignal: mocks.read }
 const request = { workspaceId: WORKSPACE, particleId: ID(1) }
 beforeEach(() => {
@@ -24,12 +25,16 @@ beforeEach(() => {
 describe("Share editor data is scoped and bounded", () => {
   it("returns thin recent-page choices, not every page snapshot or the raw graph", async () => {
     const result = await loadWorkspacePageEditorAction(request)
-    expect(result.ok).toBe(true)
+    expect(result).toMatchObject({ ok: true, value: { organization: { name: "Table" } } })
     expect(query.select).toHaveBeenCalledWith("id,title,visibility,particle_ids")
     expect(query.eq).toHaveBeenCalledWith("org_id", WORKSPACE)
     expect(query.limit).toHaveBeenCalledWith(50)
     expect(JSON.stringify(result)).not.toContain("private@example.com")
     expect(JSON.stringify(result)).not.toContain('"graph"')
+  })
+  it("keeps ordinary publishing available when the expiry column is missing", async () => {
+    mocks.read.mockResolvedValueOnce({ data: [], error: null }).mockResolvedValueOnce({ data: null, error: { code: "42703" } })
+    expect(await loadWorkspacePageEditorAction(request)).toMatchObject({ ok: true, value: { publishingEnabled: true, expirySupported: false } })
   })
   it("rejects forged/cross-workspace context before reading page/source data", async () => {
     expect(await loadWorkspacePageEditorAction({ ...request, workspaceId: ID(99) })).toMatchObject({ ok: false, code: "scope", uncertain: false })
@@ -78,9 +83,11 @@ describe("saved sharing sources resolve exactly one live canvas", () => {
     const { createClient } = await import("@supabase/supabase-js")
     const supabase = createClient<import("@/lib/supabase").Database>("https://fixture.invalid", "fixture")
     const result = (data: unknown) => ({ select: () => ({ eq: () => ({ abortSignal: () => ({ maybeSingle: async () => ({ data, error: null }) }) }) }) })
-    const from = vi.fn()
-    from.mockImplementation((table: string) => result(table === "organizations"
-      ? { profile: { name: "Table" }, public_slug: "table", updated_at: NOW } : { state }))
+    mocks.canvas.mockImplementation((name: string, args: { p_canvas_ids: string[] }) =>
+      name === "read_workspace_canvas_projection"
+        ? { abortSignal: async () => ({ data: { state }, error: null }) }
+        : Promise.resolve({ data: args.p_canvas_ids, error: null }))
+    const from = vi.fn(() => result({ profile: { name: "Table" }, public_slug: "table", updated_at: NOW }))
     vi.spyOn(supabase, "from").mockImplementation(from)
     return loadSavedPageSources({ actorId: WORKSPACE, orgId: WORKSPACE, supabase }, canvasId)
   }
@@ -141,10 +148,14 @@ describe("source-independent shared-page recovery", () => {
     const { loadWorkspacePageManagementAction: manage } = await import("@/features/workspace-sharing/directory-actions")
     mocks.page.mockResolvedValue({ id: ID(12), org_id: WORKSPACE, canvas_id: ID(70), link_id: ID(15), revision: 2,
       title: "Saved page", description: "", particle_ids: [ID(1)], visibility: "private", published_snapshot: null,
-      guest_snapshot: { private: "never return raw grant snapshot" }, published_at: null, created_at: NOW, updated_at: NOW,
+      guest_snapshot: { version: 1, brand: { name: "Guest version", organizationSlug: "guest-version" }, title: "Guests", description: "", items: [
+        { id: ID(1), title: "never return guest question title", content: { kind: "form", intakeVersionId: ID(80),
+          definition: { questions: [{ id: ID(90), type: "text", label: "never return guest question", required: true }] } } },
+        { id: ID(2), title: "never return other item", content: { kind: "text" } },
+      ] }, published_at: null, created_at: NOW, updated_at: NOW,
       last_operation_hash: "never return receipt" })
     const result = await manage({ pageId: ID(12) })
-    expect(result).toMatchObject({ ok: true, value: { canvasId: ID(70), guestSharingReady: true } })
+    expect(result).toMatchObject({ ok: true, value: { canvasId: ID(70), guestSharingReady: true, guestFormVersions: { [ID(1)]: ID(80) } } })
     expect(JSON.stringify(result)).not.toContain("never return")
     expect(mocks.page).toHaveBeenCalledWith(expect.objectContaining({ orgId: WORKSPACE }), ID(12))
     expect(mocks.sources).not.toHaveBeenCalled()

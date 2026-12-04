@@ -1,6 +1,7 @@
 "use client"
 
-import { useRef } from "react"
+import { OrganizationSearchSlot } from "@/components/global-search/global-search-triggers"
+import { useContext, useRef } from "react"
 import ArrowUpRight from "lucide-react/dist/esm/icons/arrow-up-right"
 import ImagePlus from "lucide-react/dist/esm/icons/image-plus"
 import { cn } from "@/lib/utils"
@@ -286,7 +287,8 @@ export function OrgProfileHeaderActions({
   onSave,
 }: OrgProfileHeaderActionsProps) {
   const inWindowHeader = useWorkspaceWindowHeader()
-  if (!canEdit && (!publicLink || editMode)) return null
+  const registerSearch = useContext(OrganizationSearchSlot)
+  if (!registerSearch && !canEdit && (!publicLink || editMode)) return null
 
   return (
     <WorkspaceWindowHeaderPortal>
@@ -311,6 +313,7 @@ export function OrgProfileHeaderActions({
             </Link>
           </Button>
         ) : null}
+        {registerSearch && <span ref={registerSearch} className="inline-flex shrink-0 empty:hidden" />}
         {canEdit ? (
           editMode ? (
             <>

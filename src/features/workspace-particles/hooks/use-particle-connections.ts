@@ -4,11 +4,9 @@ import { useCallback, useMemo, useRef, useState, type RefObject } from "react"
 import type { Connection, Edge, ReactFlowInstance } from "@xyflow/react"
 import { toast } from "@/lib/toast"
 import {
-  buildParticleInsertion,
   buildParticleLink,
   type ParticleLinkInput,
 } from "../lib/connection-editing"
-import { particleRegistry } from "../lib/particle-registry"
 import type {
   ParticleConnection,
   ParticleGraph,
@@ -194,58 +192,6 @@ export function useParticleConnections(input: Input) {
       }, "Disconnected. You can undo this change."),
     [perform]
   )
-  const insert = useCallback(
-    (id: string, expectedRevision: number) =>
-      perform((graph) => {
-        const edge = graph.connections.find((item) => item.id === id)
-        if (!edge || edge.revision !== expectedRevision)
-          return {
-            ok: false,
-            code: "conflict",
-            error:
-              "This connection changed. Review it before inserting a step.",
-          }
-        const source = graph.particles.find((item) => item.id === edge.source)
-        const target = graph.particles.find((item) => item.id === edge?.target)
-        if (!source || !target)
-          return {
-            ok: false,
-            code: "invalid",
-            error: "This connection is no longer available.",
-          }
-        const instance = latest.current.flow.current
-        const width =
-          instance?.getInternalNode(source.id)?.measured.width ??
-          particleRegistry[source.type].width
-        const sourceHeight =
-          instance?.getInternalNode(source.id)?.measured.height ?? 320
-        const targetHeight =
-          instance?.getInternalNode(target.id)?.measured.height ?? 320
-        const gap = target.position.x - source.position.x - width
-        const position =
-          gap >= 440
-            ? {
-                x: source.position.x + width + (gap - 280) / 2,
-                y: (source.position.y + target.position.y) / 2,
-              }
-            : {
-                x: source.position.x + width + 80,
-                y:
-                  Math.max(
-                    source.position.y + sourceHeight,
-                    target.position.y + targetHeight
-                  ) + 80,
-              }
-        return buildParticleInsertion(graph, id, {
-          id: crypto.randomUUID(),
-          linkId: crypto.randomUUID(),
-          type: "activity",
-          now: new Date().toISOString(),
-          position,
-        })
-      }, "Resource inserted. Existing positions were preserved."),
-    [perform]
-  )
   return useMemo(
     () => ({
       preview:
@@ -255,7 +201,6 @@ export function useParticleConnections(input: Input) {
       valid,
       connect,
       disconnect,
-      insert,
       message,
     }),
     [
@@ -264,7 +209,6 @@ export function useParticleConnections(input: Input) {
       valid,
       connect,
       disconnect,
-      insert,
       message,
     ]
   )

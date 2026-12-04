@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react"
+import { ParticleCard } from "@/features/workspace-particles/components/particle-card"
+import { ParticleLibraryDragProvider } from "@/features/workspace-particles/client"
+import { WorkComposerContext } from "@/components/workspace/work-composer-context"
+import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react"
 import { createRoot } from "react-dom/client"
 import { SidebarProvider } from "../../../src/components/ui/sidebar"
 import { WorkspaceChatNavigationProvider, WorkspaceChatSidebarSlot } from "../../../src/features/workspace-ai/components/chat-sidebar"
@@ -12,6 +15,25 @@ import "../../../src/app/globals.css"
 function subscribe(listener: () => void) {
   window.addEventListener("popstate", listener)
   return () => window.removeEventListener("popstate", listener)
+}
+
+function SavedCanvas({ organizationId, children }: { organizationId: string; children: ReactNode }) {
+  const [host, setHost] = useState<HTMLElement | null>(null)
+  const [particles, setParticles] = useState<Particle[]>([])
+  useEffect(() => { void fetch("/__fixture/board").then(r => r.json()).then(setParticles) }, [])
+  return <WorkComposerContext.Provider value={{ particles }}>
+    <ParticleLibraryDragProvider workspaceId={organizationId} scopeKey={organizationId} canvas={host} onPlace={async request => {
+      const response = await fetch("/__fixture/board", { method: "POST", body: JSON.stringify(request) })
+      if (!response.ok) return false
+      setParticles(await response.json())
+      return true
+    }}>
+      {children}
+      <aside ref={setHost} aria-label="Shared canvas">
+        {particles.map(particle => <ParticleCard key={particle.id} controls={false} data={{ particle, editable: true, onOpen() {}, onEdit() {} }} />)}
+      </aside>
+    </ParticleLibraryDragProvider>
+  </WorkComposerContext.Provider>
 }
 
 function ChatFixture() {
@@ -35,6 +57,8 @@ function ChatFixture() {
     history.pushState(null, "", next)
     window.dispatchEvent(new PopStateEvent("popstate"))
   }
+  const chat = <WorkspaceChatKit userId={staff ? scope.userId : organizationId} organizationId={organizationId}
+        revision={0} canvasId={null} disabled={false} onWorkAdded={fundingWork ? refreshWork : undefined} />
   return <SidebarProvider><WorkspaceChatNavigationProvider>
     <aside className="w-52 shrink-0" aria-label="App sidebar"><WorkspaceChatSidebarSlot /></aside>
     <main className="w-full max-w-xl">
@@ -43,8 +67,7 @@ function ChatFixture() {
         <button onClick={() => switchTo(creditOrg, true)}>Secondary workspace</button>
         <button onClick={() => switchTo(organizationId, false)}>Switch account</button>
       </nav>
-      <WorkspaceChatKit userId={staff ? scope.userId : organizationId} organizationId={organizationId}
-        revision={0} canvasId={null} disabled={false} onWorkAdded={fundingWork ? refreshWork : undefined} />
+      {params.has("shared-canvas") ? <SavedCanvas organizationId={organizationId}>{chat}</SavedCanvas> : chat}
       {fundingWork && <WorkSidebar particles={work} openIds={[]} onToggle={() => {}} onPreview={() => {}} />}
     </main>
   </WorkspaceChatNavigationProvider></SidebarProvider>

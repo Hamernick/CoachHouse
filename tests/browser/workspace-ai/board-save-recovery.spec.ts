@@ -23,6 +23,8 @@ test("a dropped card keeps its position through failed saves, retry, reload and 
   expect(commits).toBe(0)
   await retry.click()
   await expect.poll(() => commits).toBe(1)
+  await page.waitForTimeout(750) // A confirmed layout must stay clean past the autosave debounce.
+  expect(layoutAttempts).toBe(2)
   await page.reload()
   await expect(page.locator("output")).toHaveText(String(start + 30))
   await move.click()

@@ -122,12 +122,16 @@ describe("composer context evidence",()=>{
     const response = await executeChatKitTurn(new Request("https://workspace.test/execute", { method: "POST", headers, body: raw }))
     await response.text()
     expect(await dispatch.mock.calls[0][0].json()).toMatchObject({ prompt: body.turn.prompt, context: body.turn.context })
-    for (const [parent, expectedStatus] of [[ID(99), 409], [null, 200]] as const) {
+    for (const parent of [ID(99), null]) {
      const approved = JSON.stringify({ ...body.turn, quote: { ...body.turn.quote, approvalParent: parent, embeddingApproval: "fixture" } })
      const signed = await bridgeHeaders("execute", approved, "")
      const reply = await executeChatKitTurn(new Request("https://workspace.test/execute", { method: "POST", headers: signed, body: approved }))
-     expect(reply.status).toBe(expectedStatus)
-     await reply.text()
+     expect(reply.status).toBe(200)
+     const event = JSON.parse((await reply.text()).trim())
+     if (parent) {
+      expect(event).toEqual({ admissionDenied: "conversation_changed" })
+      expect(dispatch).toHaveBeenCalledTimes(1)
+     }
     }
     expect(dispatch).toHaveBeenCalledTimes(2)
     const approved = await dispatch.mock.calls[1][0].json()

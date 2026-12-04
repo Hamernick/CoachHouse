@@ -1,8 +1,10 @@
+import { isSearchableCsv } from "../lib/knowledge-availability"
 import { researchSelectedPlan } from "./research-selected-plan"
 import "server-only"
 import { readKnowledgeTableAnalysis } from "./knowledge-table-analysis"
 import { validateKnowledgeToolResult } from "../lib/knowledge-tool-contract"
 import { projectKnowledgePerson } from "./knowledge-person"
+import { isDriveKnowledgeRecord } from "./knowledge-drive"
 import { knowledgeReadFailure } from "./knowledge-failure"
 import { knowledgeSearchSchema, knowledgeReadSchema, type KnowledgeRecord, type ResearchSource, type KnowledgeEvidence } from "../research-types"
 import { searchKnowledge } from "../lib/research-contract"
@@ -65,10 +67,30 @@ export function createKnowledgeTools(context: ResearchContext, signal?: AbortSig
         if (documentRetrieval && (documentRetrieval.scope.actorId !== current.user.id || documentRetrieval.scope.organizationId !== current.target.organizationId || documentRetrieval.scope.canvasId !== current.canvasId))
           throw new Error("Document retrieval scope changed.")
         const documentRecords = new Map<string,KnowledgeRecord>()
+        const lexicalDocumentIds = new Set<string>()
         let pdfWindow: Awaited<ReturnType<typeof searchPdfWindowKnowledge>>["coverage"] | undefined
         let uploads: Awaited<ReturnType<typeof discoverUploads>>["coverage"] | undefined
+        // One actor/canvas index revision covers all requested kinds, including
+        // mixed searches. Avoid concurrent whole-index replacements.
+        const passageRank = new Map<KnowledgeRecord,number>()
+        let indexed: ReturnType<typeof searchDocumentKnowledge> | undefined
+        const indexedHits = (kind: "particle" | "document") => {
+          if (!documentRetrieval || input.uploadCursor || input.pdfWindow
+            || (kind === "particle" && !documentRetrieval.sourceIds(["particle"]).length)) return Promise.resolve([])
+          indexed ??= searchDocumentKnowledge(current,input.query,documentRetrieval,freshness,signal,input.documentMode ?? "hybrid",kinds)
+          return indexed.then(hits => hits.filter((hit, rank) => {
+            passageRank.set(hit.excerpt, rank)
+            return hit.record.kind === kind
+          }))
+        }
         const loaded=await Promise.allSettled(kinds.map(async kind => {
           if (input.uploadCursor && kind !== "document") return []
+          if (kind === "particle") {
+            const [matched, hits] = await Promise.all([load(kind,input.query), indexedHits(kind)])
+            const found = new Set(hits.map(hit => hit.record.id))
+            return [...hits.map(hit => { documentRecords.set(hit.record.id,hit.record); return hit.excerpt }),
+              ...matched.filter(record => !found.has(record.id))]
+          }
           if (kind !== "document") return load(kind,input.query)
           if (input.pdfWindow) {
             const selected = await searchPdfWindowKnowledge(current,input.pdfWindow,input.query,freshness,signal)
@@ -77,18 +99,34 @@ export function createKnowledgeTools(context: ResearchContext, signal?: AbortSig
           }
           const discovery = await discoverUploads(current,input.query,JSON.stringify({query:input.query,kinds:[...kinds].sort(),mode:input.documentMode ?? "hybrid"}),input.uploadCursor)
           const matched = input.uploadCursor ? [] : await load(kind,input.query)
-          const native = documentRetrieval && !input.uploadCursor ? await searchDocumentKnowledge(current,input.query,documentRetrieval,freshness,signal,input.documentMode ?? "hybrid") : []
-          const hits = [...native,...discovery.hits]
+          const native = await indexedHits(kind)
+          const indexedIds = new Set(native.map(hit => hit.record.id))
+          const hits = [...native,...discovery.hits.filter(hit => !indexedIds.has(hit.record.id))]
           const hitIds = new Set(hits.map(hit => hit.record.id))
           uploads = discovery.coverage
+          const metadata = matched.filter(record => {
+            if (record.id.startsWith("file:")) return false
+            if (!documentRetrieval) return true
+            if (input.documentMode !== "keyword" || !record.id.startsWith("document:") || isDriveKnowledgeRecord(record) || documentRetrieval.accepts(record)) return false
+            lexicalDocumentIds.add(record.id)
+            return true
+          })
           return [...hits.map(hit => { documentRecords.set(hit.record.id,hit.record); return hit.excerpt }),
-            ...[...discovery.metadata,...matched.filter(record => !record.id.startsWith("file:") && !documentRetrieval)]
+            ...[...discovery.metadata,...metadata]
               .filter(record => !hitIds.has(record.id))]
         }))
         const records=loaded.flatMap(value=>value.status === "fulfilled"?value.value:[])
         const unavailableKinds=kinds.filter((_,index)=>loaded[index].status === "rejected")
         const documentHits = records.filter(record => record.excerptLocation)
+          .sort((left,right) => (passageRank.get(left) ?? Infinity) - (passageRank.get(right) ?? Infinity))
         const ranked = [...documentHits, ...searchKnowledge(records.filter(record => !record.excerptLocation),input.query)].slice(0,8)
+        // Reopen newly discoverable native sources before disclosing their match.
+        // Ranking terms never enter the tool response or the source fingerprint.
+        const newlyRanked = ranked.filter(item => !item.excerptLocation && (item.rankingTerms || lexicalDocumentIds.has(item.id)))
+        if (newlyRanked.length) {
+          const currentLoad = knowledgeLoader(await freshness.context())
+          await Promise.all(newlyRanked.map(item => freshness.read(currentLoad, records.find(record => record.id === item.id)!)))
+        }
         const results = ranked.map(item => {
           const full = item.excerptLocation ? item : records.find(record => record.id === item.id)!
           const disclosed = knowledgeDisclosure(item, "search", 480)
@@ -101,7 +139,8 @@ export function createKnowledgeTools(context: ResearchContext, signal?: AbortSig
         result = { ...envelope, results, unavailableKinds, limit:8, ...(uploads ? {uploads} : {}), ...(pdfWindow ? {pdfWindow} : {}), note: input.pdfWindow
           ? "Selected PDF window only. Matching excerpts are not full review; other text, outside pages and no-text pages remain unread. No match does not establish absence. Read matching local offsets with the same pdfStartPage."
           : kinds.includes("document")
-          ? `${documentRetrieval && !input.uploadCursor ? `${input.documentMode ?? "hybrid"} document search: up to 5 qualified native sources. ` : ""}Uploads: extracted-source page counts, not full-text review. Unread includes failures; unreadPriorPages includes skips. Cursors are single-use/run. Traversal is not a snapshot; missing hits never prove absence.`
+          ? `${documentRetrieval && !input.uploadCursor ? `${input.documentMode ?? "hybrid"} document search: up to 5 explicitly qualified sources. ` : ""}Uploads: extracted-source page counts, not full-text review. Unread includes failures; unreadPriorPages includes skips. Cursors are single-use/run. Traversal is not a snapshot; missing hits never prove absence.`
+          : indexed ? "Bounded hybrid or keyword search of explicitly qualified plan summaries. Other matches use keywords."
           : "Bounded keyword search. Refine query if needed. A filename match is not evidence of its contents." }
       } else if(name === "read_workspace") {
         const input = knowledgeReadSchema.parse(args)
@@ -130,8 +169,8 @@ export function createKnowledgeTools(context: ResearchContext, signal?: AbortSig
               return disclosed
             }
             const detail=record.kind === "person" ? projectKnowledgePerson(record,input.personFields) : await readKnowledgeFile(current,record,freshness.fileCache,signal,ranges.find(range => range.id === id)?.pdfStartPage ?? undefined)
-            if (ranges.some(range => range.id === id) && !id.startsWith("document:") && !detail.fileText && detail.contentAvailable)
-              throw new Error("Ranges require supported TXT, Markdown, DOCX or PDF text.")
+            if (ranges.some(range => range.id === id) && !id.startsWith("document:") && !detail.fileText && !(isSearchableCsv(detail.file) && !detail.contentTruncated) && detail.contentAvailable)
+              throw new Error("This file does not support text ranges.")
             signal?.throwIfAborted()
             if (detail.contactFields) freshness.observeContact(record,detail.contactFields)
             else freshness.observe(record,detail)

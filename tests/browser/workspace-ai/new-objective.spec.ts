@@ -37,7 +37,7 @@ const state = async (page: Page) => JSON.parse(await page.getByTestId("revision-
 async function generate(page: Page) {
   await page.getByRole("textbox", { name: "Plan an objective or search Particles" }).fill("Open a community garden")
   await page.getByRole("button", { name: "Generate plan", exact: true }).click()
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeEnabled()
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toBeEnabled()
 }
 
 test("blank board previews, recovers and saves one pending plan; owner reviews and edits", async ({ page }) => {
@@ -49,9 +49,9 @@ test("blank board previews, recovers and saves one pending plan; owner reviews a
   await page.reload()
   await page.getByRole("textbox", { name: "Plan an objective or search Particles" }).fill("Open a community garden")
     await page.getByRole("textbox", { name: "Plan an objective or search Particles" }).press("Enter")
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeEnabled()
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toBeEnabled()
   expect(runs.size).toBe(1)
-  await page.getByRole("button", { name: "Add to board", exact: true }).click()
+  await page.getByRole("button", { name: "Add whole plan to canvas", exact: true }).click()
   await expect(page.getByRole("form", { name: "Plan a new objective" })).toHaveCount(0)
   await expect(page.getByRole("textbox", { name: "Plan an objective or search Particles" })).toBeFocused()
   const saved = await state(page), objective = saved.particles.find((p: { type: string }) => p.type === "objective")
@@ -96,7 +96,7 @@ test("member staging keeps approval separate; concurrent board edits block stale
   await page.getByRole("button", { name: "Use member role" }).click()
   await generate(page)
   await page.getByRole("button", { name: "Add unrelated note" }).click()
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeDisabled()
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toBeDisabled()
   expect((await state(page)).particles.map((p: { type: string }) => p.type)).toEqual(["activity"])
 })
 
@@ -126,7 +126,7 @@ test("composer hands off the exact objective without spending; save clears it an
   expect(runs.size).toBe(0)
   expect((await state(page)).particles).toEqual([])
   await page.getByRole("button", { name: "Generate plan", exact: true }).click()
-  await page.getByRole("button", { name: "Add to board", exact: true }).click()
+  await page.getByRole("button", { name: "Add whole plan to canvas", exact: true }).click()
   await expect(input).toBeEnabled()
   await expect(input).toBeEmpty()
   await expect(input).toBeFocused()
@@ -193,11 +193,11 @@ test("edit preview, recheck sources, keep edits after failed save, then persist 
   await page.getByRole("button", { name: "Review changes", exact: true }).click()
   await expect(page.getByText("After: Call the site owner", { exact: true })).toBeVisible()
   await page.evaluate(() => localStorage.setItem("revision-fail-next-save", "1"))
-  await page.getByRole("button", { name: "Add to board", exact: true }).click()
+  await page.getByRole("button", { name: "Add whole plan to canvas", exact: true }).click()
   await page.getByRole("button", { name: "Check status", exact: true }).click()
   await expect(page.getByText("Neighbors garden", { exact: true })).toBeVisible()
   await expect(page.getByRole("button", { name: "Edit preview", exact: true })).toHaveCount(0)
-  await page.getByRole("button", { name: "Add to board", exact: true }).click()
+  await page.getByRole("button", { name: "Add whole plan to canvas", exact: true }).click()
   await expect.poll(async () => (await state(page)).particles.length).toBe(3)
   await page.reload()
   const saved = await state(page)
@@ -216,7 +216,7 @@ test("blank edits cannot save; explicit discard preserves the original run and l
   await generate(page)
   await page.getByRole("button", { name: "Edit preview", exact: true }).click()
   await page.getByRole("textbox", { name: "Plan title", exact: true }).fill("   ")
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeDisabled()
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toBeDisabled()
   await expect(page.getByRole("alert")).toHaveText("Give the plan and each item a title.")
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.getByRole("button", { name: "Close", exact: true }).click()
@@ -231,7 +231,7 @@ test("confirmed application clears the old edit draft before the next run", asyn
   await page.getByRole("button", { name: "Edit preview", exact: true }).click()
   await page.getByRole("textbox", { name: "Plan title", exact: true }).fill("Previously submitted edits")
   await page.evaluate(() => localStorage.setItem("revision-fail-next-save", "1"))
-  await page.getByRole("button", { name: "Add to board", exact: true }).click()
+  await page.getByRole("button", { name: "Add whole plan to canvas", exact: true }).click()
   await page.route("**/__fixture/revision-read", route => route.fulfill({ json: { run: { version: 1, resultRevision: 1, applicability: "already_applied", id: route.request().postDataJSON().id, credits: null, status: "succeeded", result: null, appliedObjectiveId: "00000000-0000-4000-8000-000000000999" } } }))
   await page.getByRole("button", { name: "Check status", exact: true }).click()
   await expect(page.getByText("Proposal already added. Reload the workspace to see it.", { exact: true })).toBeVisible()
@@ -255,7 +255,7 @@ test("edit prerequisites with keyboard, recover a cycle, then save and reload th
   const first = page.getByRole("group", { name: "Prerequisites for item 1", exact: true }).getByRole("checkbox", { name: "Arrange volunteers" })
   await first.focus(); await first.press("Space")
   await expect(page.getByRole("alert")).toContainText("cycle")
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeDisabled()
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toBeDisabled()
   expect((await state(page)).particles).toEqual([])
   await page.locator("summary").filter({ hasText: "Prerequisites (1)" }).last().click()
   await page.getByRole("group", { name: "Prerequisites for item 2", exact: true }).getByRole("checkbox", { name: "Confirm the site" }).uncheck()
@@ -266,7 +266,7 @@ test("edit prerequisites with keyboard, recover a cycle, then save and reload th
   await page.getByRole("button", { name: "Review changes", exact: true }).click()
   await expect(page.getByText("After: Arrange volunteers", { exact: true })).toBeVisible()
   await expect(page.getByText("After: Confirm the site", { exact: true })).toHaveCount(0)
-  await page.getByRole("button", { name: "Add to board", exact: true }).click()
+  await page.getByRole("button", { name: "Add whole plan to canvas", exact: true }).click()
   await expect.poll(async () => (await state(page)).particles.length).toBe(3)
   await page.reload()
   const saved = await state(page)
@@ -293,7 +293,7 @@ test("add and remove preview items, undo connections, then save and reload witho
   await page.getByRole("button", { name: "Add item", exact: true }).click()
   const added = page.getByRole("textbox", { name: "Item 2 title", exact: true })
   await expect(added).toBeFocused()
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeDisabled()
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toBeDisabled()
   await added.fill("Prepare supplies")
   await page.getByRole("textbox", { name: "Item 2 details", exact: true }).fill("Our team will gather materials.")
   await page.locator("summary").last().click()
@@ -308,7 +308,7 @@ test("add and remove preview items, undo connections, then save and reload witho
   await page.getByRole("button", { name: "Review changes", exact: true }).click()
   await expect(page.getByText("Confirm the site", { exact: true })).toHaveCount(0)
   await expect(page.getByText("Prepare supplies", { exact: true })).toBeVisible()
-  await page.getByRole("button", { name: "Add to board", exact: true }).click()
+  await page.getByRole("button", { name: "Add whole plan to canvas", exact: true }).click()
   await expect.poll(async () => (await state(page)).particles.length).toBe(3)
   await page.reload()
   const saved = await state(page)
@@ -329,10 +329,10 @@ test("empty preview stays editable and can recover with a manual item", async ({
   await page.getByRole("button", { name: "Remove item 1", exact: true }).click()
   await page.getByRole("button", { name: "Remove item 1", exact: true }).click()
   await expect(page.getByRole("alert")).toHaveText("Keep at least one item in this preview.")
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeDisabled()
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toBeDisabled()
   await page.getByRole("button", { name: "Add item", exact: true }).click()
   await page.getByRole("textbox", { name: "Item 1 title", exact: true }).fill("Start with a team meeting")
-  await page.getByRole("button", { name: "Add to board", exact: true }).click()
+  await page.getByRole("button", { name: "Add whole plan to canvas", exact: true }).click()
   await expect.poll(async () => (await state(page)).particles.length).toBe(2)
 })
 
@@ -346,7 +346,7 @@ test("edit decision branches, recover invalid labels, and save conditional links
   const yes = page.getByRole("textbox", { name: "Outcome 1", exact: true })
   await yes.fill("Unavailable")
   await expect(page.getByRole("alert")).toHaveText("Give each outcome a distinct label.")
-  await expect(page.getByRole("button", { name: "Add to board", exact: true })).toBeDisabled()
+  await expect(page.getByRole("button", { name: "Add whole plan to canvas", exact: true })).toBeDisabled()
   await yes.fill("Confirmed")
   const first = page.getByRole("group", { name: "Next items for outcome 1", exact: true })
   await first.getByRole("checkbox", { name: "Resolve Priority Evidence Gaps" }).uncheck()
@@ -363,7 +363,7 @@ test("edit decision branches, recover invalid labels, and save conditional links
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.getByRole("button", { name: "Review changes", exact: true }).click()
   await expect(page.getByText("Confirmed", { exact: true })).toBeVisible()
-  await page.getByRole("button", { name: "Add to board", exact: true }).click()
+  await page.getByRole("button", { name: "Add whole plan to canvas", exact: true }).click()
   await expect.poll(async () => (await state(page)).particles.length).toBe(3)
   await page.reload()
   const saved = await state(page)
@@ -397,7 +397,7 @@ test("edit decision branches, recover invalid labels, and save conditional links
 test("dragging a generated plan preserves connections and canvas coordinates across reload", async ({ page }) => {
   const runs = await setup(page)
   await generate(page)
-  const add = page.getByRole("button", { name: "Add to board", exact: true })
+  const add = page.getByRole("button", { name: "Add whole plan to canvas", exact: true })
   await expect(add).toHaveAttribute("draggable", "true")
   await add.dragTo(page.getByTestId("research-drop-canvas").locator(".react-flow__pane"), { targetPosition: { x: 120, y: 180 } })
   await expect.poll(async () => (await state(page)).particles.length).toBe(3)
@@ -415,10 +415,10 @@ test("an interrupted Add keeps the preview and retries without generating again"
   const runs = await setup(page)
   await generate(page)
   await page.evaluate(() => localStorage.setItem("revision-fail-next-save", "1"))
-  await page.getByRole("button", { name: "Add to board", exact: true }).click()
+  await page.getByRole("button", { name: "Add whole plan to canvas", exact: true }).click()
   await expect(page.getByText("Plan was not confirmed. Retry adding it to check the saved result.")).toBeVisible()
   expect((await state(page)).particles).toHaveLength(0)
-  await page.getByRole("button", { name: "Add to board", exact: true }).click()
+  await page.getByRole("button", { name: "Add whole plan to canvas", exact: true }).click()
   await expect.poll(async () => (await state(page)).particles.length).toBe(3)
   expect(runs.size).toBe(1)
 })
@@ -426,7 +426,7 @@ test("an interrupted Add keeps the preview and retries without generating again"
 test("canceling a generated-plan drag does not add anything", async ({ page }) => {
   await setup(page)
   await generate(page)
-  const add = page.getByRole("button", { name: "Add to board", exact: true })
+  const add = page.getByRole("button", { name: "Add whole plan to canvas", exact: true })
   const transfer = await page.evaluateHandle(() => new DataTransfer())
   await add.dispatchEvent("dragstart", { dataTransfer: transfer })
   await add.dispatchEvent("dragend", { dataTransfer: transfer })
@@ -455,7 +455,7 @@ test("Add places a plan clear of the anchored chat and reveals its root without 
   await page.getByRole("textbox", { name: "Plan an objective or search Particles" }).press("Enter")
   await generate(page)
   const viewport = page.locator(".react-flow__viewport")
-  await page.getByRole("button", { name: "Add to board", exact: true }).click()
+  await page.getByRole("button", { name: "Add whole plan to canvas", exact: true }).click()
   await expect.poll(async () => (await state(page)).particles.length).toBe(3)
   const saved = await state(page), objective = saved.particles.find((p: { type: string }) => p.type === "objective")
   const root = page.locator(`[data-id="${objective.id}"]`)
@@ -617,11 +617,8 @@ for (const touch of [false, true]) {
       await setup(page, false, false, undefined, true)
       const input = page.getByRole("textbox", { name: "Plan an objective or search Particles" })
       await input.fill("Keep this draft when returning")
-      await page.locator("main").evaluate(el => {
-        el.setAttribute("data-workspace-top-navigation", "true")
-        el.style.position = "relative"
-        el.style.zIndex = "10"
-      })
+      // Mark the obstacle without changing the canvas chat’s positioning ancestor.
+      await page.locator("main").evaluate(el => el.setAttribute("data-workspace-top-navigation", "true"))
       const pan = async (x: number, y: number) => {
         await page.mouse.move(1040, 780)
         await page.mouse.down()
@@ -646,6 +643,14 @@ for (const touch of [false, true]) {
       expect(origin.y).toBeCloseTo(0, 0)
       const header = (await page.locator("main").boundingBox())!
       expect(position.x + position.width <= header.x || position.x >= header.x + header.width || position.y + position.height <= header.y || position.y >= header.y + header.height).toBe(true)
+      async function expectEdgeGap() {
+        const surface = (await page.locator(".workspace-layout-surface").boundingBox())!
+        const arrow = (await button.boundingBox())!
+        const gap = Math.min(arrow.x - surface.x, arrow.y - surface.y,
+          surface.x + surface.width - arrow.x - arrow.width, surface.y + surface.height - arrow.y - arrow.height)
+        expect(gap).toBeCloseTo(4, 0)
+      }
+      await expectEdgeGap()
       const expectStationary = async () => {
         await expect.poll(async () => {
           const current = (await dock.boundingBox())!
@@ -676,6 +681,7 @@ for (const touch of [false, true]) {
       }
       await button.focus()
       await expect(label).toHaveCSS("opacity", "1")
+      await expectEdgeGap()
       await expectStationary()
       if (touch) {
         await expect(control).toHaveCSS("transition-duration", "0s")

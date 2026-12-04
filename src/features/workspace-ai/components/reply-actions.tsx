@@ -1,16 +1,27 @@
 "use client"
 
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode } from "react"
+import { createPortal } from "react-dom"
 import CheckIcon from "lucide-react/dist/esm/icons/check"
+import SquarePlusIcon from "lucide-react/dist/esm/icons/square-plus"
+import LoaderCircle from "lucide-react/dist/esm/icons/loader-circle"
 import CopyIcon from "lucide-react/dist/esm/icons/copy"
 import { MessageFooter } from "@/components/ui/message"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 
+// Worksheet editors own their drafts while their actions live in the enclosing reply footer.
+export const ReplyActionTarget = createContext<HTMLSpanElement | null>(null)
+
+export function WorksheetReplyActions({ children }: { children: ReactNode }) {
+  const target = useContext(ReplyActionTarget)
+  return target ? createPortal(children, target) : null
+}
+
 export function ReplyAction({ label, tooltip = label, children, ...props }: {
   label: string
   tooltip?: string
-} & Pick<ComponentProps<typeof Button>, "children" | "onClick" | "disabled" | "aria-describedby">) {
+} & Pick<ComponentProps<typeof Button>, "children" | "onClick" | "disabled" | "aria-describedby" | "aria-expanded" | "aria-controls" | "aria-haspopup" | "popoverTarget" | "ref">) {
   return <Tooltip>
     <TooltipTrigger asChild>
       <Button type="button" size="icon" variant="ghost" aria-label={label}
@@ -20,6 +31,16 @@ export function ReplyAction({ label, tooltip = label, children, ...props }: {
     </TooltipTrigger>
     <TooltipContent>{tooltip}</TooltipContent>
   </Tooltip>
+}
+
+export function AddToCanvasReplyAction({ placed, pending, disabled, onClick }: {
+  placed: boolean; pending: boolean; disabled: boolean; onClick: () => void
+}) {
+  return <ReplyAction label={placed ? "Added to canvas" : "Add to canvas"}
+    tooltip={placed ? "Added to canvas" : "Add to organization canvas"}
+    disabled={disabled || pending || placed} onClick={onClick}>
+    {pending ? <LoaderCircle aria-hidden className="motion-safe:animate-spin" /> : placed ? <CheckIcon aria-hidden /> : <SquarePlusIcon aria-hidden />}
+  </ReplyAction>
 }
 
 export function ReplyActions({ text, children }: { text: string; children?: ReactNode }) {

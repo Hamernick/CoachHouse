@@ -1,5 +1,7 @@
+import { graphKindSizeSupport } from "./particle-size"
 import { privateFileUrlSchema } from "@/lib/organization/private-file-url"
 import { z } from "zod"
+import { getWorkspaceRoadmapDrawerPath } from "@/lib/workspace/routes"
 import { getDocumentEditorHref } from "@/lib/workspace/editor-navigation"
 import { createParticle } from "./particle-registry"
 import {
@@ -28,6 +30,7 @@ export type ParticleDocumentSource = z.infer<
   typeof particleDocumentSourceSchema
 >
 export type ParticleLibraryDocument = {
+  particleKind?: "email"
   name: string
   title?: string
   mimeType: string
@@ -37,6 +40,10 @@ export type ParticleLibraryDocument = {
   | { fileId: string; source?: never }
   | { source: ParticleDocumentSource | NoteSourceReference; fileId?: never }
 )
+
+export function savedEmailReference(sectionId: string, subject: string): ParticleLibraryDocument {
+  return { particleKind: "email", name: subject, mimeType: "text/markdown", source: { kind: "roadmap", sectionId } }
+}
 
 export function createLibraryDocumentParticle(
   workspaceId: string,
@@ -78,6 +85,7 @@ export function createLibraryDocumentParticle(
         }
       : {
           kind: "document" as const,
+          ...(document.particleKind && { particleKind: document.particleKind }),
           ...(document.fileId
             ? { fileId: document.fileId }
             : { source: document.source }),
@@ -96,7 +104,7 @@ export function createLibraryDocumentParticle(
         }
   return {
     ...particle,
-    size: "large" as const,
+    size: graphKindSizeSupport(document.particleKind ?? (image ? "image" : "document")).defaultSize,
     data: { ...particle.data, widget },
   }
 }
@@ -129,6 +137,7 @@ export function particleDocumentEndpoint(
 }
 
 export function particleDocumentOriginal(file: ParticleDocument) {
+  if (file.particleKind === "email" && file.source?.kind === "roadmap") return getWorkspaceRoadmapDrawerPath(file.source.sectionId)
   return file.source?.kind === "drive" || file.source?.kind === "roadmap_drive"
     ? file.source.webViewLink
     : file.source?.kind === "roadmap"

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { workspaceAiConfig } from "@/features/workspace-ai/server/config"
 import { zodTextFormat } from "openai/helpers/zod"
 import { generatedPlanShape } from "@/features/workspace-objectives/lib/ai-plan-proposal"
 import { streamDocumentDraft, streamWorkspaceDraft } from "@/features/workspace-ai/server/provider"
@@ -19,6 +20,18 @@ beforeEach(() => {
   })
 })
 describe("workspace provider boundary", () => {
+  it("enables the scoped wallet while other and unspecified accounts stay disabled", () => {
+    vi.stubEnv("WORKSPACE_AI_ENABLED", "false")
+    vi.stubEnv("WORKSPACE_AI_ENABLED_ORG_ID", "00000000-0000-4000-8000-000000000001")
+    vi.stubEnv("OPENAI_API_KEY", "fixture")
+    try {
+      expect(workspaceAiConfig("00000000-0000-4000-8000-000000000001").maxCredits).toBeGreaterThan(0)
+      expect(() => workspaceAiConfig("00000000-0000-4000-8000-000000000002")).toThrow("not enabled")
+      expect(() => workspaceAiConfig()).toThrow("not enabled")
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
   it("sends the strict plan schema and preserves correlation, measured usage and bounded settings", async () => {
     const request = input(); const format = zodTextFormat(generatedPlanShape, "workspace_plan")
     const result = await streamWorkspaceDraft({ ...request, instructions: "Plan", textFormat: format })

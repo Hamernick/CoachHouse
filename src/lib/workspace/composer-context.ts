@@ -9,7 +9,10 @@ export const composerContextReferencesSchema = z.array(composerContextReferenceS
 export type ComposerContextReference = z.infer<typeof composerContextReferenceSchema>
 export const COMPOSER_CONTEXT_GROUPS = ["People", "Particles", "Documents", "Objectives", "Plans"] as const
 export type ComposerContextItem = ComposerContextReference & {
-  title: string; group: typeof COMPOSER_CONTEXT_GROUPS[number]; detail?: string; avatarUrl?: string; available: boolean
+  title: string; group: typeof COMPOSER_CONTEXT_GROUPS[number]; sourceKind?: "native_document" | "native_worksheet"; detail?: string; avatarUrl?: string; available: boolean
+}
+export function isNativeDocumentContextItem(item: Pick<ComposerContextItem, "id" | "sourceKind">) {
+  return /^document:[\w-]+$/.test(item.id) && item.sourceKind === "native_document"
 }
 export type ComposerContextSelection = ComposerContextItem & { token: string }
 export type ComposerContextResult = { items: ComposerContextItem[]; unavailable: string[] }

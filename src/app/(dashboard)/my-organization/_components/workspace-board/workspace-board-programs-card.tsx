@@ -1,8 +1,8 @@
 "use client"
 
+import { WORKSPACE_PARTICLE_CHROME } from "@/components/workspace/workspace-particle-chrome"
 import Link from "next/link"
 import { useMemo, useState } from "react"
-import { useRouter } from "next/navigation"
 import FolderPlusIcon from "lucide-react/dist/esm/icons/folder-plus"
 
 import type { OrgProgram } from "@/components/organization/org-profile-card/types"
@@ -29,6 +29,7 @@ import {
 } from "@/lib/programs/display"
 import { getWorkspaceEditorPath } from "@/lib/workspace/routes"
 
+import boardStyles from "./workspace-board-particle.module.css"
 import { useWorkspaceCanvasOverlayDrawerContainer } from "./workspace-canvas-v2/components/workspace-canvas-overlay-drawer-container"
 
 function sortProgramsByNewest(programs: OrgProgram[]) {
@@ -90,7 +91,6 @@ export function WorkspaceBoardProgramsCard({
   onCreateOpenChange: (open: boolean) => void
   previewOnly?: boolean
 }) {
-  const router = useRouter()
   const canvasPortalContainer = useWorkspaceCanvasOverlayDrawerContainer()
   const [editOpen, setEditOpen] = useState(false)
   const [selectedProgram, setSelectedProgram] = useState<OrgProgram | null>(
@@ -109,7 +109,6 @@ export function WorkspaceBoardProgramsCard({
     setEditOpen(open)
     if (!open) {
       setSelectedProgram(null)
-      router.refresh()
     }
   }
 
@@ -147,7 +146,7 @@ export function WorkspaceBoardProgramsCard({
         variant="medium"
         surface="workspace"
         contentFill={false}
-        className="border-border/60 bg-background/35 h-full min-h-0 max-w-none border shadow-none"
+        className={`${boardStyles.resource} border-border/60 bg-background/35 h-full min-h-0 max-w-none border shadow-none`}
       />
     )
   }
@@ -203,7 +202,7 @@ export function WorkspaceBoardProgramsCard({
             }
             size="sm"
             variant="subtle"
-            className="bg-background rounded-[25px] p-3 shadow-none"
+            className={`${WORKSPACE_PARTICLE_CHROME.insetCorner} bg-background p-3 shadow-none`}
           />
         )}
       </div>

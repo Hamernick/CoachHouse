@@ -22,6 +22,11 @@ from starlette.routing import Route
 
 from store import WorkspaceStore
 
+ADMISSION_REFUSALS = (
+    "credits_unavailable", "usage_limit", "staging_capacity_busy", "sources_changed",
+    "conversation_changed", "pricing_changed", "ai_disabled", "staging_not_authorized", "managed_profile_changed", "message_not_sent",
+)
+
 
 def encode(value):
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
@@ -83,7 +88,7 @@ class WorkspaceChat(ChatKitServer[dict]):
                     raise CustomStreamError("Chat could not start. Check its saved history.")
                 async for line in response.aiter_lines():
                     event = json.loads(line)
-                    if event.get("admissionDenied") in ("credits_unavailable", "usage_limit", "staging_capacity_busy", "sources_changed", "conversation_changed"):
+                    if event.get("admissionDenied") in ADMISSION_REFUSALS:
                         yield ClientEffectEvent(name="admission_denied", data={"run": turn["run"], "reason": event["admissionDenied"]})
                         return
                     if "error" in event:

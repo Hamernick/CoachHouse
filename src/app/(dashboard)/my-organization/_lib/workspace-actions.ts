@@ -3,7 +3,6 @@
 import { resolvePaidTeamAccessForOrgSubscription } from "@/lib/billing/subscription-access"
 
 import { randomUUID } from "node:crypto"
-import { revalidatePath } from "next/cache"
 
 import { canEditOrganization } from "@/lib/organization/active-org"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
@@ -41,12 +40,6 @@ import {
   resolveWorkspaceInviteTarget,
   resolveWorkspaceOrganizationName,
 } from "./workspace-actions-support"
-
-function revalidateWorkspaceBoardRoutes() {
-  revalidatePath("/workspace")
-  revalidatePath("/my-organization")
-  revalidatePath("/organization/workspace")
-}
 
 async function canEditWorkspaceLayout({
   activeOrgRole,
@@ -107,7 +100,7 @@ export async function saveWorkspaceBoardStateAction(
   }
 
   const incomingBoardState = normalizeWorkspaceBoardState(input)
-  const result = await persistWorkspaceBoardState({
+  return persistWorkspaceBoardState({
     buildState: (persisted) =>
       mergeNewerPersistedWorkspaceNodeState({
         incoming: incomingBoardState,
@@ -118,11 +111,6 @@ export async function saveWorkspaceBoardStateAction(
     supabase: persistenceClient,
     userId: user.id,
   })
-  if ("error" in result) return result
-
-  revalidateWorkspaceBoardRoutes()
-
-  return result
 }
 
 export async function saveWorkspaceNodePositionAction(
@@ -163,7 +151,7 @@ export async function saveWorkspaceNodePositionAction(
     }
   }
 
-  const result = await persistWorkspaceBoardState({
+  return persistWorkspaceBoardState({
     buildState: (persisted) =>
       buildWorkspaceBoardStateWithPersistedNodePosition({
         boardState: persisted ?? normalizeWorkspaceBoardState(input.boardState),
@@ -176,11 +164,6 @@ export async function saveWorkspaceNodePositionAction(
     supabase: persistenceClient,
     userId: user.id,
   })
-  if ("error" in result) return result
-
-  revalidateWorkspaceBoardRoutes()
-
-  return result
 }
 
 export async function completeWorkspaceCanvasTutorialAction(): Promise<WorkspaceTutorialActionResult> {

@@ -1,19 +1,23 @@
 "use client"
 
-import { useContext, useEffect, useId, useRef, useState, type KeyboardEvent } from "react"
+import { ComposerTooltip } from "@/components/workspace/composer-tooltip"
+import { useCallback, useContext, useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent } from "react"
 import dynamic from "next/dynamic"
-import { FileText, Files, FolderOpen, LayoutGrid, List, Maximize2, Plus, Search, Upload } from "lucide-react"
-import { chatComposerContextClass } from "@/components/workspace/workspace-chat-loading"
+import { ComposerCalendarSlot } from "@/components/app-shell/calendar-composer-slot"
+import { WorkspaceFilesIcon } from "@/components/workspace/workspace-files-icon"
+import { FileText, FolderOpen, LayoutGrid, List, Maximize2, Search, Upload } from "lucide-react"
+import { ComposerAcceleratorButton, chatComposerActionClass as actionClass, chatComposerContextClass } from "@/components/workspace/workspace-chat-loading"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { WorkComposerContext, useWorkObjectiveCommand, type ComposerFileLibraryScope, type WorkObjective } from "@/components/workspace/work-composer-context"
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { WorkComposerContext, WorkspaceChatPanels, type ComposerFileLibraryScope } from "@/components/workspace/work-composer-context"
 import { WorkspaceWindowHeaderScope } from "@/components/workspace/workspace-window-header-slots"
-import { ObjectiveInlineTitle, ParticleStatusLabel, ParticleStatusMark, WorkItemMenu } from "@/features/workspace-objectives/client"
+import { WorkspaceObjectiveList } from "@/features/workspace-objectives/client"
 import type { ComposerContextControl, ComposerContextItem, ComposerContextReference } from "@/lib/workspace/composer-context"
 import { cn } from "@/lib/utils"
 import { composerFileReference, matchesComposerFile, useComposerFileContentMatches, useComposerFileLibrary } from "./composer-file-library"
+import { useObjectiveUpdates } from "../hooks/use-objective-updates"
 import { restoreWorkspaceComposerSources } from "../context-actions"
 import type { NewObjectiveTarget } from "../research-types"
 import type { LibraryItem } from "@/components/organization/org-profile-card/tabs/documents-tab/components/documents-library-items"
@@ -22,6 +26,7 @@ const FilePreview = dynamic(() => import("@/components/organization/org-profile-
 const NotePreview = dynamic(() => import("@/features/workspace-particles/client").then(module => module.ParticleNoteDocumentDialog))
 
 type Props = {
+  attachmentPicker?: React.Ref<() => void>
   disabled: boolean
   objectiveMode: boolean
   mode: "all" | "native" | "none"
@@ -32,60 +37,30 @@ type Props = {
   focusMessage: () => void
 }
 
-const actionClass = "min-w-0 gap-2 rounded-lg px-2.5 font-normal text-foreground/80 hover:bg-background/80 hover:text-foreground aria-expanded:bg-background [@media(pointer:coarse)]:min-h-11"
 const popoverClass = "w-[min(20rem,var(--radix-popover-content-available-width))] overflow-hidden rounded-xl p-0 shadow-lg"
 const rowClass = "min-h-8 gap-2 [@media(pointer:coarse)]:min-h-11"
 
-type ObjectiveWork = NonNullable<React.ContextType<typeof WorkComposerContext>>
-
-function ObjectiveChoice({ objective, work, onOpen }: {
-  objective: WorkObjective
-  work: ObjectiveWork
-  onOpen: () => void
-}) {
-  const [renaming, setRenaming] = useState(false)
-  const actions = work.itemActions?.(objective)
-  const pending = work.pending ?? false
-
-  return <li className="flex min-w-0 flex-wrap items-center">
-    {renaming && actions ? <ObjectiveInlineTitle initial={objective.title} label="Work item name" compact
-      pending={pending} onSave={actions.rename} onCancel={() => setRenaming(false)} /> : <>
-      <Button type="button" variant="ghost" size="sm" className={cn(rowClass, "min-w-0 flex-1 justify-start px-2 font-normal")}
-        onClick={onOpen}>
-        <ParticleStatusMark particle={objective} particles={work.particles} />
-        <span className="truncate">{objective.title}</span>
-        <ParticleStatusLabel particle={objective} particles={work.particles} hideNotStarted />
-      </Button>
-      {actions && <WorkItemMenu title={objective.title} actions={actions} pending={pending} rename={() => setRenaming(true)} />}
-    </>}
-  </li>
-}
-
-function ObjectivePicker({ disabled, objectiveMode, focusMessage }: Pick<Props, "disabled" | "objectiveMode" | "focusMessage">) {
+function ObjectivePicker({ disabled, objectiveMode, focusMessage, target }: Pick<Props, "disabled" | "objectiveMode" | "focusMessage" | "target">) {
   const work = useContext(WorkComposerContext)
-  const startObjective = useWorkObjectiveCommand()
   const countId = useId()
-  const count = work?.objectives?.length ?? 0
+  const { count, markRead } = useObjectiveUpdates(work?.particles ?? work?.objectives, work?.viewerId, target.organizationId, target.canvasId)
   const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState("")
   const focusAfterClose = useRef(false)
-  const term = query.trim().toLocaleLowerCase()
-  const objectives = work?.objectives?.filter(objective => objective.title.toLocaleLowerCase().includes(term)) ?? []
   return <Popover open={open} onOpenChange={next => {
-    if (next) setQuery("")
+    if (next) markRead()
     setOpen(next)
   }}>
-    <PopoverTrigger asChild>
-      <Button type="button" variant="ghost" size="sm" disabled={disabled} aria-label="Objectives" aria-describedby={countId}
+    <ComposerTooltip label="Objectives"><PopoverTrigger asChild>
+      <Button type="button" variant="ghost" size="sm" disabled={disabled} aria-label="Objectives" aria-describedby={count > 0 ? countId : undefined}
         className={cn(actionClass, "group justify-start hover:bg-foreground/10 aria-expanded:bg-foreground/10")}>
         <span aria-hidden className="size-3 shrink-0 rounded-full border-[3px] border-emerald-600 dark:border-emerald-400" />
-        <span>Objectives</span>
-        <span id={countId} className="ms-2 grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-foreground/10 px-1 text-xs tabular-nums text-foreground group-hover:bg-foreground/15">
-          {count}<span className="sr-only"> active {count === 1 ? "objective" : "objectives"}</span>
-        </span>
+        <span className="truncate">Objectives</span>
+        {count > 0 && <span id={countId} className="ms-2 grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-foreground/10 px-1 text-xs tabular-nums text-foreground group-hover:bg-foreground/15">
+          {count}<span className="sr-only"> unread objective {count === 1 ? "update" : "updates"}</span>
+        </span>}
       </Button>
-    </PopoverTrigger>
-    <PopoverContent aria-label="Choose objective" side="bottom" align="start" className={popoverClass}
+    </PopoverTrigger></ComposerTooltip>
+    <PopoverContent aria-label="Choose objective" side="bottom" align="start" className={cn(popoverClass, "flex max-h-[min(20.5rem,var(--radix-popover-content-available-height))] flex-col")}
       onSubmit={event => event.stopPropagation()}
       onCloseAutoFocus={event => {
         if (!focusAfterClose.current) return
@@ -93,26 +68,10 @@ function ObjectivePicker({ disabled, objectiveMode, focusMessage }: Pick<Props, 
         event.preventDefault()
         if (document.activeElement === document.body) focusMessage()
       }}>
-      <div className="flex items-center gap-2 border-b px-3">
-        <Search aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-        <Input type="search" aria-label="Search objectives" placeholder="Search objectives…" value={query}
-          onChange={event => setQuery(event.target.value)}
-          className="h-10 border-0 bg-transparent p-0 shadow-none focus-visible:ring-0 dark:bg-transparent" />
-      </div>
-      <div className="max-h-[min(18rem,calc(var(--radix-popover-content-available-height)-2.5rem))] overflow-y-auto p-1">
-        {startObjective && !term && <Button type="button" variant="ghost" size="sm"
-          className={cn(rowClass, "w-full justify-start px-2 font-normal")} onClick={() => {
-            focusAfterClose.current = true
-            setOpen(false)
-            if (!objectiveMode) startObjective()
-          }}><Plus aria-hidden /> New objective</Button>}
-        {work && objectives.length > 0 ? <ul aria-label="Objectives">
-          {objectives.map(objective => <ObjectiveChoice key={objective.id} objective={objective} work={work}
-            onOpen={() => { if (work.openObjective?.(objective.id)) setOpen(false) }} />)}
-        </ul> : <p role="status" className="px-2 py-2 text-sm text-muted-foreground">
-          {term ? "No matching objectives." : "No active objectives."}
-        </p>}
-      </div>
+      <WorkspaceObjectiveList beforeCreate={() => {
+        focusAfterClose.current = true
+        setOpen(false)
+      }} objectiveMode={objectiveMode} />
     </PopoverContent>
   </Popover>
 }
@@ -182,12 +141,13 @@ function DocumentsFilesPicker({ scope, ...props }: FilePickerProps & { scope: Co
   return <FilesPickerContent key={scopeKey} {...props} library={library} scopeKey={scopeKey} libraryOrganizationId={scope.organizationId} openDocuments={scope.openDocuments} />
 }
 
-function FilesPickerContent({ disabled, mode, target, search, attach, upload, focusMessage, surface, setSurface, library, scopeKey = "", libraryOrganizationId, openDocuments }: FilePickerProps & {
+function FilesPickerContent({ attachmentPicker, disabled, mode, target, search, attach, upload, focusMessage, surface, setSurface, library, scopeKey = "", libraryOrganizationId, openDocuments }: FilePickerProps & {
   library?: ReturnType<typeof useComposerFileLibrary>
   scopeKey?: string
   libraryOrganizationId?: string
   openDocuments?: () => void
 }) {
+  const navigation = useContext(WorkspaceChatPanels)?.documents
   const [query, setQuery] = useState("")
   const [grid, setGrid] = useState(false)
   const [selectionError, setSelectionError] = useState("")
@@ -266,12 +226,12 @@ function FilesPickerContent({ disabled, mode, target, search, attach, upload, fo
   }
   function openPreview(item?: LibraryItem) {
     if (!item) return
-    if (item.href) {
+    if (item.href && !item.previewPath) {
       try {
         const address = new URL(item.href, window.location.origin)
         if (address.protocol !== "https:" && (address.protocol !== "http:" || address.origin !== window.location.origin))
           throw new Error("Invalid document address")
-        window.open(address.href, "_blank", "noopener,noreferrer")
+        window.location.assign(address.href)
         closeFiles()
       } catch {
         setSelectionError("This file could not be opened.")
@@ -337,30 +297,49 @@ function FilesPickerContent({ disabled, mode, target, search, attach, upload, fo
     setQuery(value.slice(0, 160))
   }
 
+  function openQuick() {
+    closeAction.current = null
+    selection.current = null
+    setCheckingId(null)
+    setResult(undefined)
+    changeQuery("")
+    setSurface("quick")
+  }
+  useImperativeHandle(attachmentPicker, () => openQuick)
+  const register = navigation?.register
+  const registerFiles = useCallback((node: HTMLButtonElement | null) => {
+    trigger.current = node
+    register?.(node)
+  }, [register])
   return <>
     <Popover open={surface === "quick"} onOpenChange={open => {
-      if (open) {
-        closeAction.current = null
-        selection.current = null
-        setCheckingId(null)
-        setResult(undefined)
-        changeQuery("")
-        setSurface("quick")
-      } else if (surface === "quick") closeFiles()
+      if (open) openQuick()
+      else if (surface === "quick") closeFiles()
     }}>
-      <PopoverTrigger asChild>
-        <Button ref={trigger} type="button" variant="ghost" size="sm" disabled={disabled} className={actionClass}>
-          <Files aria-hidden /> Files
+      <ComposerTooltip label="Files">
+      {openDocuments ? <PopoverAnchor asChild>
+        <Button ref={registerFiles} id={navigation?.buttonId} type="button" variant="ghost" size="sm"
+          aria-expanded={navigation?.expanded} aria-controls={navigation?.expanded ? navigation.panelId : undefined}
+          data-setup-guide-tab="documents" className={cn(actionClass, navigation && "shrink-0")} onClick={navigation?.toggle ?? openDocuments}>
+          <WorkspaceFilesIcon active={navigation?.expanded} /> Files
         </Button>
-      </PopoverTrigger>
+      </PopoverAnchor> : <PopoverTrigger asChild>
+        <Button ref={trigger} type="button" variant="ghost" size="sm" disabled={disabled} className={actionClass}>
+          <WorkspaceFilesIcon active={surface === "quick"} /> Files
+        </Button>
+      </PopoverTrigger>}
+      </ComposerTooltip>
       <PopoverContent aria-label="Choose file" side="bottom" align="start" className={popoverClass}
         onCloseAutoFocus={event => {
           const action = closeAction.current
-          if (!action) return
+          if (!action) {
+            if (openDocuments) { event.preventDefault(); trigger.current?.focus({ preventScroll: true }) }
+            return
+          }
           event.preventDefault()
           if (action === "browse" || action === "viewer") return
           closeAction.current = null
-          if (action === "attach") focusMessage()
+          if (action === "attach" && document.activeElement === document.body) focusMessage()
         }}>
         <div onKeyDown={navigateQuickFiles}>
           {browsing && <div className="relative border-b">
@@ -371,7 +350,7 @@ function FilesPickerContent({ disabled, mode, target, search, attach, upload, fo
           </div>}
           <ul ref={quickList} aria-label="Files" className="max-h-[300px] overflow-y-auto overscroll-contain p-1">
             {!files.length && <li><p role="status" className="px-3 py-4 text-sm text-muted-foreground">{fileStatus[state].title}</p></li>}
-            {files.slice(0, 6).map(file => <li key={file.id} className="group/file flex min-w-0 items-center rounded-lg focus-within:bg-accent hover:bg-accent">
+            {files.map(file => <li key={file.id} className="group/file flex min-w-0 items-center rounded-lg focus-within:bg-accent hover:bg-accent">
               <Button type="button" variant="ghost" size="sm" data-file-context
                 className={cn(rowClass, "h-auto min-w-0 flex-1 justify-start whitespace-normal py-1.5 text-left font-normal")}
                 disabled={checkingId === file.id} aria-busy={checkingId === file.id}
@@ -403,8 +382,9 @@ function FilesPickerContent({ disabled, mode, target, search, attach, upload, fo
         className="grid h-[min(78dvh,34rem)] grid-rows-[auto_auto_minmax(0,1fr)] gap-4 overflow-hidden rounded-2xl p-4 sm:max-w-3xl sm:p-6"
         onCloseAutoFocus={event => {
           event.preventDefault()
-          if (closeAction.current === "attach") focusMessage()
-          else if (closeAction.current !== "documents") trigger.current?.focus({ preventScroll: true })
+          if (closeAction.current === "attach") {
+            if (document.activeElement === document.body) focusMessage()
+          } else if (closeAction.current !== "documents") trigger.current?.focus({ preventScroll: true })
           closeAction.current = null
         }}>
         <DialogTitle className="pr-8 text-xl tracking-tight">Workspace files</DialogTitle>
@@ -456,8 +436,11 @@ function FilesPickerContent({ disabled, mode, target, search, attach, upload, fo
 }
 
 export function ComposerContextBar(props: Props) {
+  const panels = useContext(WorkspaceChatPanels)
   return <div className={chatComposerContextClass} data-composer-context-bar>
-    <ObjectivePicker disabled={props.disabled} objectiveMode={props.objectiveMode} focusMessage={props.focusMessage} />
+    <ObjectivePicker target={props.target} disabled={props.disabled} objectiveMode={props.objectiveMode} focusMessage={props.focusMessage} />
     <FilesPicker {...props} />
+    <ComposerAcceleratorButton panels={panels} />
+    <ComposerCalendarSlot />
   </div>
 }

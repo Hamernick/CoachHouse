@@ -24,6 +24,7 @@ import {
 } from "./use-documents-index-row-builders"
 
 type UseDocumentsIndexArgs = {
+  aliases?: Record<string, string>
   documentsState: OrgDocuments
   policiesState: DocumentsPolicyEntry[]
   policyProgramOptions: DocumentsOption[]
@@ -32,6 +33,7 @@ type UseDocumentsIndexArgs = {
 }
 
 export function useDocumentsIndex({
+  aliases,
   documentsState,
   policiesState,
   policyProgramOptions,
@@ -78,8 +80,10 @@ export function useDocumentsIndex({
   const hasRoadmapDocuments = roadmapRows.length > 0
 
   const allRows = useMemo<DocumentIndexRow[]>(() => {
-    return [...uploadRows, ...policyRows, ...roadmapRows]
-  }, [policyRows, roadmapRows, uploadRows])
+    return [...uploadRows, ...policyRows, ...roadmapRows].map(row =>
+      aliases?.[row.id] ? { ...row, name: aliases[row.id] } : row
+    )
+  }, [aliases, policyRows, roadmapRows, uploadRows])
 
   const categoryOptions = useMemo(() => {
     return Array.from(new Set(allRows.flatMap((row) => row.categories))).sort(
@@ -141,6 +145,7 @@ export function useDocumentsIndex({
     activeFilters,
     categoryOptions,
     clearFilters,
+    allRows,
     filteredRows,
     handleSortColumnChange,
     handleSortDirectionChange,

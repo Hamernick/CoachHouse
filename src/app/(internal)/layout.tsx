@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 
+import { PersonPresenceProvider } from "@/components/people/person-presence"
 import { AppShell } from "@/components/app-shell"
 import { readAppSidebarDefaultOpen } from "@/components/app-shell/sidebar-state-server"
 import { fetchSidebarTree } from "@/lib/academy"
@@ -55,6 +56,7 @@ export default async function InternalAdminLayout({
   })
 
   return (
+    <PersonPresenceProvider key={userId} organizationId={userId}>
     <AppShell
       breadcrumbs={breadcrumbs}
       sidebarTree={sidebarTree}
@@ -69,5 +71,6 @@ export default async function InternalAdminLayout({
     >
       {children}
     </AppShell>
+    </PersonPresenceProvider>
   )
 }

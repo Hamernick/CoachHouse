@@ -4,7 +4,6 @@ import {
   buildCompletedWorkspaceTutorialBoardState,
   resolveWorkspaceOnboardingStageFromSearchParam,
 } from "../_components/workspace-board/workspace-board-onboarding-flow"
-import { buildDefaultWorkspaceConnections } from "../_components/workspace-board/workspace-board-layout"
 import type { WorkspaceBoardState } from "../_components/workspace-board/workspace-board-types"
 import type { WorkspaceAcceleratorCardStep } from "@/features/workspace-accelerator-card"
 import { resolveWorkspaceCanvasTutorialStepCount } from "@/features/workspace-canvas-tutorial"
@@ -225,24 +224,10 @@ export function applyWorkspaceTutorialActivationToSeed<
   if (hasCompletedWorkspaceTutorial(workspaceSeed.boardState))
     return workspaceSeed
 
-  const connectionMap = new Map(
-    workspaceSeed.boardState.connections.map((connection) => [
-      `${connection.source}->${connection.target}`,
-      connection,
-    ])
-  )
-  for (const connection of buildDefaultWorkspaceConnections()) {
-    const key = `${connection.source}->${connection.target}`
-    if (!connectionMap.has(key)) {
-      connectionMap.set(key, connection)
-    }
-  }
-
   return {
     ...workspaceSeed,
     boardState: {
       ...workspaceSeed.boardState,
-      connections: Array.from(connectionMap.values()),
       onboardingFlow: {
         ...workspaceSeed.boardState.onboardingFlow,
         active: true,

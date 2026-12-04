@@ -18,13 +18,17 @@ export function FormQuestionList({ definition, disabled, onChange, children }: {
   const id = useId()
   const list = useRef<HTMLDivElement>(null)
   const started = useRef<FormDefinition | null>(null)
-  // Center targets: expanded editors have different heights from collapsed rows.
+  // Keyboard movement selects an adjacent question even when auto-scrolling or
+  // an expanded editor changes the measured collision rectangle before drop.
+  const keyboardTarget = useRef<string | null>(null)
   const keyboardCoordinates: KeyboardCoordinateGetter = (event, { currentCoordinates, context }) => {
     if (event.code !== "ArrowDown" && event.code !== "ArrowUp") return
     event.preventDefault()
-    const index = definition.questions.findIndex(question => question.id === (context.over?.id ?? context.active?.id))
+    const index = definition.questions.findIndex(question => question.id === (keyboardTarget.current ?? context.over?.id ?? context.active?.id))
     const next = definition.questions[index + (event.code === "ArrowDown" ? 1 : -1)]
-    const target = next && context.droppableRects.get(next.id)
+    if (!next) return
+    keyboardTarget.current = next.id
+    const target = context.droppableRects.get(next.id)
     const current = context.collisionRect
     if (!target || !current) return
     return { x: currentCoordinates.x, y: currentCoordinates.y + target.top + target.height / 2 - current.top - current.height / 2 }
@@ -35,6 +39,7 @@ export function FormQuestionList({ definition, disabled, onChange, children }: {
   )
   const collision: CollisionDetection = args => {
     const point = args.pointerCoordinates
+    if (!point && keyboardTarget.current) return [{ id: keyboardTarget.current }]
     const bounds = list.current?.getBoundingClientRect()
     if (point && bounds && (point.x < bounds.left || point.x > bounds.right || point.y < bounds.top || point.y > bounds.bottom)) return []
     return closestCenter(point ? { ...args, collisionRect: { ...args.collisionRect, top: point.y, bottom: point.y, left: point.x, right: point.x, height: 0, width: 0 } } : args)
@@ -50,10 +55,16 @@ export function FormQuestionList({ definition, disabled, onChange, children }: {
         onDragEnd: ({ active, over }) => over && !disabled && started.current === definition ? `${title(active.id)} moved to position ${definition.questions.findIndex(question => question.id === over.id) + 1}.` : "Reordering canceled.",
       },
     }}
-    onDragStart={() => { started.current = disabled ? null : definition }}
+    onDragStart={({ active, activatorEvent }) => {
+      started.current = disabled ? null : definition
+      keyboardTarget.current = activatorEvent instanceof KeyboardEvent ? String(active.id) : null
+    }}
+    onDragCancel={() => { keyboardTarget.current = null }}
     onDragEnd={({ active, over }) => {
-      if (disabled || started.current !== definition || !over) return
-      const next = reorderFormQuestion(definition, String(active.id), String(over.id))
+      const destination = keyboardTarget.current ?? over?.id
+      keyboardTarget.current = null
+      if (disabled || started.current !== definition || !destination) return
+      const next = reorderFormQuestion(definition, String(active.id), String(destination))
       if (next !== definition) onChange(next)
     }}>
     <SortableContext items={definition.questions.map(question => question.id)} strategy={verticalListSortingStrategy} disabled={disabled}>

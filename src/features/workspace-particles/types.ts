@@ -1,4 +1,7 @@
+import type { CanvasResizeDisplacement } from "@/lib/workspace-canvas/resize-displacement"
+import type { BoardCanvasSizeKey } from "@/lib/workspace-canvas/particle-presets"
 import type { z } from "zod"
+import type { DashboardWidgetSize } from "./dashboard-widgets"
 import type {
   particleSchema,
   particleConnectionSchema,
@@ -6,6 +9,7 @@ import type {
 } from "./lib/particle-schema"
 import type {
   particleBatchSchema,
+  particleBoardMoveSchema,
   particleOperationSchema,
 } from "./lib/operation-schema"
 
@@ -17,6 +21,16 @@ export type ParticleConnection = z.infer<typeof particleConnectionSchema>
 export type ParticleGraph = z.infer<typeof particleGraphSchema>
 export type ParticleOperation = z.infer<typeof particleOperationSchema>
 export type ParticleBatch = z.infer<typeof particleBatchSchema>
+export type ParticleBoardMove = z.infer<typeof particleBoardMoveSchema>
+export type ParticleBoardPlacement = {
+  id: string
+  position: ParticlePosition
+  resizeReturn?: CanvasResizeDisplacement
+  at?: number
+  widgetSize?: { value: DashboardWidgetSize; at: number }
+  toolPositionMode?: "managed"
+  toolSize?: BoardCanvasSizeKey
+}
 export type ParticleFailureCode =
   | "invalid"
   | "conflict"
@@ -31,4 +45,6 @@ export type ParticleCommit = {
   graph: ParticleGraph
   inverse: ParticleOperation[]
   replayed: boolean
+  boardPlacements?: ParticleBoardPlacement[]
+  boardMoveInverse?: ParticleBoardMove[]
 }

@@ -13,6 +13,7 @@ export type OrganizationWorkspacePagesTable = {
     visibility: "private" | "public"
     guest_snapshot?: Json | null
     published_snapshot: Json | null
+    public_expires_at?: string | null
     published_at: string | null
     created_at: string
     updated_at: string
@@ -32,6 +33,7 @@ export type OrganizationWorkspacePagesTable = {
     visibility?: "private" | "public"
     guest_snapshot?: Json | null
     published_snapshot?: Json | null
+    public_expires_at?: string | null
     published_at?: string | null
     created_at?: string
     updated_at?: string

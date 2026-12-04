@@ -46,6 +46,18 @@ describe("fresh Calendar reads", () => {
     const result = await readLiveCalendarEvents(context(), input)
     expect(result.calendars[0]).toMatchObject({ events: [{ start: { date: "2026-11-01" }, end: { date: "2026-11-03" }, recurringEventId: "master", originalStartTime: { date: "2026-11-01" } }] })
   })
+  it("reads the provider's restricted event details for a writer without private access", async () => {
+    mocks.request.mockResolvedValue({ ...page(), accessRole: "writerWithoutPrivateAccess", items: [] })
+    expect((await readLiveCalendarEvents(context(), input)).calendars[0]).toMatchObject({
+      status: "complete", accessRole: "writerWithoutPrivateAccess", events: [],
+    })
+  })
+  it("discards earlier pages when the Google calendar role changes mid-read", async () => {
+    mocks.request.mockResolvedValueOnce({ ...page(), nextPageToken: "next" })
+      .mockResolvedValueOnce({ ...page(), accessRole: "reader", items: [] })
+    const result = await readLiveCalendarEvents(context(), input)
+    expect(result.calendars).toEqual([{ calendarId: input.calendarIds[0], status: "unavailable", code: "calendar_unavailable" }])
+  })
   it("reads every page even when the preceding page is empty", async () => {
     mocks.request.mockResolvedValueOnce({ ...page(), items: [], nextPageToken: "page2" }).mockResolvedValueOnce(page())
     expect((await readLiveCalendarEvents(context(), input)).complete).toBe(true)
@@ -128,6 +140,14 @@ describe("explicit availability", () => {
     await expect(readCalendarAvailability(context(), input)).rejects.toMatchObject({ code: "availability_permission_required" })
     expect(mocks.token).not.toHaveBeenCalled()
     expect(mocks.request).not.toHaveBeenCalled()
+  })
+  it("withholds availability when the grant shrinks during the provider read", async () => {
+    allow()
+    mocks.request.mockImplementationOnce(async () => {
+      row.granted_scopes = row.granted_scopes.filter(scope => !scope.endsWith(".freebusy"))
+      return busy()
+    })
+    await expect(readCalendarAvailability(context(), input)).rejects.toMatchObject({ code: "connection_changed" })
   })
   it("returns provider busy intervals for the exact requested period", async () => {
     allow(); mocks.request.mockResolvedValue(busy())

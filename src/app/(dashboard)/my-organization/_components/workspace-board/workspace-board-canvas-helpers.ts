@@ -44,6 +44,7 @@ export function isBoardStateContentEqual(
     left.version === right.version &&
     left.preset === right.preset &&
     left.autoLayoutMode === right.autoLayoutMode &&
+    left.dashboardLayout === right.dashboardLayout &&
     left.nodes === right.nodes &&
     left.connections === right.connections &&
     left.communications === right.communications &&
@@ -82,6 +83,7 @@ export function buildWorkspaceBoardStateWithNodePosition({
       ...entry,
       x,
       y,
+      resizeReturn: undefined,
       positionMode: "manual" as const,
     }
   })

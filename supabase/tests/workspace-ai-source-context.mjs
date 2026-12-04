@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-export function verifyWorkspaceAiSourceContext({sql,migration,org,viewer,project,folder,canvas,identity}) {
+export function verifyWorkspaceAiSourceContext({sql,migration,org,viewer,project,folder,canvas,identity,readFile}) {
  const file='92000000-0000-4000-8000-000000000001'
  const other='92000000-0000-4000-8000-000000000002'
  // Native-file table prerequisites are controlled; audience functions and
@@ -18,6 +18,29 @@ export function verifyWorkspaceAiSourceContext({sql,migration,org,viewer,project
  const read=(...args)=>JSON.parse(sql(query(...args)))
  const shared={fileIds:[other],sectionIds:['vision']}
  const full={fileIds:[file,other],sectionIds:['good','vision']}
+ // Exercise the alias projection against this harness's actual core binding,
+ // copy lineage and workspace grants. Parent membership is a controlled prerequisite.
+ const placementMigration=readFile('supabase/migrations/20261123000000_folder_document_placements.sql')
+ sql(placementMigration.slice(placementMigration.indexOf('create function public.project_placement_legacy_file'),
+   placementMigration.indexOf('create policy project_folder_placement_source')))
+ sql(`alter table organization_projects add column option_settings jsonb default '{}';
+ create table project_asset_folder_placements(project_id uuid,file_key text,folder_id uuid);
+ create function public.can_read_member_workspace_org(p_org uuid) returns boolean language sql stable
+   as $$select public.can_read_workspace_particle_origins(p_org,auth.uid())$$;
+ insert into project_asset_folder_placements values('${project}','core:good','${folder}'),('${project}','core:bad','${folder}');`)
+ const alias=(actor,key)=>sql(`set fixture.actor='${actor}';set role authenticated;
+ select public.can_read_project_document_alias('${project}','${key}');`)
+ assert.equal(alias(viewer,'core:good'),'t','Current core grant reveals the actual alias')
+ assert.equal(alias(viewer,'core:bad'),'f','Private copy lineage vetoes an otherwise visible alias')
+ assert.equal(alias(viewer,'core:vision'),'f','An invented placement is indistinguishable from an inaccessible one')
+ assert.equal(alias('91000000-0000-4000-8000-000000000002','core:good'),'f','No source grant reveals no alias')
+ assert.equal(sql(`select has_function_privilege('authenticated','project_document_placement_actor_visible(uuid,text,uuid)','execute');`),'f')
+ const privatePath=org+'/policies/budget/current'
+ sql(`insert into organization_document_files values('92000000-0000-4000-8000-000000000003','${org}','Policy','policy:budget','${privatePath}',null);
+ update organizations set profile=jsonb_set(jsonb_set(profile,'{policies}',jsonb_build_array(jsonb_build_object('id','budget','document',jsonb_build_object('path','${privatePath}')))),
+   '{documents}',jsonb_build_object('verificationLetter',jsonb_build_object('path','unmatched'))) where user_id='${org}';`)
+ assert.equal(sql(`select file_id from project_placement_legacy_file('${org}','policy:budget');`),'92000000-0000-4000-8000-000000000003')
+ assert.equal(sql(`select valid from project_placement_legacy_file('${org}','upload:verification-letter');`),'f','Mismatched canonical upload path withholds the slot alias')
  assert.deepEqual(read(),full)
  assert.deepEqual(read(org),full)
  assert.deepEqual(read(viewer,'default'),shared,'Personal folder access is not default-chat context')

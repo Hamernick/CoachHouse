@@ -155,27 +155,18 @@ export async function listOrganizationAccessActionImpl(): Promise<OrganizationAc
     const memberIds = [...new Set([...members.map((member) => member.id), ...requestInviteeIds])]
     const { data: memberProfiles, error: memberProfilesError } = await supabase
       .from("profiles")
-      .select("id, full_name, email, is_tester")
+      .select("id, full_name, email, avatar_url, is_tester")
       .in("id", memberIds)
-      .returns<Array<{ id: string; full_name: string | null; email: string | null; is_tester: boolean | null }>>()
+      .returns<Array<{ id: string; full_name: string | null; email: string | null; avatar_url: string | null; is_tester: boolean | null }>>()
 
     if (!memberProfilesError && memberProfiles) {
-      const testerMap = new Map(
-        memberProfiles.map((profile) => [profile.id, Boolean(profile.is_tester)]),
-      )
+      const profilesById = new Map(memberProfiles.map(profile => [profile.id, profile]))
       for (const member of members) {
-        member.isTester = testerMap.get(member.id) ?? false
+        const profile = profilesById.get(member.id)
+        member.name = profile?.full_name
+        member.avatarUrl = profile?.avatar_url
+        member.isTester = Boolean(profile?.is_tester)
       }
-
-      const profileMap = new Map(
-        memberProfiles.map((profile) => [
-          profile.id,
-          {
-            fullName: profile.full_name,
-            email: profile.email,
-          },
-        ]),
-      )
 
       const inviterIds = requestRows
         .map((request) => request.invited_by_user_id)
@@ -187,8 +178,8 @@ export async function listOrganizationAccessActionImpl(): Promise<OrganizationAc
           request,
           organizationName: null,
           inviteeName:
-            profileMap.get(request.invitee_user_id)?.fullName ??
-            profileMap.get(request.invitee_user_id)?.email ??
+            profilesById.get(request.invitee_user_id)?.full_name ??
+            profilesById.get(request.invitee_user_id)?.email ??
             request.invitee_email,
           inviterName: request.invited_by_user_id
             ? inviterProfileMap.get(request.invited_by_user_id)?.fullName ??

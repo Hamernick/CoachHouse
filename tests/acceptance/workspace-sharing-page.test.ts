@@ -24,7 +24,10 @@ describe("branded public page", () => {
     expect(html).not.toContain("<main")
     expect(html).not.toContain("min-h-svh")
     expect(html).toContain('aria-label="Shared Particles"')
-    expect(html).toContain("Southside Community Table")
+    const header = html.match(/<header>.*?<\/header>/s)?.[0]
+    expect(header).toMatch(/<h2[^>]*>Southside Community Table<\/h2>/)
+    expect(header).not.toContain("Join the table")
+    expect(header).not.toContain("Neighbors building together.")
   })
   it("keeps repeated embedded previews named without duplicate IDs or page-level headings", () => {
     const html = renderToStaticMarkup(createElement(Fragment, null,
@@ -37,7 +40,11 @@ describe("branded public page", () => {
   })
   it("puts the brand first and preserves published membership order in one column", () => {
     const html = renderToStaticMarkup(createElement(PublicWorkspacePage, { snapshot: snapshot() }))
-    expect(html.indexOf("Southside Community Table")).toBeLessThan(html.indexOf("Join the table"))
+    const header = html.match(/<header>.*?<\/header>/s)?.[0]
+    expect(header).toMatch(/<h1[^>]*>Southside Community Table<\/h1>/)
+    expect(header).not.toContain("Join the table")
+    expect(header).not.toContain("Neighbors building together.")
+    expect(html.indexOf("Southside Community Table")).toBeLessThan(html.indexOf('aria-label="Shared Particles"'))
     expect(html.indexOf('id="particle-' + ID(1))).toBeLessThan(html.indexOf('id="particle-' + ID(2)))
     expect(html).toContain('aria-label="Shared Particles"')
     expect(html).not.toContain("react-flow")

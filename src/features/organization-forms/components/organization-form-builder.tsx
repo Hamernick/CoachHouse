@@ -7,7 +7,6 @@ import PlusIcon from "lucide-react/dist/esm/icons/plus"
 import ChevronDownIcon from "lucide-react/dist/esm/icons/chevron-down"
 import EyeIcon from "lucide-react/dist/esm/icons/eye"
 
-import { ParticleEmptyMessage as EmptyMessage } from "@/components/ui/particle-ui"
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
 import {
   CollapsibleContent,
@@ -75,31 +74,31 @@ export function OrganizationFormBuilder({
         item.id === question.id ? question : item
       ),
     })
+  const addButton = (
+    <Button
+      color="secondary"
+      type="button"
+      variant="soft"
+      size="md"
+      className={styles.pill}
+      disabled={disabled || preview || definition.questions.length >= 50}
+      onClick={() => {
+        const question = createFormQuestion(crypto.randomUUID())
+        onChange({ ...definition, questions: [question, ...definition.questions] })
+        setExpanded(question.id)
+        setNewQuestion(question.id)
+      }}
+    >
+      <PlusIcon aria-hidden /> Add question
+    </Button>
+  )
   return (
     <section
       aria-label="Form questions"
       className={styles.builder}
-
     >
       <div className={styles.toolbar}>
-        <Button color="secondary"
-          type="button"
-          variant="soft"
-          size="md"
-          className={styles.pill}
-          disabled={disabled || preview || definition.questions.length >= 50}
-          onClick={() => {
-            const question = createFormQuestion(crypto.randomUUID())
-            onChange({
-              ...definition,
-              questions: [question, ...definition.questions],
-            })
-            setExpanded(question.id)
-            setNewQuestion(question.id)
-          }}
-        >
-          <PlusIcon aria-hidden /> Add question
-        </Button>
+        {definition.questions.length > 0 && addButton}
         {showPreviewControl && <Button color="primary"
             type="button"
             variant="ghost"
@@ -129,7 +128,10 @@ export function OrganizationFormBuilder({
             </p>
           )
         ) : definition.questions.length === 0 ? (
-          <EmptyMessage className={`particle-ui ${styles.empty}`}><EmptyMessage.Title>No questions yet</EmptyMessage.Title><EmptyMessage.Description>Add your first question to get started.</EmptyMessage.Description></EmptyMessage>
+          <div className="flex flex-col items-start gap-2 rounded-xl border border-dashed px-4 py-5">
+            <p className="text-sm font-medium">No questions yet</p>
+            {disabled ? <p className="text-xs text-muted-foreground">Questions will appear here once added.</p> : addButton}
+          </div>
         ) : (
           <FormQuestionList definition={definition} disabled={disabled} onChange={onChange}>
             {definition.questions.map((question, index) => (
@@ -149,8 +151,12 @@ export function OrganizationFormBuilder({
                     type="button"
                     variant="ghost"
                     className={styles.questionTrigger}
+                    aria-label={`${index + 1} ${question.label.trim() || `Question ${index + 1}`} ${FORM_QUESTION_LABELS[question.type]}${question.required ? " Required" : ""}${expanded === question.id ? ` — Question ${index + 1}` : ""}`}
                   >
-                    <span className={styles.questionSummary}>
+                    {expanded === question.id ? <span className={styles.expandedSummary}>
+                      <span>Question {index + 1}</span>
+                      <ChevronDownIcon className="rotate-180" aria-hidden />
+                    </span> : <span className={styles.questionSummary}>
                     <span className="text-muted-foreground w-4 shrink-0 text-xs tabular-nums">{index + 1}</span>
                     <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
                       <span className="truncate font-medium">{question.label.trim() || `Question ${index + 1}`}</span>
@@ -161,8 +167,8 @@ export function OrganizationFormBuilder({
                         Required
                       </span>
                     )}
-                    <ChevronDownIcon className="transition-transform duration-150 motion-reduce:transition-none" style={{ transform: expanded === question.id ? "rotate(180deg)" : undefined }} aria-hidden />
-                    </span>
+                    <ChevronDownIcon aria-hidden />
+                    </span>}
                   </Button>
                 </CollapsibleTrigger>
                 </div>

@@ -85,7 +85,7 @@ export function CoachDashboardPanel({ input }: { input: CoachDashboardInput }) {
       data-testid="coach-dashboard"
     >
       <header className="flex flex-col items-center text-center">
-        <Avatar className="ring-border/60 mb-3 size-16 ring-1 sm:size-20">
+        <Avatar presenceKey={`user:${input.user.id}`} className="ring-border/60 mb-3 size-16 ring-1 sm:size-20">
           <AvatarImage src={input.user.avatarUrl ?? undefined} alt="" />
           <AvatarFallback className="text-xl">{initials}</AvatarFallback>
         </Avatar>

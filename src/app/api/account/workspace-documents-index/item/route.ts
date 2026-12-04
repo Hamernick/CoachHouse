@@ -10,6 +10,7 @@ import { sanitizeHtml } from "@/lib/markdown/sanitize"
 import { createSupabaseRouteHandlerClient } from "@/lib/supabase/route"
 
 type WorkspaceDocumentDetail = {
+  emailRecipients?: import("@/lib/roadmap/email-recipients").EmailRecipients
   id: string
   source: "roadmap" | "note"
   title: string
@@ -84,6 +85,7 @@ export async function GET(request: NextRequest) {
         id: rawId,
         source: "roadmap",
         title: section.title,
+        ...(section.emailRecipients ? { emailRecipients: section.emailRecipients } : {}),
         subtitle: section.subtitle,
         updatedAt: section.lastUpdated,
         previewType: "roadmap_html",

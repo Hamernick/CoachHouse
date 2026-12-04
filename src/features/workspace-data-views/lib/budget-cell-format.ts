@@ -21,7 +21,7 @@ export function parseCellFormats(input: unknown): CellFormats {
   const formats: CellFormats = {}
   if (!input || typeof input !== "object") return formats
   for (const [address, format] of Object.entries(input)) {
-    if (!/^[A-L](?:[1-9]\d?|[1-4]\d\d|500)$/.test(address) || !format || typeof format !== "object") continue
+    if (!/^[A-Z](?:[1-9]\d?|[1-4]\d\d|500)$/.test(address) || !format || typeof format !== "object") continue
     const cell: Partial<CellFormat> = {}
     if (typeof format.bold === "boolean") cell.bold = format.bold
     if (["left", "center", "right"].includes(format.align)) cell.align = format.align

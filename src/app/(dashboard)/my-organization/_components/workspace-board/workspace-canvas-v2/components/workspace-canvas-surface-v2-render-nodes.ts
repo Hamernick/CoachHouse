@@ -42,7 +42,7 @@ export function buildWorkspaceCanvasV2CardNode({
     selectable: allowEditing || tutorialDraggable,
     dragHandle: ".workspace-card-drag-handle",
     className: workspaceNodeClassName(data.size, cardId),
-    style: resolveWorkspaceCardNodeStyle(data.size, cardId),
+    style: resolveWorkspaceCardNodeStyle(data.size, cardId, data.canvasPreset),
     data,
   }
 }
@@ -55,7 +55,6 @@ export function resolveWorkspaceCanvasRenderNodes({
   orgNodePositionFromBoard,
   allowEditing,
   allowPeopleCanvasInteraction,
-  acceleratorStepNodeData,
   tutorialNodeData,
   workspacePersonPlacements,
   workspacePersonById,
@@ -70,7 +69,6 @@ export function resolveWorkspaceCanvasRenderNodes({
   orgNodePositionFromBoard: { x: number; y: number }
   allowEditing: boolean
   allowPeopleCanvasInteraction: boolean
-  acceleratorStepNodeData: WorkspaceCanvasNode | null
   tutorialNodeData: WorkspaceCanvasNode | null
   workspacePersonPlacements: WorkspaceCanvasPersonPlacement[]
   workspacePersonById: ReadonlyMap<string, OrgPersonWithImage>
@@ -88,7 +86,6 @@ export function resolveWorkspaceCanvasRenderNodes({
     orgNodePositionFromBoard,
     allowEditing,
     allowPeopleCanvasInteraction,
-    acceleratorStepNodeData,
     tutorialNodeData,
     workspacePersonPlacements,
     workspacePersonById,

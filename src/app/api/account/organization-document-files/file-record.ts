@@ -9,6 +9,7 @@ export type FileRow = {
   size_bytes: number
   storage_path: string
   deleted_at: string | null
+  created_by?: string
   created_at: string
   updated_at: string
 }
@@ -18,11 +19,12 @@ export function sanitizeFilename(name: string) {
   return cleaned.length > 0 ? cleaned : "file"
 }
 
-export function fileResponse(file: FileRow) {
+export function fileResponse(file: FileRow, actorId: string) {
   const coreSectionId = getCoreDocumentSectionId(file.storage_path)
   return {
     ...(coreSectionId ? { coreSectionId } : {}),
     id: file.id,
+    isMine: file.created_by === actorId,
     name: file.name,
     mimeType: file.mime_type,
     sizeBytes: file.size_bytes,
@@ -41,7 +43,7 @@ export async function loadFile(
   const result = await supabase
     .from("organization_document_files")
     .select(
-      "id, name, mime_type, size_bytes, storage_path, deleted_at, created_at, updated_at"
+      "id, name, mime_type, size_bytes, storage_path, deleted_at, created_by, created_at, updated_at"
     )
     .eq("id", fileId)
     .eq("org_id", orgId)

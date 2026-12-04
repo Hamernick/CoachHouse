@@ -525,8 +525,8 @@ describe("document placement entry point", () => {
   )
   it("offers an accessible Add control to mouse, touch and keyboard in an editable workspace", () => {
     const html = render(controller)
-    expect(html).toContain('aria-label="Add Shared report to canvas"')
-    expect(html).toContain('title="Add to canvas"')
+    expect(html).toContain('aria-label="Add Shared report to…"')
+    expect(html).toContain('aria-haspopup="menu"')
     expect(html).not.toContain("sr-only")
     expect(html).toContain("focus-visible:opacity-100")
     expect(html).toContain("group-hover/document-source:opacity-100")
@@ -535,7 +535,7 @@ describe("document placement entry point", () => {
   })
   it("does not expose a dead Add control outside the canvas or without placement permission", () => {
     for (const value of [null, { ...controller, enabled: false }, { ...controller, place: undefined }])
-      expect(render(value)).not.toContain('aria-label="Add Shared report to canvas"')
+      expect(render(value)).not.toContain('aria-label="Add Shared report to…"')
     expect(render(controller, true)).toMatch(/<button[^>]*disabled=""/)
   })
   it("places the canonical attachment ID and opens the existing Google link without copying bytes", () => {
@@ -603,7 +603,7 @@ describe("on-demand Google Drive preview", () => {
     const fetcher = vi.fn()
     vi.stubGlobal("fetch", fetcher)
     vi.spyOn(fileUrlHook, "useParticleFileUrl").mockReturnValue({
-      ref: { current: null }, active: true, url: original, text: null, error: null, retry: vi.fn(),
+      ref: { current: null }, active: true, url: original, text: null, detail: null, error: null, retry: vi.fn(),
     })
     const html = renderToStaticMarkup(createElement(ParticleDocumentCard, {
       data: { particle: linked(), editable: false, onOpen: vi.fn(), onEdit: vi.fn() }, selected: false, controls: false,

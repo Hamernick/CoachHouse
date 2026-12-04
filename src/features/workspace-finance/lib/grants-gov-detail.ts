@@ -26,8 +26,10 @@ const responseSchema = z.object({ errorcode: z.literal(0), data: z.object({
 
 /** Decimal dollars become integer cents without floating-point multiplication. */
 function cents(value: string | number | null | undefined): number | null {
-  if (value == null || value === "") return null
-  const match = /^(\d{1,15})(?:\.(\d{1,2}))?$/.exec(String(value).trim())
+  if (value == null) return null
+  const published = String(value).trim()
+  if (!published || published.toLowerCase() === "none") return null
+  const match = /^(\d{1,15})(?:\.(\d{1,2}))?$/.exec(published)
   if (!match) throw new Error("Invalid published amount.")
   const integer = BigInt(match[1]) * BigInt(100) + BigInt((match[2] ?? "").padEnd(2, "0"))
   if (integer > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("Published amount exceeds precision limits.")

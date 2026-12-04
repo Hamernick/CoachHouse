@@ -84,3 +84,54 @@ select pg_temp.grant_assert((select last_sequence=0 from document_collaboration_
 select pg_temp.grant_error($cmd$update document_collaboration_rooms set file_id='00000000-0000-4000-8000-000000000902' where file_id='00000000-0000-4000-8000-000000000901'$cmd$,'42501');
 select pg_temp.grant_error($cmd$delete from organization_document_files where id='00000000-0000-4000-8000-000000000901'$cmd$,'42501');
 reset role;
+
+select pg_temp.grant_assert((select option_settings='{"tags":["retained"],"sprintTypes":[]}'::jsonb from organization_projects where id='00000000-0000-4000-8000-000000000987')
+ and exists(select 1 from project_asset_folder_placements where project_id='00000000-0000-4000-8000-000000000987'
+ and file_key='organization:00000000-0000-4000-8000-000000000901'), 'Legacy source placement normalized without changing sibling options');
+select pg_temp.grant_error($cmd$update organization_projects set option_settings='{"assetFolders":{"placements":[{"fileKey":"core:budget"}]}}'
+ where id='00000000-0000-4000-8000-000000000987'$cmd$,'42501');
+-- A shared placement must conceal the private file ID as well as its content.
+select pg_temp.grant_assert(not has_function_privilege('authenticated','public.project_document_placement_actor_visible(uuid,text,uuid)','execute')
+ and not has_function_privilege('authenticated','public.project_placement_legacy_file(uuid,text)','execute')
+ and not has_function_privilege('authenticated','public.read_project_asset_folders_before_source_filter(uuid,uuid)','execute')
+ and not has_function_privilege('service_role','public.mutate_project_asset_folder_before_source_check(uuid,uuid,uuid,timestamptz,jsonb,uuid)','execute'),
+ 'Only stored checked commands may resolve an explicit actor or access the unguarded delegates');
+begin;
+insert into project_asset_folder_placements(project_id,file_key,folder_id) values(
+ '00000000-0000-4000-8000-000000000802','organization:00000000-0000-4000-8000-000000000902','00000000-0000-4000-8000-000000000821');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000704',true);
+select pg_temp.grant_assert((select array_agg(file_key order by file_key)=array['organization:00000000-0000-4000-8000-000000000902']
+ from project_asset_folder_placements where project_id='00000000-0000-4000-8000-000000000802' and file_key like 'organization:%'),
+ 'Direct read and count include only the readable native file');
+select pg_temp.grant_assert(not (read_project_asset_folders('00000000-0000-4000-8000-000000000802')->'placements')
+ @> '[{"fileKey":"organization:00000000-0000-4000-8000-000000000901"}]', 'Folder response hides restricted file key');
+reset role;
+set local role service_role;
+select pg_temp.grant_assert(not (read_project_asset_folders_for_actor('00000000-0000-4000-8000-000000000802','00000000-0000-4000-8000-000000000704')->'placements')
+ @> '[{"fileKey":"organization:00000000-0000-4000-8000-000000000901"}]', 'Elevated response applies the selected actor');
+select pg_temp.grant_assert((read_project_asset_folders_for_actor('00000000-0000-4000-8000-000000000802','00000000-0000-4000-8000-000000000701')->'placements')
+ @> '[{"fileKey":"organization:00000000-0000-4000-8000-000000000901"}]', 'Source owner can see the same placement');
+select set_config('request.headers','{"x-coach-house-actor-id":"00000000-0000-4000-8000-000000000704"}',true);
+select pg_temp.grant_error($cmd$select mutate_project_asset_folder(id,org_id,'00000000-0000-4000-8000-000000000704',updated_at,
+ '{"type":"move","fileKey":"organization:00000000-0000-4000-8000-000000000901","folderId":null}',gen_random_uuid())
+ from organization_projects where id='00000000-0000-4000-8000-000000000802'$cmd$,'42501');
+reset role;
+select pg_temp.grant_assert((select count(*)=2 from project_asset_folder_placements where project_id='00000000-0000-4000-8000-000000000802'
+ and folder_id='00000000-0000-4000-8000-000000000821' and file_key in ('organization:00000000-0000-4000-8000-000000000901','organization:00000000-0000-4000-8000-000000000902')),
+ 'Denied move preserves both the source placement and its sibling');
+-- An existing canonical source may return to its private folder without rebinding.
+select set_config('request.headers','{"x-coach-house-actor-id":"00000000-0000-4000-8000-000000000701"}',true);
+set role service_role;
+select mutate_project_asset_folder(p.id,p.org_id,p.org_id,p.updated_at,
+ '{"type":"move","fileKey":"organization:00000000-0000-4000-8000-000000000901","folderId":"00000000-0000-4000-8000-000000000811"}'::jsonb,null)
+ from organization_projects p where p.id='00000000-0000-4000-8000-000000000801';
+reset role;
+select pg_temp.grant_assert(exists(select 1 from project_asset_folder_placements x
+ join document_file_folder_authorities a on a.project_id=x.project_id and a.folder_id=x.folder_id
+ where a.file_id='00000000-0000-4000-8000-000000000901' and x.file_key='organization:'||a.file_id),
+ 'Owner move saves inside the existing canonical audience');
+select pg_temp.grant_error($cmd$insert into project_asset_folder_placements(project_id,file_key,folder_id)
+ select project_id,'organization:00000000-0000-4000-8000-000000000902',folder_id
+ from document_file_folder_authorities where file_id='00000000-0000-4000-8000-000000000901'$cmd$,'42501');
+rollback;

@@ -40,16 +40,12 @@ export function ParticleDocumentPreview({
   const [pdfFailed, setPdfFailed] = useState(false)
   const reduced = useReducedMotion()
   const onPdfError = useCallback(() => setPdfFailed(true), [])
-  const failure =
-    error ||
-    (pdfFailed
-      ? `This ${file.format === "image" ? "image" : "PDF"} could not be displayed.`
-      : null)
+  const failure = error || (pdfFailed ? "This PDF could not be displayed." : null)
   if (failure)
     return (
       <div
         role="alert"
-        className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-xs"
+        className={expanded ? "flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-xs" : "flex h-full flex-col items-center justify-center-safe gap-2 overflow-y-auto overscroll-contain p-2 text-center text-xs"}
       >
         <p>{failure}</p>
         <Button color="secondary" variant="outline" size="md" onClick={retry}>
@@ -66,27 +62,15 @@ export function ParticleDocumentPreview({
         url={url}
         name={file.name}
         onError={onPdfError}
+        compact={!expanded}
         rasterSize={expanded ? 1600 : 640}
         currentPage={pdfPage}
         onPageChange={onPdfPageChange}
       />
     )
-  if (file.format === "image")
-    return (
-      // Private document URLs bypass the public image optimizer.
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={url}
-        alt={file.name}
-        draggable={false}
-        className="size-full object-contain"
-        loading="lazy"
-        onError={onPdfError}
-      />
-    )
   if (file.format === "link")
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 p-5 text-center text-sm">
+      <div className={expanded ? "flex h-full flex-col items-center justify-center gap-3 p-5 text-center text-sm" : "flex h-full flex-col items-center justify-center-safe gap-2 overflow-y-auto overscroll-contain p-2 text-center text-sm"}>
         <p>{file.name}</p>
         <ParticleButtonLink color="secondary" variant="outline" size="md" href={url} target="_blank" rel="noopener noreferrer">
             Open original
@@ -95,7 +79,7 @@ export function ParticleDocumentPreview({
     )
   if (file.format === "doc")
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 p-5 text-center text-sm">
+      <div className={expanded ? "flex h-full flex-col items-center justify-center gap-3 p-5 text-center text-sm" : "flex h-full flex-col items-center justify-center-safe gap-2 overflow-y-auto overscroll-contain p-2 text-center text-sm"}>
         <p>Save this Word document as .docx or PDF for an inline preview.</p>
         <ParticleButtonLink color="secondary" variant="outline" size="md" href={url} target="_blank" rel="noopener noreferrer">
             Open original
@@ -105,7 +89,7 @@ export function ParticleDocumentPreview({
   if (!content)
     return (
       <Skeleton
-        className="h-full min-h-40 w-full motion-reduce:animate-none"
+        className="size-full min-h-0 motion-reduce:animate-none"
         role="status"
         aria-label="Loading file preview"
       />
@@ -121,10 +105,10 @@ export function ParticleDocumentPreview({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: reduced ? 0 : 0.12 }}
-      className="flex h-full min-h-0 flex-col"
+      className="flex h-full min-h-0 flex-col overflow-y-auto"
     >
       <div
-        className={`min-h-0 flex-1 overflow-auto overscroll-contain ${expanded ? "p-5 sm:p-8" : "p-4"}`}
+        className={`flex-1 overflow-auto overscroll-contain ${expanded ? "min-h-0 p-5 sm:p-8" : "min-h-12 p-2"}`}
       >
         {content.kind === "table" ? (
           <WorkspaceFileTable key={url} rows={content.rows} title={file.name} compact={!expanded}/>

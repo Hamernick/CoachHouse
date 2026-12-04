@@ -1,6 +1,7 @@
 import { REALTIME_SUBSCRIBE_STATES } from "@supabase/supabase-js"
 import { describe, expect, it } from "vitest"
 
+import { onlineWorkspaceMembers, workspacePresenceKeys } from "@/hooks/workspace-member-presence"
 import { resolveRealtimeCursorConnectionState } from "@/hooks/use-realtime-cursors"
 
 describe("resolveRealtimeCursorConnectionState", () => {
@@ -57,4 +58,14 @@ describe("resolveRealtimeCursorConnectionState", () => {
       }),
     ).toBe("connecting")
   })
+})
+
+it("keeps a member online until their last session leaves and ignores other rooms", async () => {
+  const roster = await workspacePresenceKeys("room-a", ["member", "other"])
+  const elsewhere = await workspacePresenceKeys("room-b", ["other"])
+  const tab = { memberKey: roster.get("member") }
+  const sessions = { first: [tab], second: [tab], third: [{ memberKey: elsewhere.get("other") }] }
+  expect(onlineWorkspaceMembers(roster, sessions)).toEqual(new Set(["member"]))
+  expect(onlineWorkspaceMembers(roster, { ...sessions, first: [] })).toEqual(new Set(["member"]))
+  expect(onlineWorkspaceMembers(roster, { third: sessions.third })).toEqual(new Set())
 })

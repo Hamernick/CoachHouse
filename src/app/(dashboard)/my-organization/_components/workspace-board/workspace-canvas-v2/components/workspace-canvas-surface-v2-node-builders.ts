@@ -24,7 +24,6 @@ export function buildInitialWorkspaceCanvasNodes({
   cardDataLookup,
   allowEditing,
   allowPeopleCanvasInteraction,
-  acceleratorStepNodeData,
   tutorialNodeData,
   workspacePersonPlacements,
   workspacePersonById,
@@ -40,7 +39,6 @@ export function buildInitialWorkspaceCanvasNodes({
   cardDataLookup: ReturnType<typeof buildWorkspaceCanvasV2CardDataLookup>
   allowEditing: boolean
   allowPeopleCanvasInteraction: boolean
-  acceleratorStepNodeData: WorkspaceCanvasNode | null
   tutorialNodeData: WorkspaceCanvasNode | null
   workspacePersonPlacements: WorkspaceCanvasPersonPlacement[]
   workspacePersonById: ReadonlyMap<string, OrgPersonWithImage>
@@ -82,7 +80,6 @@ export function buildInitialWorkspaceCanvasNodes({
       })
     )
   }
-  if (acceleratorStepNodeData) next.push(acceleratorStepNodeData)
   if (tutorialNodeData) next.push(tutorialNodeData)
   return next
 }

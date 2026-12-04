@@ -1,12 +1,13 @@
 import { getDocumentEditorHref } from "@/lib/workspace/editor-navigation"
 import { isDocumentsSectionVisible } from "@/lib/organization/core-document-uploads"
 import { stripHtml } from "@/lib/markdown/convert"
+import { isSpreadsheetFileName } from "@/lib/workspace/spreadsheet-file"
 import type { DriveLibraryDocument } from "../hooks/use-google-drive-library"
 import type { OrganizationDocumentFile } from "../hooks/use-organization-document-files"
 import type { DocumentIndexRow } from "../types"
 import type { NoteDocument } from "@/features/workspace-particles/client"
 
-export type DocumentsLibraryTab = "all" | "images" | "documents"
+export type DocumentsLibraryTab = "all" | "images" | "documents" | "favorites"
 export type DocumentsLibrarySource = "all" | "uploaded" | "generated"
 export type DocumentsLibraryFileType =
   | "all"
@@ -18,6 +19,7 @@ export type DocumentsLibraryFileType =
   | "other"
 
 export type LibraryItem = {
+  displayName?: string
   id: string
   name: string
   description: string
@@ -38,12 +40,17 @@ export type LibraryItem = {
   coreDriveSource?: import("@/lib/roadmap/types").CoreDocumentDriveSource | null
 }
 
+export function isLibrarySpreadsheet(item: LibraryItem) {
+  return !item.deleted && (!item.driveDocument || item.driveDocument.status === "available") &&
+    isSpreadsheetFileName(item.uploadedFile?.name ?? item.driveDocument?.name ?? item.name)
+}
+
 export function resolveDocumentsLibraryFileType(
   mimeType: string,
   name = ""
 ): LibraryItem["fileType"] {
   if (mimeType.startsWith("image/")) return "image"
-  if (mimeType.includes("spreadsheet") || mimeType.includes("excel")) {
+  if (mimeType.includes("spreadsheet") || mimeType.includes("excel") || /^(text\/csv|text\/tab-separated-values)$/.test(mimeType) || /\.(csv|tsv|xlsx?)$/i.test(name)) {
     return "spreadsheet"
   }
   if (mimeType.includes("presentation") || mimeType.includes("powerpoint")) {
@@ -55,7 +62,7 @@ export function resolveDocumentsLibraryFileType(
   if (
     mimeType.startsWith("text/") ||
     mimeType.includes("document") ||
-    mimeType.includes("word")
+    mimeType.includes("word") || /\.(docx?|odt)$/i.test(name)
   ) {
     return "document"
   }
@@ -90,7 +97,7 @@ export function buildLibraryItems(
         contentPreview:
           row.source === "roadmap" && !row.section.driveSource
             ? stripHtml(row.section.content ?? "").slice(0, 800)
-            : undefined,
+            : row.source === "policy" && !row.policy.document?.path ? row.policy.summary?.slice(0, 800) : undefined,
         hasContent:
           row.source === "roadmap" &&
           (row.section.hasContent ||
@@ -103,7 +110,9 @@ export function buildLibraryItems(
           (row.source === "roadmap" && row.section.driveSource)
             ? "uploaded"
             : "generated",
-        fileType: coreFile
+        fileType: row.source === "roadmap" && row.section.driveSource
+          ? resolveDocumentsLibraryFileType(row.section.driveSource.webViewLink.startsWith("https://docs.google.com/spreadsheets/") ? "application/vnd.google-apps.spreadsheet" : "application/vnd.google-apps.document", row.section.driveSource.name)
+          : coreFile
           ? resolveDocumentsLibraryFileType(coreFile.mimeType, coreFile.name)
           : row.source === "upload"
             ? resolveDocumentsLibraryFileType(
@@ -213,6 +222,10 @@ export function isEmptyDocumentSlot(item: LibraryItem) {
       !item.uploadedFile &&
       !item.hasContent)
   )
+}
+
+export function canFileInFolder(item: LibraryItem) {
+  return !item.deleted && (item.row?.source === "roadmap" || !isEmptyDocumentSlot(item)) && !item.id.startsWith("note:")
 }
 
 export function formatCardDate(value: string | null) {

@@ -1,0 +1,11 @@
+.host [data-sonner-toaster][data-x-position="center"] {
+  left: var(--toast-center, 50%);
+  right: auto;
+  bottom: var(--toast-bottom, 16px);
+  width: var(--toast-width, min(356px, calc(100vw - 24px)));
+  transform: translateX(-50%);
+}
+
+.host [data-sonner-toaster] [data-sonner-toast] {
+  width: 100%;
+}

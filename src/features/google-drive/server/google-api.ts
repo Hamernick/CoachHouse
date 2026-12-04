@@ -130,11 +130,11 @@ export async function revokeGoogleDriveToken(token: string) {
   }
 }
 
-export async function getGoogleDriveFile(accessToken: string, fileId: string, signal?: AbortSignal) {
+export async function getGoogleDriveFile(accessToken: string, fileId: string, signal?: AbortSignal, requireEditableSheet = false) {
   signal?.throwIfAborted()
   const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(GOOGLE_REQUEST_TIMEOUT_MS)]) : undefined
   const fields =
-    "id,name,mimeType,modifiedTime,webViewLink,thumbnailLink,driveId,trashed,version"
+    `id,name,mimeType,modifiedTime,webViewLink,thumbnailLink,driveId,trashed,version,capabilities(${requireEditableSheet ? "canDownload,canEdit" : "canDownload"})`
   const response = await googleRequest(
     `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=${fields}`,
     { headers: { authorization: `Bearer ${accessToken}` },
@@ -166,12 +166,17 @@ export async function getGoogleDriveFile(accessToken: string, fileId: string, si
     !webViewLink
   ) throw new GoogleDriveError("file_not_authorized", 403)
 
+  if (requireEditableSheet && (file.mimeType !== "application/vnd.google-apps.spreadsheet" ||
+      (file.capabilities as { canEdit?: unknown } | null)?.canEdit !== true))
+    throw new GoogleDriveError("file_not_authorized", 403)
+
   return {
     id: fileId,
     name: file.name,
     mimeType: file.mimeType,
     webViewLink,
     thumbnailLink,
+    canDownload: (file.capabilities as { canDownload?: boolean } | undefined)?.canDownload === true,
     driveId: typeof file.driveId === "string" ? file.driveId : null,
     version: typeof file.version === "string" && /^\d+$/.test(file.version) ? file.version : null,
     modifiedAt: typeof file.modifiedTime === "string" ? file.modifiedTime : null,

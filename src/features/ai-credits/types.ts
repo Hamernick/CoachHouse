@@ -92,30 +92,38 @@ export type ManagedChatReserveInput = ManagedChatIdentity & {
   /** Present only for a separately authorized question-enabled profile. */
   questionProfileHash?: string | null
   /** Omission adds no source; null is invalid. Profile/disclosure approval is separate. */
+  worksheetSelection?: import("@/lib/workspace/managed-worksheet-selection").ManagedWorksheetSelection
+  worksheetProfileHash?: string
   nativeContext?: ManagedChatNativeContext
 }
 export type ManagedChatAdmission =
   | { state: "denied"; runId: string; reason: ManagedChatAdmissionDenial }
   | { state: "reserved"; runId: string; created: true; dispatch: false }
   | ManagedChatExisting | ManagedChatAccountingUnknown
-export type ManagedChatClaimInput = ManagedChatIdentity & { kind: "start" | "continue"; providerSessionId: string | null }
+export type ManagedChatClaimInput = ManagedChatIdentity & { kind: "start" | "continue"; providerSessionId: string | null; createAttemptMarker?: string }
 export type ManagedChatClaim =
   | { state: "claimed"; runId: string; dispatch: true }
   | { state: "denied"; runId: string; reason: "admission_closed" | "conversation_changed" }
   | ManagedChatExisting | ManagedChatAccountingUnknown
+export type ManagedCreateRejection = { httpStatus: 400; code: "invalid_json_schema"; providerProjectId: string }
 export type ManagedChatCorrelationInput = ManagedChatIdentity & {
+  createRejection?: ManagedCreateRejection
   providerSessionId: string | null
   rootTurnId: string | null
   providerRequestId: string | null
   transport: "accepted" | "unknown"
 }
-export type ManagedChatRecorded = { state: "recorded"; runId: string } | ManagedChatAccountingUnknown
+export type ManagedChatRecorded = { state: "recorded"; runId: string; createRejected?: true } | ManagedChatAccountingUnknown
 export type ManagedChatMemberBilling = "disabled" | "pending_usage" | "zero" | "settled"
 export type ManagedChatResultInput = ManagedChatIdentity & {
   outcome: "succeeded" | "failed" | "canceled"
   replyKind: "answer" | "clarify" | null
   /** P01 publishes this with the financial receipt in one authorized transaction. */
   replyText: string | null
+  publicFunding?: import("@/lib/workspace/managed-public-grants").PublicGrantReceipt
+  canvasPlan?: Record<string, unknown>
+  publicGrantPlan?: import("@/lib/workspace/managed-grant-plan").GrantPlanBinding
+  worksheet?: { callId:string; evidence:import("@/lib/workspace/managed-worksheet-evidence").ManagedWorksheetEvidence }
   usage: ManagedChatUsage | null
   /** Durable retrieval order; not a fabricated provider revision. */
   observationSequence: number

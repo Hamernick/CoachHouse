@@ -201,6 +201,27 @@ test("generated form independent save, reopen, keyboard Add, drag, replay and an
     const restored = await db.actions.accessManagedPlanFormStep({action:"read",organizationId:db.org,canvasId:null,formId:sourceId,placementId:replacement.placementId,
       objectiveId:bind.objectiveId,planId:db.id(2010),stepId:bind.stepId})
     expect(restored).toMatchObject({execution:{answer:"Weekend",nextStepId:db.id(2003),revision:2}})
+
+    // Removing one plan must preserve its saved source, the participant's answers
+    // and the other plan's independently usable binding to the same form.
+    const removePlan = `begin; ${claims}
+      with scope as (select state,updated_at,public.read_workspace_canvas_projection('${db.org}','${db.org}')->'state' visible
+        from public.organization_workspace_boards where org_id='${db.org}')
+      select public.commit_workspace_board('${db.org}','${db.org}',updated_at,state,
+        jsonb_set(visible #- '{particleGraph,particles,0,data,planning,plans,0}', '{particleGraph,revision}',
+          to_jsonb((visible#>>'{particleGraph,revision}')::int+1)),visible) from scope; commit;`
+    expect(db.sql(removePlan)).toBe("t")
+    expect(db.sql(`select count(*) from public.organization_forms where org_id='${db.org}' and id='${sourceId}'`)).toBe("1")
+    expect(db.sql(`select count(*) from public.organization_workspace_placements where org_id='${db.org}' and form_id='${sourceId}'`)).toBe("2")
+    expect(db.sql("select revision from public.workspace_plan_form_answers")).toBe("2")
+    const readStep = (placementId: string, planId: string) => db.actions.accessManagedPlanFormStep({
+      action: "read", organizationId: db.org, canvasId: null, formId: sourceId,
+      objectiveId: bind.objectiveId, planId, stepId: bind.stepId, placementId,
+    })
+    expect(await readStep(replacement.placementId, db.id(2010))).toHaveProperty("error")
+    expect(await readStep(second.placementId, db.id(2011))).toMatchObject({execution:{answer:null,revision:0}})
+    await page.reload()
+    await expect(page.getByRole("combobox",{name:"When can you help?"})).toHaveValue("")
     expect(issues).toEqual([])
   } finally { db.close() }
 })

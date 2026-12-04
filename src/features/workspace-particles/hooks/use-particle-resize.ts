@@ -9,23 +9,38 @@ import {
   type RefObject,
   type SetStateAction,
 } from "react"
+import { isCanvasGraphParticle } from "../lib/canvas-particle-kinds"
 import { hasParticleMembership } from "../lib/particle-membership-responsibility"
 import { withParticleAssignmentBounds, particleAssignmentCardSize } from "../lib/particle-assignment-geometry"
-import { animate } from "motion/react"
 import type { Node } from "@xyflow/react"
 import type { ParticleNodeData } from "../components/particle-node"
 import { particleRegistry } from "../lib/particle-registry"
 import {
   particleFamilyDimensions,
-  particleResizeDimensions,
   particleSizeStyle,
   resolveParticleResize,
   supportedParticleSizes,
+  type ParticleSize,
 } from "../lib/particle-size"
 import type { useParticleSession } from "./use-particle-session"
-import type { ParticleCardAction } from "../lib/particle-card-actions"
+import type { Particle } from "../types"
 
 type Dimensions = { width: number; height: number }
+
+export type ParticleGroupResize = {
+  preview(id: string, size: ParticleSize): boolean | void
+  clear(): void
+  commit(id: string, size: ParticleSize): Promise<boolean> | undefined
+}
+
+type ResizeGesture = {
+  particle: Particle
+  start: Dimensions
+  membership: boolean
+  group: ParticleGroupResize | null
+  projectedSize: ParticleSize | null
+  accepted: boolean
+}
 type Input = {
   session: Pick<
     ReturnType<typeof useParticleSession>,
@@ -34,35 +49,45 @@ type Input = {
   dirty: RefObject<boolean>
   blocked: boolean
   setNodes: Dispatch<SetStateAction<Node<ParticleNodeData>[]>>
-  action: (id: string, action: ParticleCardAction) => Promise<boolean>
+  action: (id: string, action: `family_${ParticleSize}`, expectedRevision: number) => Promise<boolean>
+  groupResize?: RefObject<ParticleGroupResize | null>
 }
+
+function resizeFamily(gesture: ResizeGesture, dimensions: Dimensions) {
+  const { particle, start, membership } = gesture
+  return resolveParticleResize(
+    particleAssignmentCardSize(particle, start, membership),
+    particleAssignmentCardSize(particle, dimensions, membership),
+    supportedParticleSizes(particle),
+    isCanvasGraphParticle(particle)
+  )
+}
+
+function projectGroupResize(gesture: ResizeGesture, family: ParticleSize | null) {
+  const next = family === gesture.particle.size ? null : family
+  if (gesture.projectedSize === next) return gesture.accepted
+  gesture.projectedSize = next
+  gesture.accepted = !next || gesture.group?.preview(gesture.particle.id, next) !== false
+  if (!next) gesture.group?.clear()
+  return gesture.accepted
+}
+
 export function useParticleResize(input: Input) {
   const latest = useRef(input)
   latest.current = input
-  const active = useRef<{
-    id: string
-    revision: number
-    start: Dimensions
-    last: Dimensions
-    workspaceId: string
-    membership: boolean
-  } | null>(null)
-  const animation = useRef<ReturnType<typeof animate> | null>(null)
-  const endAnimation = useRef<(() => void) | null>(null)
+  const active = useRef<ResizeGesture | null>(null)
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     setBusy(false)
     return () => {
-      animation.current?.stop()
+      active.current?.group?.clear()
       active.current = null
-      endAnimation.current?.()
     }
   }, [input.session.graph?.workspaceId])
   const begin = useCallback((id: string, dimensions: Dimensions) => {
     const current = latest.current
-    const particle = current.session
-      .getCurrentGraph()
-      ?.particles.find((item) => item.id === id)
+    const graph = current.session.getCurrentGraph()
+    const particle = graph?.particles.find((item) => item.id === id)
     if (
       active.current ||
       current.blocked ||
@@ -72,25 +97,34 @@ export function useParticleResize(input: Input) {
       particle.locked
     )
       return false
-    animation.current?.stop()
     active.current = {
-      id,
-      revision: particle.revision,
+      particle,
       start: dimensions,
-      last: dimensions,
-      workspaceId: particle.workspaceId,
-      membership: hasParticleMembership(current.session.getCurrentGraph(), id),
+      membership: hasParticleMembership(graph, id),
+      group: current.groupResize?.current ?? null,
+      projectedSize: null, accepted: true,
     }
     setBusy(true)
     return true
   }, [])
   const preview = useCallback((id: string, dimensions: Dimensions) => {
-    if (active.current?.id === id) active.current.last = dimensions
+    const gesture = active.current
+    if (!gesture || gesture.particle.id !== id) return null
+    const current = latest.current
+    const family = current.blocked || current.dirty.current || !current.session.editable ? null : resizeFamily(gesture, dimensions)
+    if (gesture.projectedSize !== (family === gesture.particle.size ? null : family)) {
+      const accepted = projectGroupResize(gesture, family)
+      const target = accepted && family ? withParticleAssignmentBounds(gesture.particle,
+        particleFamilyDimensions(gesture.particle, family), gesture.membership) : gesture.start
+      current.setNodes(nodes => nodes.map(node => node.id === id
+        ? { ...node, width: target.width, height: target.height, style: { ...node.style, width: target.width, height: target.height } } : node))
+    }
+    return gesture.accepted ? family : null
   }, [])
   const finish = useCallback(
     async (id: string, dimensions: Dimensions, cancel = false) => {
       const start = active.current
-      if (!start || start.id !== id) return
+      if (start?.particle.id !== id) return
       const current = latest.current
       const particle = current.session
         .getCurrentGraph()
@@ -98,97 +132,55 @@ export function useParticleResize(input: Input) {
       const family =
         particle &&
         !cancel &&
-        particle.revision === start.revision &&
+        particle.revision === start.particle.revision &&
+        particle.workspaceId === start.particle.workspaceId &&
+        !particle.locked &&
+        current.session.editable &&
         !current.dirty.current &&
         !current.blocked
-          ? resolveParticleResize(
-              particleAssignmentCardSize(particle, start.start, start.membership),
-              particleAssignmentCardSize(particle, dimensions, start.membership),
-              supportedParticleSizes(particle),
-              particle
-            )
+          ? resizeFamily(start, dimensions)
           : null
-      if (particle) dimensions = withParticleAssignmentBounds(particle, particleResizeDimensions(particle, particleAssignmentCardSize(particle, dimensions, start.membership)), start.membership)
-      const target =
-        family && particle
-          ? withParticleAssignmentBounds(particle, particleFamilyDimensions(particle, family), start.membership)
-          : start.start
-      const reduced =
-        typeof matchMedia !== "undefined" &&
-        matchMedia("(prefers-reduced-motion: reduce)").matches
-      const setDimensions = (value: Dimensions) =>
-        latest.current.setNodes((nodes) =>
-          nodes.map((node) =>
-            node.id === id
-              ? {
-                  ...node,
-                  width: value.width,
-                  height: value.height,
-                  style: { ...node.style, ...value },
-                  resizing: false,
-                }
-              : node
-          )
-        )
-      // One 150ms snap; intermediate React Flow dimensions never enter persistence.
-      if (!reduced && !cancel)
-        await new Promise<void>((resolve) => {
-          endAnimation.current = resolve
-          animation.current = animate(0, 1, {
-            duration: 0.15,
-            ease: "easeOut",
-            onUpdate: (progress) =>
-              setDimensions({
-                width:
-                  dimensions.width +
-                  (target.width - dimensions.width) * progress,
-                height:
-                  dimensions.height +
-                  (target.height - dimensions.height) * progress,
-              }),
-            onComplete: resolve,
-          })
-        })
-      else setDimensions(target)
-      if (active.current !== start) return
+      const accepted = projectGroupResize(start, family)
       try {
         const fresh = latest.current.session
           .getCurrentGraph()
           ?.particles.find((item) => item.id === id)
         if (
-          family &&
-          fresh?.revision === start.revision &&
-          fresh.workspaceId === start.workspaceId &&
+          accepted && family &&
+          fresh?.revision === start.particle.revision &&
+          fresh.workspaceId === start.particle.workspaceId &&
           fresh.size !== family
         )
-          await latest.current.action(id, `family_${family}`)
+          await latest.current.action(id, `family_${family}`, start.particle.revision)
       } finally {
-        const saved = latest.current.session
-          .getCurrentGraph()
-          ?.particles.find((item) => item.id === id)
-        if (saved)
-          latest.current.setNodes((nodes) =>
-            nodes.map((node) =>
-              node.id === id
-                ? {
-                    ...node,
-                    width: undefined,
-                    height: undefined,
-                    style: withParticleAssignmentBounds(saved, particleSizeStyle(
-                      saved,
-                      particleRegistry[saved.type].width
-                    ), hasParticleMembership(latest.current.session.getCurrentGraph(), id)),
-                    resizing: false,
-                  }
-                : node
+        if (active.current === start) {
+          projectGroupResize(start, null)
+          const graph = latest.current.session.getCurrentGraph()
+          const saved = graph?.particles.find((item) => item.id === id)
+          if (saved?.workspaceId === start.particle.workspaceId)
+            latest.current.setNodes((nodes) =>
+              nodes.map((node) =>
+                node.id === id
+                  ? {
+                      ...node,
+                      width: undefined,
+                      height: undefined,
+                      style: withParticleAssignmentBounds(saved, particleSizeStyle(
+                        saved,
+                        particleRegistry[saved.type].width
+                      ), hasParticleMembership(graph, id)),
+                      resizing: false,
+                    }
+                  : node
+              )
             )
-          )
-        active.current = null
-        setBusy(false)
+          active.current = null
+          setBusy(false)
+        }
       }
     },
     []
   )
-  const isActive = useCallback((id: string) => active.current?.id === id, [])
+  const isActive = useCallback((id: string) => active.current?.particle.id === id, [])
   return { begin, preview, finish, isActive, busy }
 }

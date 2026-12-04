@@ -27,6 +27,7 @@ type WorkspaceCanvasViewportPreferenceState = {
 export function useWorkspaceCanvasViewportPreferences({
   flowInstanceRef,
   isFlowReady,
+  restoreOnMount = true,
   orgId,
   workspaceCanvasId,
   tutorialActive,
@@ -34,6 +35,7 @@ export function useWorkspaceCanvasViewportPreferences({
 }: {
   flowInstanceRef: MutableRefObject<ReactFlowInstance | null>
   isFlowReady: boolean
+  restoreOnMount?: boolean
   orgId: string
   workspaceCanvasId?: string
   tutorialActive: boolean
@@ -76,7 +78,7 @@ export function useWorkspaceCanvasViewportPreferences({
   }, [uiPreferencesScope])
 
   useEffect(() => {
-    if (!canvasViewportPreferenceState.loaded) return
+    if (!restoreOnMount || !canvasViewportPreferenceState.loaded) return
     if (!canvasViewportPreferenceState.viewport) return
     if (tutorialActive) return
     if (!isFlowReady) return
@@ -92,6 +94,7 @@ export function useWorkspaceCanvasViewportPreferences({
     canvasViewportPreferenceState.viewport,
     flowInstanceRef,
     isFlowReady,
+    restoreOnMount,
     tutorialActive,
   ])
 
@@ -114,6 +117,7 @@ export function useWorkspaceCanvasViewportPreferences({
 
   return {
     handleCanvasMoveEnd,
+    initialViewport: canvasViewportPreferenceState.loaded ? canvasViewportPreferenceState.viewport : undefined,
     viewportZoom,
     suppressInitialFit:
       !canvasViewportPreferenceState.loaded ||

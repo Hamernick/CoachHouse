@@ -66,7 +66,7 @@ function CreditSpendingLimitsForOrganization({ organizationId }: { organizationI
     {limits.canManage ? <CollapsibleContent className="space-y-3">
       <ul aria-label="Team credit budgets" className="max-h-64 space-y-3 overflow-auto">
         {limits.members.map(member => <li key={member.memberId} className="flex min-w-0 items-center gap-2">
-          <Avatar aria-hidden="true"><AvatarFallback>{member.name.trim().slice(0, 1).toLocaleUpperCase()}</AvatarFallback></Avatar>
+          <Avatar presenceKey={`user:${member.memberId}`}><AvatarFallback>{member.name.trim().slice(0, 1).toLocaleUpperCase()}</AvatarFallback></Avatar>
           <div className="min-w-0 flex-1"><p className="truncate text-xs font-medium">{member.name}</p><MemberUsage limit={member} /></div>
         </li>)}
       </ul>

@@ -39,7 +39,22 @@ export const particleDocumentSourceSchema = z.discriminatedUnion("kind", [
   }),
 ])
 
+export const particleEventWidgetSchema = z.strictObject({
+  kind: z.literal("event"),
+  startsAt: z.iso.datetime().nullable(),
+  location: z.string().trim().max(500).optional(),
+  attendees: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
+})
+
 export const particleWidgetSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("canvas_component"),
+    component: z.enum(["accelerator_step", "onboarding_guide", "tutorial", "ontology", "objective_plan_step"]),
+    sample: z.literal(true),
+    step: z.number().int().min(0).max(100),
+    completed: z.boolean(),
+    body: z.string().max(20_000),
+  }),
   z.strictObject({ kind: z.literal("data_view"), viewId: z.uuid() }),
   z.strictObject({ kind: z.literal("opportunity"), organizationId: z.uuid(), opportunityId: z.uuid(),
     work: z.strictObject({ listOrder: z.number().int().min(0).max(10_000).optional() }).optional(),
@@ -69,6 +84,7 @@ export const particleWidgetSchema = z.discriminatedUnion("kind", [
   z
     .strictObject({
       kind: z.literal("document"),
+      particleKind: z.literal("email").optional(),
       fileId: z.uuid().optional(),
       source: particleDocumentSourceSchema.optional(),
       format: z.enum([
@@ -90,6 +106,8 @@ export const particleWidgetSchema = z.discriminatedUnion("kind", [
         .max(15 * 1024 * 1024)
         .optional(),
     })
+    .refine(file => !file.particleKind || (file.source?.kind === "roadmap" && file.format === "roadmap"),
+      "An email placement must reference a saved editor document.")
     .refine(
       (file) => Boolean(file.fileId) !== Boolean(file.source),
       "Choose one document source."
@@ -105,12 +123,7 @@ export const particleWidgetSchema = z.discriminatedUnion("kind", [
     height: z.number().int().min(1).max(20000),
     alt: z.string().max(1000),
   }),
-  z.strictObject({
-    kind: z.literal("event"),
-    startsAt: z.iso.datetime().nullable(),
-    location: z.string().trim().max(500).optional(),
-    attendees: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
-  }),
+  particleEventWidgetSchema,
   z.strictObject({
     kind: z.literal("timer"),
     seconds: z.number().int().min(1).max(86400),

@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react"
+import { createPortal } from "react-dom"
 import Link from "next/link"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AppShellCalendarAction } from "./app-shell-calendar-action"
@@ -10,32 +11,33 @@ import PanelRightOpenIcon from "lucide-react/dist/esm/icons/panel-right-open"
 import { NotificationsMenu } from "@/components/notifications/notifications-menu"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Button } from "@/components/ui/button"
-import { Separator } from "@/components/ui/separator"
-import { SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
+import { useSidebar } from "@/components/ui/sidebar"
 import { cn } from "@/lib/utils"
 
 import { RIGHT_RAIL_ID } from "../constants"
 import { useRightRailPresence } from "../right-rail"
 
 type AppShellHeaderProps = {
+  canvasMenuHost?: HTMLSpanElement | null
+  workspaceCanvas?: boolean
   workspace?: boolean
   showGlobalSearch?: boolean
   breadcrumbs?: ReactNode
   hasUser: boolean
   notificationIdentity?: string | null
-  isAdmin: boolean
   onboardingLocked: boolean
   rightOpen: boolean
   onRightOpenChange: (open: boolean) => void
 }
 
 export function AppShellHeader({
+  workspaceCanvas,
+  canvasMenuHost,
   workspace,
   showGlobalSearch,
   breadcrumbs,
   hasUser,
   notificationIdentity,
-  isAdmin,
   onboardingLocked,
   rightOpen,
   onRightOpenChange,
@@ -75,6 +77,38 @@ export function AppShellHeader({
     </Button>
   ) : null
 
+  const mobileMenu = (
+    <Button
+      ref={menuButtonRef}
+      variant="ghost"
+      size="icon"
+      className={cn(
+        "size-11 shrink-0 touch-manipulation md:hidden",
+        workspaceCanvas && "canvas-glass canvas-planning-material rounded-full border",
+        workspaceCanvas && !canvasMenuHost && "absolute top-2 right-2 z-30"
+      )}
+      aria-label={workspaceCanvas ? "Open app navigation" : "Menu"}
+      data-sidebar="trigger"
+      aria-expanded={openMobile}
+      onClick={toggleSidebar}
+    >
+      <MenuIcon />
+    </Button>
+  )
+
+  if (workspaceCanvas) {
+    const navigation = <>
+      {mobileMenu}
+      {hasRightRail && <div className={cn("hidden md:block", !canvasMenuHost && "absolute top-16 right-2 z-30")}>{detailsToggle}</div>}
+    </>
+    return (
+      <>
+        {canvasMenuHost ? createPortal(navigation, canvasMenuHost) : navigation}
+        <AppShellCalendarAction placement="composer" />
+      </>
+    )
+  }
+
   return (
     <header className="text-muted-foreground flex shrink-0 flex-col bg-[var(--shell-bg)] text-sm">
       <div
@@ -89,25 +123,7 @@ export function AppShellHeader({
           )}
         >
           <div className="flex min-w-0 items-center gap-2">
-            <Button
-              ref={menuButtonRef}
-              variant="ghost"
-              size="icon"
-              className="size-11 shrink-0 touch-manipulation md:hidden"
-              aria-label="Menu"
-              data-sidebar="trigger"
-              aria-expanded={openMobile}
-              onClick={toggleSidebar}
-            >
-              <MenuIcon />
-            </Button>
-            <SidebarTrigger
-              className="hidden size-8 rounded-md border-0 bg-transparent text-sidebar-foreground/80 shadow-none ring-sidebar-ring transition-colors duration-200 ease-out hover:bg-sidebar-accent hover:text-sidebar-foreground/70 focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-accent active:text-sidebar-accent-foreground motion-reduce:transition-none md:inline-flex dark:hover:bg-sidebar-accent"
-              aria-label="Toggle sidebar"
-            />
-            {hasBreadcrumbs ? (
-              <Separator orientation="vertical" className="bg-border hidden h-4 md:block" />
-            ) : null}
+            {mobileMenu}
             {hasBreadcrumbs ? (
               <div
                 id="site-header-title"
@@ -130,19 +146,17 @@ export function AppShellHeader({
             <div
               id="site-header-actions-right"
               className={workspace ? "contents" : "flex flex-wrap items-center gap-1 empty:hidden md:flex-nowrap"}
-            >
-              {workspace && <Skeleton data-workspace-loading-only aria-hidden className="hidden h-8 w-11 rounded-full only:block sm:w-20 motion-reduce:animate-none" />}
-            </div>
+            />
             <div id="site-header-actions-search" className="flex items-center empty:hidden">
               {showGlobalSearch && <Skeleton aria-hidden className="hidden size-9 rounded-md only:block max-md:size-11 motion-reduce:animate-none" />}
             </div>
             {hasUser && !onboardingLocked ? (
-              <AppShellCalendarAction />
+              <AppShellCalendarAction placement={workspace ? "composer" : "header"} />
             ) : null}
             {hasUser && !isCompactMobileHeader ? <NotificationsMenu key={notificationIdentity} /> : null}
-            <div className="hidden items-center md:flex">
+            {!hasUser && <div className="hidden items-center md:flex">
               <ThemeToggle />
-            </div>
+            </div>}
             {!hasUser ? (
               <Button
                 variant="outline"

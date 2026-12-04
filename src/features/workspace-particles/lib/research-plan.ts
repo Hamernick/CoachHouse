@@ -1,3 +1,5 @@
+import { canvasDefaultPreset } from "@/lib/workspace-canvas/particle-presets"
+import { planItemParticleKind } from "./plan-particle"
 import { proposalFormEditOperations } from "./particle-plan-form-edits"
 import { createParticle, particleRegistry } from "./particle-registry"
 import type { Particle, ParticleGraph, ParticleOperation, ParticlePosition } from "../types"
@@ -7,6 +9,21 @@ import { validateParticleGraph } from "./graph-validation"
 import type { ResearchResult } from "@/features/workspace-ai/client"
 import { particleCreationPosition } from "./particle-creation-placement"
 
+/** A self-contained draft only creates records. Its reviewed content stays pinned
+ * while placement uses today's canvas; the server rechecks the prompt context
+ * and takes an exact graph revision for the subsequent write. */
+function createsIndependentPlan(result: ResearchResult) {
+  const dependencies = result.dependencies
+  if (result.responseKind !== "proposal" || !dependencies || result.sources.length || result.removeReferences?.length || result.formEdits?.length || result.noteEdits?.length)
+    return false
+  const hasOnlyPromptContext = Object.entries(dependencies).every(([key, value]) =>
+    key === "contextFingerprint" || key === "version" || (Array.isArray(value) && value.length === 0))
+  return hasOnlyPromptContext && result.items.length > 0 && result.items.every(item =>
+    !item.referenceId && !item.evidenceIds.length && (item.kind === "note" || item.kind === "form" ||
+      (item.kind === "data_view" && result.outputBindings?.some(binding =>
+        binding.itemKey === item.key && binding.budgetRows && !binding.existingSource && item.dataView?.kind === "table" && item.dataView.sourceViewId === binding.viewId))))
+}
+
 /** One revision-checked pending proposal; accepted work stays untouched until owner review. */
 export function researchPlanOperations(graph:ParticleGraph,result:ResearchResult,actorId:string,now:string,uuid:()=>string, placement?: ParticlePosition):ParticleOperation[] {
   if (result.responseKind === "answer" || result.responseKind === "clarify") throw new Error("Chat replies cannot create board operations.")
@@ -15,7 +32,8 @@ export function researchPlanOperations(graph:ParticleGraph,result:ResearchResult
     // The durable origin survives expired graph receipts and reviewed proposals.
     if (graph.particles.some(p => p.type === "objective" &&
       [...(p.data.planning?.plans ?? []), ...(p.data.planning?.proposals ?? [])].some(plan => plan.researchRunId === result.runId))) return []
-    if (graph.revision !== result.target.revision) throw new Error("Workspace changed. Research again before adding this proposal.")
+    if (graph.revision !== result.target.revision && (graph.revision < result.target.revision || !createsIndependentPlan(result)))
+      throw new Error("Workspace changed. Research again before adding this proposal.")
     const objective = createParticle("objective", { id: uuid(), workspaceId: graph.workspaceId, title: result.title, now })
     objective.description = result.summary
     objective.position = particleCreationPosition(graph, objective, undefined, [], placement)
@@ -85,8 +103,10 @@ export function researchPlanOperations(graph:ParticleGraph,result:ResearchResult
     }
     if(person && particle.type==="people") particle.data={personIds:[person],presentation:"person",segment:""}
     if(particle.type==="activity") {
-      if(item.kind==="data_view") { particle.data.widget={kind:"data_view",viewId:researchViewBinding(result.outputBindings,item.key).viewId}; particle.size="large" }
-      else if(item.kind==="form" && item.form) { particle.data.widget={kind:"form",definition:structuredClone(item.form)}; particle.size="large" }
+      const kind = planItemParticleKind(item.kind)
+      if (kind) particle.size = canvasDefaultPreset(kind)
+      if(kind==="data_view") { particle.data.widget={kind,viewId:researchViewBinding(result.outputBindings,item.key).viewId} }
+      else if(kind==="form" && item.form) particle.data.widget={kind,definition:structuredClone(item.form)}
       else if(item.referenceId?.startsWith("document:")) particle.data.widget={kind:"document",source:{kind:"roadmap",sectionId:item.referenceId.slice(9)},format:"roadmap",name:item.title}
       else if(item.referenceId?.startsWith("opportunity:")) particle.data.widget={kind:"opportunity",organizationId:graph.workspaceId,opportunityId:item.referenceId.slice(12)}
       else if(item.referenceId?.startsWith("file:")) {

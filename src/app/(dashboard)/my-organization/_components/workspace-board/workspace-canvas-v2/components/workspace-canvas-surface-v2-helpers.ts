@@ -1,5 +1,6 @@
 "use client"
 
+import { boardCanvasPreset, boardCanvasResizeChoices } from "@/lib/workspace-canvas/particle-presets"
 import type { Node } from "@xyflow/react"
 
 import {
@@ -13,7 +14,6 @@ import type {
 } from "@/features/workspace-canvas-tutorial"
 
 import type {
-  WorkspaceBoardAcceleratorStepNodeData,
   WorkspaceBoardNodeData,
 } from "../../workspace-board-node"
 import type {
@@ -70,7 +70,6 @@ const NOOP_ON_VAULT_VIEW_MODE_CHANGE = (_next: WorkspaceVaultViewMode) => {}
 
 export type WorkspaceCanvasNodeData =
   | WorkspaceBoardNodeData
-  | WorkspaceBoardAcceleratorStepNodeData
   | WorkspaceCanvasPersonNodeData
   | WorkspaceCanvasTutorialNodeData
   | WorkspaceOntologyNodeData
@@ -125,6 +124,7 @@ export function resolveWorkspaceCanvasAcceleratorCardSize({
 export function buildWorkspaceCanvasV2CardDataLookup({
   allowEditing,
   presentationMode,
+  useCanvasPresets,
   acceleratorState,
   communications,
   tracker,
@@ -160,6 +160,7 @@ export function buildWorkspaceCanvasV2CardDataLookup({
   ontologyActionRequest,
 }: {
   allowEditing: boolean
+  useCanvasPresets?: boolean
   presentationMode: boolean
   acceleratorState: WorkspaceBoardAcceleratorState
   communications: WorkspaceCommunicationsState
@@ -222,7 +223,18 @@ export function buildWorkspaceCanvasV2CardDataLookup({
     ontologyActionRequest: ontologyActionRequest ?? null,
   } as const
 
-  const orgSize = resolveOrgCardSize(nodes)
+  function boardSize(cardId: WorkspaceCanvasV2CardId) {
+    const legacy = cardId === "organization-overview"
+      ? resolveOrgCardSize(nodes)
+      : resolveContractCardSize({ cardId, nodes })
+    if (!useCanvasPresets || (cardId === "deck" && acceleratorRuntimeSnapshot?.isModuleViewerOpen)) return { size: legacy }
+    const stored = nodes.find(node => node.id === cardId)?.size ?? legacy
+    const preset = boardCanvasPreset(cardId, stored)
+    if (!preset) return { size: legacy }
+    const choices = boardCanvasResizeChoices(cardId)
+    const size = choices.find(choice => choice.value === stored)?.value ?? choices[0].value
+    return { size, canvasPreset: preset }
+  }
   const roadmapSize = resolveContractCardSize({
     cardId: "roadmap",
     nodes,
@@ -233,7 +245,7 @@ export function buildWorkspaceCanvasV2CardDataLookup({
       ...baseData,
       ontologyRootControl: ontologyRootControls?.["organization-overview"],
       cardId: "organization-overview",
-      size: orgSize,
+      ...boardSize("organization-overview"),
       vaultViewMode: WORKSPACE_CANVAS_V2_VAULT_MODE,
       organizationShortcutItems,
       organizationMapButtonCallout: organizationMapButtonCallout ?? null,
@@ -252,10 +264,7 @@ export function buildWorkspaceCanvasV2CardDataLookup({
       ...baseData,
       ontologyRootControl: ontologyRootControls?.programs,
       cardId: "programs",
-      size: resolveContractCardSize({
-        cardId: "programs",
-        nodes,
-      }),
+      ...boardSize("programs"),
       vaultViewMode: WORKSPACE_CANVAS_V2_VAULT_MODE,
       isJourneyTarget: journeyGuideState.targetCardId === "programs",
       onSizeChange: (_cardId, nextSize) => onSizeChange("programs", nextSize),
@@ -280,10 +289,7 @@ export function buildWorkspaceCanvasV2CardDataLookup({
     deck: {
       ...baseData,
       cardId: "deck",
-      size: resolveContractCardSize({
-        cardId: "deck",
-        nodes,
-      }),
+      ...boardSize("deck"),
       vaultViewMode: WORKSPACE_CANVAS_V2_VAULT_MODE,
       isJourneyTarget: journeyGuideState.targetCardId === "deck",
       onSizeChange: (_cardId, nextSize) => onSizeChange("deck", nextSize),
@@ -405,10 +411,7 @@ export function buildWorkspaceCanvasV2CardDataLookup({
       ...baseData,
       ontologyRootControl: ontologyRootControls?.["fiscal-sponsorship"],
       cardId: "fiscal-sponsorship",
-      size: resolveContractCardSize({
-        cardId: "fiscal-sponsorship",
-        nodes,
-      }),
+      ...boardSize("fiscal-sponsorship"),
       vaultViewMode: WORKSPACE_CANVAS_V2_VAULT_MODE,
       isJourneyTarget: journeyGuideState.targetCardId === "fiscal-sponsorship",
       onSizeChange: (_cardId, nextSize) =>

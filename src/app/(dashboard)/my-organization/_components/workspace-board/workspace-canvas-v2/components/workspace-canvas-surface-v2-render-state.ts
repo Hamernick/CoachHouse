@@ -105,7 +105,6 @@ function useResolvedWorkspaceCanvasNodes({
   orgNodePositionFromBoard,
   allowEditing,
   allowPeopleCanvasInteraction,
-  acceleratorStepNodeData,
   tutorialNodeData,
   workspacePersonPlacements,
   workspacePersonById,
@@ -120,7 +119,6 @@ function useResolvedWorkspaceCanvasNodes({
   orgNodePositionFromBoard: { x: number; y: number }
   allowEditing: boolean
   allowPeopleCanvasInteraction: boolean
-  acceleratorStepNodeData: WorkspaceCanvasNode | null
   tutorialNodeData: WorkspaceCanvasNode | null
   workspacePersonPlacements: WorkspaceCanvasPersonPlacement[]
   workspacePersonById: ReadonlyMap<string, OrgPersonWithImage>
@@ -140,7 +138,6 @@ function useResolvedWorkspaceCanvasNodes({
         orgNodePositionFromBoard,
         allowEditing,
         allowPeopleCanvasInteraction,
-        acceleratorStepNodeData,
         tutorialNodeData,
         workspacePersonPlacements,
         workspacePersonById,
@@ -149,7 +146,6 @@ function useResolvedWorkspaceCanvasNodes({
         tutorialDraggableCardIds,
       }),
     [
-      acceleratorStepNodeData,
       allowEditing,
       allowPeopleCanvasInteraction,
       boardNodeLookup,
@@ -181,7 +177,6 @@ export function useWorkspaceCanvasRenderState({
   allowEditing,
   allowPeopleCanvasInteraction,
   tutorialActive,
-  acceleratorStepNodeData,
   tutorialNodeData,
   workspacePersonPlacements,
   workspacePersonById,
@@ -203,7 +198,6 @@ export function useWorkspaceCanvasRenderState({
   allowEditing: boolean
   allowPeopleCanvasInteraction: boolean
   tutorialActive: boolean
-  acceleratorStepNodeData: WorkspaceCanvasNode | null
   tutorialNodeData: WorkspaceCanvasNode | null
   workspacePersonPlacements: WorkspaceCanvasPersonPlacement[]
   workspacePersonById: ReadonlyMap<string, OrgPersonWithImage>
@@ -233,7 +227,6 @@ export function useWorkspaceCanvasRenderState({
         cardDataLookup,
         allowEditing,
         allowPeopleCanvasInteraction,
-        acceleratorStepNodeData,
         tutorialNodeData,
         workspacePersonPlacements,
         workspacePersonById,
@@ -242,7 +235,6 @@ export function useWorkspaceCanvasRenderState({
         tutorialCardPositionOverrides: tutorialSceneCardPositionOverrides,
       }),
     [
-      acceleratorStepNodeData,
       allowEditing,
       allowPeopleCanvasInteraction,
       boardNodeLookup,
@@ -278,7 +270,6 @@ export function useWorkspaceCanvasRenderState({
               orgNodePositionFromBoard,
               allowEditing,
               allowPeopleCanvasInteraction,
-              acceleratorStepNodeData,
               tutorialNodeData,
               workspacePersonPlacements,
               workspacePersonById,
@@ -292,7 +283,6 @@ export function useWorkspaceCanvasRenderState({
       })
     },
     [
-      acceleratorStepNodeData,
       allowEditing,
       allowPeopleCanvasInteraction,
       boardNodeLookup,
@@ -339,7 +329,6 @@ export function useWorkspaceCanvasRenderState({
     orgNodePositionFromBoard,
     allowEditing,
     allowPeopleCanvasInteraction,
-    acceleratorStepNodeData,
     tutorialNodeData,
     workspacePersonPlacements,
     workspacePersonById,

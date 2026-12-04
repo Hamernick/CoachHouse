@@ -30,7 +30,6 @@ test("invitation acceptance waits for the initial authority read and submits onc
 test("review a private page, invite an editor, save once, then revoke", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto("/?sharing")
-  await page.getByRole("textbox", { name: "Page title" }).fill("Reviewed plan")
   await page.getByRole("button", { name: "Preview", exact: true }).click()
   await page.getByRole("button", { name: "Share privately", exact: true }).click()
   await page.getByRole("button", { name: "People", exact: true }).click()
@@ -47,7 +46,8 @@ test("review a private page, invite an editor, save once, then revoke", async ({
   await page.getByRole("button", { name: "Save details" }).click()
   await page.getByRole("button", { name: "Retry request" }).click()
   await expect(page.getByRole("textbox", { name: "Title", exact: true })).toHaveValue("Corrected title")
-  await expect(page.getByLabel("Public page preview")).toContainText("Reviewed plan")
+  await expect(page.getByLabel("Public page preview")).toContainText("Named first")
+  await expect(page.getByLabel("Public page preview")).not.toContainText("Corrected title")
   const edits = await page.evaluate(() => JSON.parse(localStorage.getItem("sharing-guests-fixture")!).calls.filter((call: { action: string }) => call.action === "edit"))
   expect(edits).toHaveLength(2); expect(edits[0]).toEqual(edits[1])
   await page.reload()

@@ -152,6 +152,10 @@ describe("workspace Finance report server boundary", () => {
     else context.data.organization_finance_records[0].source_label = " "
     expect(await buildWorkspaceFinanceReportDownload({ format: "csv" })).toEqual(readError)
   })
+  it("refuses to export a stored bigint that cannot be read in exact cents", async () => {
+    context.data.organization_finance_records[0].amount_cents = Number.MAX_SAFE_INTEGER + 1
+    expect(await buildWorkspaceFinanceReportDownload({ format: "csv" })).toEqual(readError)
+  })
   it("exports genuinely empty sources with an exact zero count", async () => {
     for (const table of tables) context.data[table] = []
     const result = await buildWorkspaceFinanceReportDownload({ format: "csv" })

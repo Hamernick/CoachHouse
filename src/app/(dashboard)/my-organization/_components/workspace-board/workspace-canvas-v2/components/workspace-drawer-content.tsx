@@ -2,6 +2,10 @@
 import { useState } from "react"
 import dynamic from "next/dynamic"
 import { WorkspacePanelLoading as PanelLoading } from "@/components/workspace/workspace-page-loading"
+import { DocumentsLibrarySkeleton } from "@/components/organization/org-profile-card/tabs/documents-tab/components/documents-library-skeleton"
+import { useWorkspaceTeamSidebar } from "../../workspace-team-sidebar"
+import { WorkspacePeoplePanel } from "./workspace-people-panel"
+import { WorkspaceChatPanel } from "./workspace-chat-panel"
 import { cn } from "@/lib/utils"
 import {
   WorkspaceRetainedPanel,
@@ -16,7 +20,7 @@ const DocumentsTab = dynamic(
     import("@/components/organization/org-profile-card/tabs/documents-tab").then(
       (module) => module.DocumentsTab
     ),
-  { loading: PanelLoading }
+  { loading: () => <DocumentsLibrarySkeleton /> }
 )
 const WorkspaceToolsPanel = dynamic(
   () =>
@@ -36,13 +40,6 @@ const WorkspaceCanvasOverlayOrganizationPanel = dynamic(
   () =>
     import("./workspace-canvas-overlay-organization-panel").then(
       (module) => module.WorkspaceCanvasOverlayOrganizationPanel
-    ),
-  { loading: PanelLoading }
-)
-const WorkspacePeopleDrawerPanel = dynamic(
-  () =>
-    import("./workspace-canvas-overlay-people-panel").then(
-      (module) => module.WorkspacePeopleDrawerPanel
     ),
   { loading: PanelLoading }
 )
@@ -80,6 +77,7 @@ export function WorkspaceDrawerContent({
   const [drawerContainer, setDrawerContainer] = useState<HTMLDivElement | null>(
     null
   )
+  const teamSidebar = useWorkspaceTeamSidebar()
   const contentVisible = !drawerCollapsed && !bodyOverride
   const organizationRequest = useRetainedDrawerRequest(
     "organization",
@@ -190,14 +188,14 @@ export function WorkspaceDrawerContent({
             request={roadmapRequest}
           />
         </WorkspaceRetainedPanel>
-        <WorkspaceRetainedPanel
+        {!teamSidebar && <WorkspaceRetainedPanel
           activeTab={tab}
           visible={contentVisible}
           present={contentPresent && !bodyOverride}
           value="people"
           className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden"
         >
-          <WorkspacePeopleDrawerPanel
+          <WorkspacePeoplePanel
             people={people}
             initialSegments={organizationEditorData.peopleSegments}
             initialTags={organizationEditorData.peopleTags}
@@ -207,38 +205,41 @@ export function WorkspaceDrawerContent({
             canEdit={canEdit}
             canvasActions={peopleCanvasActions}
           />
-        </WorkspaceRetainedPanel>
-        <WorkspaceRetainedPanel
-          activeTab={tab}
-          visible={contentVisible}
-          present={contentPresent && !bodyOverride}
-          value="documents"
-          className="mx-auto flex min-h-0 w-full max-w-none min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain data-[state=inactive]:hidden"
-        >
-          <div className="box-border min-h-full w-full max-w-full min-w-0 p-2 sm:py-3">
-            <DocumentsTab
-              focusRequestId={documentsRequest?.id}
-              userId={viewerId}
-              organizationId={uiPreferencesScope.orgId}
-              {...documentsTab}
-              editMode={canEdit}
-              canEdit={canEdit}
-              initialFocusKey={documentsRequest?.focusKey ?? null}
-            />
-          </div>
-        </WorkspaceRetainedPanel>
-        <WorkspaceRetainedPanel
-          activeTab={tab}
-          visible={contentVisible}
-          present={contentPresent && !bodyOverride}
-          value="tools"
-          className="mx-auto flex min-h-0 w-full max-w-none min-w-0 flex-1 flex-col overflow-hidden overscroll-contain data-[state=inactive]:hidden"
-        >
-          {particleLibrary ? particleLibrary({
-            beforeLibrary: plugins,
-            focusRequestId: toolsRequest?.focusKey === "particles" ? toolsRequest.id : undefined,
-          }) : plugins}
-        </WorkspaceRetainedPanel>
+        </WorkspaceRetainedPanel>}
+        <WorkspaceChatPanel>
+          <WorkspaceRetainedPanel
+            activeTab={tab}
+            visible={contentVisible}
+            present={contentPresent && !bodyOverride}
+            value="documents"
+            className="mx-auto flex min-h-0 w-full max-w-none min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain data-[state=inactive]:hidden"
+          >
+            <div className="box-border min-h-full w-full max-w-full min-w-0 p-2 sm:py-3">
+              <DocumentsTab
+                workspaceCanvasId={uiPreferencesScope.workspaceCanvasId}
+                focusRequestId={documentsRequest?.id}
+                userId={viewerId}
+                organizationId={uiPreferencesScope.orgId}
+                {...documentsTab}
+                editMode={canEdit}
+                canEdit={canEdit}
+                initialFocusKey={documentsRequest?.focusKey ?? null}
+              />
+            </div>
+          </WorkspaceRetainedPanel>
+          <WorkspaceRetainedPanel
+            activeTab={tab}
+            visible={contentVisible}
+            present={contentPresent && !bodyOverride}
+            value="tools"
+            className="mx-auto flex min-h-0 w-full max-w-none min-w-0 flex-1 flex-col overflow-hidden overscroll-contain data-[state=inactive]:hidden"
+          >
+            {particleLibrary ? particleLibrary({
+              beforeLibrary: plugins,
+              focusRequestId: toolsRequest?.focusKey === "particles" ? toolsRequest.id : undefined,
+            }) : plugins}
+          </WorkspaceRetainedPanel>
+        </WorkspaceChatPanel>
       </div>
     </div>
   )

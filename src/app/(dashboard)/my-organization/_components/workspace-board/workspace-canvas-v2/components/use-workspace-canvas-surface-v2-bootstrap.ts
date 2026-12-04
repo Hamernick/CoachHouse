@@ -88,12 +88,7 @@ export function useWorkspaceCanvasSurfaceV2Bootstrap({
   const acceleratorStepNodeVisible = boardState.acceleratorUi?.stepOpen === true
   const accelerator = Runtime.useWorkspaceCanvasSurfaceAcceleratorState({
     boardState,
-    allowEditing,
-    presentationMode,
     tutorialActive: tutorialActiveFromBoard,
-    acceleratorWorkspaceNode: nodeLookups.acceleratorWorkspaceNode,
-    acceleratorStepNodeVisible,
-    onInitialOnboardingSubmit,
     onOpenAcceleratorStepNode,
     onCloseAcceleratorStepNode,
     onTutorialNext,

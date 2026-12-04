@@ -3,7 +3,6 @@
 import type { OrgPersonWithImage } from "@/components/people/supporters-showcase"
 
 import { resolveWorkspaceCardNodeStyle } from "../../workspace-board-layout"
-import { ACCELERATOR_STEP_NODE_ID } from "../../workspace-board-flow-surface-accelerator-graph-composition"
 import type { WorkspaceBoardNodeData } from "../../workspace-board-node"
 import { workspaceBoardCardPropsEqual } from "../../workspace-board-node-card-compare"
 import { workspaceNodeClassName } from "../../workspace-board-node-class-name"
@@ -55,7 +54,7 @@ function buildWorkspaceCanvasV2CardNode({
     selectable: allowEditing || tutorialDraggable,
     dragHandle: ".workspace-card-drag-handle",
     className: workspaceNodeClassName(data.size, cardId),
-    style: resolveWorkspaceCardNodeStyle(data.size, cardId),
+    style: resolveWorkspaceCardNodeStyle(data.size, cardId, data.canvasPreset),
     data,
   }
 }
@@ -104,7 +103,7 @@ function reconcileWorkspaceCardNode({
     })
   }
 
-  const nodeStyle = resolveWorkspaceCardNodeStyle(cardData.size, cardId)
+  const nodeStyle = resolveWorkspaceCardNodeStyle(cardData.size, cardId, cardData.canvasPreset)
   const samePosition =
     currentWorkspaceNode.position.x === nextPosition.x &&
     currentWorkspaceNode.position.y === nextPosition.y
@@ -158,49 +157,6 @@ function reconcileWorkspaceCardNode({
           },
     data: cardData,
   }
-}
-
-function reconcileAcceleratorStepNode({
-  existingStepNode,
-  acceleratorStepNodeData,
-}: {
-  existingStepNode?: WorkspaceCanvasNode
-  acceleratorStepNodeData: WorkspaceCanvasNode
-}) {
-  if (existingStepNode && existingStepNode.type === "accelerator-step") {
-    const samePosition =
-      existingStepNode.position.x === acceleratorStepNodeData.position.x &&
-      existingStepNode.position.y === acceleratorStepNodeData.position.y
-    const sameWidth =
-      existingStepNode.style?.width === acceleratorStepNodeData.style?.width
-    const sameHeight =
-      existingStepNode.style?.height ===
-        acceleratorStepNodeData.style?.height &&
-      existingStepNode.style?.minHeight ===
-        acceleratorStepNodeData.style?.minHeight
-    const sameDraggable =
-      existingStepNode.draggable === acceleratorStepNodeData.draggable
-    const sameData = existingStepNode.data === acceleratorStepNodeData.data
-
-    if (samePosition && sameWidth && sameHeight && sameDraggable && sameData) {
-      return existingStepNode
-    }
-
-    return {
-      ...existingStepNode,
-      ...acceleratorStepNodeData,
-      position: samePosition
-        ? existingStepNode.position
-        : acceleratorStepNodeData.position,
-      style:
-        sameWidth && sameHeight
-          ? existingStepNode.style
-          : acceleratorStepNodeData.style,
-      data: acceleratorStepNodeData.data,
-    }
-  }
-
-  return acceleratorStepNodeData
 }
 
 function reconcileTutorialNode({
@@ -266,7 +222,6 @@ export function reconcileWorkspaceCanvasV2Nodes({
   orgNodePositionFromBoard,
   allowEditing,
   allowPeopleCanvasInteraction,
-  acceleratorStepNodeData,
   tutorialNodeData,
   workspacePersonPlacements,
   workspacePersonById,
@@ -281,7 +236,6 @@ export function reconcileWorkspaceCanvasV2Nodes({
   orgNodePositionFromBoard: { x: number; y: number }
   allowEditing: boolean
   allowPeopleCanvasInteraction: boolean
-  acceleratorStepNodeData: WorkspaceCanvasNode | null
   tutorialNodeData: WorkspaceCanvasNode | null
   workspacePersonPlacements: WorkspaceCanvasPersonPlacement[]
   workspacePersonById: ReadonlyMap<string, OrgPersonWithImage>
@@ -326,14 +280,7 @@ export function reconcileWorkspaceCanvasV2Nodes({
     )
   }
 
-  if (acceleratorStepNodeData) {
-    next.push(
-      reconcileAcceleratorStepNode({
-        existingStepNode: previousById.get(ACCELERATOR_STEP_NODE_ID),
-        acceleratorStepNodeData,
-      })
-    )
-  }
+
 
   if (tutorialNodeData) {
     next.push(

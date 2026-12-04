@@ -1,6 +1,7 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { loadShareCardSelection } from "@/features/workspace-sharing/hooks/use-share-card-content"
 import { usePageEditor } from "@/features/workspace-sharing/hooks/use-page-editor"
 import { SharePageEditor } from "@/features/workspace-sharing/components/workspace-share-panel"
 import { GuestWorkspacePage } from "@/features/workspace-sharing/components/guest-workspace-page"
@@ -96,6 +97,27 @@ describe("Share editor confirmed-state and retry behavior", () => {
     expect(mocks.commit).not.toHaveBeenCalled()
     expect(mocks.updates.at(-1)).toMatchObject({ preview: null })
   })
+  it("keeps an edited expiry from approving a different public snapshot", async () => {
+    const { editor } = harness()
+    editor.update(draft)
+    await editor.review()
+    editor.setExpiry("2099-06-04T13:30")
+    mocks.review.mockResolvedValueOnce({ ok: true, value: { snapshot,
+      contentReviewToken: "b".repeat(64), reviewToken: "c".repeat(64) } })
+    await editor.write("publish")
+    expect(mocks.commit).not.toHaveBeenCalled()
+    expect(mocks.updates.at(-1)).toMatchObject({ preview: null, expiryInput: "2099-06-04T13:30" })
+  })
+  it("keeps public expiry off the independent guest-sharing command", async () => {
+    const { editor } = harness()
+    editor.update(draft)
+    await editor.review()
+    editor.setExpiry("2099-06-04T13:30")
+    await editor.write("share_with_guests")
+    const [command] = mocks.commit.mock.calls[0]
+    expect(command).toMatchObject({ intent: "share_with_guests", reviewToken: "a".repeat(64) })
+    expect(command).not.toHaveProperty("publicExpiresAt")
+  })
   it("retains and retries the exact request after an ambiguous save", async () => {
     const { editor } = harness()
     mocks.commit.mockRejectedValueOnce(new Error("Response interrupted"))
@@ -159,12 +181,17 @@ describe("Share editor confirmed-state and retry behavior", () => {
   })
 })
 
-describe("Share controls use the existing compact window", () => {
-  it("renders one header, a larger description field and no generic status selector", () => {
-    const html = renderToStaticMarkup(createElement(SharePageEditor, { data: data(), particleId: ID(1), onDirtyChange: vi.fn(), onBack: vi.fn(), onChoose: vi.fn() }))
+describe("Share editor uses the workspace card layout", () => {
+  it("renders one Share toolbar and the organization profile in the editor header", () => {
+    const editor = { ...data(), page: page(), organization: { name: "Southside Literacy" } }
+    const html = renderToStaticMarkup(createElement(SharePageEditor, { data: editor, particleId: ID(1), onDirtyChange: vi.fn(), onBack: vi.fn(), onChoose: vi.fn() }))
     expect(html.match(/>Share page<\/h2>/g)).toHaveLength(1)
-    expect(html).toContain("Name this page")
-    expect(html).toContain("min-h-28")
+    const identity = html.match(/data-organization-identity[\s\S]*?<\/article>/)?.[0]
+    expect(identity).toMatch(/<h2[^>]*>Southside Literacy<\/h2>/)
+    expect(identity).not.toContain("<textarea")
+    expect(identity).not.toContain(draft.title)
+    expect(identity).not.toContain(draft.description)
+    expect(html).not.toContain('name="public-link-expiry"')
     expect(html).toContain('aria-label="Page actions"')
     expect(html).not.toContain("Backlog")
     expect(html).not.toContain("Node details")
@@ -198,5 +225,42 @@ describe("Share controls use the existing compact window", () => {
     expect(updateNodes([{ id: ID(1), selected: true }, { id: ID(2), selected: true }])).toEqual([
       { id: ID(1), selected: true }, { id: ID(2), selected: true },
     ])
+  })
+})
+
+describe("selected card content", () => {
+  const identity = { workspaceId: WORKSPACE, canvasId: ID(4), pageId: ID(10), revision: 3 }
+  const asset = ID(7)
+  const image = { id: ID(1), title: "Photo", content: { kind: "image", assetId: asset, alt: "Workshop" } }
+  const document = { id: ID(3), title: "Agenda", content: { kind: "document", assetId: ID(8), name: "agenda.md" } }
+  const reply = { ok: true, value: { snapshot: { ...snapshot, items: [image, document] },
+    imagePreviews: { [asset]: "/preview/image" }, documentPreviews: { [ID(8)]: "/preview/document" } } }
+
+  it("retains independently reviewed cards and exact asset URLs around an unsupported source", async () => {
+    mocks.review.mockImplementation(async (request) => request.draft.particleIds.includes(ID(2))
+      ? { ok: false, code: "unsupported" } : reply)
+    const result = await loadShareCardSelection(identity, [ID(1), ID(2), ID(3)], () => true)
+    expect([...result.cards.keys()]).toEqual([ID(1), ID(3)])
+    expect(result.cards.get(ID(1))?.assetUrl).toBe("/preview/image")
+    expect(result.cards.get(ID(3))?.assetUrl).toBe("/preview/document")
+    expect([...result.unavailable]).toEqual([ID(2)])
+    expect(mocks.review.mock.calls[0][0]).toEqual({ cardWorkspaceId: WORKSPACE, canvasId: ID(4), pageId: ID(10), expectedRevision: 3,
+      draft: { title: "Selected content", description: "", particleIds: [ID(1), ID(2), ID(3)] } })
+  })
+
+  it("discards earlier selected items after access failure or a superseding request", async () => {
+    mocks.review.mockResolvedValueOnce({ ok: false, code: "unsupported" }).mockResolvedValueOnce(reply)
+      .mockResolvedValueOnce({ ok: false, code: "scope" })
+    const denied = await loadShareCardSelection(identity, [ID(1), ID(2)], () => true)
+    expect(denied.cards.size).toBe(0)
+    expect([...denied.unavailable]).toEqual([ID(1), ID(2)])
+    let current = true
+    mocks.review.mockImplementationOnce(async () => { current = false; return reply })
+    const superseded = await loadShareCardSelection(identity, [ID(1)], () => current)
+    expect(superseded.cards.size).toBe(0)
+    mocks.review.mockResolvedValueOnce({ ...reply, value: { ...reply.value, imagePreviews: {} } })
+    const missingAsset = await loadShareCardSelection(identity, [ID(1)], () => true)
+    expect(missingAsset.unavailable.has(ID(1))).toBe(true)
+    expect(missingAsset.cards.size).toBe(0)
   })
 })

@@ -1,8 +1,13 @@
 "use client"
 
-import { useContext, useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react"
+import { usePrivateChatUpload } from "./use-private-chat-upload"
+import { privateFileCoverage } from "../lib/private-chat-file"
+import { ComposerTooltip } from "@/components/workspace/composer-tooltip"
+import { useContext, useImperativeHandle, useEffect, useEffectEvent, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react"
 import { objectiveCommand, objectiveTitleLimit, readObjectiveCommand, type ComposerCommands } from "@/lib/workspace/composer-commands"
+import { ChatFileSheet } from "./chat-file-sheet"
 import { ComposerAddMenu } from "./composer-add-menu"
+import { useLibraryChatDestination } from "./use-library-chat-destination"
 import { ComposerContextBar } from "./composer-context-bar"
 import { toast } from "sonner"
 import ArrowUp from "lucide-react/dist/esm/icons/arrow-up"
@@ -10,27 +15,29 @@ import X from "lucide-react/dist/esm/icons/x"
 import Square from "lucide-react/dist/esm/icons/square"
 import { Button } from "@/components/ui/button"
 import { ParticleTextarea } from "@/components/ui/particle-ui"
-import type { ComposerContextItem, ComposerContextSelection } from "@/lib/workspace/composer-context"
+import { isNativeDocumentContextItem, type ComposerContextItem, type ComposerContextSelection } from "@/lib/workspace/composer-context"
 import type { NewObjectiveTarget } from "../research-types"
 import { quotedPrefix } from "../lib/reply-passage"
-import { draftSegments, privateAttachment, sourceParts, type ManagedChatDraft } from "../lib/managed-chat-draft"
-import { restoreWorkspaceComposerSources } from "../context-actions"
-import { chatComposerClass, chatComposerFrameClass } from "@/components/workspace/workspace-chat-loading"
+import { draftSegments, sourceParts, type ManagedChatDraft } from "../lib/managed-chat-draft"
+import { listWorksheetReportSources, restoreWorkspaceComposerSources } from "../context-actions"
+import { ComposerPanelButtons, chatComposerClass, chatComposerFrameClass } from "@/components/workspace/workspace-chat-loading"
 import { usePlanningComposer } from "@/components/workspace/planning-composer-context"
-import { WorkComposerContext, useWorkObjectiveCommand } from "@/components/workspace/work-composer-context"
+import { ParticleChatDestination, type AddParticleToChat, WorkspaceChatPanels, WorkComposerContext, useWorkObjectiveCommand } from "@/components/workspace/work-composer-context"
 import { useComposerContext } from "./use-composer-context"
 
 type Props = {
   passage: string | null; placeholder: string
   field: RefObject<HTMLTextAreaElement | null>
   target: NewObjectiveTarget; root: string | null; draft: ManagedChatDraft; change: (next: Partial<ManagedChatDraft>) => void
-  commands?: ComposerCommands; openDocument?: () => void; frozen: boolean; sendDisabled: boolean; running: boolean; stopping: boolean
-  sources: "native" | "all" | "none"; sourcePickerVersion: number; onSend: (sources: ComposerContextSelection[]) => void
+  commands?: ComposerCommands; openDocument?: () => void; frozen: boolean; canvasBusy: boolean; sendDisabled: boolean; submitted?: boolean; running: boolean; stopping: boolean
+  sources: "native" | "worksheet" | "all" | "none"; sourcePickerVersion: number; onSend: (sources: ComposerContextSelection[]) => void
   onStop: () => void; error: (text: string) => void
 }
 type MenuItem = { id: string; label: string; choose: () => void }
 
-export function ManagedChatComposer({ passage, placeholder, field, target, root, draft, change, commands, openDocument, sources, frozen, sendDisabled, running, stopping, sourcePickerVersion, onSend, onStop, error }: Props) {
+export function ManagedChatComposer({ passage, placeholder, field, target, root, draft, change, commands, openDocument, sources, frozen, canvasBusy, sendDisabled, submitted, running, stopping, sourcePickerVersion, onSend, onStop, error }: Props) {
+  const attachmentPicker = useRef<(() => void) | null>(null)
+  const panels = useContext(WorkspaceChatPanels)
   const work = useContext(WorkComposerContext)
   const planning = usePlanningComposer()
   const inlineObjective = planning?.intent?.command === objectiveCommand
@@ -40,7 +47,7 @@ export function ManagedChatComposer({ passage, placeholder, field, target, root,
   const objectiveMode = inlineObjective || Boolean(work && objectiveTitle !== null)
   const typedObjective = objectiveMode && !inlineObjective
   const continueObjective = useWorkObjectiveCommand(typedObjective ? text : undefined)
-  const objectiveReady = Boolean(work?.createObjective && objectiveTitle && objectiveTitle.length <= objectiveTitleLimit)
+  const objectiveReady = !canvasBusy && Boolean(work?.createObjective && objectiveTitle && objectiveTitle.length <= objectiveTitleLimit)
   const savingObjectiveRef = useRef(false)
   const [savingObjective, setSavingObjective] = useState(false)
   const [objectiveError, setObjectiveError] = useState("")
@@ -53,9 +60,8 @@ export function ManagedChatComposer({ passage, placeholder, field, target, root,
     if (input) input.setSelectionRange(input.value.length, input.value.length)
   }, [field, focusVersion, inlineObjective])
   const picker = useRef<HTMLInputElement>(null)
-  const [busy, setBusy] = useState(false)
+  const [spreadsheet, setSpreadsheet] = useState<{ file: File; viewId: string; open: boolean } | null>(null)
   const [restoreVersion, retryRestore] = useState(0), [restoreError, setRestoreError] = useState(false)
-  const uploading = useRef<AbortController | null>(null)
   const [items, setItems] = useState<MenuItem[]>([]), [index, setIndex] = useState(0)
   const [dismissed, setDismissed] = useState<string | null>(null)
   const menuId = useId()
@@ -88,7 +94,7 @@ export function ManagedChatComposer({ passage, placeholder, field, target, root,
     let current = true
     setRestoreError(false)
     const refs = sourceParts(parts)
-    void restoreWorkspaceComposerSources(target, refs).then(authorized => {
+    void (sources === "worksheet" ? (refs.length === 1 ? listWorksheetReportSources(target,"",refs[0]).then(value => value.items) : Promise.resolve([])) : restoreWorkspaceComposerSources(target, refs, sources === "native")).then(authorized => {
       if (!current) return
       if (authorized.length !== refs.length) throw new Error("Source unavailable")
       const tokens = authorized.map(item => {
@@ -101,7 +107,7 @@ export function ManagedChatComposer({ passage, placeholder, field, target, root,
       live.current.change({ text, parts: null, refs: tokens })
     }).catch(() => { if (current) setRestoreError(true) })
     return () => { current = false }
-  }, [draft.parts, target, restoreVersion])
+  }, [draft.parts, target, restoreVersion, sources])
   useEffect(() => {
     let current = true
     setItems([]); setIndex(0)
@@ -124,8 +130,8 @@ export function ManagedChatComposer({ passage, placeholder, field, target, root,
     async function load() {
       const options: MenuItem[] = []
       if (symbol === "@") {
-        const result = await search(query)
-        options.push(...result.items.filter(item => item.available && (sources !== "native" || item.id.startsWith("document:")))
+        const result = sources === "worksheet" ? await listWorksheetReportSources(target,query) : await search(query)
+        options.push(...result.items.filter(item => item.available && (sources !== "worksheet" || !draft.refs.length) && (sources !== "native" || isNativeDocumentContextItem(item)))
           .map(item => ({ id: item.id, label: item.title, choose: () => selectSource(item) })))
       } else {
         const values = await live.current.commands?.onSearch(query) ?? []
@@ -141,36 +147,24 @@ export function ManagedChatComposer({ passage, placeholder, field, target, root,
     }
     void load().catch(() => { if (current) live.current.error("Suggestions could not be loaded.") })
     return () => { current = false }
-  }, [text, symbol, query, pickerKind, dismissed, sources, search, frozen, draft.refs, field, textLimit])
-  useEffect(() => () => { uploading.current?.abort() }, [])
+  }, [text, symbol, query, pickerKind, dismissed, sources, search, frozen, draft.refs, field, textLimit, target])
+  const locked = frozen || Boolean(draft.attempt) || Boolean(draft.parts) || savingObjective
+  const { busy, attachForQuestion } = usePrivateChatUpload({ target, root, draftId: draft.id,
+    disabled: locked || Boolean(draft.attachment), change, error })
   async function upload(files: FileList | null) {
-    if (!files?.length || locked || uploading.current) return
+    if (!files?.length || locked || busy) return
     if (files.length !== 1 || draft.attachment) return error("Attach one file at a time.")
     const file = files[0]
-    if (!/\.(txt|md|csv)$/i.test(file.name) || file.size > 8000 || !file.size)
-      return error("Choose a small UTF-8 text, Markdown or CSV file. The message and file must fit in 2,000 characters.")
-    const controller = new AbortController()
-    uploading.current = controller; setBusy(true); error("")
-    try {
-      const data = new FormData()
-      data.set("file", file); data.set("target", JSON.stringify(target)); data.set("uploadScope", draft.id)
-      if (root) data.set("rootId", root)
-      const response = await fetch("/api/workspace-ai/attachments", { method: "POST", body: data, signal: controller.signal })
-      const result = await response.json()
-      if (!response.ok) throw new Error(result.error || "Upload failed.")
-      const ref = privateAttachment.parse(result.reference)
-      if (!controller.signal.aborted && !live.current.frozen) change({ attachment: ref, fileName: result.name })
-    } catch (cause) {
-      if (!controller.signal.aborted) error(cause instanceof Error ? cause.message : "Upload failed.")
-    } finally {
-      if (!controller.signal.aborted) setBusy(false)
-      uploading.current = null
+    if (/\.(csv|xlsx)$/i.test(file.name)) {
+      if (!file.size || file.size > 1_000_000) return error("Choose a nonempty spreadsheet under 1 MB.")
+      setSpreadsheet({ file, viewId: crypto.randomUUID(), open: false }); error("")
+      return
     }
+    await attachForQuestion(file)
   }
-  const locked = frozen || Boolean(draft.attempt) || Boolean(draft.parts) || savingObjective
-  function attachWorkspaceFile(file: ComposerContextItem) {
+  function attachWorkspaceSource(file: ComposerContextItem) {
     const nativeDocument = file.id.startsWith("document:")
-    if (locked || busy || sources === "none" || (sources === "native" && !nativeDocument))
+    if (locked || busy || sources === "none" || sources === "worksheet" || (sources === "native" && !nativeDocument))
       return "This file is unavailable for this chat."
     if (typedObjective && !continueObjective) return "Finish or clear the objective before adding a file."
     const message = typedObjective ? "" : draft.text
@@ -183,7 +177,7 @@ export function ManagedChatComposer({ passage, placeholder, field, target, root,
       const next = message + separator + fileRef.token + " "
       if (next.length > textLimit) {
         context.control.remove(fileRef.id)
-        return "Shorten your message before adding this file."
+        return "Shorten your message before adding this source."
       }
       if (typedObjective) continueObjective?.()
       setDismissed(next)
@@ -194,6 +188,44 @@ export function ManagedChatComposer({ passage, placeholder, field, target, root,
       return cause instanceof Error ? cause.message : "This file could not be added."
     }
   }
+  const particleChat = useContext(ParticleChatDestination)
+  useImperativeHandle(particleChat, (): AddParticleToChat => particle => {
+    if (sources !== "all" && (!("groupTitle" in particle) || particle.particles.length > 0)) return "This chat only accepts the sources offered in its source picker."
+    if (locked || busy || objectiveMode) return "Finish the current chat action before adding a particle."
+    if ("groupTitle" in particle) {
+      const current = draft.refs.filter(ref => draft.text.includes(ref.token))
+      const added: ComposerContextSelection[] = []
+      try {
+        for (const member of particle.particles) {
+          const id = `particle:${member.id}`
+          if (current.some(ref => ref.id === id)) continue
+          added.push(context.control.select({ id, revision: String(member.revision), title: member.title,
+            group: member.type === "objective" ? "Objectives" : "Particles", available: true }))
+        }
+        const members = [...particle.widgets, ...particle.particles.map(member =>
+          [...current, ...added].find(ref => ref.id === `particle:${member.id}`)!.token)]
+        const label = members.length ? `${particle.groupTitle} (${members.join(", ")})` : particle.groupTitle
+        if (!draft.text.includes(label)) {
+          const separator = draft.text && !/\s$/.test(draft.text) ? " " : ""
+          const text = `${draft.text}${separator}${label} `
+          if (text.length > textLimit) throw new Error("Shorten your message before adding this group.")
+          change({ text, refs: [...current, ...added] })
+        }
+        field.current?.focus({ preventScroll: true })
+        return null
+      } catch (cause) {
+        for (const ref of added) context.control.remove(ref.id)
+        return cause instanceof Error ? cause.message : "This group could not be added."
+      }
+    }
+    const problem = attachWorkspaceSource({ id: `particle:${particle.id}`, revision: String(particle.revision),
+      title: particle.title, group: particle.type === "objective" ? "Objectives" : "Particles", available: true })
+    if (!problem) field.current?.focus({ preventScroll: true })
+    return problem
+  })
+  useLibraryChatDestination({ target, scope: work?.fileLibraryScope, mode: sources === "worksheet" ? "none" : sources, locked: locked || busy,
+    canUpload: !draft.attachment && !objectiveMode, attachReference: attachWorkspaceSource, attachFile: attachForQuestion,
+    focus: () => field.current?.focus({ preventScroll: true }) })
   function edit(value: string) {
     setPickerKind(null)
     setDismissed(null)
@@ -207,7 +239,7 @@ export function ManagedChatComposer({ passage, placeholder, field, target, root,
     change({ text: value, refs: draft.refs.filter(ref => value.includes(ref.token)) })
   }
   async function saveObjective() {
-    if (locked || busy || savingObjectiveRef.current || !work?.createObjective) return
+    if (canvasBusy || locked || busy || savingObjectiveRef.current || !work?.createObjective) return
     if (!objectiveTitle) {
       if (text.toLowerCase() === objectiveCommand) edit(text + " ")
       return
@@ -232,7 +264,7 @@ export function ManagedChatComposer({ passage, placeholder, field, target, root,
   }
   function submit() {
     if (objectiveMode) { void saveObjective(); return }
-    if (sendDisabled || frozen || draft.parts || busy || draft.text.length > textLimit || !draft.text.trim() || context.control.access?.checking) return
+    if (spreadsheet || sendDisabled || frozen || draft.parts || busy || draft.text.length > textLimit || !draft.text.trim() || context.control.access?.checking) return
     const selected = context.control.selected.filter(item => draft.text.includes(item.token) && context.control.access?.allows(item))
     onSend(selected)
   }
@@ -266,7 +298,9 @@ export function ManagedChatComposer({ passage, placeholder, field, target, root,
       else if (!pickerKind) submit()
     }
   }
-  return <form onBlur={event => {
+  return <>{spreadsheet?.open && <ChatFileSheet file={spreadsheet.file}
+    organizationId={target.organizationId} canvasId={target.canvasId} viewId={spreadsheet.viewId} onClose={() => setSpreadsheet(null)} />}
+    <form onBlur={event => {
     if (pickerKind && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setPickerKind(null)
   }} data-managed-composer aria-label="Chat composer" className={chatComposerFrameClass}
     onSubmit={event => { event.preventDefault(); submit() }}
@@ -289,11 +323,20 @@ export function ManagedChatComposer({ passage, placeholder, field, target, root,
         <Button variant="link" type="button" onClick={() => retryRestore(v => v + 1)}>Retry context</Button>
         <Button variant="link" type="button" onClick={() => { context.clear(); change({ text: draft.parts!.filter(part => typeof part === "string").join(""), parts: null, refs: [] }); field.current?.focus() }}>Remove selected context</Button>
       </> : "Checking selected context…"}</div>}
-      {draft.attachment && <Button variant="ghost" size="sm" type="button" className="max-w-full self-start" disabled={locked}
+      {spreadsheet && !spreadsheet.open && <div className="flex flex-wrap items-center gap-1 px-1 text-xs">
+        <span className="max-w-full truncate">{spreadsheet.file.name}</span>
+        <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => setSpreadsheet({ ...spreadsheet, open: true })}>Open as sheet</Button>
+        {/\.csv$/i.test(spreadsheet.file.name) && spreadsheet.file.size <= 8000 && <Button type="button" size="sm" variant="ghost" disabled={locked}
+          onClick={() => { setSpreadsheet(null); void attachForQuestion(spreadsheet.file) }}>Ask about file</Button>}
+        <Button type="button" size="sm" variant="ghost" onClick={() => setSpreadsheet(null)}>Cancel</Button>
+      </div>}
+      {!submitted && draft.attachment && <Button variant="ghost" size="sm" type="button" className="max-w-full self-start" disabled={locked}
         aria-label={`Remove ${draft.fileName || "attached file"}`} onClick={() => { change({ attachment: null, fileName: null }) }}>
         <span className="truncate">{draft.fileName || "Attached file"}</span><span aria-hidden>×</span>
       </Button>}
-      {passage && !objectiveMode && <div role="group" aria-label="Quoted passage" className="mx-1 mb-1 flex min-w-0 items-start gap-1 rounded-md bg-muted/60 ps-2 py-1">
+      {!submitted && draft.attachment && draft.fileName && privateFileCoverage(draft.fileName) &&
+        <p className="px-1 text-xs text-muted-foreground">{privateFileCoverage(draft.fileName)}</p>}
+      {!submitted && passage && !objectiveMode && <div role="group" aria-label="Quoted passage" className="mx-1 mb-1 flex min-w-0 items-start gap-1 rounded-md bg-muted/60 ps-2 py-1">
         <blockquote className="my-0 min-w-0 flex-1 max-h-20 overflow-y-auto whitespace-pre-wrap break-words border-s-2 border-muted-foreground/50 ps-2 py-1 text-xs leading-5 text-muted-foreground">{passage}</blockquote>
         <Button type="button" variant="ghost" size="icon" aria-label="Remove quoted passage" disabled={locked}
           className="size-7 shrink-0" onClick={() => { change({ quoted: null }); field.current?.focus({ preventScroll: true }) }}>
@@ -303,27 +346,31 @@ export function ManagedChatComposer({ passage, placeholder, field, target, root,
       <ParticleTextarea ref={field} rows={1} autoResize maxRows={7} maxLength={objectiveMode ? 2000 : textLimit} placeholder={placeholder} aria-label="Message"
         aria-controls={items.length ? menuId : undefined} aria-activedescendant={items.length ? menuId + index : undefined}
         className={`min-w-0 border-0 bg-transparent shadow-none ${objectiveTitle !== null && objectiveMode ? "text-blue-700 dark:text-blue-300" : ""}`}
-        value={text} readOnly={locked} onChange={event => edit(event.target.value)}
+        value={submitted ? "" : text} readOnly={locked} onChange={event => edit(event.target.value)}
         onKeyDown={onFieldKeyDown} />
       {objectiveMode && (objectiveError || (objectiveTitle?.length ?? 0) > objectiveTitleLimit) &&
         <p role="status" className="px-1 text-xs text-muted-foreground">{objectiveError || `Keep the title to ${objectiveTitleLimit} characters.`}</p>}
-      <div data-composer-toolbar className="flex items-center justify-between">
-        <input ref={picker} type="file" hidden accept=".txt,.md,.csv" onChange={event => { void upload(event.target.files); event.target.value = "" }} />
-        <div data-composer-start className="flex min-w-0 items-center gap-1">
-          <ComposerAddMenu disabled={busy || locked || objectiveMode} hasAttachment={Boolean(draft.attachment)}
+      <div data-composer-toolbar className="flex flex-wrap items-center justify-end gap-1">
+        <input ref={picker} type="file" hidden accept=".txt,.md,.csv,.json,.pdf,.docx,.xlsx" onChange={event => { void upload(event.target.files); event.target.value = "" }} />
+        <div data-composer-start className="me-auto flex max-w-full flex-wrap items-center gap-1">
+          <ComposerAddMenu workspaceFileOnly={objectiveMode} workspaceFile={work?.fileLibraryScope ? () => attachmentPicker.current?.() : undefined}
+            disabled={busy || locked || (objectiveMode && !work?.fileLibraryScope)} hasAttachment={Boolean(draft.attachment)}
             upload={() => picker.current?.click()} context={sources === "none" ? undefined : () => openPicker("@")}
             commands={commands ? () => openPicker("/") : undefined} document={openDocument} />
+          <ComposerPanelButtons panels={panels} />
           {work?.toolbarRef && (!planning?.intent || inlineObjective) && <div ref={work.toolbarRef} data-work-toolbar />}
         </div>
         {busy && <span role="status" className="text-xs text-muted-foreground">Uploading…</span>}
-        {running ? <Button type="button" size="icon" className="size-9 rounded-full [@media(pointer:coarse)]:size-11" aria-label="Stop response" disabled={stopping} onClick={onStop}><Square aria-hidden /></Button>
-          : <Button size="icon" type="submit" className="size-9 rounded-full [@media(pointer:coarse)]:size-11"
+        <ComposerTooltip label={running ? "Stop" : objectiveMode ? "Create" : "Send"}>
+        {running ? <Button type="button" size="icon" className="size-9 rounded-full disabled:pointer-events-auto [@media(pointer:coarse)]:size-11" aria-label="Stop response" disabled={stopping} onClick={onStop}><Square aria-hidden /></Button>
+          : <Button size="icon" type="submit" className="size-9 rounded-full disabled:pointer-events-auto [@media(pointer:coarse)]:size-11"
             aria-label={objectiveMode ? "Add objective" : "Send message"}
-            disabled={locked || busy || (objectiveMode ? !objectiveReady : !text.trim() || text.length > textLimit || sendDisabled || context.control.access?.checking)}><ArrowUp aria-hidden /></Button>}
+            disabled={Boolean(spreadsheet) || locked || busy || (objectiveMode ? !objectiveReady : !text.trim() || text.length > textLimit || sendDisabled || context.control.access?.checking)}><ArrowUp aria-hidden /></Button>}
+        </ComposerTooltip>
       </div>
     </div>
-    {work && <ComposerContextBar disabled={locked || busy} objectiveMode={objectiveMode} mode={sources} target={target} search={search}
-      attach={attachWorkspaceFile} focusMessage={() => field.current?.focus({ preventScroll: true })}
+    {work && <ComposerContextBar attachmentPicker={attachmentPicker} disabled={locked || busy} objectiveMode={objectiveMode} mode={sources === "worksheet" ? "none" : sources} target={target} search={search}
+      attach={attachWorkspaceSource} focusMessage={() => field.current?.focus({ preventScroll: true })}
       upload={draft.attachment ? undefined : () => picker.current?.click()} />}
-  </form>
+  </form></>
 }

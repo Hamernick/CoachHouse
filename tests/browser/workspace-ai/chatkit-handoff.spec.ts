@@ -38,7 +38,7 @@ for (const existing of [false, true]) test(`the managed composer opens document 
   expect(sends).toEqual([])
 })
 
-test("canvas Return restores keyboard focus to the managed composer through the old ChatKit URL", async ({ page }) => {
+test("bottom dock keeps the conversation and draft accessible while navigating the canvas", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" })
   const id = "00000000-0000-4000-8000-000000000976"
   const turn = { id, rootId: id, turn: 1, createdAt: "2026-11-19T12:00:00Z", status: "succeeded",
@@ -57,26 +57,29 @@ test("canvas Return restores keyboard focus to the managed composer through the 
   const host = page.locator("[data-workspace-chat-session]")
   const initialWidth = (await host.boundingBox())!.width
   expect(initialWidth).toBeLessThanOrEqual(768)
-  await page.mouse.move(view.width * .75, view.height - 22)
+  const form = page.getByRole("form", { name: "Chat composer" })
+  const bounds = await form.boundingBox()
+  const camera = () => page.locator(".react-flow__viewport").evaluate(el => getComputedStyle(el).transform)
+  const original = await camera()
+  await page.mouse.move(view.width - 60, 160)
   await page.mouse.wheel(0, -200)
-  await expect.poll(async () => (await host.boundingBox())!.width).toBeGreaterThan(initialWidth)
-  async function returnWithKeyboard() {
-    await page.mouse.move(view.width * .75, view.height - 22)
-    await page.mouse.down()
-    await page.mouse.move(view.width * .35, view.height - 22, { steps: 10 })
-    await page.mouse.up()
-    await page.getByRole("button", { name: "Return to chat" }).press("Enter")
-  }
-  await returnWithKeyboard()
-  await expect(editor).toBeFocused()
+  await expect.poll(camera).not.toBe(original)
+  await expect.poll(() => form.boundingBox()).toEqual(bounds)
+  await page.mouse.down()
+  await page.mouse.move(view.width - 260, 260, { steps: 8 })
+  await page.mouse.up()
+  await expect.poll(() => form.boundingBox()).toEqual(bounds)
+  const surface = (await page.locator(".workspace-layout-surface").boundingBox())!
+  expect(bounds!.width).toBeCloseTo(768, 0)
+  expect(surface.y + surface.height - bounds!.y - bounds!.height).toBeCloseTo(8, 0)
+  expect(bounds!.x + bounds!.width / 2).toBeCloseTo(surface.x + surface.width / 2, 0)
+  await expect(page.getByRole("button", { name: "Return to chat" })).toHaveCount(0)
+  await expect(panel).toBeInViewport({ ratio: .99 })
   await editor.fill("Keep this draft")
   await minimize.press("Enter")
-  // The canvas transform can round the bounds by a fraction of a pixel.
   await expect(editor).toBeInViewport({ ratio: .99 })
   await expect(page.getByRole("button", { name: "Send message" })).toBeInViewport({ ratio: .99 })
   await expect(panel).toBeHidden()
-  await returnWithKeyboard()
-  await expect(editor).toBeFocused()
   await expect(editor).toHaveValue("Keep this draft")
   await page.getByRole("button", { name: "Open chat" }).click()
   await expect(panel).toBeVisible()

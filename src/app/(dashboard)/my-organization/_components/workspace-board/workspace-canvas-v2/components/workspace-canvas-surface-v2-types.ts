@@ -19,6 +19,7 @@ import type {
 
 export type WorkspaceCanvasSurfaceV2Props = {
   boardState: WorkspaceBoardState
+  setupGuideActive?: boolean
   allowEditing: boolean
   workspaceDataDrawerCanEdit: boolean
   presentationMode: boolean

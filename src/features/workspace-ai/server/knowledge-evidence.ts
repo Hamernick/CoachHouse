@@ -1,3 +1,4 @@
+import { isSearchableCsv } from "../lib/knowledge-availability"
 import "server-only"
 import { knowledgeDisclosedRecordSchema } from "../lib/knowledge-tool-contract"
 import { knowledgeEvidenceSchema, type KnowledgeRecord, type KnowledgeEvidence } from "../research-types"
@@ -5,11 +6,12 @@ import { knowledgeEvidenceSchema, type KnowledgeRecord, type KnowledgeEvidence }
 /** Project only approved fields. Internal reader fields never cross the model boundary. */
 export function knowledgeDisclosure(record: KnowledgeRecord, mode: "search" | "read", limit: number, range?: { start: number; end: number }) {
   limit = Math.max(0, Math.floor(limit))
-  const native = mode === "read" && (record.id.startsWith("document:") || Boolean(record.fileText)) && record.contentAvailable
+  const fileRange = Boolean(record.fileText) || (Boolean(range) && isSearchableCsv(record.file) && !record.contentTruncated)
+  const native = mode === "read" && (record.id.startsWith("document:") || fileRange) && record.contentAvailable
   let start = native ? range?.start ?? 0 : 0
   let end = Math.min(record.content.length, range?.end ?? record.content.length, start + limit)
   // Never disclose half a surrogate pair; coverage records the actual interval.
-  if (record.fileText) {
+  if (fileRange) {
     if (/[\uDC00-\uDFFF]/.test(record.content[start] ?? "")) start++
     if (/[\uD800-\uDBFF]/.test(record.content[end - 1] ?? "")) end--
   }

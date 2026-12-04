@@ -1,14 +1,18 @@
+import { canvasDefaultPreset, canvasPresetDimensions, type PERSON_CANVAS_PRESETS } from "@/lib/workspace-canvas/particle-presets"
+import { PERSON_PARTICLE_DIMENSIONS as WORKSPACE_CANVAS_PERSON_NODE_SIZE } from "@/lib/workspace-canvas/particle-projection-size"
+import type { CanvasResizeDisplacement } from "@/lib/workspace-canvas/resize-displacement"
 import type { Node } from "@xyflow/react"
 
 import type { OrgPersonWithImage } from "@/components/people/supporters-showcase"
 
-export const WORKSPACE_CANVAS_PERSON_NODE_SIZE = {
-  width: 244,
-  height: 64,
-} as const
+export { WORKSPACE_CANVAS_PERSON_NODE_SIZE }
 
 export type WorkspaceCanvasPersonPlacement = {
   personId: string
+  size?: (typeof PERSON_CANVAS_PRESETS)[number]
+  onSize?: (personId: string, size: (typeof PERSON_CANVAS_PRESETS)[number]) => void
+  onSizePreview?: (personId: string, size: (typeof PERSON_CANVAS_PRESETS)[number] | null) => boolean | undefined
+  resizeReturn?: CanvasResizeDisplacement
   locked?: boolean
   x: number
   y: number
@@ -32,6 +36,25 @@ export function buildWorkspacePeopleDropPlacements(
   }))
 }
 
+/** Relationship layouts are authored in default-size cells. Expand only the occupied
+ * axes for a mixed-size selection, keeping each card centered in its cell. */
+export function fitWorkspacePersonPlacementSizes(placements: WorkspaceCanvasPersonPlacement[], existing: WorkspaceCanvasPersonPlacement[], center: { x: number; y: number }) {
+  const sizes = new Map(existing.map(person => [person.personId, person.size]))
+  const base = WORKSPACE_CANVAS_PERSON_NODE_SIZE
+  const cards = placements.map(placement => {
+    const size = sizes.get(placement.personId) ?? canvasDefaultPreset("person")
+    return { placement, size, dimensions: canvasPresetDimensions(size) }
+  })
+  if (cards.every(card => card.dimensions.width === base.width && card.dimensions.height === base.height)) return placements
+  const scaleX = Math.max(...cards.map(card => card.dimensions.width)) / base.width
+  const scaleY = Math.max(...cards.map(card => card.dimensions.height)) / base.height
+  return cards.map(({ placement, size, dimensions }) => ({
+    ...placement, size,
+    x: Math.round(center.x + (placement.x + base.width / 2 - center.x) * scaleX - dimensions.width / 2),
+    y: Math.round(center.y + (placement.y + base.height / 2 - center.y) * scaleY - dimensions.height / 2),
+  }))
+}
+
 export type WorkspaceCanvasPersonNodePerson = {
   id: string
   name: string
@@ -43,6 +66,9 @@ export type WorkspaceCanvasPersonNodePerson = {
 
 export type WorkspaceCanvasPersonNodeData = {
   kind: "workspace-person"
+  size?: (typeof PERSON_CANVAS_PRESETS)[number]
+  onSize?: WorkspaceCanvasPersonPlacement["onSize"]
+  onSizePreview?: WorkspaceCanvasPersonPlacement["onSizePreview"]
   person: WorkspaceCanvasPersonNodePerson
   canEdit: boolean
   onRemove: (personId: string) => void
@@ -93,6 +119,8 @@ export function buildWorkspaceCanvasPersonNode({
   canEdit: boolean
   onRemove: (personId: string) => void
 }): WorkspaceCanvasPersonNode {
+  const size = placement.size ?? canvasDefaultPreset("person")
+  const dimensions = canvasPresetDimensions(size)
   return {
     id: getWorkspaceCanvasPersonNodeId(placement.personId),
     type: "workspace-person",
@@ -101,12 +129,13 @@ export function buildWorkspaceCanvasPersonNode({
     draggable: canEdit && !placement.locked,
     selectable: canEdit,
     dragHandle: ".workspace-person-node-drag-handle",
-    style: {
-      width: WORKSPACE_CANVAS_PERSON_NODE_SIZE.width,
-      minHeight: WORKSPACE_CANVAS_PERSON_NODE_SIZE.height,
-    },
+    ...dimensions,
+    style: dimensions,
     data: {
       kind: "workspace-person",
+      size,
+      onSize: canEdit && !placement.locked ? placement.onSize : undefined,
+      onSizePreview: canEdit && !placement.locked ? placement.onSizePreview : undefined,
       person: toWorkspaceCanvasPersonNodePerson(person),
       canEdit,
       onRemove,

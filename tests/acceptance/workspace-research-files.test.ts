@@ -186,11 +186,39 @@ function uploadedText(text:string,mime="text/plain") {
 }
 function searchableUpload(text:string,mime="text/plain") {
  const bytes=uploadedText(text,mime)
- const source:KnowledgeRecord={...record,file:{size:bytes.length,format:mime==="text/markdown"?"md":mime==="text/plain"?"txt":"docx"}}
+ const source:KnowledgeRecord={...record,file:{size:bytes.length,format:mime==="text/csv"?"csv":mime==="text/markdown"?"md":mime==="text/plain"?"txt":"docx"}}
  mock.load.mockResolvedValue([source])
  return source
 }
 describe("uploaded passage discovery",()=>{
+ it("finds a complete CSV by its contents, reopens original CRLF offsets and withdraws revoked evidence", async () => {
+  const text = "Program,Activity\r\n" + "Community,Intake\r\n".repeat(45) + 'Education,"Evening tutoring, ages 12–14"'
+  const source = searchableUpload(text, "text/csv"), tools = createKnowledgeTools(context)
+  const search = knowledgeSearchResultSchema.parse(await tools.execute("search_workspace", { query: "evening tutoring", kinds: ["document"] }))
+  const hit = search.results.find(item => item.id === source.id && item.content.includes("Evening tutoring"))
+  expect(hit).toBeDefined()
+  const location = hit!.evidence.location!
+  expect(text.slice(location.start, location.end)).toBe(hit!.content)
+  const start = text.indexOf("Evening"), end = start + "Evening tutoring".length
+  expect(await tools.execute("read_workspace", rangeRead(start, end))).toMatchObject({ results: [{ content: text.slice(start, end),
+    evidence: { location: { start, end }, textCoverage: { totalCharacters: text.length, complete: false } } }] })
+  expect(tools.dependencies().records[0].detailFingerprint).toMatch(/^[a-f0-9]{64}$/)
+  mock.audience.mockResolvedValue([])
+  expect(await tools.revalidate()).toBe(false)
+  expect(JSON.stringify(await tools.execute("read_workspace", rangeRead(start, end)))).not.toContain("Evening tutoring")
+ })
+ it("withholds a CSV changed between search and disclosure and skips over-budget CSV bodies", async () => {
+  const text = "name,program\r\nAna,evening tutoring"
+  searchableUpload(text, "text/csv")
+  mock.download.mockResolvedValueOnce({ data: new Blob([text]), error: null })
+    .mockResolvedValue({ data: new Blob([text.replace("evening", "weekend")]), error: null })
+  const search = () => createKnowledgeTools(context).execute("search_workspace", { query: "tutoring", kinds: ["document"] })
+  expect(await search()).toMatchObject({ results: [], unavailableKinds: ["document"] })
+  mock.download.mockClear()
+  searchableUpload(text + "x".repeat(20001), "text/csv")
+  expect(await search()).toMatchObject({ results: [] })
+  expect(mock.download).not.toHaveBeenCalled()
+ })
  it.each(["text/plain","text/markdown","application/vnd.openxmlformats-officedocument.wordprocessingml.document"])("finds late %s governance without a filename match and preserves exact intervals",async mime=>{
   const prefix="Unreviewed operations. \r\n".repeat(1500),late="Governance: expansion is proposed, not approved. Quorum is three."
   const source=searchableUpload(prefix+late,mime),tools=createKnowledgeTools(context)
@@ -253,6 +281,23 @@ describe("uploaded passage discovery",()=>{
   expect(await createKnowledgeTools(context,undefined,retrieval).execute("search_workspace",{query:"governance",kinds:["document"],documentMode:"hybrid"})).toMatchObject({unavailableKinds:[],results:[{id:record.id,content:"Governance is proposed."}]})
   expect(embed).not.toHaveBeenCalled()
   expect(JSON.stringify(transport.mock.calls)).not.toContain("Governance")
+ })
+ it("retains exact-permission keyword lookup outside the native embedding source list", async () => {
+  const native: KnowledgeRecord = { id: "document:bylaws", kind: "document", title: "Bylaws", href: "/workspace",
+    content: "A quorum requires seven members.", revision: "1", contentAvailable: true }
+  const { createDocumentRetrieval } = await import("@/features/workspace-ai/server/document-retrieval")
+  const embed = vi.fn(), transport = vi.fn(async (_op: string, payload: unknown) =>
+    ({ revision: 0, signature: (payload as { signature?: string }).signature ?? "", keys: [] }))
+  const retrieval = createDocumentRetrieval(context, { qualifiedSourceIds: new Set(), model: "fixture", dimensions: 1, embed }, transport)
+  const input = { query: "quorum", kinds: ["document"], documentMode: "keyword" }
+  let revoked = false
+  mock.load.mockImplementation(async (_kind, _query, exact) => exact && revoked ? [] : [native])
+  const search = () => createKnowledgeTools(context, undefined, retrieval).execute("search_workspace", input)
+  expect(await search()).toMatchObject({ results: [{ id: native.id, content: native.content, revision: native.revision }] })
+  revoked = true
+  await expect(search()).rejects.toThrow()
+  expect(embed).not.toHaveBeenCalled()
+  expect(JSON.stringify(transport.mock.calls)).not.toMatch(/bylaws|quorum/i)
  })
  it.each(["bytes","revision","audience","actor","canvas"])("withholds discovery when %s changes before disclosure",async change=>{
   searchableUpload("Governance is proposed.")

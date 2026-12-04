@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { financePlanPrompt } from "./fixtures/managed-canvas-plan"
+import { downloadPrivateChatCsvSummary } from "@/features/workspace-ai/server/uploaded-csv-export"
+import { uploadedCsvBudgetReply } from "@/features/workspace-ai/lib/uploaded-csv-budget"
 import { bridgeHeaders } from "@/features/workspace-ai/server/chatkit-bridge"
 import { executeChatKitTurn } from "@/features/workspace-ai/server/chatkit-execution"
 import { handleWorkspaceChatKit } from "@/features/workspace-ai/server/chatkit"
@@ -10,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   context: vi.fn(),
   execute: vi.fn(),
   contextLabels: vi.fn(),
+  savedTurn: vi.fn(),
   attachment: vi.fn(),
 }))
 
@@ -20,6 +24,7 @@ vi.mock("@/features/workspace-ai/conversation-actions", () => ({
 vi.mock("@/features/workspace-ai/server/research-context", () => ({ loadResearchContext: mocks.context }))
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: mocks.attachment }) }))
 vi.mock("@/features/workspace-ai/server/research-run", () => ({ executeWorkspaceResearch: mocks.execute }))
+vi.mock("@/features/workspace-ai/server/research-conversation", () => ({ readConversationTurn: mocks.savedTurn }))
 vi.mock("@/features/workspace-ai/server/composer-context", () => ({ resolveComposerContextLabels: mocks.contextLabels }))
 vi.mock("@/features/workspace-ai/server/bounded-responses-chat", () => ({
   boundedResponsesSelected: () => process.env.WORKSPACE_AI_CHAT_BACKEND === "bounded_responses",
@@ -49,6 +54,37 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs())
 
 describe("native source recovery through the custom chat transport", () => {
+  it.each(["managed", "bounded_responses"])("withholds a selected worksheet report before the unqualified %s backend can read or spend", async backend => {
+    vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND",backend)
+    const origin = "http://localhost:3190"
+    const prompt = "Show budget vs actual for 2026-12 in USD grouped by Program (budget=budget, actual=actual, currency=currency, period=period)."
+    const response = await handleWorkspaceChatKit(new Request(origin+"/api/workspace-ai/chatkit",{
+      method:"POST", headers:{origin,"x-chat-client":"managed","x-chat-scope":JSON.stringify(scope),"x-chat-run":ID(92),
+        "x-chat-quote":JSON.stringify({maximumCredits:0,tariffVersion:"managed-plain-chat-staging-v1",billingMode:"staging_allowance"})},
+      body:JSON.stringify({type:"threads.create",params:{input:{attachments:[],content:[
+        {type:"input_tag",id:"particle:"+ID(82),data:{revision:"1"}},{type:"input_text",text:prompt},
+      ]}}}),
+    }))
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({failure:{code:"sources_changed"}})
+    expect(mocks.context).not.toHaveBeenCalled()
+    expect(mocks.execute).not.toHaveBeenCalled()
+  })
+
+  it.each(["managed", "bounded_responses"])("preserves an explicit whole-plan request before an unqualified %s backend can spend", async backend => {
+    vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", backend)
+    vi.stubEnv("WORKSPACE_AI_MANAGED_CANVAS_PLANS", "0")
+    const origin = "http://localhost:3190"
+    const response = await handleWorkspaceChatKit(new Request(origin + "/api/workspace-ai/chatkit", {
+      method: "POST", headers: { origin, "x-chat-scope": JSON.stringify(scope), "x-chat-client": "managed", "x-chat-run": ID(92) },
+      body: JSON.stringify({ type: "threads.create", params: { input: { content: [{ type:"input_text", text:financePlanPrompt }], attachments:[] } } }),
+    }))
+    expect(response.status).toBe(409)
+    expect(await response.json()).toEqual({ error:"Whole-plan generation is unavailable in this chat." })
+    expect(mocks.context).not.toHaveBeenCalled()
+    expect(mocks.execute).not.toHaveBeenCalled()
+  })
+
   it("rejects a stale picker revision before forwarding the chat turn", async () => {
     mocks.contextLabels.mockResolvedValue([])
     const origin = "http://localhost:3190"
@@ -68,11 +104,16 @@ describe("native source recovery through the custom chat transport", () => {
     )
   })
 
-  it("passes a confirmed stale source rejection to chat without a saved turn", async () => {
-    mocks.execute.mockResolvedValue(Response.json({ reserved: false, failure: { code: "sources_changed" } }, { status: 409 }))
+  it.each(["sources_changed", "pricing_changed", "ai_disabled", "staging_not_authorized", "managed_profile_changed"])("passes a confirmed %s refusal to chat without a saved turn", async code => {
+    mocks.execute.mockResolvedValue(Response.json({ reserved: false, failure: { code } }, { status: 409 }))
     const reply = await executeChatKitTurn(await request())
     expect(reply.headers.get("content-type")).toContain("application/x-ndjson")
-    expect(await reply.text()).toBe('{"admissionDenied":"sources_changed"}\n')
+    expect(await reply.text()).toBe(JSON.stringify({ admissionDenied: code }) + "\n")
+  })
+
+  it("reports an unrecognized pre-reservation failure without exposing internal details", async () => {
+    mocks.execute.mockResolvedValue(Response.json({ reserved: false, failure: { code: "verification_unavailable" } }, { status: 409 }))
+    expect(await (await executeChatKitTurn(await request())).text()).toBe('{"admissionDenied":"message_not_sent"}\n')
   })
 
   it("keeps a possibly reserved turn in recovery", async () => {
@@ -123,11 +164,10 @@ describe("native source recovery through the custom chat transport", () => {
   })
 })
 
-it("forwards only the authorized CSV reference through signed chat execution", async () => {
+it.each(["How much did we spend on Outreach?", "Show spending by category as a table and chart with a downloadable CSV."])("binds the authorized attachment through signed execution for %s", async question => {
   vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ATTACHMENTS", "1")
   vi.stubEnv("WORKSPACE_CHATKIT_SERVICE_URL", "https://service.test")
   const origin = "http://localhost:3190", run = ID(92)
-  const question = "How much did we spend on Outreach?"
   const reference = { id: ID(96), revision: ID(97) }
   const file = { name: "budget.csv", content: "Category,USD\nOutreach,0.10\nOutreach,0.20" }
   mocks.context.mockResolvedValue({ user: { id: actor }, target: scope, canvasId: scope.canvasId })
@@ -195,4 +235,34 @@ describe("bounded Responses through the same custom chat bridge", () => {
     expect(forwarded.headers.get("x-managed-only")).toBe("1")
     expect(await forwarded.json()).toMatchObject({ id: ID(92), parentRunId: ID(95), target: scope, prompt: "Hello" })
   })
+})
+
+
+it("downloads exact category totals only while both the saved turn and original CSV remain accessible", async () => {
+  vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ATTACHMENTS", "1")
+  const run = ID(92), reference = { id: ID(96), revision: ID(97) }
+  const file = { name: "budget.csv", content: "Category,USD\r\n=Finance,0.10\r\nTravel,-2.00\r\n=Finance,0.20" }
+  const message = "Chart spending by category"
+  const summary = uploadedCsvBudgetReply(message, file, reference)
+  const turn = { raw: { target: { mode: "new_objective", runtime: "managed_chat", conversation: { id: run } },
+    prompt: JSON.stringify({ message, attachedText: file }) }, snapshot: { status: "succeeded", result: { responseKind: "answer", summary } } }
+  mocks.context.mockResolvedValue({ user: { id: actor }, target: scope, canvasId: scope.canvasId })
+  mocks.savedTurn.mockResolvedValue(turn)
+  mocks.attachment.mockResolvedValue({ data: file, error: null })
+  const request = new Request(`http://localhost/api/workspace-ai/attachments?runId=${run}&organizationId=${WORKSPACE}&canvasId=${scope.canvasId}`)
+  const response = await downloadPrivateChatCsvSummary(request)
+  expect(response.status).toBe(200)
+  expect(response.headers.get("cache-control")).toContain("no-store")
+  expect(response.headers.get("content-disposition")).toContain("budget-by-category.csv")
+  expect(await response.text()).toBe(`"Category","USD","Source rows"\r\n"'=Finance",0.30,"2, 4"\r\n"Travel",-2.00,"3"\r\n"Total",-1.70,""\r\n`)
+  expect(mocks.attachment).toHaveBeenCalledWith("private_chat_attachment", { p_org: WORKSPACE, p_actor: actor,
+    p_canvas: scope.canvasId, p_conversation: run, p_existing: true, p_file: null, p_reference: reference })
+  mocks.attachment.mockResolvedValueOnce({ data: { ...file, content: file.content.replace("0.10", "0.11") }, error: null })
+  expect((await downloadPrivateChatCsvSummary(request)).status).toBe(404)
+  mocks.attachment.mockResolvedValueOnce({ data: null, error: { code: "42501" } })
+  expect((await downloadPrivateChatCsvSummary(request)).status).toBe(404)
+  mocks.attachment.mockClear()
+  mocks.savedTurn.mockRejectedValueOnce(new Error("Conversation unavailable"))
+  expect((await downloadPrivateChatCsvSummary(request)).status).toBe(404)
+  expect(mocks.attachment).not.toHaveBeenCalled()
 })

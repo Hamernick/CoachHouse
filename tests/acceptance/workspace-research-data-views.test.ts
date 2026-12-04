@@ -7,6 +7,7 @@ import { createResearchDraft, applyResearchDraft } from "@/features/workspace-ai
 import { createResearchOutputBindings, researchOutputBindingsSchema } from "@/features/workspace-ai/lib/research-data-view"
 import { prepareReviewedResearchSources } from "@/features/workspace-ai/lib/research-source-application"
 import { projectResearchPresentation } from "@/features/workspace-ai/lib/research-presentation"
+import { ResearchOutputCoverage } from "@/features/workspace-ai/components/research-output-coverage"
 import { ResearchPlanPresentation } from "@/features/workspace-ai/components/research-presentation"
 import { providerDataViewResearchSchema, type ResearchResult } from "@/features/workspace-ai/research-types"
 import { researchPlanOperations } from "@/features/workspace-particles/lib/research-plan"
@@ -14,7 +15,7 @@ import { researchProviderOutputSchema, assertResearchOutputAvailability } from "
 import { researchProviderRequest, researchRequestFits } from "@/features/workspace-ai/server/research-provider-request"
 const saved = vi.hoisted(() => ({ context: vi.fn(), run: vi.fn(), rpc: vi.fn(), load: vi.fn() }))
 vi.mock("@/features/workspace-ai/server/research-context", () => ({ loadResearchContext: saved.context }))
-vi.mock("@/features/ai-credits", () => ({ readAiRun: saved.run }))
+vi.mock("@/features/ai-credits", async original => ({ ...await original<typeof import("@/features/ai-credits")>(), readAiRun: saved.run }))
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: saved.rpc }) }))
 vi.mock("@/features/workspace-ai/server/knowledge-records", () => ({ knowledgeLoader: () => saved.load }))
 import { prepareResearchApplication } from "@/features/workspace-ai/server/research-application"
@@ -121,6 +122,20 @@ describe("qualified project-view working output", () => {
     for (const label of ["Project", "Status", "Starts", "Ends"]) expect(html).toContain(label)
     expect(html).toContain("Records and counts")
     expect(fetch).not.toHaveBeenCalled(); expect(source.read).not.toHaveBeenCalled(); expect(source.create).not.toHaveBeenCalled()
+  })
+  it("shows authored budget rows immediately and preserves existing-source notices on other items", () => {
+    const plan = result(2)
+    const budget = plan.items[0], binding = plan.outputBindings![0]
+    budget.dataView = {kind:"table", sourceViewId:binding.viewId}
+    budget.description = "Materials · $300.00\nTotal · $300.00"
+    binding.budgetRows = [{category:"Materials", amount:"300.00"}]
+    const preview = renderToStaticMarkup(createElement(ResearchPlanPresentation, {result:plan}))
+    expect(preview).toContain("Total · $300.00")
+    expect(preview).not.toContain("Existing shared table")
+    expect(preview.match(/Records and counts load/g)).toHaveLength(1)
+    const coverage = renderToStaticMarkup(createElement(ResearchOutputCoverage, {result:plan}))
+    expect(coverage).toContain("saves the budget rows shown")
+    expect(coverage).not.toContain("No records are copied or created")
   })
   it("fits the approved bounded request with both working-output schemas without provider calls", () => {
     vi.stubEnv("NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION", "1"); vi.stubEnv("WORKSPACE_AI_FORM_OUTPUTS", "1"); vi.stubEnv("WORKSPACE_AI_DATA_VIEW_OUTPUTS", "1")

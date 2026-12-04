@@ -1,3 +1,4 @@
+import type { ParticleSize } from "@/lib/workspace-canvas/particle-presets"
 import type {
   WorkspaceAcceleratorTutorialCallout,
   WorkspaceAcceleratorCardRuntimeActions,
@@ -10,7 +11,6 @@ import type {
   WorkspaceOntologyRootControl,
 } from "@/features/workspace-ontology"
 import type { WorkspaceCardShortcutItemModel } from "./workspace-canvas-v2/shortcuts/workspace-card-shortcut-model"
-import type { WorkspaceAcceleratorStepPlacement } from "./workspace-board-accelerator-step-layout"
 import type {
   WorkspaceBoardAcceleratorState,
   WorkspaceCardId,
@@ -27,6 +27,8 @@ export type WorkspaceBoardNodeData = {
   onReturnToLibrary?: () => void
   cardId: WorkspaceCardId
   size: WorkspaceCardSize
+  canvasPreset?: ParticleSize
+  onCanvasSizePreview?: (size: ParticleSize | null) => boolean | undefined
   canEdit: boolean
   presentationMode: boolean
   communications: WorkspaceCommunicationsState
@@ -73,23 +75,4 @@ export type WorkspaceBoardNodeData = {
   tutorialStepId?: WorkspaceCanvasTutorialStepId | null
   ontologyRootControl?: WorkspaceOntologyRootControl
   ontologyActionRequest?: WorkspaceOntologyActionRequest | null
-}
-
-export type WorkspaceBoardAcceleratorStepNodeData = {
-  step: WorkspaceAcceleratorCardRuntimeSnapshot["currentStep"]
-  placeholderVideoUrl?: string | null
-  placement: WorkspaceAcceleratorStepPlacement
-  stepIndex: number
-  stepTotal: number
-  canGoPrevious: boolean
-  canGoNext: boolean
-  completed: boolean
-  moduleCompleted: boolean
-  onPrevious: () => void
-  onNext: () => void
-  onComplete: () => void
-  onClose: () => void
-  presentationMode: boolean
-  tutorialCallout?: WorkspaceAcceleratorTutorialCallout | null
-  onWorkspaceOnboardingSubmit?: (form: FormData) => Promise<void>
 }

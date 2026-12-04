@@ -14,6 +14,7 @@ import {
   ParticleLayoutActions,
   ParticleHistoryActions,
   ParticleLibrary,
+  TOOLS_PARTICLE_PRESETS,
   ParticleCreateActions,
   ParticleInspector,
   ParticleFocusedPreview,
@@ -37,7 +38,7 @@ export function WorkspaceParticleInspectorSlot({ session, workspaceCanvasId }: P
     onBack={() => { session.setDirty(false); session.select(session.selected?.id ?? null, { view: "details" }) }}
   />
   if (session.selected && session.inspectorView === "preview") return <ParticleFocusedPreview
-    key={session.selected.id} particle={session.selected} particles={session.graph?.particles} editable={session.editable}
+    canvasId={workspaceCanvasId ?? "default"} key={session.selected.id} particle={session.selected} particles={session.graph?.particles} editable={session.editable}
     onOpen={calendarEntryId => session.select(session.selected!.id, { view: "details", calendarEntryId })}
     onClose={() => { session.closeGuard.request() }}
   />
@@ -64,7 +65,7 @@ export function WorkspaceParticleInspectorSlot({ session, workspaceCanvasId }: P
   ) : null
 }
 
-export function WorkspaceParticleComposerSlot({ session,sourceScope,organizationName,workspaceCanvasId }: Props & {workspaceCanvasId?:string;sourceScope:{userId:string;organizationId:string};organizationName?:string}) {
+export function WorkspaceParticleComposerSlot({ managedChat, session,sourceScope,organizationName,workspaceCanvasId }: Props & {managedChat:boolean;workspaceCanvasId?:string;sourceScope:{userId:string;organizationId:string};organizationName?:string}) {
   const request = useWorkspaceCanvasOverlayDrawerRequest()
   const planPlacement = useResearchPlacement()
   const params = useSearchParams()
@@ -72,7 +73,6 @@ export function WorkspaceParticleComposerSlot({ session,sourceScope,organization
     session.setLibraryQuery(query)
     if (open) request?.({ tab: "tools", focusKey: "particles" })
   }
-  const chatKit = params.get("chat") !== "workspace" && process.env.NEXT_PUBLIC_WORKSPACE_CHATKIT_PREVIEW === "true"
   const applyProposal: NonNullable<ComponentProps<typeof WorkspaceNewPlan>["onProposal"]> = async (result, draft, placement) => {
     if (result.target.mode !== "new_objective") return Boolean(await session.applyResearch(result.runId, result.target.objectiveId, draft))
     const graph = session.getCurrentGraph()
@@ -85,12 +85,12 @@ export function WorkspaceParticleComposerSlot({ session,sourceScope,organization
     if (saved && added.length && position && !placement) await planPlacement.reveal(saved.graph, added)
     return Boolean(saved)
   }
-  if (chatKit && process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true" && !session.graph && !session.error) return <WorkspaceChatLoading />
-  if (chatKit && process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED === "true" && session.graph && session.canEdit) {
+  if (managedChat && !session.graph) return <WorkspaceChatLoading />
+  if (managedChat && session.graph) {
     const revision = session.graph.revision
-    const disabled = !session.editable || session.pending || Boolean(session.error)
+    const disabled = !session.canEdit || !session.canEditParticles || Boolean(session.error)
     return <WorkspaceChatKitDocuments onProposal={applyProposal} {...sourceScope} organizationName={organizationName}
-      key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])} disabled={disabled}
+      key={JSON.stringify([sourceScope.userId, sourceScope.organizationId, workspaceCanvasId])} disabled={disabled} canvasBusy={!session.editable || session.pending}
       onOpenPlan={id => session.focusCanvas(id)} onWorkAdded={session.refresh} canvasId={workspaceCanvasId ?? null} revision={revision}>
       {assistant => <ParticleComposer assistant={assistant} disabled={!session.editable} pending={session.pending}
         error={session.error} saved={session.saved} onBrowse={browseParticles} onRetry={() => void session.retry()}
@@ -156,18 +156,17 @@ export function WorkspaceParticleLibrarySlot({
       beforeLibrary={beforeLibrary}
       focusRequestId={focusRequestId}
       backLabel="Back to Tools"
+      presetCatalog={TOOLS_PARTICLE_PRESETS}
       includeSavedParticles={false}
       images={session.images}
       workspaceId={session.graph?.workspaceId}
       externalQuery={session.libraryQuery}
       onSaveForm={createWorkspaceFormSourceAction}
-      onFormSaved={session.refresh}
       unconfirmedPlacement={session.hasUnconfirmedWrite}
       onPlacementReview={session.refresh}
       onAddPreset={(particle) =>
         session.create(particle.type, particle.title, particle)
       }
-      connectedParticleIds={session.graph ? [...session.graph.connections.flatMap(edge => [edge.source, edge.target]), ...(session.graph.rootId ? [session.graph.rootId] : [])] : []}
       particles={session.graph?.particles ?? null}
       tools={tools}
       onPlace={(id, visible) => void session.setPlacement(id, visible)}

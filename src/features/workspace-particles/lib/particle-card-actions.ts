@@ -53,6 +53,7 @@ export function duplicateParticle(
     createdAt: now,
     updatedAt: now,
   })
+  if (copy.type === "activity") delete copy.data.filesImageLinked
   if (copy.type === "objective") {
     copy.status = "backlog"
     delete copy.data.outcomeConfirmation

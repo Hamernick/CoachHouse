@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react"
 
 import { z } from "zod"
-import { documentLibraryUrl, useDocumentLibraryRead, type DocumentLibraryScope } from "./use-document-library-read"
+import { type DocumentListReader, documentLibraryUrl, useDocumentLibraryRead, type DocumentLibraryScope } from "./use-document-library-read"
 
 import { toast } from "@/lib/toast"
 import { downloadFile as saveDownload } from "@/lib/download-file"
@@ -15,6 +15,7 @@ export { ORGANIZATION_DOCUMENT_QUOTA_BYTES } from "@/lib/organization/document-s
 
 export type OrganizationDocumentFile = {
   id: string
+  isMine?: boolean
   coreSectionId?: string
   name: string
   mimeType: string
@@ -27,15 +28,13 @@ export type OrganizationDocumentFile = {
 const filesResponseSchema = z.object({
   hasStorageAccess: z.boolean(),
   files: z.array(z.object({
-    id: z.string(), coreSectionId: z.string().optional(), name: z.string(), mimeType: z.string(),
+    id: z.string(), isMine: z.boolean().optional(), coreSectionId: z.string().optional(), name: z.string(), mimeType: z.string(),
     sizeBytes: z.number().nonnegative(), deletedAt: z.string().nullable(), createdAt: z.string(), updatedAt: z.string(),
   })),
   quota: z.object({ usedBytes: z.number().nonnegative(), limitBytes: z.number().nonnegative() }),
 })
-async function readFiles(signal: AbortSignal, scope: DocumentLibraryScope) {
-  const response = await fetch(documentLibraryUrl("/api/account/organization-document-files", scope), { cache: "no-store", signal })
-  if (!response.ok) throw new Error("Documents unavailable.")
-  return filesResponseSchema.parse(await response.json())
+async function readFiles(readList: DocumentListReader, scope: DocumentLibraryScope) {
+  return readList(documentLibraryUrl("/api/account/organization-document-files", scope), filesResponseSchema.parse)
 }
 
 async function readResponseError(response: Response) {
@@ -48,7 +47,8 @@ async function readResponseError(response: Response) {
 export function useOrganizationDocumentFiles(scope: DocumentLibraryScope, refreshKey = "") {
   const library = useDocumentLibraryRead(scope, readFiles, refreshKey)
   const { captureUpdate } = library
-  const hasStorageAccess = library.data?.hasStorageAccess ?? false
+  const storageAccess = library.data?.hasStorageAccess
+  const hasStorageAccess = storageAccess === true
   const files = library.data?.files ?? []
   const usedBytes = library.data?.quota.usedBytes ?? 0
   const limitBytes = library.data?.quota.limitBytes ?? ORGANIZATION_DOCUMENT_QUOTA_BYTES
@@ -60,11 +60,12 @@ export function useOrganizationDocumentFiles(scope: DocumentLibraryScope, refres
   const [pendingFileIds, setPendingFileIds] = useState<string[]>([])
 
   const uploadFiles = useCallback(
-    async (selectedFiles: File[], coreSectionId?: string) => {
+    async (selectedFiles: File[], coreSectionId?: string, feedbackId?: string) => {
+      const feedback = feedbackId ? { id: feedbackId } : undefined
       if (selectedFiles.length === 0 || uploading || !hasStorageAccess) return
       const update = captureUpdate()
       if (coreSectionId && selectedFiles.length !== 1) {
-        toast.error("Drop one file into this document slot.")
+        toast.error("Drop one file into this document slot.", feedback)
         return
       }
 
@@ -75,7 +76,7 @@ export function useOrganizationDocumentFiles(scope: DocumentLibraryScope, refres
         toast.error(
           invalidFile.size === 0
             ? `${invalidFile.name} is empty.`
-            : `${invalidFile.name} is too large. Max size is ${MAX_UPLOAD_MB} MB.`
+            : `${invalidFile.name} is too large. Max size is ${MAX_UPLOAD_MB} MB.`, feedback
         )
         return
       }
@@ -86,7 +87,7 @@ export function useOrganizationDocumentFiles(scope: DocumentLibraryScope, refres
       )
       if (usedBytes + batchBytes > limitBytes) {
         toast.error(
-          "These files exceed the organization’s remaining document storage."
+          "These files exceed the organization’s remaining document storage.", feedback
         )
         return
       }
@@ -96,9 +97,9 @@ export function useOrganizationDocumentFiles(scope: DocumentLibraryScope, refres
       const toastId = toast.loading(
         selectedFiles.length === 1
           ? `Uploading ${selectedFiles[0]?.name ?? "file"}…`
-          : `Uploading ${selectedFiles.length} files…`
+          : `Uploading ${selectedFiles.length} files…`, feedback
       )
-      let uploadedCount = 0
+      const uploadedIds: string[] = []
 
       try {
         for (const file of selectedFiles) {
@@ -116,13 +117,13 @@ export function useOrganizationDocumentFiles(scope: DocumentLibraryScope, refres
             file: OrganizationDocumentFile
           }
           update(current => ({ ...current, files: [payload.file, ...current.files], quota: { ...current.quota, usedBytes: current.quota.usedBytes + payload.file.sizeBytes } }))
-          uploadedCount += 1
+          uploadedIds.push(payload.file.id)
         }
 
         toast.success(
-          uploadedCount === 1
+          uploadedIds.length === 1
             ? "File uploaded"
-            : `${uploadedCount} files uploaded`,
+            : `${uploadedIds.length} files uploaded`,
           { id: toastId }
         )
       } catch (error: unknown) {
@@ -133,6 +134,7 @@ export function useOrganizationDocumentFiles(scope: DocumentLibraryScope, refres
         setUploading(false)
         setUploadingCoreSectionId(null)
       }
+      return uploadedIds
     },
     [limitBytes, uploading, usedBytes, hasStorageAccess, captureUpdate, endpoint]
   )
@@ -286,12 +288,14 @@ export function useOrganizationDocumentFiles(scope: DocumentLibraryScope, refres
 
   return {
     hasStorageAccess,
+    storageAccess,
     downloadFile,
     files,
     limitBytes,
     loading: library.loading,
     error: library.error,
     reload: library.refresh,
+    revalidate: library.revalidate,
     openFile,
     pendingFileIds,
     permanentlyDeleteFile,

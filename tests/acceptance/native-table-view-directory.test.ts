@@ -26,7 +26,8 @@ describe("native saved-view directory contract", () => {
     expect(dataViewCommandSchema.parse({ action: "native_table_views", organizationId: id(1), cursor: id(50) }).action).toBe("native_table_views")
   })
   it("rejects caller authority, alternate sources and malformed pagination", () => {
-    for (const extra of [{ actorId: id(2) }, { role: "admin" }, { viewId: id(3) }, { canvasId: id(4) }, { source: "sheets" }, { cursor: "private-token" }, { limit: 500 }]) {
+    expect(dataViewCommandSchema.safeParse({ action: "native_table_views", organizationId: id(1), canvasId: id(4) }).success).toBe(true)
+    for (const extra of [{ actorId: id(2) }, { role: "admin" }, { viewId: id(3) }, { canvasId: "unknown" }, { source: "sheets" }, { cursor: "private-token" }, { limit: 500 }]) {
       expect(dataViewCommandSchema.safeParse({ action: "native_table_views", organizationId: id(1), ...extra }).success).toBe(false)
     }
   })

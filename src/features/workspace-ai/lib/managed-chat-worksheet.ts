@@ -1,7 +1,7 @@
 import { requestsSeparateTable } from "./separate-table-request"
 import type { ResearchConversationTurn } from "./research-conversation"
 
-export type ChatWorksheet = { id: string; title: string; columns: { key: string; label: string }[]; rows: Record<string, string>[] }
+export type ChatWorksheet = { id: string; block?: { start: number; end: number }; sourceRunIds: string[]; title: string; columns: { key: string; label: string }[]; rows: Record<string, string>[] }
 type WorksheetReply = { before: string; after: string; sheet: ChatWorksheet | null }
 type PipeTable = { before: string; after: string; labels: string[]; values: string[][] }
 
@@ -52,9 +52,9 @@ function fromReply(id: string, table: PipeTable, previous?: ChatWorksheet): Chat
     ?? { key: id + ":" + index, label })
   const rows = table.values.map(values => Object.fromEntries(columns.map(({ key }, index) => [key, values[index]])))
   const title = /^#{1,6}\s+(.+?)\s*$/.exec(table.before.split("\n").at(-1) ?? "")?.[1] ?? "Worksheet"
-  if (!previous) return { id, title, columns, rows }
+  if (!previous) return { id, sourceRunIds: [id], title, columns, rows }
   const allColumns = [...columns, ...original.filter(old => !columns.some(col => col.key === old.key))]
-  if (!rows.length) return { ...previous, columns: allColumns }
+  if (!rows.length) return { ...previous, sourceRunIds: [...previous.sourceRunIds, id], columns: allColumns }
   const rowKey = original[0].key
   const unique = (values: string[]) => values.every(Boolean) && new Set(values).size === values.length
   if (unique(previous.rows.map(row => row[rowKey])) && unique(rows.map(row => row[rowKey]))) {
@@ -64,10 +64,18 @@ function fromReply(id: string, table: PipeTable, previous?: ChatWorksheet): Chat
       updates.delete(row[rowKey])
       return update ? { ...row, ...update } : row
     })
-    return { ...previous, columns: allColumns, rows: [...merged, ...updates.values()] }
+    return { ...previous, sourceRunIds: [...previous.sourceRunIds, id], columns: allColumns, rows: [...merged, ...updates.values()] }
   }
   // Rows cannot be matched safely. Keep this proposal as prose/Markdown and the original sheet intact.
   return null
+}
+
+export function worksheetFromMarkdownBlock(id: string, text: string, start: number, end: number): ChatWorksheet | null {
+  const parsed = readReplyTable(text.slice(start, end))
+  if (!parsed || parsed.before || parsed.after) return null
+  const preceding = text.slice(0, start).trimEnd().split("\n").at(-1) ?? ""
+  const sheet = fromReply(id, { ...parsed, before: preceding })
+  return sheet && { ...sheet, block: { start, end } }
 }
 
 export function conversationWorksheets(turns: readonly ResearchConversationTurn[]) {
@@ -88,7 +96,6 @@ export function conversationWorksheets(turns: readonly ResearchConversationTurn[
       table.values.some(row => existing.rows.some(old => old[existing.columns[0].key] === row[0])))
     const separate = requestsSeparateTable(command)
     const update = previous && !separate && (sameRows || ((overlaps || addingFields) && revision.test(command))) ? previous : undefined
-    if (!update && !(previous && separate) && !/\b(?:table|worksheet|spreadsheet|tracker|sheet|grid)\b/i.test(command)) continue
     const sheet = fromReply(turn.id, table, update?.sheet)
     if (!sheet) continue
     if (update) replies.get(update.turn.id)!.sheet = null

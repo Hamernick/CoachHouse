@@ -1,10 +1,4 @@
 import { particleComposerSearchQuery, parseParticleCreateCommand } from "@/features/workspace-particles/lib/particle-command"
-import {
-  changeTimer,
-  timerRemaining,
-  type TimerWidget,
-} from "@/features/workspace-particles/lib/particle-timer"
-import { ParticleWidgetFields } from "@/features/workspace-particles/components/particle-widget-fields"
 import { createElement } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -17,17 +11,14 @@ import {
   type ParticlePreset,
 } from "@/features/workspace-particles/lib/particle-presets"
 import { calculateParticleExpression } from "@/features/workspace-particles/lib/particle-calculation"
+import { graphParticleKind } from "@/features/workspace-particles/lib/canvas-particle-kinds"
 import { particleSchema } from "@/features/workspace-particles/lib/particle-schema"
 import {
   applyParticleBatch,
-  getParticleProgress,
 } from "@/features/workspace-particles"
 import { ParticlePresetEditor } from "@/features/workspace-particles/components/particle-preset-editor"
 import { ParticlePresetGallery } from "@/features/workspace-particles/components/particle-preset-gallery"
-import { ParticleWidgetPreview } from "@/features/workspace-particles/components/particle-widget-preview"
 import { useParticlePresetPlacement } from "@/features/workspace-particles/hooks/use-particle-preset-placement"
-import { EMPTY_EVENT_DRAFT, eventDraftInput, eventDraftError, particleCreationContentDiffers } from "@/features/workspace-particles/lib/particle-event"
-import { ParticleEventCard } from "@/features/workspace-particles/components/particle-event-card"
 import { WORKSPACE_SURFACE_MOTION } from "@/lib/workspace-canvas/surface-motion"
 import { WORKSPACE_WINDOW_MOTION } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-content-window-motion"
 import { ID, NOW, WORKSPACE, batch, graph } from "./fixtures/particle-fixtures"
@@ -67,16 +58,17 @@ describe("Particle preset drafts", () => {
       const particle = buildParticlePreset(definition, input())
       expect(particleSchema.safeParse(particle).success).toBe(true)
       expect(particle.type).toBe(definition.type)
+      expect(graphParticleKind(particle)).toBe(definition.kind)
       expect(particle.workspaceId).toBe(WORKSPACE)
       expect(particle.title).toBe("My draft")
     }
   )
   it("exposes the reduced catalog without duplicate IDs", () => {
-    expect(PARTICLE_PRESETS).toHaveLength(12)
-    expect(new Set(PARTICLE_PRESETS.map((item) => item.id)).size).toBe(12)
+    expect(PARTICLE_PRESETS).toHaveLength(4)
+    expect(new Set(PARTICLE_PRESETS.map((item) => item.id)).size).toBe(4)
     expect(filterParticlePresets("does not exist")).toEqual([])
   })
-  it.each(["timer", "workflow", "split", "sum", "list", "message", "color"])(
+  it.each(["event", "poll", "decision", "timer", "workflow", "split", "sum", "list", "message", "color"])(
     "removes %s from creation, search and explicit commands",
     (id) => {
       expect(PARTICLE_PRESETS.some((preset) => preset.id === id)).toBe(false)
@@ -93,45 +85,8 @@ describe("Particle preset drafts", () => {
   ])("interprets %s as a catalog request", (text, query) => {
     expect(particlePresetQuery(text)).toBe(query)
   })
-  it("saves Say hi as an unsent calendar entry and a checklist as real steps", () => {
-    const message = buildParticlePreset(preset("message"), input())
-    expect(message).toMatchObject({
-      type: "calendar",
-      data: {
-        entries: [
-          {
-            content: "Hello!",
-            status: "draft",
-            publishedAt: null,
-            scheduledAt: null,
-          },
-        ],
-      },
-    })
-    const checklist = buildParticlePreset(preset("list"), input())
-    expect(getParticleProgress(checklist)).toMatchObject({
-      completed: 0,
-      total: 2,
-      percent: 0,
-    })
-  })
-  it("models polls as declared outcomes without claiming public votes", () => {
-    expect(buildParticlePreset(preset("poll"), input())).toMatchObject({
-      type: "decision",
-      data: {
-        selectedOutcome: null,
-        outcomes: [
-          { id: "option-1", label: "Yes" },
-          { id: "option-2", label: "Not yet" },
-        ],
-      },
-    })
-    expect(() =>
-      buildParticlePreset(preset("poll"), {
-        ...input(),
-        fields: { ...input().fields, options: "Only one" },
-      })
-    ).toThrow()
+  it.each(["timer","split","sum","color","list","message"])("rejects obsolete %s preset payloads", id => {
+    expect(() => buildParticlePreset(preset(id), input())).toThrow("unavailable")
   })
   it("validates widget inputs rather than accepting invalid live values", () => {
     for (const [id, fields] of [
@@ -145,7 +100,7 @@ describe("Particle preset drafts", () => {
       ).toThrow()
   })
   it("persists a prepared draft through the existing atomic transaction with replay protection", async () => {
-    const draft = buildParticlePreset(preset("timer"), input())
+    const draft = buildParticlePreset(preset("image"), input())
     const command = batch(90, [
       { kind: "put_particle", particle: draft, expectedRevision: null },
     ])
@@ -156,7 +111,7 @@ describe("Particle preset drafts", () => {
       (item) => item.id === draft.id
     )
     expect(saved).toMatchObject({
-      data: { widget: { kind: "timer", seconds: 1500, endsAt: null } },
+      data: { widget: { kind: "image_placeholder" } },
     })
     const replay = await applyParticleBatch(created.value.graph, command, NOW)
     expect(
@@ -190,78 +145,12 @@ describe("safe preset calculations", () => {
 })
 
 describe("preset presentation", () => {
-  it("renders an interactive Event card with one Add action and no covering Configure overlay", () => {
-    const onAdd = vi.fn(async () => true), onSelect = vi.fn()
+  it.each(["event", "poll", "objective", "decision", "finance"])("omits %s from Tools", query => {
     const html = renderToStaticMarkup(createElement(ParticlePresetGallery, {
-      query: "event", workspaceId: WORKSPACE, disabled: false, onAdd, onSelect,
+      query, workspaceId: WORKSPACE, disabled: false, onSelect: vi.fn(), onAdd: vi.fn(),
     }))
-    for (const label of ["Event title", "Event date", "Event time", "Event place", "Event attendees"])
-      expect(html).toContain(`aria-label="${label}"`)
-    expect(html.match(/aria-label="Add event to canvas and calendar"/g)).toHaveLength(1)
-    expect(html).not.toContain('aria-label="Configure Event"')
-    expect(html).not.toContain('aria-label="Add Event to canvas"')
-    expect(html).toContain("to clear")
-    expect(onAdd).not.toHaveBeenCalled(); expect(onSelect).not.toHaveBeenCalled()
+    expect(html).toBe("")
   })
-
-  it("uses the same Event card to display entered details without an Add action on the canvas", () => {
-    const html = renderToStaticMarkup(createElement(ParticleEventCard, {
-      title: "Dinner", event: { kind: "event", startsAt: "2026-10-16T20:00:00Z", location: "Community table", attendees: ["Priya"] },
-    }))
-    expect(html).toContain("Dinner"); expect(html).toContain("Community table"); expect(html).toContain("Priya")
-    expect(html).not.toContain('aria-label="Add event to canvas and calendar"')
-    expect(html).not.toContain('<input')
-  })
-
-  it("carries explicit Event title, local time, place and names through both placement paths", async () => {
-    const draft = { ...EMPTY_EVENT_DRAFT, title: " Dinner ", date: "2026-10-16", time: "20:00", location: "Community table", guests: "Priya, Sam, Priya" }
-    const parsed = eventDraftInput(draft)
-    let placement: ReturnType<typeof useParticlePresetPlacement> | undefined
-    const onAdd = vi.fn(async () => true)
-    function Harness() { placement = useParticlePresetPlacement(WORKSPACE, onAdd); return null }
-    renderToStaticMarkup(createElement(Harness))
-    const dragged = placement!.prepare(preset("event"), parsed.fields, parsed.title)
-    expect(dragged).toMatchObject({ title: "Dinner", size: "large", data: { widget: {
-      kind: "event", startsAt: new Date("2026-10-16T20:00").toISOString(), location: "Community table", attendees: ["Priya", "Sam"],
-    } } })
-    await placement!.add(preset("event"), parsed.fields, parsed.title)
-    expect(onAdd).toHaveBeenCalledWith(dragged)
-  })
-
-  it("validates incomplete/invalid Event dates without pretending to parse natural-language titles", () => {
-    expect(eventDraftError(EMPTY_EVENT_DRAFT)).toContain("title")
-    expect(eventDraftError({ ...EMPTY_EVENT_DRAFT, title: "Dinner Friday 8pm", date: "2026-10-16" })).toContain("date and time")
-    expect(eventDraftError({ ...EMPTY_EVENT_DRAFT, title: "Dinner", date: "2026-02-30", time: "20:00" })).toContain("unavailable")
-    expect(eventDraftError({ ...EMPTY_EVENT_DRAFT, title: "Dinner Friday 8pm" })).toContain("calendar")
-    expect(eventDraftError({ ...EMPTY_EVENT_DRAFT, title: "Dinner", date: "2026-10-16", time: "20:00", guests: Array.from({ length: 51 }, (_, n) => `Person ${n}`).join(",") })).toContain("50")
-  })
-
-  it("disables Event fields when the library is read only", () => {
-    const html = renderToStaticMarkup(createElement(ParticlePresetGallery, {
-      query: "event", workspaceId: WORKSPACE, disabled: true, onSelect: vi.fn(), onAdd: vi.fn(async () => true),
-    }))
-    for (const input of html.matchAll(/<input\b[^>]*>/g)) expect(input[0]).toContain('disabled=""')
-  })
-
-  it("requires valid inline Event draft data before placing", () => {
-    const html = renderToStaticMarkup(createElement(ParticlePresetGallery, {
-      query: "event", workspaceId: WORKSPACE, disabled: false, onSelect: vi.fn(), onAdd: vi.fn(async () => true),
-    }))
-    expect([...html.matchAll(/<button\b[^>]*>/g)].find(match => match[0].includes('aria-label="Add event to canvas and calendar"'))?.[0]).toContain('disabled=""')
-    expect(html).not.toContain('aria-label="Configure Event"')
-    expect(html).toContain('data-draggable="false"')
-  })
-
-  it("does not treat an older Event receipt as confirmation of changed title/place/people", () => {
-    const a = buildParticlePreset(preset("event"), { ...input(), title: "Dinner", fields: { ...DEFAULT_PRESET_FIELDS, location: "Table A", guests: "Priya" } })
-    expect(particleCreationContentDiffers(a, a)).toBe(false)
-    for (const change of [{ location: "Table B" }, { guests: "Sam" }, { when: "2026-10-16T20:00" }]) {
-      const b = buildParticlePreset(preset("event"), { ...input(), title: "Dinner", fields: { ...DEFAULT_PRESET_FIELDS, location: "Table A", guests: "Priya", ...change } })
-      expect(particleCreationContentDiffers(b, a)).toBe(true)
-    }
-    expect(particleCreationContentDiffers({ ...a, title: "Lunch" }, a)).toBe(true)
-  })
-
   it("exposes an inline Notes draft without the configure-card overlay or adding on render", () => {
     const onSelect = vi.fn(), onAdd = vi.fn(async () => true)
     const html = renderToStaticMarkup(createElement(ParticlePresetGallery, {
@@ -312,7 +201,7 @@ describe("preset presentation", () => {
     const onAdd = vi.fn(async () => true)
     const html = renderToStaticMarkup(
       createElement(ParticlePresetEditor, {
-        preset: preset("timer"),
+        preset: preset("notes"),
         workspaceId: WORKSPACE,
         disabled: false,
         pending: false,
@@ -324,22 +213,22 @@ describe("preset presentation", () => {
     )
     expect(html).toContain('aria-label="Add to canvas"')
     expect(html.indexOf('aria-label="Add to canvas"')).toBeLessThan(
-      html.indexOf("Minutes")
+      html.indexOf("<textarea")
     )
-    expect(html).toContain("25:00")
+    expect(html).toContain("Notes")
     expect(onAdd).not.toHaveBeenCalled()
   })
   it("uses the same actual card preview for presets and keeps selection separate from placement", () => {
     const onSelect = vi.fn()
     const html = renderToStaticMarkup(
       createElement(ParticlePresetGallery, {
-        query: "poll",
+        query: "form",
         workspaceId: WORKSPACE,
         disabled: false,
         onSelect,
       })
     )
-    expect(html).toContain('aria-label="Configure Poll"')
+    expect(html).toContain('aria-label="Configure Form"')
     expect(html).toContain('data-particle-frame="true"')
     expect(html).not.toContain('aria-label="Add to canvas"')
     expect(onSelect).not.toHaveBeenCalled()
@@ -347,7 +236,7 @@ describe("preset presentation", () => {
   it("keeps errors visible with an enabled retry action", () => {
     const html = renderToStaticMarkup(
       createElement(ParticlePresetEditor, {
-        preset: preset("timer"),
+        preset: preset("notes"),
         workspaceId: WORKSPACE,
         disabled: true,
         pending: false,
@@ -360,18 +249,7 @@ describe("preset presentation", () => {
     expect(html).toContain("Save failed")
     expect(html).toContain("Retry save")
   })
-  it("displays persisted calculation data and shares window motion timing", () => {
-    const particle = buildParticlePreset(preset("sum"), input())
-    const html = renderToStaticMarkup(
-      createElement(ParticleWidgetPreview, {
-        particle,
-        editable: false,
-        onEdit: () => {},
-        onOpen: () => {},
-      })
-    )
-    expect(html).toContain("120 / 4")
-    expect(html).toContain(">30<")
+  it("shares window motion timing", () => {
     expect(WORKSPACE_WINDOW_MOTION.enterOpacity).toBe(
       WORKSPACE_SURFACE_MOTION.enterOpacity
     )
@@ -379,82 +257,10 @@ describe("preset presentation", () => {
 })
 
 describe("usable preset controls", () => {
-  it("pauses and resumes against wall clock time without losing remaining seconds", () => {
-    const initial: TimerWidget = { kind: "timer", seconds: 90, endsAt: null }
-    const running = changeTimer(initial, "start", 1000)
-    const paused = changeTimer(running, "pause", 11000)
-    expect(timerRemaining(paused, 900000)).toBe(80)
-    const resumed = changeTimer(paused, "start", 20000)
-    expect(timerRemaining(resumed, 35000)).toBe(65)
-    expect(timerRemaining(resumed, 200000)).toBe(0)
-    expect(changeTimer(resumed, "reset", 200000)).toMatchObject({
-      seconds: 90,
-      remainingSeconds: 90,
-      endsAt: null,
-    })
-  })
-  it("persists a paused timer through the existing schema", () => {
-    const timer = buildParticlePreset(preset("timer"), input())
-    if (timer.type !== "activity" || timer.data.widget?.kind !== "timer")
-      throw new Error("Expected timer")
-    const widget = changeTimer(
-      changeTimer(timer.data.widget, "start", 0),
-      "pause",
-      10000
-    )
-    const restored = particleSchema.parse({
-      ...timer,
-      data: { ...timer.data, widget },
-    })
-    expect(restored).toMatchObject({
-      data: { widget: { remainingSeconds: 1490, endsAt: null } },
-    })
-  })
-  it("does not submit the add form when using the timer preview", () => {
-    const html = renderToStaticMarkup(
-      createElement(ParticlePresetEditor, {
-        preset: preset("timer"),
-        workspaceId: WORKSPACE,
-        disabled: false,
-        pending: false,
-        error: null,
-        onRetry: vi.fn(),
-        onBack: vi.fn(),
-        onAdd: vi.fn(),
-      })
-    )
-    expect(html).not.toContain('inert=""')
-    expect(html).not.toContain('pointer-events-none"')
-    const buttons = [...html.matchAll(/<button\b([^>]*)>/g)].map(
-      (match) => match[1]
-    )
-    expect(
-      buttons.filter((attrs) => attrs.includes('type="submit"'))
-    ).toHaveLength(1)
-    expect(
-      buttons.find((attrs) => attrs.includes('aria-label="Reset timer"'))
-    ).toContain('type="button"')
-    expect(html).toContain('viewBox="0 0 18 18"')
-  })
-  it.each(["timer", "split", "color", "sum", "event"])(
-    "exposes configuration for placed %s widgets",
-    (id) => {
-      const particle = buildParticlePreset(preset(id), input())
-      const html = renderToStaticMarkup(
-        createElement(ParticleWidgetFields, {
-          particle,
-          disabled: false,
-          onChange: vi.fn(),
-        })
-      )
-      expect(html).toContain("<input")
-      expect(html).toContain("<label")
-    }
-  )
   it("rejects invalid expressions and stale calculated results", () => {
-    const sum = buildParticlePreset(preset("sum"), input())
-    if (sum.type !== "activity" || sum.data.widget?.kind !== "calculate")
-      throw new Error("Expected calculation")
+    const base = buildParticlePreset(preset("image"), input())
+    if (base.type !== "activity") throw new Error("Expected an activity")
+    const sum = { ...base, data: { ...base.data, widget: { kind: "calculate", expression: "120 / 4", result: 30 } } }
     expect(
       particleSchema.safeParse({
         ...sum,
@@ -510,11 +316,10 @@ it("offers a header plus without a status badge or automatic creation", () => {
 })
 
 
-it("uses Resource wording while preserving activity storage and legacy commands", () => {
+it("rejects generic Resource creation while preserving widget-backed activity presets", () => {
   for (const command of ["create resource Summer program", "create activity Summer program"]) {
-    expect(parseParticleCreateCommand(command)).toEqual({ ok: true, value: { type: "activity", title: "Summer program" } })
+    expect(parseParticleCreateCommand(command).ok).toBe(false)
   }
-  for (const query of ["resource", "resources", "activity", "activities"]) {
-    expect(filterParticlePresets(query)).toEqual(expect.arrayContaining([expect.objectContaining({ id: "activity", type: "activity", label: "Resource" })]))
-  }
+  expect(PARTICLE_PRESETS.map(item => item.id)).not.toContain("activity")
+  expect(preset("notes").type).toBe("activity")
 })

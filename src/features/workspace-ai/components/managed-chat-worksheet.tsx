@@ -1,19 +1,39 @@
 "use client"
 
-import { useLayoutEffect, useMemo, useRef, useState } from "react"
-import { BudgetCellInput, BudgetSheet, budgetFrame, budgetColumnAddress, useBudgetSheetHistory, type BudgetSheetColumn } from "@/features/workspace-data-views/client"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { BudgetCellInput, BudgetSheet, budgetFrame, budgetColumnAddress, useBudgetSheetLayout, useBudgetSheetHistory, type BudgetSheetColumn } from "@/features/workspace-data-views/client"
+import CheckIcon from "lucide-react/dist/esm/icons/check"
+import Maximize2 from "lucide-react/dist/esm/icons/maximize-2"
+import { ReplyAction, WorksheetReplyActions } from "./reply-actions"
+import { SavedSheetDialog } from "@/features/workspace-data-views/client"
+import { WorkspaceDataViewsPanel } from "@/features/workspace-data-views"
+import { usePlanFormCanvas } from "./research-board-drop"
+import { ChatWorksheetPlacement } from "./chat-worksheet-placement"
+import { budgetIdentity } from "../lib/managed-budget-table-placement"
 import type { ChatWorksheet } from "../lib/managed-chat-worksheet"
 import { composerDraftStorage } from "../lib/conversation-composer-draft"
 import { emptyOverrides, worksheetLayout, worksheetOverridesSchema, worksheetView, type WorksheetOverrides } from "../lib/chat-worksheet-overrides"
 
-type Props = { sheet: ChatWorksheet; scope: string }
+type Props = { sheet: ChatWorksheet; scope: string; organizationId: string; canvasId: string | null }
 
-export function ManagedChatWorksheet({ sheet, scope }: Props) {
-  const key = "workspace-ai:composer-draft:" + scope + ":worksheet:" + sheet.id
-  return <WorksheetEditor key={key} sheet={sheet} storageKey={key} />
+export function ManagedChatWorksheet(props: Props) {
+  const key = "workspace-ai:composer-draft:" + props.scope + ":worksheet:" + props.sheet.id + (props.sheet.block ? ":" + props.sheet.block.start : "")
+  return <WorksheetEditor key={key} {...props} storageKey={key} />
 }
 
-function WorksheetEditor({ sheet, storageKey }: { sheet: ChatWorksheet; storageKey: string }) {
+function WorksheetEditor({ sheet, organizationId, canvasId, storageKey }: Props & { storageKey: string }) {
+  const canvas = usePlanFormCanvas()
+  const [binding, setBinding] = useState<{ particleId: string; viewId: string } | null>(null)
+  const [locked, setLocked] = useState(false)
+  const [, saveLayout] = useBudgetSheetLayout(organizationId, binding?.viewId ?? null)
+  const [expanded, setExpanded] = useState(false)
+  const [placed, setPlaced] = useState(false)
+  useEffect(() => {
+    let active = true
+    void Promise.all([budgetIdentity("particle", organizationId, sheet.id, sheet.block?.start), budgetIdentity("view", organizationId, sheet.id, sheet.block?.start)])
+      .then(([particleId, viewId]) => { if (active) setBinding({ particleId, viewId }) })
+    return () => { active = false }
+  }, [organizationId, sheet.id, sheet.block?.start])
   const [edits, setEdits] = useState(emptyOverrides)
   const [storageError, setStorageError] = useState(false)
   const [ready, setReady] = useState(false)
@@ -34,7 +54,8 @@ function WorksheetEditor({ sheet, storageKey }: { sheet: ChatWorksheet; storageK
   const { rows, columns } = useMemo(() => worksheetView(sheet, edits), [edits, sheet])
   const typedColumns = useMemo<BudgetSheetColumn[]>(() => columns.map(column => {
     const values = rows.map(row => row[column.key]).filter(value => value?.trim())
-    const numeric = values.length > 0 && values.every(value => /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value))
+    const numeric = values.length > 0 && values.every(value => /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) &&
+      String(Number(value)) === value && (!Number.isInteger(Number(value)) || Number.isSafeInteger(Number(value))))
     return { ...column, type: numeric ? "number" : "text" }
   }), [columns, rows])
   const keys = columns.map(column => column.key)
@@ -82,9 +103,24 @@ function WorksheetEditor({ sheet, storageKey }: { sheet: ChatWorksheet; storageK
     return { data: { ...data, addedColumns }, key: addedColumns[addedColumns.length - 1].key }
   }
 
+  const saved = binding && canvas?.graph?.particles.some(particle => particle.id === binding.particleId &&
+    particle.type === "activity" && particle.data.widget?.kind === "data_view" && particle.data.widget.viewId === binding.viewId)
+  if (binding && (saved || placed)) return <section aria-label={sheet.title} className={budgetFrame}>
+    <WorksheetReplyActions>
+      <ReplyAction label={sheet.block ? `Open ${sheet.title} sheet` : "Open sheet"} onClick={() => setExpanded(true)}><Maximize2 aria-hidden /></ReplyAction>
+      <ReplyAction label="Added to workspace" disabled><CheckIcon aria-hidden /></ReplyAction>
+    </WorksheetReplyActions>
+    {expanded && <SavedSheetDialog organizationId={organizationId} canvasId={canvasId ?? "default"} viewId={binding.viewId}
+      title={sheet.title} editable={Boolean(canvas?.editable)} onClose={() => setExpanded(false)} />}
+    <WorkspaceDataViewsPanel organizationId={organizationId} canvasId={canvasId ?? "default"} viewId={binding.viewId} editable={Boolean(canvas?.editable)} />
+    {sheet.sourceRunIds.length > 1 && <details className="border-t px-2 py-1 text-xs"><summary>Latest chat proposal</summary>
+      <BudgetSheet title="Proposed worksheet" columns={typedColumns} rows={rows} />
+    </details>}
+  </section>
   return <section aria-label={sheet.title} className={budgetFrame}>
     {storageError && <p role="status" className="px-2 py-1 text-xs">Changes could not be saved in this browser.</p>}
-    <BudgetSheet title={sheet.title} columns={typedColumns} rows={rows} layout={layout} busy={!ready} history={history}
+    <fieldset className="min-w-0" disabled={locked}>
+    <BudgetSheet title={sheet.title} columns={typedColumns} rows={rows} layout={layout} busy={!ready || locked} history={history}
       maxColumns={Math.max(26, columns.length + 2)}
       onLayoutChange={next => { typing.current = null; persist({ ...current.current, layout: next, layoutColumns: keys }) }}
       onHeaderChange={(key, label) => { const data = current.current; record({ ...data, labels: { ...data.labels, [key]: label } }) }}
@@ -111,5 +147,13 @@ function WorksheetEditor({ sheet, storageKey }: { sheet: ChatWorksheet; storageK
           }
         }} />}
     />
+    </fieldset>
+    {ready && binding && canvas?.placeBudgetTable && <WorksheetReplyActions><ChatWorksheetPlacement {...{ sheet, organizationId, canvasId, rows }} columns={typedColumns} onLock={setLocked} onSaved={() => {
+      saveLayout({ ...layout, widths: Object.fromEntries(columns.flatMap((column, i) => {
+        const width = layout.widths[column.key]
+        return width ? [["column_" + (i + 1), width]] : []
+      })) })
+      setPlaced(true)
+    }} /></WorksheetReplyActions>}
   </section>
 }

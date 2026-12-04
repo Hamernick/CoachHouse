@@ -109,8 +109,11 @@ export function projectParticlePublicContent(
       }
     else if (widget.kind === "color")
       content = { kind: "color", hex: widget.hex }
-    else if (widget.kind === "form")
-      content = { kind: "form", definition: widget.definition }
+    else if (widget.kind === "form") {
+      const definition = publishedFormDefinitionSchema.safeParse(widget.definition)
+      if (!definition.success) return { ok: false, code: "invalid", error: definition.error.issues[0].message }
+      content = { kind: "form", definition: definition.data }
+    }
     else
       return {
         ok: false,

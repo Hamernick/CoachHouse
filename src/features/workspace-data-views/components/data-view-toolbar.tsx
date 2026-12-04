@@ -12,11 +12,12 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { DataViewSelect, DataViewOption } from "./data-view-select"
 import type { DataColumn, DataViewConfig } from "../lib/schema"
 
-const control = "h-9 min-w-0 max-w-full whitespace-normal [@media(pointer:coarse)]:min-h-11"
+const regularControl = "h-9 min-w-0 max-w-full whitespace-normal [@media(pointer:coarse)]:min-h-11"
 const popover = "nodrag nopan nowheel flex w-64 max-w-[calc(100vw-2rem)] flex-col gap-3"
 type ViewDraft = { config: DataViewConfig; revision: number }
 
-export function DataViewToolbar({ columns, config, revision, editable, blocked, exporting, onAddRow, onExport, onDirty, onSave, sheetUrl }: {
+export function DataViewToolbar({ compact = false, columns, config, revision, editable, blocked, exporting, onAddRow, onExport, onDirty, onSave, sheetUrl }: {
+  compact?: boolean
   columns: DataColumn[]
   config: DataViewConfig
   revision: number
@@ -30,6 +31,9 @@ export function DataViewToolbar({ columns, config, revision, editable, blocked, 
   onSave: (config: DataViewConfig, revision: number) => Promise<boolean>
 }) {
   const [draft, setDraft] = useState<ViewDraft | null>(null)
+  const control = compact ? "h-7 min-w-0 gap-1.5 rounded px-2 text-xs data-[active=true]:bg-accent data-[active=true]:text-accent-foreground [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11" : regularControl
+  const label = compact ? "max-sm:sr-only" : undefined
+  const variant = compact ? "ghost" : "outline"
   const value = draft?.config ?? config
   const stale = draft !== null && draft.revision !== revision
   const queryable = columns.filter(column => column.queryable !== false)
@@ -42,12 +46,12 @@ export function DataViewToolbar({ columns, config, revision, editable, blocked, 
   if (!editable && !onExport && !sheetUrl) return null
 
   return (
-    <div role="group" aria-label="Table toolbar" className="flex flex-wrap items-center gap-2">
+    <div role="group" aria-label="Table toolbar" className={compact ? "flex shrink-0 flex-wrap items-center gap-x-0.5 gap-y-1 border-b bg-muted/30 px-2 py-1" : "flex flex-wrap items-center gap-2"}>
       {editable && <>
         <Popover>
           <PopoverTrigger asChild>
-            <Button type="button" size="md" color="secondary" variant="outline" className={control} disabled={blocked}>
-              <Columns3 aria-hidden />Columns
+            <Button title="Columns" type="button" size="md" color="secondary" variant={variant} className={control} disabled={blocked}>
+              <Columns3 aria-hidden /><span className={label}>Columns</span>
             </Button>
           </PopoverTrigger>
           <PopoverContent align="start" className={popover}>
@@ -68,8 +72,8 @@ export function DataViewToolbar({ columns, config, revision, editable, blocked, 
         {queryable.length > 0 && <>
           <Popover>
             <PopoverTrigger asChild>
-              <Button type="button" size="md" color="secondary" variant="outline" className={control} disabled={blocked}>
-                <ArrowDownUp aria-hidden />Sort
+              <Button title="Sort" type="button" size="md" color="secondary" variant={variant} className={control} disabled={blocked}>
+                <ArrowDownUp aria-hidden /><span className={label}>Sort</span>
               </Button>
             </PopoverTrigger>
             <PopoverContent align="start" className={popover}>
@@ -84,8 +88,8 @@ export function DataViewToolbar({ columns, config, revision, editable, blocked, 
           </Popover>
           <Popover>
             <PopoverTrigger asChild>
-              <Button type="button" size="md" color="secondary" variant="outline" className={control} disabled={blocked}>
-                <Filter aria-hidden />Filter{value.filter && <span className="sr-only"> active</span>}
+              <Button title={value.filter ? "Filter active" : "Filter"} data-active={Boolean(value.filter)} type="button" size="md" color="secondary" variant={variant} className={control} disabled={blocked}>
+                <Filter aria-hidden /><span className={label}>Filter</span>{value.filter && <span className="sr-only"> active</span>}
               </Button>
             </PopoverTrigger>
             <PopoverContent align="start" className={popover}>
@@ -107,12 +111,12 @@ export function DataViewToolbar({ columns, config, revision, editable, blocked, 
           <Button type="button" size="md" color="secondary" variant="ghost" className={control} disabled={blocked} onClick={() => { setDraft(null); onDirty(false) }}>Cancel</Button>
         </>}
       </>}
-      {(onAddRow || onExport || sheetUrl) && <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2">
+      {(onAddRow || onExport || sheetUrl) && <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1">
         {sheetUrl && <a className="text-sm underline underline-offset-4" href={sheetUrl} target="_blank" rel="noopener noreferrer">Open in Sheets</a>}
-        {onExport && <Button type="button" size="md" color="secondary" variant="outline" className={control} disabled={blocked || Boolean(draft)} aria-busy={exporting} onClick={onExport}>
-          {exporting ? <LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none" /> : <Download aria-hidden />}Export CSV
+        {onExport && <Button title="Export CSV" type="button" size="md" color="secondary" variant={variant} className={control} disabled={blocked || Boolean(draft)} aria-busy={exporting} onClick={onExport}>
+          {exporting ? <LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none" /> : <Download aria-hidden />}<span className={label}>Export CSV</span>
         </Button>}
-        {onAddRow && <Button type="button" size="md" color="secondary" variant="outline" className={control} disabled={blocked || Boolean(draft)} onClick={onAddRow}><Plus aria-hidden />Add row</Button>}
+        {onAddRow && <Button title="Add row" type="button" size="md" color="secondary" variant={variant} className={control} disabled={blocked || Boolean(draft)} onClick={onAddRow}><Plus aria-hidden /><span className={label}>Add row</span></Button>}
       </div>}
       {editable && stale && <div className="flex w-full flex-wrap items-center gap-2">
         <p role="status" className="text-muted-foreground text-sm">Saved view changed. Your draft is still here.</p>

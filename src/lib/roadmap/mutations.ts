@@ -18,6 +18,8 @@ export function updateRoadmapSection(
   profile: Record<string, unknown> | null | undefined,
   sectionId: string | null,
   updates: {
+    particleKind?: RoadmapSection["particleKind"]
+    emailRecipients?: RoadmapSection["emailRecipients"]
     title?: string
     subtitle?: string
     driveSource?: RoadmapSection["driveSource"]
@@ -185,6 +187,8 @@ export function updateRoadmapSection(
       ...buildRoadmapSection(
         {
           id: targetId,
+          particleKind: updates.particleKind,
+          emailRecipients: updates.emailRecipients,
           title: nextTitle,
           subtitle: nextSubtitle,
           slug: nextSlug,

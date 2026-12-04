@@ -12,6 +12,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { PersonPopoverHeader } from "@/components/people/person-popover"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import {
   Item,
@@ -64,7 +65,7 @@ export function PersonItem({
   return (
     <>
       <Item className="cursor-pointer" onClick={() => setEditing(true)}>
-        <Avatar
+        <Avatar presenceKey={`contact:${person.id}`}
           className={cn(
             "size-10",
             isSupporter && "bg-muted/60 ring-border/60 rounded-xl ring-1"
@@ -101,7 +102,8 @@ export function PersonItem({
                 <MoreHorizontalIcon className="size-4" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" className="w-56">
+              <PersonPopoverHeader name={person.name} image={person.displayImage ?? person.image} subtitle={person.title} presenceKey={`contact:${person.id}`} />
               <DropdownMenuItem onClick={() => setEditing(true)}>
                 Edit
               </DropdownMenuItem>

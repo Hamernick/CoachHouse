@@ -1,4 +1,6 @@
+import { canvasDefaultPreset, PERSON_CANVAS_PRESETS } from "@/lib/workspace-canvas/particle-presets"
 import { z } from "zod"
+import { canvasResizeDisplacementSchema } from "@/lib/workspace-canvas/resize-displacement"
 import type { Particle, ParticleGraph, ParticleOperation, ParticleResult } from "../types"
 import { particleIdSchema, particlePositionSchema, particleSchema } from "./particle-schema"
 import { createParticle } from "./particle-registry"
@@ -7,6 +9,8 @@ import { placeParticle } from "./particle-placement"
 const placementSchema = z.strictObject({
   personId: particleIdSchema,
   position: particlePositionSchema,
+  size: z.enum(PERSON_CANVAS_PRESETS).optional(),
+  resizeReturn: canvasResizeDisplacementSchema.optional(),
 })
 const placementsSchema = z.array(placementSchema).max(250).refine(
   (items) => new Set(items.map((item) => item.personId)).size === items.length,
@@ -72,6 +76,8 @@ export function planPersonPlacements({
       ...createParticle("people", { id, workspaceId: graph.workspaceId, now, title: "Person" }),
       position: placement.position,
       positionMode: "manual",
+      size: placement.size ?? canvasDefaultPreset("person"),
+      resizeReturn: placement.resizeReturn,
       data: { presentation: "person", personIds: [placement.personId], segment: "" },
     })
     if (!created.success)
@@ -121,7 +127,7 @@ export function planPersonPlacementChanges({ graph, before, after, uuid, now }: 
   const shared = personPlacements(graph)
   const changed = after.filter(item => {
     const old = previous.get(item.personId)
-    return !old || old.position.x !== item.position.x || old.position.y !== item.position.y
+    return !old || old.position.x !== item.position.x || old.position.y !== item.position.y || (item.size !== undefined && item.size !== old.size)
   })
   const removed = before.filter(item => !next.has(item.personId))
   const planned = planPersonPlacements({ graph, placements: [...changed, ...removed.filter(item => !shared.has(item.personId))], uuid, now })
@@ -131,8 +137,17 @@ export function planPersonPlacementChanges({ graph, before, after, uuid, now }: 
   for (const item of changed) {
     const existing = shared.get(item.personId)
     if (!existing || existing.canvasHidden || existing.locked) continue
-    if (existing.position.x === item.position.x && existing.position.y === item.position.y) continue
-    operations.push({ kind: "put_particle", particle: placeParticle(existing, true, item.position), expectedRevision: existing.revision })
+    const old = previous.get(item.personId)
+    const moved = !old || old.position.x !== item.position.x || old.position.y !== item.position.y
+    const nextSize = item.size !== undefined && item.size !== old?.size ? item.size : existing.size
+    const position = moved ? item.position : existing.position
+    if (existing.position.x === position.x && existing.position.y === position.y && nextSize === existing.size) continue
+    operations.push({
+      kind: "put_particle",
+      particle: { ...existing, position, positionMode: moved ? "manual" : existing.positionMode, size: nextSize,
+        resizeReturn: moved ? item.resizeReturn : existing.resizeReturn },
+      expectedRevision: existing.revision,
+    })
   }
   for (const item of removed) {
     const existing = shared.get(item.personId)

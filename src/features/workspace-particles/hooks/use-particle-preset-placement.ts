@@ -46,7 +46,7 @@ export function useParticlePresetPlacement(
       const draft = prepare(preset, fields, title)
       if (await onAdd(draft)) {
         drafts.current.delete(key)
-        setMessage(`${preset.label} added to canvas${preset.id === "event" ? " and calendar" : ""}`)
+        setMessage(`${preset.label} added to canvas`)
       } else
         setMessage("Not confirmed yet. Retry to finish adding this Particle.")
     } catch {

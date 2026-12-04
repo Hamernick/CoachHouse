@@ -22,7 +22,7 @@ export function NotificationsMenuOverlay({ state, isMobile, trigger, contentId }
   const [mobileSnapPoint, setMobileSnapPoint] = React.useState<number | string | null>(NOTIFICATIONS_MOBILE_INITIAL_SNAP_POINT)
   const [activeActionId, setActiveActionId] = React.useState<string | null>(null)
   const { open, tab, loading, filteredItems, loadError, bulkUpdating, selectedUpdating, requestUpdating,
-    totalCount, unreadCount, refreshNotifications, setTab, handleOpenSelected, handleToggleRead,
+    unreadCount, refreshNotifications, setTab, handleOpenSelected, handleToggleRead,
     handleRespondToOrganizationAccessRequest, handleMarkAllRead, handleOpenChange } = state
   const updating = bulkUpdating || selectedUpdating || requestUpdating !== null
   React.useLayoutEffect(() => { if (open) setMobileSnapPoint(NOTIFICATIONS_MOBILE_INITIAL_SNAP_POINT) }, [open])
@@ -39,8 +39,8 @@ export function NotificationsMenuOverlay({ state, isMobile, trigger, contentId }
     <div className="flex shrink-0 items-center justify-between gap-3 px-4 pt-4 pb-3">
       <div className="flex min-w-0 items-center gap-2">
         <p className="text-foreground truncate text-sm font-semibold">Notifications</p>
-        {totalCount !== null ? (
-          <span className="text-sm tabular-nums text-muted-foreground">({totalCount})</span>
+        {unreadCount > 0 ? (
+          <span className="text-sm tabular-nums text-muted-foreground">({unreadCount}<span className="sr-only"> unread</span>)</span>
         ) : null}
       </div>
       <Button

@@ -2,15 +2,13 @@
 
 import { useEffect, useRef, useState, type ComponentProps } from "react"
 import { useReactFlow, ViewportPortal } from "@xyflow/react"
-import { ReplyAction, ReplyActions } from "./reply-actions"
-import SquarePlusIcon from "lucide-react/dist/esm/icons/square-plus"
-import CheckIcon from "lucide-react/dist/esm/icons/check"
+import { AddToCanvasReplyAction, ReplyActions } from "./reply-actions"
 import LoaderCircle from "lucide-react/dist/esm/icons/loader-circle"
 import { z } from "zod"
 import { BudgetCellInput } from "./budget-cell-input"
 import { BudgetSheet, budgetFrame, budgetTitle, tableClipboardText, useBudgetSheetHistory, useBudgetSheetLayout } from "@/features/workspace-data-views/client"
 import { createParticle } from "@/features/workspace-particles"
-import { placeParticleBesideChat } from "@/features/workspace-particles/client"
+import { placeParticleBesideChat, prepareTablePlacementCenter } from "@/features/workspace-particles/client"
 import { reviseBudgetDraft, type BudgetVersion } from "../lib/managed-budget-thread"
 import type { ManagedBudgetTable } from "../lib/managed-budget-table"
 import { editBlankBudgetSlot } from "../lib/managed-budget-draft-grid"
@@ -170,6 +168,7 @@ function EditableBudgetPreview({ versions, draft: generated, organizationId, can
     setPending(true)
     setMessage("")
     remember({ draft, attempt: placement })
+    const center = placement.positionMode === "managed" ? prepareTablePlacementCenter(flow) : null
     try {
       const result = await canvas.placeBudgetTable(command.data)
       if (!result.ok) {
@@ -183,6 +182,8 @@ function EditableBudgetPreview({ versions, draft: generated, organizationId, can
       if (!mounted.current) return
       remember({ draft: parsed.data, particleId: result.value.particleId })
       const refreshed = applied || await canvas.refresh().catch(() => false)
+      const particle = result.value.graph.particles.find(item => item.id === result.value.particleId)
+      if (refreshed && mounted.current && particle) center?.(particle)
       if (!refreshed && mounted.current) setMessage("Table saved. Reopen the workspace to see it.")
     } catch {
       if (mounted.current) setMessage("Could not confirm placement. Use Add to canvas to check the same table.")
@@ -217,11 +218,8 @@ function EditableBudgetPreview({ versions, draft: generated, organizationId, can
     {message && <p role="status" className="text-muted-foreground">{message}</p>}
   </section>
   <ReplyActions text={budgetText(draft)}>
-    {(canPlace || placed) && <ReplyAction label={placed ? "Added to canvas" : "Add to canvas"}
-      tooltip={placed ? "Added to canvas" : "Add to organization canvas"}
-      disabled={!canPlace || !parsed.success || pending || placed} onClick={() => void place()}>
-      {pending ? <LoaderCircle aria-hidden className="animate-spin motion-reduce:animate-none" /> : placed ? <CheckIcon aria-hidden /> : <SquarePlusIcon aria-hidden />}
-    </ReplyAction>}
+    {(canPlace || placed) && <AddToCanvasReplyAction placed={placed} pending={pending}
+      disabled={!canPlace || !parsed.success} onClick={() => void place()} />}
   </ReplyActions></>
 }
 

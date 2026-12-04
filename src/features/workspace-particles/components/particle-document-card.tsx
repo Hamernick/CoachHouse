@@ -1,5 +1,6 @@
 "use client"
 
+import { WORKSPACE_PARTICLE_CHROME } from "@/components/workspace/workspace-particle-chrome"
 import { ParticleButton as Button, ParticleButtonLink } from "@/components/ui/particle-ui"
 
 import dynamic from "next/dynamic"
@@ -9,7 +10,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { getParticleDocument } from "../lib/particle-file"
 import { useParticleFileUrl } from "../hooks/use-particle-file-url"
 import { ParticleActionMenu } from "./particle-action-menu"
-import { ParticleFrame } from "./particle-frame"
+import { SavedParticleEmailDraft } from "./saved-particle-email-draft"
+import { ParticleFrame, ParticleBody } from "./particle-frame"
 import { particleDrivePreviewUrl } from "../lib/particle-drive-preview"
 import { ParticleDrivePreview } from "./particle-drive-preview"
 import { ParticleFileViewer } from "./particle-file-viewer"
@@ -75,7 +77,7 @@ function DocumentSurface({
       full ? (
         <ParticleDrivePreview key={driveRefresh} url={drivePreviewUrl} name={file.name} />
       ) : (
-        <div className="flex h-full flex-col items-center justify-center gap-3 p-5 text-center text-sm">
+        <div className="flex h-full flex-col items-center justify-center-safe gap-2 overflow-y-auto overscroll-contain p-2 text-center text-sm">
           <Button color="secondary" variant="outline" size="md" className="nodrag nopan h-11 rounded-full sm:h-8" onClick={() => setExpanded(true)}>
             Preview file
           </Button>
@@ -85,24 +87,29 @@ function DocumentSurface({
     ) : preview.error ? (
       <div
         role="alert"
-        className="flex h-full flex-col items-center justify-center gap-2 p-4 text-xs"
+        className="flex h-full flex-col items-center justify-center-safe gap-2 overflow-y-auto overscroll-contain p-2 text-xs"
       >
         <p>{preview.error}</p>
         <Button color="secondary" variant="outline" size="md" onClick={preview.retry}>
           Retry preview
         </Button>
       </div>
+    ) : file.particleKind === "email" ? (
+      preview.detail ? <div className="nodrag nopan nowheel h-full overflow-auto">
+        <SavedParticleEmailDraft title={preview.detail.title ?? file.name} html={preview.detail.contentHtml ?? ""}
+          recipients={preview.detail.emailRecipients} />
+      </div> : <Skeleton className="size-full" role="status" aria-label="Loading email draft" />
     ) : preview.url ? (
-      <Preview
-        key={preview.url}
-        file={file}
-        url={preview.url}
-        text={preview.text}
-        expanded={full}
-        pdfPage={pdfPage}
-        onPdfPageChange={setPdfPage}
-        retry={preview.retry}
-      />
+        <Preview
+          key={preview.url}
+          file={file}
+          url={preview.url}
+          text={preview.text}
+          expanded={full}
+          pdfPage={pdfPage}
+          onPdfPageChange={setPdfPage}
+          retry={preview.retry}
+        />
     ) : (
       <Skeleton
         className="size-full motion-reduce:animate-none"
@@ -111,7 +118,7 @@ function DocumentSurface({
       />
     )
   return (
-    <ParticleFrame selected={selected} className="gap-0 rounded-[22px] p-0">
+    <ParticleFrame selected={selected} flush>
       {controls && (
         <ParticleActionMenu
           data={data}
@@ -119,12 +126,17 @@ function DocumentSurface({
           onPreview={() => setExpanded(true)}
         />
       )}
-      <figure
+      {file.particleKind === "email" ? <ParticleBody>
+        <section ref={preview.ref} aria-label="Saved email">
+          {content(false)}
+          {preview.detail && preview.url && <ParticleButtonLink color="secondary" variant="ghost" size="md" href={preview.url}>Open draft</ParticleButtonLink>}
+        </section>
+      </ParticleBody> : <figure
         className="particle-file-figure"
         ref={preview.ref}
         {...surface()}
       >
-        <div className="particle-file-preview nopan nowheel bg-muted/30 h-72 overflow-hidden rounded-[21px]">
+        <div className={`particle-file-preview nopan nowheel bg-muted/30 h-72 overflow-hidden ${WORKSPACE_PARTICLE_CHROME.insetCorner}`}>
           {preview.active && !expanded ? (
             content(false)
           ) : (
@@ -138,7 +150,7 @@ function DocumentSurface({
         >
           {data.particle.title}
         </figcaption>
-      </figure>
+      </figure>}
       <ParticleFileViewer
         open={expanded}
         onOpenChange={setExpanded}

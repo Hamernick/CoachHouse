@@ -22,12 +22,14 @@ import { useNoteEditor } from "../hooks/use-note-editor"
 import { useNotePages } from "../hooks/use-note-pages"
 import { ParticleEditorHeader, PARTICLE_EDITOR_HEADER_ACTION } from "./particle-editor-header"
 import { NotesList } from "./notes-list"
+import { NoteVersionHistory } from "./note-version-history"
 import { NotesRichEditor } from "./notes-rich-editor"
 import { NotesEditorDialogs, type NoteConfirmation } from "./notes-editor-dialogs"
 import styles from "./notes-editor.module.css"
 
-export function NotesEditor({ initialNote, organizationId, editable, onClose, onDirtyChange, closeRequestRef }: {
+export function NotesEditor({ initialNote, organizationId, editable, onClose, onDirtyChange, closeRequestRef, embedded = false }: {
   initialNote: NoteDocument; organizationId: string; editable: boolean; onClose: () => void
+  embedded?: boolean
   onDirtyChange?: (dirty: boolean) => void
   closeRequestRef?: React.MutableRefObject<(() => void) | null>
 }) {
@@ -68,18 +70,19 @@ export function NotesEditor({ initialNote, organizationId, editable, onClose, on
       ? pages.notes.map((note) => note.id === selected.id ? { ...note, ...notePreview(editor.draft.content), updatedAt: editor.detail!.updatedAt ?? note.updatedAt } : note)
       : [{ ...selected, ...notePreview(editor.draft.content), updatedAt: editor.detail.updatedAt ?? selected.updatedAt }, ...pages.notes],
   } : pages
-  if (editor.accessDenied) return <section aria-label="Notes editor" className={cn("nodrag nopan nowheel", styles.root)}>
-    <ParticleEditorHeader title="Notes" actions={<Button color="secondary" uniform variant="ghost" size="lg" className={PARTICLE_EDITOR_HEADER_ACTION} aria-label="Close notes" onClick={onClose}><XIcon aria-hidden /></Button>} />
-    <div role="alert" className="flex flex-col gap-3 p-5"><p>{editor.error}</p>
+  if (editor.accessDenied) return <section aria-label="Notes editor" data-embedded={embedded || undefined} className={cn("nodrag nopan nowheel", styles.root)}>
+    {!embedded && <ParticleEditorHeader title="Notes" actions={<Button color="secondary" uniform variant="ghost" size="lg" className={PARTICLE_EDITOR_HEADER_ACTION} aria-label="Close notes" onClick={onClose}><XIcon aria-hidden /></Button>} />}
+    <div role="alert" className="flex min-h-0 flex-col gap-3 overflow-auto p-5"><p>{editor.error}</p>
       <Button color="secondary" variant="ghost" size="md" onClick={() => void editor.reload()}>Retry</Button>
     </div>
   </section>
-  return <section aria-label="Notes editor" className={cn("nodrag nopan nowheel", styles.root)}>
-    <ParticleEditorHeader title="Notes" actions={<Button color="secondary" uniform variant="ghost" size="lg" className={PARTICLE_EDITOR_HEADER_ACTION} aria-label="Close notes" disabled={navigating} onClick={() => void navigate(onClose)}><XIcon aria-hidden /></Button>} />
+  return <section aria-label="Notes editor" data-embedded={embedded || undefined} className={cn("nodrag nopan nowheel", styles.root)}>
+    {!embedded && <ParticleEditorHeader title="Notes" actions={<Button color="secondary" uniform variant="ghost" size="lg" className={PARTICLE_EDITOR_HEADER_ACTION} aria-label="Close notes" disabled={navigating} onClick={() => void navigate(onClose)}><XIcon aria-hidden /></Button>} />}
     <div className={styles.toolbar}>
       <Button color="secondary" uniform variant="ghost" size="lg" className={cn(PARTICLE_EDITOR_HEADER_ACTION, styles.back)} aria-label="Back to notes" onClick={() => void navigate(() => setShowDetail(false))}><ArrowLeftIcon aria-hidden /></Button>
       <Input size="2xl" type="search" aria-label="Search notes" placeholder="Search notes…" value={query} onChange={(event) => { setQuery(event.target.value); setShowDetail(false) }} className={cn("h-9 rounded-full bg-muted/40 shadow-none md:h-8", styles.search)} />
       <div id={toolbarId} className={styles.formatting} />
+      {selected?.source.kind === "organization_note" && editor.detail && <NoteVersionHistory key={selected.source.noteId} organizationId={selected.source.organizationId} noteId={selected.source.noteId} />}
       {selected?.source.kind !== "organization_note" && <Button color="secondary" uniform variant="ghost" size="lg" className={PARTICLE_EDITOR_HEADER_ACTION} aria-label="Delete note" data-note-edit-control disabled={!editor.detail || !editor.canEdit || editor.pending || navigating} onClick={(event) => { returnFocusRef.current = event.currentTarget; setConfirmation("delete") }}><TrashIcon aria-hidden /></Button>}
     </div>
     <div className={styles.layout} data-detail={showDetail && Boolean(selected)}>
@@ -91,7 +94,7 @@ export function NotesEditor({ initialNote, organizationId, editable, onClose, on
       </aside>
       <div className={styles.detail}>
         {!selected ? <div ><ParticleEmptyMessage className="particle-ui border-0 bg-transparent shadow-none"><ParticleEmptyMessage.Title>Select a note</ParticleEmptyMessage.Title></ParticleEmptyMessage></div> : editor.detail ? <>
-          <div className="flex flex-col items-center gap-1 px-4 pt-3 pb-1">
+          <div className={cn("flex flex-col items-center gap-1 px-4 pt-3 pb-1", embedded && "order-last")}>
             <div className="text-muted-foreground flex max-w-full flex-wrap items-center justify-center gap-x-1.5 text-center text-xs">
               {editor.detail.updatedAt && <time className="tabular-nums" dateTime={editor.detail.updatedAt} aria-label="Last edited">{new Intl.DateTimeFormat(undefined, { dateStyle: "long", timeStyle: "short" }).format(new Date(editor.detail.updatedAt))}</time>}
               {editor.detail.lesson && <>
@@ -110,8 +113,8 @@ export function NotesEditor({ initialNote, organizationId, editable, onClose, on
             </div>
             <span role="status" className="text-muted-foreground min-h-4 text-xs">{editor.pending ? "Saving…" : editor.dirty ? "Unsaved changes" : "Saved"}</span>
           </div>
-          <NotesRichEditor key={`${selected.id}:${editor.generation}`} initialBody={editor.initialBody} onChange={editor.update} toolbarId={toolbarId} readOnly={!editor.canEdit} />
-        </> : !editor.error ? <div role="status" aria-label="Loading note" className="flex flex-col gap-3 p-5"><Skeleton className="mx-auto h-4 w-48" /><Skeleton className="mt-5 h-6 w-2/3" /><Skeleton className="h-4 w-full" /></div> : null}
+          <NotesRichEditor key={`${selected.id}:${editor.generation}`} embedded={embedded} initialBody={editor.initialBody} onChange={editor.update} toolbarId={toolbarId} readOnly={!editor.canEdit} />
+        </> : !editor.error ? <div role="status" aria-label="Loading note" className="flex flex-col gap-3 p-5"><Skeleton className="mx-auto h-4 w-48 max-w-full" /><Skeleton className="mt-5 h-6 w-2/3" /><Skeleton className="h-4 w-full" /></div> : null}
         {editor.error && <div role="alert" className="sticky bottom-0 flex flex-wrap items-center gap-2 border-t bg-card p-3 text-sm">
           <p className="w-full text-destructive">{editor.error}</p>
           <Button color="secondary" variant="ghost" size="md" className="rounded-full" onClick={() => void (editor.detail ? editor.save() : editor.reload())}>Retry</Button>

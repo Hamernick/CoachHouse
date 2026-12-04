@@ -1,23 +1,24 @@
 "use client"
 
+import { privateFileUrlSchema } from "@/lib/organization/private-file-url"
 import { useEffect, useState } from "react"
 import { useWorkspaceWindowHeaderActive } from "@/components/workspace/workspace-window-header-slots"
 import { subscribeWorkspaceAccessChanged } from "@/lib/workspace/access-events"
 
 type PreviewResult = { key: string; url: string | null; error: string | null }
-type Options = { organizationId?: string; imageResponse?: boolean; revalidate?: boolean }
+type Options = { organizationId?: string; imageResponse?: boolean; privateFile?: boolean; revalidate?: boolean }
 
 export function useDocumentPreviewUrl(
   path: string | undefined,
   version: string | undefined,
   enabled: boolean,
-  { organizationId, imageResponse = false, revalidate = false }: Options = {},
+  { organizationId, imageResponse = false, privateFile = false, revalidate = false }: Options = {},
 ) {
   const active = useWorkspaceWindowHeaderActive()
   const available = enabled && (!revalidate || active)
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<PreviewResult | null>(null)
-  const key = JSON.stringify([path, version, attempt, organizationId, imageResponse])
+  const key = JSON.stringify([path, version, attempt, organizationId, imageResponse, privateFile])
 
   useEffect(() => {
     setResult(null)
@@ -58,6 +59,7 @@ export function useDocumentPreviewUrl(
           } else {
             const payload = await response.json()
             if (typeof payload?.url !== "string") throw new Error("Invalid document link")
+            if (privateFile) privateFileUrlSchema.parse(payload.url)
             const url = new URL(payload.url, window.location.origin)
             if (!["https:", "http:"].includes(url.protocol)) throw new Error("Invalid document link")
             nextUrl = url.href
@@ -89,7 +91,7 @@ export function useDocumentPreviewUrl(
       window.removeEventListener("pagehide", invalidate)
       document.removeEventListener("visibilitychange", invalidate)
     }
-  }, [available, key, path, organizationId, imageResponse, revalidate])
+  }, [available, key, path, organizationId, imageResponse, privateFile, revalidate])
 
   return {
     url: available && result?.key === key ? result.url : null,

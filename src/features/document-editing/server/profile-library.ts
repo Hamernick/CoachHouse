@@ -1,3 +1,4 @@
+import { documentListResponse } from "@/lib/organization/document-list-response"
 import "server-only"
 import { NextResponse, type NextRequest } from "next/server"
 import { z } from "zod"
@@ -38,7 +39,7 @@ export async function handleProfileDocumentLibraryGet(request: NextRequest) {
     if (programs.error || !programs.data) throw new Error("Documents unavailable.")
     const data = buildDocumentsTabData({ profile, roadmapSections, programs: programs.data,
       publicSlug: current.data.public_slug, canAccessRoadmapDocuments: entitlements.hasAcceleratorAccess })
-    return NextResponse.json(profileDocumentLibrarySchema.parse({ ...data, userId: user.id, organizationId, canEdit: canEditOrganization(resolved.access.role) }), { headers })
+    return documentListResponse(request, profileDocumentLibrarySchema.parse({ ...data, viewerAvatar: typeof user.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : undefined, userId: user.id, organizationId, canEdit: canEditOrganization(resolved.access.role) }))
   } catch {
     return NextResponse.json({ error: "Documents unavailable. Try again." }, { status: 503, headers })
   }

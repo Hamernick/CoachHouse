@@ -82,6 +82,7 @@ export type OrgProfile = {
   brandTypography?: BrandTypographyConfig | null
   publicSlug?: string | null
   isPublic?: boolean | null
+  coreDocumentsUnavailable?: boolean
   coreDocumentPublication?: CoreDocumentPublication
   narrativeRevisions?: OrganizationNarrativeRevisions
 }

@@ -13,18 +13,23 @@ export function workspaceAiFixtureConfig(workDemo = false) {
   ...(workDemo ? { base: "./", worker: { format: "es" as const }, build: { outDir: resolve(repo, "public/work-item-demo"), emptyOutDir: false,
     rollupOptions: { input: resolve(__dirname, "work-item-demo.html") } } } : {}),
   envDir: false,
+  optimizeDeps: { include: ["recharts"] },
   cacheDir: resolve(repo, "node_modules/.vite-workspace-ai-fixture"),
   esbuild: { jsx: "automatic" },
   css: { postcss: { plugins: [particleUiFoundation(), tailwindcss()] } },
-  define: { "process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED": JSON.stringify("true") },
+  define: { "process.env.NEXT_PUBLIC_WORKSPACE_AI_ENABLED": JSON.stringify("true"),
+    ...(process.env.MANAGED_CANVAS_PLAN_FIXTURE === "1" ? { "process.env.NEXT_PUBLIC_WORKSPACE_AI_PRESENTATION": JSON.stringify("1") } : {}) },
   resolve: { alias: [
     { find: "next/navigation", replacement: actions },
+    { find: "@/actions/roadmap-calendar", replacement: resolve(__dirname, "calendar-actions.ts") },
     { find: "@/actions/roadmap", replacement: actions },
     { find: "@/lib/organization/org-media", replacement: actions },
     { find: "@", replacement: resolve(repo, "src") },
   ] },
   plugins: [
     { name: "fixture-server-action-boundary", enforce: "pre", resolveId(source, importer) {
+      if (((source === "@/app/actions/organization-access" || source === resolve(repo, "src/app/actions/organization-access")) && importer?.includes("/workspace-board/")) ||
+        (source === "../../_lib/workspace-actions" && importer?.endsWith("workspace-board-invite-sheet.tsx"))) return resolve(__dirname, "team-invite-actions.ts")
       if (workDemo && ["workspace-opportunity-lifecycle", "workspace-opportunity-sources"].some(name =>
         source === "@/actions/" + name || source === resolve(repo, "src/actions", name))) return resolve(__dirname, "work-item-demo-store.ts")
       if (workDemo && source === "../source-actions" && importer?.includes("workspace-data-views/")) return resolve(__dirname, "work-item-demo-store.ts")
@@ -33,12 +38,13 @@ export function workspaceAiFixtureConfig(workDemo = false) {
       if (workDemo && (source === "@/features/workspace-data-views" || source === resolve(repo, "src/features/workspace-data-views")) && importer?.endsWith("particle-output-capabilities.ts"))
         return resolve(repo, "src/features/workspace-data-views/lib/index.ts")
       if (workDemo && source === "next/dynamic") return resolve(__dirname, "next-dynamic.tsx")
+      if ((source === "@/lib/supabase/client" || source === resolve(repo, "src/lib/supabase/client")) && importer?.endsWith("access-revision-browser.ts")) return resolve(__dirname, "access-revision-client.ts")
       if (source === "../../_lib/workspace-actions" && importer?.includes("/workspace-board/workspace-board-canvas-")) return resolve(__dirname, "board-save-actions.ts")
-      if (source === "../managed-document-actions") return actions
+      if (["../managed-document-actions", "../worksheet-citation-action", "../worksheet-variance-actions"].includes(source)) return actions
       if (source === "./managed-form-canvas-action" && importer?.endsWith("/workspace-ai/client.ts")) return "\0fixture-managed-plan-form-actions"
       if (source === "../managed-form-revision-actions" || source === "../managed-plan-form-actions") return "\0fixture-managed-plan-form-actions"
       if (source === "../memory-actions" && importer?.includes("workspace-ai/components/")) return resolve(__dirname, "memory-actions.ts")
-      if ((source === "@/features/workspace-objectives/client" || source === resolve(repo, "src/features/workspace-objectives/client")) && importer?.endsWith("composer-context-bar.tsx")) return "\0fixture-work-objective-components"
+      if ((source === "@/features/workspace-objectives/client" || source === resolve(repo, "src/features/workspace-objectives/client")) && importer?.endsWith("composer-context-bar.tsx")) return resolve(repo, "src/features/workspace-objectives/components/workspace-objective-list.tsx")
       if ((source === "@/features/workspace-objectives/client" || source === resolve(repo, "src/features/workspace-objectives/client")) && importer?.endsWith("workspace-chat-planning.tsx")) return resolve(repo, "src/features/workspace-objectives/components/planning-sidebar-surface.tsx")
       if ((source === "@/features/workspace-finance" || source === resolve(repo, "src/features/workspace-finance")) && importer?.endsWith("particle-widget-preview.tsx")) return workDemo
         ? resolve(repo, "src/features/workspace-finance/components/workspace-opportunity-preview.tsx") : "\0fixture-opportunity-preview"
@@ -57,10 +63,10 @@ export function workspaceAiFixtureConfig(workDemo = false) {
       if (source === "../server/actions" && importer?.includes("workspace-management/")) return resolve(__dirname, "workspace-command-actions.ts")
       if (source === "../retained-access-actions" && importer?.includes("workspace-management/")) return resolve(__dirname, "retained-access-actions.ts")
       if (source === "../access-actions" && importer?.includes("workspace-management/")) return resolve(__dirname, "workspace-access-actions.ts")
-      if (source === "../canvas-access-actions" && importer?.includes("workspace-management/")) return resolve(__dirname, "canvas-access-actions.ts")
       if (source === "../context-actions" && importer?.includes("workspace-ai/components/")) return resolve(__dirname, "context-actions.ts")
       if (source === "../research-draft-actions" && importer?.includes("workspace-ai/components/")) return actions
       if (source === "../conversation-actions" && importer?.includes("workspace-ai/components/")) return actions
+      if (source === "../managed-delivery-recovery-action" && importer?.endsWith("managed-delivery-status.tsx")) return "\0fixture-managed-delivery-status"
       if (source === "../research-actions" && importer?.includes("workspace-ai/components/")) return actions
       if (source === "../refill-actions" && importer?.includes("ai-credits/components/")) return resolve(__dirname, "refill-actions.ts")
       if ((source === "../purchase-actions" && importer?.includes("ai-credits/components/")) || (source === "./purchase-actions" && importer?.endsWith("/ai-credits/client.ts"))) return resolve(__dirname, "credit-actions.ts")
@@ -79,12 +85,8 @@ export function workspaceAiFixtureConfig(workDemo = false) {
       if ((source === "../server/actions" || source === "../actions") && importer?.includes("workspace-sharing/")) return resolve(__dirname, "sharing-actions.ts")
       return null
     }, load(id) {
-      if (id === "\0fixture-work-objective-components") {
-        const components = resolve(repo, "src/features/workspace-objectives/components")
-        return `export { ObjectiveInlineTitle } from ${JSON.stringify(resolve(components, "objective-inline-title.tsx"))}
-        export { ParticleStatusLabel, ParticleStatusMark } from ${JSON.stringify(resolve(components, "particle-status.tsx"))}
-        export { WorkItemMenu } from ${JSON.stringify(resolve(components, "work-item-menu.tsx"))}`
-      }
+      if (id === "\0fixture-managed-delivery-status") return 'export const checkManagedChatDelivery = async (runId, target) => (await fetch("/__fixture/managed-delivery", {method:"POST", body:JSON.stringify({runId,target})})).json()'
+
       if (id === "\0fixture-managed-plan-form-actions") return `async function call(path, body) {
         const response = await fetch("/fixture/plan-form/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
         if (!response.ok) throw new Error("Plan form fixture request failed")
@@ -101,9 +103,17 @@ export function workspaceAiFixtureConfig(workDemo = false) {
       if (id === "\0fixture-core-history") return 'export async function loadOrganizationDocumentVersions(){throw new Error("Core collaboration remains disabled in this fixture")}'
       if (id === "\0fixture-usage-summary") return `import {creditAccount, creditOrg} from ${JSON.stringify(resolve(__dirname, "credit-actions.ts"))}; export async function loadCurrentAiUsage(){return {organizationId:creditOrg,account:creditAccount}}`
       if (id === "\0fixture-opportunity-preview") return 'export function WorkspaceOpportunityPreview(){throw new Error("Opportunity preview outside this controlled fixture")}'
-      if (id === "\0fixture-research-source-actions") return 'export async function readWorkspaceResearchSourceEffects(){throw new Error("Source receipt outside this controlled fixture")} export async function applyWorkspaceResearchSourceEffects(){throw new Error("Source effects outside this controlled fixture")}'
+      if (id === "\0fixture-research-source-actions") return `async function receipt(action, input) {
+        if (!new URLSearchParams(location.search).has("canvas-plan")) throw Error("Source effects outside this controlled fixture")
+        const response = await fetch("/__fixture/canvas-plan-effects", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({action,input})})
+        if (!response.ok) throw Error("Source effects unavailable")
+        return response.json()
+      }
+      export const readWorkspaceResearchSourceEffects = input => receipt("read",input)
+      export const applyWorkspaceResearchSourceEffects = input => receipt("apply",input)`
+
       if (id === "\0fixture-data-view-actions") return `export async function runDataViewCommand(input){
-        if (location.pathname !== "/budget-table.html" || !["read","edit_cell","edit_table_column","add_row","write_budget_grid"].includes(input.action)) throw new Error("Data view command outside this controlled fixture")
+        if (location.pathname !== "/budget-table.html" || !["read","create_view","import_workbook","workbook_tabs","edit_cell","edit_table_column","add_row","write_budget_grid"].includes(input.action)) throw new Error("Data view command outside this controlled fixture")
         const response = await fetch("/__fixture/budget-table/read",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input)})
         if (!response.ok) throw new Error("Data view fixture request failed")
         return response.json()

@@ -24,6 +24,7 @@ test("touch drags pan the canvas through the clear chat area", async ({ page }) 
     await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
   }
 
+  const originalBounds = await editor.boundingBox()
   const start = await camera()
   await swipe(250, 120)
   await expect.poll(async () => (await camera()).x).toBeCloseTo(start.x + 56, 0)
@@ -47,6 +48,7 @@ test("touch drags pan the canvas through the clear chat area", async ({ page }) 
   }
   await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
   await expect.poll(async () => (await camera()).zoom).toBeGreaterThan(beforePinch.zoom)
+  await expect.poll(() => editor.boundingBox()).toEqual(originalBounds)
 })
 
 test("narrow touch composer supports IME, multiline and command dismissal in an empty chat", async ({ page }) => {
@@ -91,7 +93,7 @@ test("narrow touch composer supports IME, multiline and command dismissal in an 
   await expect(editor).toBeFocused()
   expect(fileChoosers).toBe(0)
   await attachment.tap()
-  const upload = page.getByRole("menuitem", { name: /Attach a file/ })
+  const upload = page.getByRole("menuitem", { name: "Attach a file", exact: true })
   await expect(upload).toBeVisible()
   const chooser = page.waitForEvent("filechooser")
   await upload.tap()
@@ -112,7 +114,7 @@ test("narrow touch composer supports IME, multiline and command dismissal in an 
 test.describe("desktop composer", () => {
   test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false })
 
-  test("keeps text and actions readable at Return zoom and caps multiline growth", async ({ page }) => {
+  test("keeps docked text and actions readable and caps multiline growth", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" })
     await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
     await page.route("**/__fixture/quote", route => route.fulfill({ json: { maximumCredits: 10, availableCredits: 30, tariffVersion: "fixture-v1" } }))
@@ -123,8 +125,7 @@ test.describe("desktop composer", () => {
     await page.mouse.down()
     await page.mouse.move(504, 878, { steps: 10 })
     await page.mouse.up()
-    await page.getByRole("button", { name: "Return to chat" }).press("Enter")
-    await expect(field).toBeFocused()
+    await expect(field).toBeInViewport({ ratio: 1 })
 
     const height = () => field.evaluate(el => el.getBoundingClientRect().height)
     await expect.poll(height).toBeCloseTo(44, 0)

@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react"
 
 import { z } from "zod"
-import { documentLibraryUrl, useDocumentLibraryRead, type DocumentLibraryScope } from "./use-document-library-read"
+import { type DocumentListReader, documentLibraryUrl, useDocumentLibraryRead, type DocumentLibraryScope } from "./use-document-library-read"
 
 import {
   GoogleDrivePickerError,
@@ -27,6 +27,7 @@ type DriveResponse = {
   authorizationUrl?: string
   connection?: { connected: boolean }
   documents?: DriveLibraryDocument[]
+  documentIds?: string[]
   attached?: number
   accessToken?: string
   developerKey?: string
@@ -52,20 +53,23 @@ const documentsSchema = z.object({ ok: z.literal(true), documents: z.array(z.obj
   status: z.enum(["available", "trashed", "inaccessible", "needs_reconnect"]),
 })) })
 const connectionSchema = z.object({ ok: z.literal(true), connection: z.object({ connected: z.boolean() }) })
-async function readLibrary(signal: AbortSignal, scope: DocumentLibraryScope) {
+async function readDriveFiles(readList: DocumentListReader, scope: DocumentLibraryScope) {
+  const data = await readList(documentLibraryUrl("/api/integrations/google-drive/documents", scope), documentsSchema.parse)
+  return { connected: false, documents: data.documents }
+}
+async function readLibrary(readList: DocumentListReader, scope: DocumentLibraryScope) {
   const [connection, documents] = await Promise.all([
-    fetch(documentLibraryUrl("/api/integrations/google-drive/connection", scope), { cache: "no-store", signal }),
-    fetch(documentLibraryUrl("/api/integrations/google-drive/documents", scope), { cache: "no-store", signal }),
+    readList(documentLibraryUrl("/api/integrations/google-drive/connection", scope), connectionSchema.parse),
+    readDriveFiles(readList, scope),
   ])
-  if (!connection.ok || !documents.ok) throw new Error("Documents unavailable.")
-  return { connected: connectionSchema.parse(await connection.json()).connection.connected, documents: documentsSchema.parse(await documents.json()).documents }
+  return { connected: connection.connection.connected, documents: documents.documents }
 }
 
 export function useGoogleDriveLibrary({
-  enabled, scope, inWorkspace = false,
-}: { enabled: boolean; scope: DocumentLibraryScope; inWorkspace?: boolean }) {
-  const library = useDocumentLibraryRead(scope, readLibrary)
-  const { refresh, captureUpdate } = library
+  enabled, scope, inWorkspace = false, filesOnly = false,
+}: { enabled: boolean; scope: DocumentLibraryScope; inWorkspace?: boolean; filesOnly?: boolean }) {
+  const library = useDocumentLibraryRead(scope, filesOnly ? readDriveFiles : readLibrary)
+  const { refresh, revalidate, captureUpdate } = library
   const documents = library.data?.documents ?? []
   const connected = library.data?.connected ?? false
   const [pending, setPending] = useState(false)
@@ -90,23 +94,23 @@ export function useGoogleDriveLibrary({
           ? "Google Drive file added"
           : `${result.attached} Google Drive files added`
       )
-      await refresh()
+      revalidate()
+      return result.documentIds
     },
-    [refresh, endpoint]
+    [revalidate, endpoint]
   )
 
   const openPicker = useCallback(async () => {
     const fileIds = await pickGoogleDriveFiles(true)
-    if (fileIds.length) await attachSelectedFiles(fileIds)
+    if (fileIds.length) return attachSelectedFiles(fileIds)
   }, [attachSelectedFiles])
 
-  const connectOrPick = useCallback(async () => {
+  const connectOrPick = useCallback(async (beforeRedirect?: () => void) => {
     if (!enabled || pending) return
     setPending(true)
     try {
       if (connected) {
-        await openPicker()
-        return
+        return await openPicker()
       }
       const response = await fetch(connectEndpoint, {
         method: "POST",
@@ -119,6 +123,7 @@ export function useGoogleDriveLibrary({
       if (!response.ok || !result?.authorizationUrl) {
         throw new Error(result?.code ?? "provider_unavailable")
       }
+      beforeRedirect?.()
       window.location.assign(result.authorizationUrl)
     } catch (error) {
       toast.error(

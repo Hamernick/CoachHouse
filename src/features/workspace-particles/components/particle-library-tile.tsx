@@ -12,12 +12,14 @@ import MinusIcon from "lucide-react/dist/esm/icons/minus"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { ParticleMenuOverlay } from "./particle-menu-overlay"
 
+import { WORKSPACE_LIBRARY_ENTRY_TYPE } from "@/lib/workspace/library-entry-drag"
 import { type ParticleDrag } from "../lib/particle-placement"
 
 export type ParticleLibraryTool = {
   id: string
   title: string
   subtitle: string
+  libraryEntryId?: string
   visible: boolean
   icon?: ReactNode
   preview: ReactNode
@@ -29,6 +31,7 @@ export function ParticleLibraryTile({
   title,
   visible,
   preview,
+  libraryEntryId,
   drag,
   onPlace,
   disabled,
@@ -47,6 +50,7 @@ export function ParticleLibraryTile({
           disabled={disabled}
           getItem={() => ({
             request: { kind: "existing", drag },
+            libraryFile: libraryEntryId ? { type: WORKSPACE_LIBRARY_ENTRY_TYPE, id: libraryEntryId } : undefined,
             title,
             preview,
           })}

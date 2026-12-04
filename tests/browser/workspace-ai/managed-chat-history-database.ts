@@ -97,6 +97,10 @@ export async function startHistoryDatabase(initial: Seed[], { privateAttachments
           turns: [{ id, turn: (previous?.turn ?? 0) + 1, createdAt: new Date().toISOString(), prompt, summary: reply }],
         }, previous?.id)
       },
+      restrictCanvas(restricted: boolean) {
+        sql(`insert into public.workspace_source_audiences(org_id,canvas_id,canvas_private) values(:'org','default',:'restricted')
+          on conflict(org_id,canvas_id) do update set canvas_private=excluded.canvas_private`, {...identity, restricted: String(restricted)})
+      },
       revoke() { sql("delete from organization_memberships where member_id=:'actor' and org_id=:'org'", identity) },
       close: closeCommercialDatabase,
     }

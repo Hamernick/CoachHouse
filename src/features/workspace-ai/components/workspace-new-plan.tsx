@@ -185,7 +185,7 @@ function NewPlanSession({ organizationId, userId, canvasId, revision, disabled, 
       activeTurn.current = id; void conversation.record(id, status)
     }}
     context={context.control.selected.map(({id,revision}) => ({id,revision}))}
-    contextDetails={context.control.selected.map(({id,detail}) => ({id,detail}))}
+    contextDetails={context.control.selected}
     initialPrompt={input} onPromptChange={changeInput}
     onProposal={async (result, edits, placement) => {
       const version = sessionVersion.current

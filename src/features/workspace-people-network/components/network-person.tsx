@@ -2,6 +2,7 @@
 
 import { useState, type DragEvent } from "react"
 import LoaderCircle from "lucide-react/dist/esm/icons/loader-circle"
+import { PersonPopoverContent } from "@/components/people/person-popover"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import {
@@ -12,7 +13,6 @@ import {
 } from "@/components/ui/dropdown-menu"
 import {
   Popover,
-  PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover"
 import {
@@ -77,7 +77,7 @@ export function NetworkPerson({
                   className="size-5 animate-spin motion-reduce:animate-none"
                 />
               ) : (
-                <Avatar className="border-background pointer-events-none size-10 border-2 shadow-sm">
+                <Avatar presenceKey={`contact:${person.id}`} className="border-background pointer-events-none size-10 border-2 shadow-sm">
                   <AvatarImage
                     src={person.displayImage ?? person.image ?? undefined}
                     alt=""
@@ -100,13 +100,7 @@ export function NetworkPerson({
           {person.title && <p className="opacity-75">{person.title}</p>}
         </TooltipContent>
       </Tooltip>
-      <PopoverContent className="w-56 rounded-xl p-2">
-        <p className="px-2 py-1 text-sm font-medium">{person.name}</p>
-        {person.title && (
-          <p className="text-muted-foreground px-2 pb-2 text-xs">
-            {person.title}
-          </p>
-        )}
+      <PersonPopoverContent name={person.name} subtitle={person.title} image={person.displayImage ?? person.image} presenceKey={`contact:${person.id}`}>
         <Button
           variant="ghost"
           size="sm"
@@ -174,7 +168,7 @@ export function NetworkPerson({
             )}
           </>
         )}
-      </PopoverContent>
+      </PersonPopoverContent>
     </Popover>
   )
 }

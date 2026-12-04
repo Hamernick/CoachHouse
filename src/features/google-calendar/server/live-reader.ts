@@ -32,7 +32,8 @@ async function readSession(context: CalendarReadContext, calendarIds: string[]) 
   const initial = await check()
   const guard = async () => {
     const current = await check()
-    if (current.revision !== initial.revision || current.google_subject !== initial.google_subject)
+    if (current.revision !== initial.revision || current.google_subject !== initial.google_subject ||
+      !initial.granted_scopes.every(scope => current.granted_scopes.includes(scope)))
       throw new CalendarError("connection_changed", 409)
     return current
   }
@@ -47,7 +48,7 @@ async function readEvents(token: string, calendarId: string, input: ReturnType<t
   const seen = new Set<string>()
   let pageToken: string | undefined
   let timeZone = input.timeZone
-  let accessRole = "reader"
+  let accessRole: string | undefined
   for (let page = 0; page < 4; page++) {
     await guard()
     const params = new URLSearchParams({
@@ -61,7 +62,8 @@ async function readEvents(token: string, calendarId: string, input: ReturnType<t
     const parsed = eventPageSchema.safeParse(raw)
     if (!parsed.success) throw new CalendarError("incomplete_events", 502)
     const result = parsed.data
-    if (!["reader", "writer", "owner"].includes(result.accessRole)) throw new CalendarError("calendar_unavailable", 403)
+    if (result.accessRole === "none" || result.accessRole === "freeBusyReader" ||
+      (accessRole !== undefined && result.accessRole !== accessRole)) throw new CalendarError("calendar_unavailable", 403)
     timeZone = result.timeZone
     accessRole = result.accessRole
     events.push(...result.items.map((event) => ({ ...event, htmlLink: safeCalendarUrl(event.htmlLink) ?? undefined })))

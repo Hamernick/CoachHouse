@@ -1,8 +1,10 @@
+import { worksheetVarianceReportSchema } from "@/lib/workspace/worksheet-variance-report"
 import { researchGoogleMailDependencySchema } from "./lib/research-google-mail-contract"
 import { researchPublicBriefSchema } from "./lib/research-public-brief"
 import { z } from "zod"
 import { tableAnalysisRequestSchema, tableAnalysisDependencySchema } from "@/lib/workspace/table-analysis-schema"
 import { personalMemoryDependencySchema, organizationMemoryDependencySchema } from "./lib/personal-memory"
+import { managedWorksheetSelectionSchema } from "@/lib/workspace/managed-worksheet-selection"
 import { composerContextReferencesSchema } from "@/lib/workspace/composer-context"
 import { NATIVE_DOCUMENT_READER_CHARACTERS, knowledgeEvidenceSchema, researchSourceSchema } from "@/lib/workspace/research-source-schema"
 import { knowledgePersonFieldSchema, knowledgePersonFieldsSchema, type KnowledgePersonData, type KnowledgePersonField } from "./lib/knowledge-person-fields"
@@ -25,7 +27,7 @@ export const newObjectiveTargetSchema = z.strictObject({
 export const researchTargetSchema = z.union([existingResearchTargetSchema, newObjectiveTargetSchema])
 export type ExistingResearchTarget = z.infer<typeof existingResearchTargetSchema>
 export type NewObjectiveTarget = z.infer<typeof newObjectiveTargetSchema>
-const researchRequestBaseSchema = z.strictObject({ id: z.uuid(), target: researchTargetSchema, prompt: z.string().trim().min(1).max(2000), tariffVersion: z.string().min(1).max(80), embeddingApproval: z.string().min(1).max(80).optional(), maximumCredits: z.number().int().positive().max(125), skill: z.enum(["research", "partnerships", "planning"]), publicResearch: researchPublicBriefSchema.optional(), context: composerContextReferencesSchema.optional(), parentRunId: z.uuid().optional() })
+const researchRequestBaseSchema = z.strictObject({ worksheetSelection: managedWorksheetSelectionSchema.optional(), id: z.uuid(), target: researchTargetSchema, prompt: z.string().trim().min(1).max(2000), tariffVersion: z.string().min(1).max(80), embeddingApproval: z.string().min(1).max(80).optional(), maximumCredits: z.number().int().positive().max(125), skill: z.enum(["research", "partnerships", "planning"]), publicResearch: researchPublicBriefSchema.optional(), context: composerContextReferencesSchema.optional(), parentRunId: z.uuid().optional() })
 /** This discriminator is a quote agreement, never staging authorization.
  * The selected server deployment and SQL policy independently admit every turn. */
 export const researchRequestSchema = researchRequestBaseSchema.extend({
@@ -35,6 +37,9 @@ export const researchRequestSchema = researchRequestBaseSchema.extend({
   ? value.maximumCredits === 0 && value.target.mode === "new_objective" && !value.publicResearch && !value.embeddingApproval
     && (value.context?.length ?? 0) <= 1 && (value.context ?? []).every(reference => reference.id.startsWith("document:"))
   : value.maximumCredits > 0, { path: ["maximumCredits"], message: "Approve the current chat allowance or credit quote." })
+  .refine(value => !value.worksheetSelection || (value.billingMode === "staging_allowance" &&
+    value.target.mode === "new_objective" && !value.parentRunId && !value.context?.length &&
+    !value.publicResearch && !value.embeddingApproval), { message: "A worksheet lookup needs one selected source in a new managed chat." })
 /** Structured questions carry presentation and answers, never action approval. */
 const managedQuestionKeySchema = z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/)
 export const managedQuestionnaireSchema = z.strictObject({
@@ -247,8 +252,10 @@ export const researchHistorySchema = z.array(z.strictObject({
   status: z.enum(["reserved", "running", "reconciling", "succeeded", "failed", "canceled"]),
 })).max(12)
 export type ResearchHistory = z.infer<typeof researchHistorySchema>
-export type ResearchResult = z.infer<typeof researchResultSchema>
+// Only the authenticated reader can attach a report to a stored result.
+export const researchReadResultSchema = researchResultSchema.extend({ varianceReport: worksheetVarianceReportSchema.optional() })
+export type ResearchResult = z.infer<typeof researchReadResultSchema>
 export type ResearchRequest = z.infer<typeof researchRequestSchema>
 export type KnowledgeKind = z.infer<typeof knowledgeKindSchema>
-export type KnowledgeRecord = { pdfText?: { startPage?: number; totalPages: number; pages: { page: number; start: number; end: number }[] }; fileText?: { byteHash: string; byteLength: number; textHash: string; totalCharacters: number }; nativeParagraphs?: { start: number; end: number }[]; excerptSourceLength?: number; nativeTextLength?: number; nativeTextHash?: string; excerptLocation?: { kind: "reader_text"; start: number; end: number }; nativeFileIds?: string[]; avatarSource?: string; personData?: KnowledgePersonData; contactFields?: KnowledgePersonField[]; availability?: KnowledgeAvailability; id: string; kind: KnowledgeKind; title: string; content: string; href: string; revision: string | null; contentAvailable: boolean; searchContent?: string; contentTruncated?: boolean; contentScope?: "document_body" | "text"; file?: ResearchSource["file"] }
+export type KnowledgeRecord = { sourceKind?: "native_document"; pdfText?: { startPage?: number; totalPages: number; pages: { page: number; start: number; end: number }[] }; fileText?: { byteHash: string; byteLength: number; textHash: string; totalCharacters: number }; nativeParagraphs?: { start: number; end: number }[]; excerptSourceLength?: number; nativeTextLength?: number; nativeTextHash?: string; excerptLocation?: { kind: "reader_text"; start: number; end: number }; nativeFileIds?: string[]; avatarSource?: string; personData?: KnowledgePersonData; contactFields?: KnowledgePersonField[]; availability?: KnowledgeAvailability; id: string; kind: KnowledgeKind; title: string; content: string; href: string; revision: string | null; contentAvailable: boolean; searchContent?: string; rankingTerms?: string; contentTruncated?: boolean; contentScope?: "document_body" | "text"; file?: ResearchSource["file"] }
 export type ResearchSource = z.infer<typeof researchSourceSchema>

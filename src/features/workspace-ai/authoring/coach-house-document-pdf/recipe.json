@@ -1,0 +1,82 @@
+{
+  "name": "coach-house-document-pdf",
+  "version": "1.0.0",
+  "template": "managed-document-text",
+  "templateVersion": 2,
+  "nodeRange": ">=20",
+  "firstPartyLicense": "Private Coach House code; no public license is declared.",
+  "build": {
+    "esbuild": "0.27.7",
+    "jszip": "3.10.2"
+  },
+  "packages": [
+    {
+      "name": "pdf-lib",
+      "version": "1.17.1",
+      "declaredLicense": "MIT",
+      "lockIntegrity": "sha512-V/mpyJAoTsN4cnP31vc0wfNA1+p20evqqnap0KLoRUN0Yk/p3wN52DOEsL4oBFcLdb76hlpKPtzJIgo67j/XLw==",
+      "noticeFileSha256": {
+        "LICENSE.md": "f2c9fc00fdb66eb99ac156ba52d734af66d8d309f65753ae809ad34ee2883bcb"
+      },
+      "dependencies": [
+        "@pdf-lib/standard-fonts",
+        "@pdf-lib/upng",
+        "pako",
+        "tslib"
+      ],
+      "bundledSourceSha256": "27512510f58a7e12b7c61c526cfc0265b5dc77ba53af4702d24ef5a9c1982408"
+    },
+    {
+      "name": "@pdf-lib/standard-fonts",
+      "version": "1.0.0",
+      "declaredLicense": "MIT",
+      "lockIntegrity": "sha512-hU30BK9IUN/su0Mn9VdlVKsWBS6GyhVfqjwl1FjZN4TxP6cCw0jP2w7V3Hf5uX7M0AZJ16vey9yE0ny7Sa59ZA==",
+      "noticeFileSha256": {
+        "LICENSE.md": "45cc2bb9957ed43f5c7f5eb1912f9f670730394d614079510477cae626194649",
+        "README.md": "3d90382b943272684c0387f6a25fc22ba93b823bbb5836b899a624b4a848450b"
+      },
+      "dependencies": [
+        "pako"
+      ],
+      "bundledSourceSha256": "3eab09f4f3cc7e9d6352405066d030aa3510fddc3f197d0ba1d32680bf6980aa"
+    },
+    {
+      "name": "pako",
+      "version": "1.0.11",
+      "declaredLicense": "(MIT AND Zlib)",
+      "lockIntegrity": "sha512-4hLB8Py4zZce5s4yd9XzopqwVv/yGNhV1Bl8NTmCq1763HeK2+EwVTv+leGeL13Dnh2wfbqowVPXCIO0z4taYw==",
+      "noticeFileSha256": {
+        "LICENSE": "a04665b3b2de56c66730c1f720f528175739e4104f79073614aa611da1e85539",
+        "lib/zlib/deflate.js": "4b9b71ae7f42e506fe1fb134f1c21b944ef2b7ef79667ba1fe59eb963c353d22",
+        "lib/zlib/inflate.js": "d31799a23f2ae87f0c52d21241c92278b41d23bb5365b452f2706d41b00c4245"
+      },
+      "dependencies": [],
+      "bundledSourceSha256": "5229399916569d3bd40fd5b6e14c035df1f46634c631e05de8064e72941b90f6"
+    },
+    {
+      "name": "@pdf-lib/upng",
+      "version": "1.0.1",
+      "declaredLicense": "MIT",
+      "lockIntegrity": "sha512-dQK2FUMQtowVP00mtIksrlZhdFXQZPC+taih1q4CvPZ5vqdxR/LKBaFg0oAfzd1GlHZXXSPdQfzQnt+ViGvEIQ==",
+      "noticeFileSha256": {
+        "LICENSE": "c1fb8861eca211bf5aea574358aba7039396c0c1824c2a1477cc126d398efd89"
+      },
+      "dependencies": [
+        "pako"
+      ],
+      "bundledSourceSha256": "ec4b5a1aad6ae9c3a5689a566678ca441c308bf0a8ec44a81cd02dad785c7c7c"
+    },
+    {
+      "name": "tslib",
+      "version": "1.14.1",
+      "declaredLicense": "0BSD",
+      "lockIntegrity": "sha512-Xni35NKzjgMrwevysHTCArtLDpPvye8zV/0E4EyYn43P7/7qvQwPh9BGkHewbMulVntbigmcT7rdX3BNo9wRJg==",
+      "noticeFileSha256": {
+        "CopyrightNotice.txt": "dd835e67a9a297da32f9467d7677a5d02c8e50e10f15da43b810147c79c04b9b",
+        "LICENSE.txt": "210b19e543130388c68654b7497e967119ce17145f66ab7d85688fbd70f08751"
+      },
+      "dependencies": [],
+      "bundledSourceSha256": "4a15c509599c71a9e8521ef2823cd628b88d8bbd83ea91dcc671536a3b45563d"
+    }
+  ]
+}

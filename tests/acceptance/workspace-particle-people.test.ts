@@ -127,6 +127,20 @@ function sharedSessionHarness(canEdit = true) {
 }
 
 describe("person controls share the Particle mutation session", () => {
+  it("saves a contact resize through its existing shared placement and keeps concurrent movement", async () => {
+    const { people, persisted } = sharedSessionHarness()
+    const contact = placement()
+    await people.add([contact])
+    const current = persisted()
+    const existing = personPlacements(current).get(contact.personId)!
+    const oldPosition = { ...contact, position: { x: -300, y: 120 } }
+    const operations = value(planPersonPlacementChanges({
+      graph: current, before: [oldPosition], after: [{ ...oldPosition, size: "large" }], uuid: () => ID(71), now: NOW,
+    }))
+    expect(operations).toMatchObject([{ kind: "put_particle", expectedRevision: existing.revision,
+      particle: { id: existing.id, size: "large", position: existing.position } }])
+  })
+
   it("interleaves People and other Particle edits in a single undo/redo history", async () => {
     const { session, people, persisted } = sharedSessionHarness()
     expect(await people.add([placement()])).toBe(true)

@@ -1,3 +1,4 @@
+import type { originalChatPlanItems } from "./original-chat-plan-items"
 import { z } from "zod"
 import { mergeResearchGoogleMailDependencies } from "./research-google-mail-contract"
 import { researchTargetSchema, researchDependenciesSchema, type ResearchDependencies, type ResearchResult } from "../research-types"
@@ -27,9 +28,15 @@ export { recentChatPage } from "./recent-chat-page"
 
 export type ResearchConversationTurn = ResearchConversationEntry & {
   managedChat?: true
+  deliveryState?: "unconfirmed" | "recoverable"
   messages?: ConversationMessage[]
+  varianceReport?: ResearchResult["varianceReport"]
   sources?: ResearchResult["sources"]
-  savedPlan?: { id: string; title: string; description: string | null }
+  savedPlan?: {
+    id: string; title: string; description: string | null
+    onCanvas?: boolean
+  }
+  originalPlanItems?: ReturnType<typeof originalChatPlanItems>
   prompt: string; summary: string | null; title: string | null; applied: boolean; unavailable: boolean
 }
 

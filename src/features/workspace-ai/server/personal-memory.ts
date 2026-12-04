@@ -56,3 +56,22 @@ export async function assertOrganizationMemoryCurrent(context: AuthenticatedAppR
   const current = await readOrganizationMemory(context, dependency.organizationId)
   if (!current.enabled || current.revision !== dependency.revision) throw new Error("Memory changed. Start a new chat with your current guidance.")
 }
+
+/** The same settings RPCs authorize disclosure to the member's private chat.
+ * No authored prose is copied into the run's billing or history metadata. */
+export async function readBoundedChatMemory(context: AuthenticatedAppRequestContext, organizationId: string) {
+  if (!personalMemoryEnabled()) return
+  const [personal, organization] = await Promise.all([
+    readPersonalMemory(context, organizationId),
+    organizationMemoryEnabled() ? readOrganizationMemory(context, organizationId) : undefined,
+  ])
+  const personalValues = personal.enabled ? personal.entries.map(entry => entry.value) : []
+  const organizationValues = organization?.enabled ? organization.entries.map(entry => entry.value) : []
+  if (!personalValues.length && !organizationValues.length) return
+  return {
+    revisions: { ...(personalValues.length ? { personal: personal.revision } : {}),
+      ...(organizationValues.length && organization ? { organization: organization.revision } : {}) },
+    values: { ...(personalValues.length ? { personal: personalValues } : {}),
+      ...(organizationValues.length ? { organization: organizationValues } : {}) },
+  }
+}

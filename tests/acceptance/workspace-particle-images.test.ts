@@ -442,3 +442,52 @@ describe("Reusable Image tool", () => {
     expect(uploaded).toHaveBeenCalledTimes(2)
   })
 })
+
+describe("Files image clicks", () => {
+  it("creates one shared Image Particle for the upload and opens that placement for another member", async () => {
+    const { useDashboardSharedImages } = await import("@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/use-dashboard-shared-images")
+    type Canvas = NonNullable<Parameters<typeof useDashboardSharedImages>[1]>
+    type Item = Parameters<ReturnType<typeof useDashboardSharedImages>>[0]
+    const fileId = ID(71)
+    const item = {
+      id: `uploaded:${fileId}`, name: "foodbanks.jpeg", source: "uploaded", fileType: "image", deleted: false,
+      uploadedFile: { id: fileId, name: "foodbanks.jpeg", mimeType: "image/jpeg", sizeBytes: 4500 },
+    } as Item
+    const scene = graph([])
+    const create: Canvas["create"] = vi.fn(async (_type, _title, prepared, placement) => {
+      if (!prepared || !placement?.position) return false
+      scene.particles.push(particleSchema.parse({ ...prepared, position: placement.position }))
+      return true
+    })
+    const setPlacement = vi.fn<Canvas["setPlacement"]>(async () => true)
+    function openAs(userId: string, editable: boolean) {
+      let open!: ReturnType<typeof useDashboardSharedImages>
+      function Hook() {
+        open = useDashboardSharedImages({ organizationId: WORKSPACE, userId }, {
+          graph: scene, getCurrentGraph: () => scene, create, editable, edit: vi.fn(), setPlacement,
+        })
+        return null
+      }
+      renderToStaticMarkup(createElement(Hook))
+      return open
+    }
+    const origin = { x: 320, y: 128 }
+    const thumb = { naturalWidth: 1200, naturalHeight: 800 } as HTMLImageElement
+    expect(await openAs("reader", false)(item, () => origin, thumb)).toBeUndefined()
+    expect(create).not.toHaveBeenCalled()
+    const open = openAs("first-editor", true)
+    const [first] = await Promise.all([open(item, () => origin, thumb), open(item, () => origin, thumb)])
+    expect(first).toMatchObject({ position: origin, data: { filesImageLinked: true, widget: {
+      kind: "image", fileId, width: 1200, height: 800,
+    } } })
+    expect(await openAs("reader", false)(item, () => origin, thumb)).toEqual(first)
+    expect(create).toHaveBeenCalledTimes(1)
+    const hidden = { ...scene.particles[0], canvasHidden: true, size: "extra_large" as const }
+    scene.particles[0] = hidden
+    const positionFor = vi.fn(() => origin)
+    await open(item, positionFor, thumb)
+    expect(positionFor).toHaveBeenCalledWith(hidden)
+    expect(setPlacement).toHaveBeenCalledWith(hidden.id, true, origin)
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+})

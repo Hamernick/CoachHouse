@@ -1,6 +1,8 @@
 import { z } from "zod"
 
 export const managedFundingToolName = "workspace_funding"
+export const publicFundingToolName = "search_public_grants"
+export const publicFundingToolArgumentsSchema = z.strictObject({})
 
 export const managedFundingToolArgumentsSchema = z.strictObject({
   operation: z.enum(["compare", "pursue", "pass", "add"]),
@@ -14,4 +16,4 @@ export const managedFundingToolArgumentsSchema = z.strictObject({
   }
 })
 
-export type ManagedFundingToolArguments = z.infer<typeof managedFundingToolArgumentsSchema>
+export type ManagedFundingToolArguments = z.infer<typeof managedFundingToolArgumentsSchema> | { operation: "search_public" }

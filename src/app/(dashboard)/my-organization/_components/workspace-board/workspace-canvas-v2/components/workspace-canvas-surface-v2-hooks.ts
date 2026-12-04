@@ -3,8 +3,6 @@ import {
   useEffect,
   useMemo,
   useState,
-  type Dispatch,
-  type SetStateAction,
 } from "react"
 
 import {
@@ -91,28 +89,6 @@ export function resolveAcceleratorWorkspaceNodeId(
     isWorkspaceCanvasV2CardId(acceleratorWorkspaceNode.id)
     ? acceleratorWorkspaceNode.id
     : null
-}
-
-export function useResetAcceleratorStepNodePositionOverride({
-  acceleratorCardVisible,
-  acceleratorStepNodeVisible,
-  setAcceleratorStepNodePositionOverride,
-}: {
-  acceleratorCardVisible: boolean
-  acceleratorStepNodeVisible: boolean
-  setAcceleratorStepNodePositionOverride: Dispatch<
-    SetStateAction<{ x: number; y: number } | null>
-  >
-}) {
-  useEffect(() => {
-    if (!acceleratorCardVisible || !acceleratorStepNodeVisible) {
-      setAcceleratorStepNodePositionOverride(null)
-    }
-  }, [
-    acceleratorCardVisible,
-    acceleratorStepNodeVisible,
-    setAcceleratorStepNodePositionOverride,
-  ])
 }
 
 export function useWorkspaceCardShortcutItems({

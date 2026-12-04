@@ -1,5 +1,6 @@
 "use client"
 
+import type { WorkspaceMemberPresence } from "@/hooks/workspace-member-presence"
 import { memo } from "react"
 import { useWorkspaceSupportMode } from "@/features/organization-workspace-support/client"
 
@@ -9,19 +10,19 @@ export const WorkspaceRealtimeCursorsOverlay = memo(function WorkspaceRealtimeCu
   roomName,
   username,
   suspendPublishing,
-  onConnectionStateChange,
+  memberPresence,
 }: {
   roomName: string
   username: string
   suspendPublishing?: boolean
-  onConnectionStateChange: (state: "connecting" | "live" | "degraded") => void
+  memberPresence?: WorkspaceMemberPresence
 }) {
   const supportAccess = useWorkspaceSupportMode()
   return (
     <RealtimeCursors
       roomName={roomName}
       username={username}
-      onConnectionStateChange={onConnectionStateChange}
+      memberPresence={memberPresence}
       showStatusBanner={false}
       suspendPublishing={suspendPublishing || supportAccess}
     />

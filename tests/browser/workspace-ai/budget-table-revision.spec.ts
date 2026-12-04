@@ -89,6 +89,15 @@ test("chat revisions keep the original budget through editing, placement and rel
     await expect(placed.getByRole("row").filter({ hasText: "Space" })).toContainText("$475.00")
     await expect(placed.getByRole("row").filter({ hasText: "Supplies" })).toContainText("$180.00")
     expect(placements.map(p => p.runId)).toEqual([turns[0].id])
+    const openSheet = chat.getByRole("button", { name: "Open sheet", exact: true })
+    await openSheet.click()
+    const sheet = canvas.getByRole("dialog", { name: title })
+    await expect.poll(() => sheet.boundingBox()).toEqual(await canvas.boundingBox())
+    await sheet.press("Escape")
+    await expect(openSheet).toBeFocused()
+    await openSheet.click()
+    await page.getByRole("complementary", { name: "App sidebar" }).getByRole("button", { name: "Recents" }).click()
+    await expect(sheet).toHaveCount(0)
     const originalParticle = database.graph().particles[0]
     const originalIdentity = database.sql("select id,table_id from public.organization_data_views")
 

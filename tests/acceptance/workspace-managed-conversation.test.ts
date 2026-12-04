@@ -273,6 +273,15 @@ describe("server-owned managed conversation authority", () => {
     expect(next.identity).toMatchObject({ conversationId: parentId, parentRunId: parentId, turn: 2 })
     expect(f.rpc.mock.calls[0][1]).toMatchObject({ p_action: "parent", p_id: parentId, p_actor_id: actorId })
   })
+  it.each(["runId", "organizationId", "actorId"] as const)("rejects a parent receipt with a different %s", async field => {
+    const root = await make()
+    const identity = { ...root.identity, runId: parentId, conversationId: parentId, [field]: runId }
+    f.rpc.mockResolvedValueOnce(response({ ...current(identity), status: "succeeded", targetRevision: 0 }))
+
+    await expect(make({ parentRunId: parentId })).rejects.toMatchObject({ reason: "conversation_changed" })
+    expect(f.reserve).not.toHaveBeenCalled()
+    expect(f.claim).not.toHaveBeenCalled()
+  })
   it("checks the entire immutable prompt chain before indicating that history is file-free", async () => {
     const leafId = "66666666-6666-4666-8666-666666666666"
     const root = await make()

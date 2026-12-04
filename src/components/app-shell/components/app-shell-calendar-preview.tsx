@@ -1,7 +1,9 @@
 "use client"
 
 import { useState } from "react"
-import dynamic from "next/dynamic"
+import { AppShellCalendarAction } from "./app-shell-calendar-action"
+import { CalendarComposerProvider } from "../calendar-composer-slot"
+import { ChatComposerPlaceholder } from "@/components/workspace/workspace-chat-loading"
 import { Button } from "@/components/ui/button"
 import {
   Drawer,
@@ -11,22 +13,15 @@ import {
   DrawerTrigger,
 } from "@/components/ui/drawer"
 
-const AppShellCalendarAction = dynamic(
-  () =>
-    import("./app-shell-calendar-action").then(
-      (mod) => mod.AppShellCalendarAction
-    ),
-  { ssr: false }
-)
-
 export function AppShellCalendarPreview() {
   const [open, setOpen] = useState(false)
   const [clicks, setClicks] = useState(0)
   return (
-    <>
+    <CalendarComposerProvider>
       <header className="flex justify-end">
-        <AppShellCalendarAction />
+        <AppShellCalendarAction placement="composer" />
       </header>
+      <ChatComposerPlaceholder contextBar />
       <Drawer open={open} onOpenChange={setOpen} modal={false} handleOnly>
         <DrawerTrigger asChild>
           <Button variant="outline">Open workspace drawer</Button>
@@ -39,6 +34,6 @@ export function AppShellCalendarPreview() {
           </Button>
         </DrawerContent>
       </Drawer>
-    </>
+    </CalendarComposerProvider>
   )
 }

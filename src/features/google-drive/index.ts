@@ -20,9 +20,10 @@ export {
   disconnectGoogleDrive,
   getGoogleDriveConnection,
   getGoogleDriveDocumentThumbnail,
+  downloadForDriveViewer,
   listGoogleDriveDocuments,
   requireGoogleDriveContext,
-  readRoadmapGoogleDriveContent,
+  downloadRoadmapDriveFile, readRoadmapGoogleDriveContent,
   startGoogleDriveConnection,
 } from "./actions"
 export type {

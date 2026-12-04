@@ -39,9 +39,18 @@ export function subscribeWorkspaceAccessChanged(orgId: string, invalidate: () =>
     channel = new BroadcastChannel(CHANNEL)
     channel.onmessage = event => receive(event.data)
   } catch { /* Local/storage listeners remain available. */ }
+  let disposed = false
+  let stopWatching: (() => void) | undefined
+  void import("./access-revision-browser").then(({ watchWorkspaceAccessRevision }) => {
+    if (!disposed) stopWatching = watchWorkspaceAccessRevision(orgId, () => {
+      window.dispatchEvent(new CustomEvent(WORKSPACE_ACCESS_CHANGED, { detail: { orgId } }))
+    })
+  }).catch(() => { /* Local wakeups still trigger the authorized read. */ })
   window.addEventListener(WORKSPACE_ACCESS_CHANGED, local)
   window.addEventListener("storage", storage)
   return () => {
+    disposed = true
+    stopWatching?.()
     channel?.close()
     window.removeEventListener(WORKSPACE_ACCESS_CHANGED, local)
     window.removeEventListener("storage", storage)

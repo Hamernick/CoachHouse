@@ -64,7 +64,7 @@ export function PeopleShowcase({
           return (
             <Fragment key={person.id}>
               <div className="relative flex items-center gap-3.5 px-4 py-0.5 sm:px-6">
-                <Avatar
+                <Avatar presenceKey={`contact:${person.id}`}
                   className={cn(
                     "size-10",
                     isSupporter &&

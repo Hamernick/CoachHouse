@@ -134,9 +134,10 @@ describe("Particle editor header standard", () => {
         const formHeader = body.slice(body.indexOf('<header', cardStart), body.indexOf('</header>', cardStart))
         expect(formHeader).toContain('Private draft')
         expect(formHeader).toContain('0 questions')
-        expect(formHeader).toContain('>Edit</button>')
-        expect(formHeader).toContain('>Preview</button>')
-        expect(body.match(/>Preview<\/button>/g)).toHaveLength(1)
+        const buttonLabels = (markup: string) => [...markup.matchAll(/<button\b[^>]*>(.*?)<\/button>/gs)]
+          .map(match => match[1].replace(/<[^>]+>/g, ""))
+        expect(buttonLabels(formHeader)).toEqual(expect.arrayContaining(["Edit", "Preview"]))
+        expect(buttonLabels(body).filter(label => label === "Preview")).toHaveLength(1)
         expect(body).not.toContain('Edit form')
         expect(body).not.toContain('Add your first question.')
         expect(body).not.toContain('Drive sync aren’t connected yet.')

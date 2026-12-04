@@ -97,7 +97,7 @@ export function buildPeopleTableColumns({
       const person = row.original
       const content = (
         <>
-          <Avatar className="size-8">
+          <Avatar presenceKey={`contact:${person.id}`} className="size-8">
             <AvatarImage
               src={person.displayImage ?? person.image ?? undefined}
               alt={person.name}

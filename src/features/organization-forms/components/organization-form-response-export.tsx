@@ -3,10 +3,12 @@ import { useEffect, useRef, useState } from "react"
 import DownloadIcon from "lucide-react/dist/esm/icons/download"
 import LoaderIcon from "lucide-react/dist/esm/icons/loader-circle"
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
+import { OrganizationFormSheetCopy } from "./organization-form-sheet-copy"
 import { FORM_RESPONSE_EXPORT_LIMIT } from "../lib/form-response-export"
+import type { FormCardScope } from "../lib/form-intake"
 
-export function OrganizationFormResponseExport({ versionId, before, disabled, onPending, onDenied }: {
-  versionId: string; before?: string; disabled: boolean; onPending: (pending: boolean) => void; onDenied: (message: string) => void
+export function OrganizationFormResponseExport({ versionId, before, card, sheetActor, disabled, onPending, onDenied }: {
+  versionId: string; before?: string; card?: FormCardScope; sheetActor?: string | null; disabled: boolean; onPending: (pending: boolean) => void; onDenied: (message: string) => void
 }) {
   const active = useRef<AbortController | null>(null)
   const [pending, setPending] = useState(false); const [message, setMessage] = useState(""); const [failed, setFailed] = useState(false)
@@ -17,7 +19,7 @@ export function OrganizationFormResponseExport({ versionId, before, disabled, on
     setPending(true); onPending(true); setMessage(""); setFailed(false)
     const timer = setTimeout(() => controller.abort(), 15_000)
     try {
-      const query = new URLSearchParams({ versionId, ...(all ? { scope: "all" } : before ? { before } : {}) })
+      const query = new URLSearchParams({ versionId, ...card, ...(all ? { scope: "all" } : before ? { before } : {}) })
       const response = await fetch(`/api/forms/responses/export?${query}`, { credentials: "same-origin", cache: "no-store", signal: controller.signal })
       if ([401, 403].includes(response.status)) { onDenied("Response access is no longer available."); return }
       if (response.status === 413) { setFailed(true); setMessage("These responses are too large to export. No file was downloaded."); return }
@@ -47,6 +49,7 @@ export function OrganizationFormResponseExport({ versionId, before, disabled, on
       {pending ? <LoaderIcon aria-hidden className="animate-spin motion-reduce:animate-none" /> : <DownloadIcon aria-hidden />}Export all responses (CSV)
     </Button>
     <p className="text-muted-foreground text-xs">Page: up to 50 responses. All: this form version, up to 10,000 responses and 16 MiB. Uses saved answers; oversized exports produce no file.</p>
+    {sheetActor && <OrganizationFormSheetCopy key={sheetActor + versionId} actor={sheetActor} versionId={versionId} card={card} disabled={disabled || pending} />}
     {message && <p role={failed ? "alert" : "status"} className="text-sm">{message}</p>}
   </div>
 }

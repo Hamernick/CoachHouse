@@ -29,6 +29,9 @@ export type SortColumn =
 export type SortDirection = "asc" | "desc"
 
 export type DocumentsRoadmapSection = {
+  particleKind?: "email"
+  emailRecipients?: import("@/lib/roadmap/email-recipients").EmailRecipients
+  budgetRows?: import("@/lib/modules/types").BudgetTableRow[]
   documentSource?: "editor" | "google_drive"
   driveSource?: import("@/lib/roadmap/types").CoreDocumentDriveSource | null
   content?: string
@@ -87,6 +90,7 @@ export type RoadmapRow = {
 export type DocumentIndexRow = UploadRow | PolicyRow | RoadmapRow
 
 export type DocumentsTabProps = {
+  workspaceCanvasId?: string
   organizationId: string
   userId: string
   documents?: OrgDocuments | null

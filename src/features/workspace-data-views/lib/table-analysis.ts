@@ -2,7 +2,7 @@ import { z } from "zod"
 import { googleSheetRangeSchema } from "@/features/google-drive/client"
 import { parseDataTableCsv } from "./import"
 import { dataViewPageSchema } from "./schema"
-import { tableAnalysisMaxGroups, tableAnalysisGroupLabelSchema, tableAnalysisRequestSchema, type TableAnalysisRequest } from "@/lib/workspace/table-analysis-schema"
+import { tableAnalysisParametersSchema, tableAnalysisMaxGroups, tableAnalysisGroupLabelSchema, tableAnalysisRequestSchema, type TableAnalysisRequest } from "@/lib/workspace/table-analysis-schema"
 
 const selectionSchema = z.strictObject({
   view: dataViewPageSchema.shape.view.unwrap(), columns: dataViewPageSchema.shape.columns,
@@ -44,11 +44,12 @@ function csvAmountCents(value: unknown): bigint {
 const money = (value: bigint) => `${value < BigInt(0) ? "-" : ""}${(value < BigInt(0) ? -value : value) / BigInt(100)}.${String((value < BigInt(0) ? -value : value) % BigInt(100)).padStart(2,"0")}`
 
 export function calculateTableBudget(snapshot: z.infer<typeof budgetAnalysisSnapshotSchema>, request: TableAnalysisRequest) {
-  return calculateBudgetSelection(budgetAnalysisSnapshotSchema.parse(snapshot),request)
+  const { id: _source, ...parameters } = tableAnalysisRequestSchema.parse(request)
+  return calculateBudgetSelection(budgetAnalysisSnapshotSchema.parse(snapshot),parameters)
 }
 
-function calculateBudgetSelection(data: Pick<TableAnalysisSnapshot,"columns"|"rows">, request: TableAnalysisRequest) {
-  const input = tableAnalysisRequestSchema.parse(request)
+export function calculateBudgetSelection(data: Pick<TableAnalysisSnapshot,"columns"|"rows">, request: z.infer<typeof tableAnalysisParametersSchema>) {
+  const input = tableAnalysisParametersSchema.parse(request)
   for (const key of [input.budgetColumn,input.actualColumn]) if (data.columns.find(col => col.key === key)?.type !== "number") throw Error("Amount columns must be numeric")
   for (const key of [input.currencyColumn,input.periodColumn,...(input.groupByColumn ? [input.groupByColumn] : [])]) if (!["text","select"].includes(data.columns.find(col => col.key === key)?.type ?? "")) throw Error("Currency, month and grouping columns must be explicit text or selections")
   const current = { budget: BigInt(0), actual: BigInt(0), matchedRows: 0 }
@@ -105,12 +106,11 @@ export function calculateCsvBudget(text: string, request: TableAnalysisRequest) 
     }
     return {id:"",revision:"",values:typed}
   })
-  return {...calculateBudgetSelection({columns,rows},input),dataRows:rows.length,columns:parsed.columns.map(({key,label})=>({key,label}))}
+  const { id: _source, ...parameters } = input
+  return {...calculateBudgetSelection({columns,rows},parameters),dataRows:rows.length,columns:parsed.columns.map(({key,label})=>({key,label}))}
 }
 
-/** An exact category sum over complete CSV records with explicit USD amounts. */
-export function calculateCsvCategoryTotal(text: string, category: string) {
-  const requested = tableAnalysisGroupLabelSchema.parse(category).toLowerCase()
+function categoryAmounts(text: string) {
   const ranges: { start: number; end: number }[] = []
   const parsed = parseDataTableCsv(text, (start, end) => ranges.push({ start, end }))
   const columns = new Map(parsed.columns.map(column => [column.label.toLowerCase(), column.key]))
@@ -120,22 +120,42 @@ export function calculateCsvCategoryTotal(text: string, category: string) {
     throw Error("Use a CSV with distinct Category and USD columns and at least one data row.")
   }
 
-  const labels = new Set<string>()
-  const rows: { rowNumber: number; amount: string; start: number; end: number }[] = []
+  return parsed.rows.map((record, index) => ({
+    category: tableAnalysisGroupLabelSchema.parse(record[categoryColumn]),
+    cents: csvAmountCents(record[amountColumn]),
+    rowNumber: index + 2,
+    ...ranges[index + 1],
+  }))
+}
+
+/** Sum exact amounts before formatting. Preserve CSV record numbers even for quoted line breaks. */
+export function calculateCsvCategorySummary(text: string) {
+  const rows = categoryAmounts(text)
+  const groups = new Map<string, { cents: bigint; rowNumbers: number[] }>()
   let total = BigInt(0)
-
-  for (const [index, record] of parsed.rows.entries()) {
-    const label = tableAnalysisGroupLabelSchema.parse(record[categoryColumn])
-    const amount = csvAmountCents(record[amountColumn])
-    if (label.toLowerCase() !== requested) continue
-    labels.add(label)
-    total += amount
-    // The header is record 1. Quoted line breaks belong to the same record.
-    rows.push({ rowNumber: index + 2, amount: money(amount), ...ranges[index + 1] })
+  for (const row of rows) {
+    const group = groups.get(row.category) ?? { cents: BigInt(0), rowNumbers: [] }
+    group.cents += row.cents
+    group.rowNumbers.push(row.rowNumber)
+    groups.set(row.category, group)
+    total += row.cents
   }
+  if (groups.size > tableAnalysisMaxGroups) throw Error("Too many CSV categories")
+  return {
+    groups: Array.from(groups, ([category, group]) => ({ category, amount: money(group.cents), rowNumbers: group.rowNumbers })),
+    total: money(total),
+    rows: rows.map(row => [row.rowNumber, row.start, row.end] as [number, number, number]),
+  }
+}
 
+export function calculateCsvCategoryTotal(text: string, category: string) {
+  const requested = tableAnalysisGroupLabelSchema.parse(category).toLowerCase()
+  const matching = categoryAmounts(text).filter(row => row.category.toLowerCase() === requested)
+  const labels = new Set(matching.map(row => row.category))
   if (labels.size > 1) throw Error("More than one CSV category matches this name.")
   const [matchedCategory] = labels
   if (!matchedCategory) throw Error("No CSV rows match this category.")
+  const total = matching.reduce((sum, row) => sum + row.cents, BigInt(0))
+  const rows = matching.map(({ rowNumber, start, end, cents }) => ({ rowNumber, start, end, amount: money(cents) }))
   return { category: matchedCategory, currency: "USD" as const, total: money(total), rows }
 }

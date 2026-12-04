@@ -1,7 +1,7 @@
 "use client"
 
 import { hasParticleMembership } from "../lib/particle-membership-responsibility"
-import { particleAssignmentHeight } from "../lib/particle-assignment-geometry"
+import { particleAssignmentCardSize, withParticleAssignmentBounds } from "../lib/particle-assignment-geometry"
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import type { ReactFlowInstance, Rect } from "@xyflow/react"
@@ -9,7 +9,7 @@ import { observeWorkspaceCanvasSpace } from "@/lib/workspace-canvas/observe-canv
 import { readWorkspaceCanvasSpace } from "@/lib/workspace-canvas/focus-viewport"
 import type { ParticleGraph } from "../types"
 import type { ParticleSelectionOptions } from "../lib/particle-selection-options"
-import { particleExpansionFits, PARTICLE_EXPANDED_SIZE, supportsParticleExpansion, reservedInspectionSize } from "../lib/particle-expansion"
+import { particleExpansionFits, particleExpandedDimensions, supportsParticleExpansion, reservedInspectionSize } from "../lib/particle-expansion"
 
 export function useParticleExpansion({ graph, flow, select }: {
   graph: ParticleGraph | null
@@ -72,8 +72,14 @@ export function useParticleExpansion({ graph, flow, select }: {
     const anchor = measured(id)
     const neighbors = nodes.filter(node => node.id !== id).map(node => measured(node.id))
     const space = readWorkspaceCanvasSpace()
-    const target = anchor && { ...anchor, width: Math.max(anchor.width, PARTICLE_EXPANDED_SIZE.width), height: Math.max(anchor.height, PARTICLE_EXPANDED_SIZE.height + particleAssignmentHeight(particle, hasParticleMembership(graph, particle.id))) }
-    if (!supportsParticleExpansion(particle) || !target || !space || neighbors.some(box => !box) || !particleExpansionFits(target, neighbors as Rect[], canvas.getViewport(), space.frame, space.obstacles)) return select(id, { view: "preview" })
+    if (!supportsParticleExpansion(particle) || !anchor || !space || neighbors.some(box => !box)) return select(id, { view: "preview" })
+    const membership = hasParticleMembership(graph, particle.id)
+    const current = particleAssignmentCardSize(particle, anchor, membership)
+    const size = particleExpandedDimensions(particle, current)
+    const target = { ...anchor, ...withParticleAssignmentBounds(particle, size, membership) }
+    // Large is taller than XL. Reserve both endpoints while the dimensions animate.
+    const transition = { ...anchor, width: Math.max(anchor.width, target.width), height: Math.max(anchor.height, target.height) }
+    if (!particleExpansionFits(transition, neighbors as Rect[], canvas.getViewport(), space.frame, space.obstacles)) return select(id, { view: "preview" })
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
     if (!select(null, { restoreFocus: false })) return false
     origin.current = trigger

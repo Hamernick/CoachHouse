@@ -1,17 +1,10 @@
 "use client"
 
-import { ParticleButton as Button } from "@/components/ui/particle-ui"
-
+import { CanvasCornerActions } from "@/components/workspace/canvas-corner-actions"
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react"
-import EllipsisIcon from "lucide-react/dist/esm/icons/ellipsis"
-
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-} from "@/components/ui/dropdown-menu"
-import { cn } from "@/lib/utils"
-import { useParticleSurface } from "./particle-surface"
+import { ParticleChatDestination } from "@/components/workspace/work-composer-context"
+import { toast } from "@/lib/toast"
+import { ParticleSurfaceContext, useParticleSurface } from "./particle-surface"
 
 type MenuState = { open: boolean; setOpen: (open: boolean) => void }
 const MenuContext = createContext<MenuState | null>(null)
@@ -23,12 +16,14 @@ export function ParticleMenuOverlay({
   title,
   selected = false,
   children,
+  onEdit,
   onOpen,
   onCloseAutoFocus,
 }: {
   title: string
   selected?: boolean
   children: ReactNode
+  onEdit?: () => void
   onOpen?: () => void
   onCloseAutoFocus?: (event: Event) => void
 }) {
@@ -39,47 +34,16 @@ export function ParticleMenuOverlay({
   const opened = useRef(onOpen)
   opened.current = onOpen
   useEffect(() => { if (open) opened.current?.() }, [open])
+  const particle = useContext(ParticleSurfaceContext)
+  const destination = useContext(ParticleChatDestination)
+  const corner = Boolean(particle && context)
   const surface = useParticleSurface()
-  return (
-    <div
-      {...surface()}
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => event.stopPropagation()}
-      onDoubleClick={(event) => event.stopPropagation()}
-      className={cn(
-        "nodrag nopan pointer-events-none absolute -top-4 -right-4 z-10 p-1 opacity-0 transition-opacity duration-100 group-focus-within/particle:pointer-events-auto group-focus-within/particle:opacity-100 group-hover/particle:pointer-events-auto group-hover/particle:opacity-100 motion-reduce:transition-none [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
-        (selected || open) && "pointer-events-auto opacity-100"
-      )}
-    >
-      <DropdownMenu
-        open={open}
-        onOpenChange={(value) => {
-          setOpen(value)
-        }}
-      >
-        <DropdownMenuTrigger asChild>
-          <Button color="secondary" uniform
-            {...surface()}
-            type="button"
-            variant="soft"
-            size="lg"
-            aria-label={`Actions for ${title}`}
-            className="size-8 rounded-full border shadow-none transition-none [@media(hover:none)]:size-11"
-          >
-            <EllipsisIcon aria-hidden />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          {...surface()}
-          align="end"
-          sideOffset={6}
-          collisionPadding={12}
-          className="nodrag nopan nowheel w-52 rounded-2xl p-1.5 shadow-none motion-reduce:animate-none"
-          onCloseAutoFocus={onCloseAutoFocus}
-        >
-          {children}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
-  )
+  return <CanvasCornerActions title={title} selected={selected} open={open} setOpen={setOpen}
+    edit={corner && onEdit ? { open: onEdit } : undefined} hasShareAction={Boolean(onEdit)}
+    surface={surface()} onSidebarOpen={onOpen} onCloseAutoFocus={onCloseAutoFocus}
+    onAddToChat={corner && particle ? () => {
+      const add = destination?.current
+      const problem = add ? add(particle) : "Chat is unavailable in this workspace."
+      if (problem) toast.error(problem)
+    } : undefined}>{children}</CanvasCornerActions>
 }

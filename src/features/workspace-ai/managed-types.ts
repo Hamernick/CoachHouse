@@ -135,7 +135,10 @@ export type ManagedNormalChatInput = {
   /** Separate default-OFF tool profile; never inferred from provider output. */
   questionsEnabled?: boolean
   /** Actor- and canvas-bound application handler. Its output never reaches the provider. */
-  funding?: (args: import("./lib/managed-funding-tool").ManagedFundingToolArguments, signal: AbortSignal) => Promise<string>
+  funding?: (args: import("./lib/managed-funding-tool").ManagedFundingToolArguments, signal: AbortSignal) => Promise<string | { summary: string; evidence: import("@/lib/workspace/managed-public-grants").PublicGrantsEvidence }>
+  bindPlan?: (draft: unknown) => import("./research-types").ResearchResult
+  publicGrantPlan?: import("./server/managed-grant-plan").PreparedManagedGrantPlan
+  worksheet?: import("./server/managed-worksheet-tool").ManagedWorksheetTool
   /** Exact bounded current disclosure from P01; absent never clears retained sources. */
   nativeDisclosure?: import("./managed-conversation-types").ManagedNativeContextPrepared["disclosure"]
   /** Called only after authoritative admission AND the sole durable claim. */

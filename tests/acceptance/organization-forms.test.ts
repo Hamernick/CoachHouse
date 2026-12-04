@@ -54,7 +54,8 @@ describe("organization form drafts", () => {
     // October 21 React Grab contract removed custom ownership/clipboard stamps.
     expect(html).not.toContain(`workspace-particle:form:${ID(800)}:`)
     expect(html).toContain("Your name")
-    expect(html).toContain("Short answer")
+    expect(html).toContain('placeholder="Your answer…"')
+    expect(html).toContain("Check answers")
     const buttonLabels = [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)]
       .map((match) => match[1].replace(/<[^>]*>/g, "").trim())
     expect(buttonLabels).toContain("View")
@@ -62,7 +63,7 @@ describe("organization form drafts", () => {
   })
   it("renders an honest empty preview without fake questions or response controls", () => {
     const html = renderToStaticMarkup(createElement(ParticleFormPreview, { definition: { questions: [] } }))
-    expect(html).toContain("Create a custom form")
+    expect(html).toContain("No questions yet")
     expect(html).not.toContain("<input")
     expect(html).not.toContain("Submit")
   })

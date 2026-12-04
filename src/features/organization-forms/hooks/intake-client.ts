@@ -1,5 +1,5 @@
 "use client"
-import type { FormIntakeCommand } from "../lib"
+import type { FormCardResponsesCommand, FormIntakeCommand } from "../lib"
 import { useRef, useState } from "react"
 import { formSourceContentSchema, formSourceSchema, parseFormSourceResult } from "../lib/form-source"
 import type { FormSource, FormSourceContent, FormSourceLifecycleCommand, FormSourceResult } from "../lib/form-source"
@@ -7,7 +7,7 @@ import type { FormSource, FormSourceContent, FormSourceLifecycleCommand, FormSou
 export class IntakeRequestError extends Error {
   constructor(message: string, public readonly uncertain: boolean, public readonly status = 503) { super(message) }
 }
-export async function sendFormCommand(command: FormIntakeCommand | FormSourceLifecycleCommand): Promise<unknown> {
+export async function sendFormCommand(command: FormIntakeCommand | FormSourceLifecycleCommand | FormCardResponsesCommand, onSheetAccess?: (actor: string | null) => void): Promise<unknown> {
   try {
     const response = await fetch("/api/public/forms/intake", { method: "POST", credentials: "same-origin",
       cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(command),
@@ -19,6 +19,7 @@ export async function sendFormCommand(command: FormIntakeCommand | FormSourceLif
       throw new IntakeRequestError(result.error, result.uncertain, response.status)
     }
     if (!("value" in result)) throw new Error("Invalid reply")
+    if (onSheetAccess) onSheetAccess("sheetCopyActor" in result && typeof result.sheetCopyActor === "string" ? result.sheetCopyActor : null)
     return result.value
   } catch (error) {
     if (error instanceof IntakeRequestError) throw error

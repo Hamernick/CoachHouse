@@ -17,6 +17,7 @@ export function OrganizationFormSourceEditor({ versionId, target, formId, onClos
 }) {
   const address = useMemo(() => target ?? { versionId: versionId! }, [target, versionId])
   const id = useId(); const busy = useRef(false); const heading = useRef<HTMLHeadingElement>(null)
+  const done = useRef<HTMLButtonElement>(null)
   const [source, setSource] = useState<FormSource | null>(null)
   const [draft, setDraft] = useState<FormSourceContent | null>(null)
   const [review, setReview] = useState<FormSource | null>(null)
@@ -24,10 +25,14 @@ export function OrganizationFormSourceEditor({ versionId, target, formId, onClos
   const [retry, setRetry] = useState<Save | null>(null)
   const [conflict, setConflict] = useState(false); const [saved, setSaved] = useState(false)
   const [refreshFailed, setRefreshFailed] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const locked = pending || Boolean(retry)
   const dirty = Boolean(draft && source && JSON.stringify(draft) !== JSON.stringify({ title: source.title, description: source.description, definition: source.definition }))
   useWorkspaceEditorStatus({ label: draft?.title || source?.title || "Form", dirty, pending: locked, error: Boolean(error) })
   useEffect(() => { heading.current?.focus() }, [])
+  useEffect(() => {
+    if (saved && !refreshing && document.activeElement === document.body) done.current?.focus()
+  }, [saved, refreshing])
   const dirtyRef = useRef(false); dirtyRef.current = dirty || locked
   useEffect(() => { onDirtyChange?.(dirty || locked) }, [dirty, locked, onDirtyChange])
   useEffect(() => () => { onDirtyChange?.(false) }, [onDirtyChange])
@@ -68,7 +73,11 @@ export function OrganizationFormSourceEditor({ versionId, target, formId, onClos
       setRetry(null); setSaved(true); setDraft(null)
       // Source confirmation stands independently of projection refresh. A failed
       // refresh must never turn a confirmed save into an uncertain mutation.
-      if (onSaved) void Promise.resolve().then(onSaved).then((refreshed) => setRefreshFailed(!refreshed)).catch(() => setRefreshFailed(true))
+      if (onSaved) {
+        setRefreshing(true)
+        void Promise.resolve().then(onSaved).then((refreshed) => setRefreshFailed(!refreshed))
+          .catch(() => setRefreshFailed(true)).finally(() => setRefreshing(false))
+      }
     } catch (failure) {
       const preserve = !(failure instanceof IntakeRequestError) || failure.uncertain || (Boolean(retry) && [401, 403].includes(failure.status))
       setRetry(preserve ? command : null)
@@ -79,7 +88,7 @@ export function OrganizationFormSourceEditor({ versionId, target, formId, onClos
   if (saved) return <section aria-label="Edit form" className="space-y-3 rounded-xl border p-3">
     <p role="status" className="text-sm">Form saved. Published versions are unchanged.</p>
     {refreshFailed && <p role="alert" className="text-sm">The form is saved. Refresh the canvas to see the latest version.</p>}
-    <Button size="lg" color="primary" type="button" className="min-h-11 rounded-xl" onClick={onClose}>Done</Button>
+    <Button ref={done} size="lg" color="primary" type="button" className="min-h-11 rounded-xl" onClick={onClose}>Done</Button>
   </section>
   return <section aria-label="Edit form" className="flex min-w-0 flex-col gap-3 rounded-xl border p-3">
     <h2 ref={heading} tabIndex={-1} className="text-sm font-medium">Edit form</h2>

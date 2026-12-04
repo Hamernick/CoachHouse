@@ -11,7 +11,9 @@ export function searchKnowledge(records: KnowledgeRecord[], query: string, limit
   const terms = [...new Set(query.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean))].slice(0, 12)
   return records.map(record => {
     const title = record.title.toLocaleLowerCase(), text = (record.searchContent ?? record.content).toLocaleLowerCase()
-    const score = terms.reduce((sum, term) => sum + (title.includes(term) ? 8 : 0) + (text.includes(term) ? 1 : 0), 0)
+    const rankingTerms = record.rankingTerms?.toLocaleLowerCase()
+    const score = terms.reduce((sum, term) => sum + (title.includes(term) ? 8 : 0)
+      + (text.includes(term) || rankingTerms?.includes(term) ? 1 : 0), 0)
     const offset = Math.max(0, Math.min(...terms.map(term => text.indexOf(term)).filter(index => index >= 0)) - 80)
     return { ...record, content: (record.searchContent ?? record.content).slice(Number.isFinite(offset) ? offset : 0, (Number.isFinite(offset) ? offset : 0) + 480), score }
   }).filter(record => record.score > 0).sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, limit)

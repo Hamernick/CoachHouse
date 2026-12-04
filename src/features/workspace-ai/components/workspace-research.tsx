@@ -1,4 +1,5 @@
 "use client"
+import { chatPlanWidgetClass, chatPlanWidgetStyle } from "./chat-plan-widget"
 import { useChatRecovery } from "../hooks/use-chat-recovery"
 import { isResearchReply } from "../lib/research-response"
 import { ResearchChatActivity, ResearchChatReply, type ChatActivityStep } from "./research-chat-response"
@@ -8,7 +9,7 @@ import type { ManagedQuestionProjection } from "../managed-conversation-types"
 import { ResearchBoardAddButton } from "./research-board-drop"
 import type { ResearchPlacement } from "../lib/research-placement"
 import { useAiUsageRequest } from "@/features/ai-credits/client"
-import type { ComposerContextReference, ComposerContextItem } from "@/lib/workspace/composer-context"
+import { isNativeDocumentContextItem, type ComposerContextReference, type ComposerContextItem } from "@/lib/workspace/composer-context"
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react"
 import { ResearchPublicOptions } from "./research-public-brief"
 import { useResearchPublicBrief, type ResearchQuote } from "./use-research-public-brief"
@@ -24,7 +25,7 @@ import type { ResearchItemPreview } from "../lib/research-item-preview"
 type Quote = ResearchQuote
 import { applyResearchDraft, createResearchDraft, researchDraftError, validateResearchRecoveryDraft, type ResearchDraft } from "../lib/research-draft"
 import { ResearchDraftEditor } from "./research-draft-editor"
-import { sameResearchDraft } from "../lib/research-draft-checkpoint"
+import { sameResearchDraft, type ResearchDraftCheckpoint } from "../lib/research-draft-checkpoint"
 import { useResearchDraftCheckpoint } from "./use-research-draft-checkpoint"
 import { useResearchDraftAutosave } from "./use-research-draft-autosave"
 import { useResearchNavigationGuard } from "./use-research-navigation-guard"
@@ -41,17 +42,17 @@ export type ResearchComposer = {
   followup?: { id: string; prepare: () => Promise<boolean> }
   pending: boolean; inputDisabled: boolean; submitDisabled: boolean; submit: () => Promise<void>
 }
-type Props = { backgroundReview?: boolean; parentRunId?: string; restoreRunId?: string; autoStart?: boolean; onRunChange?: (id: string, status: string) => void; context?: ComposerContextReference[]; contextDetails?: readonly Pick<ComposerContextItem, "id" | "detail">[]; children?: (composer: ResearchComposer) => ReactNode; target: ResearchTarget; userId: string; planContext?: ResearchPlanContext; stale?: boolean; initialPrompt?: string; onPromptChange?: (prompt: string) => void; onProposal?: (result: ResearchResult, draft?: ResearchDraft, placement?: ResearchPlacement) => Promise<boolean>; onClose: () => void }
-type RunResponse = { run?: unknown; error?: string; failure?: { code?: unknown } }
+type Props = { backgroundReview?: boolean; shownSummary?: string | null; parentRunId?: string; restoreRunId?: string; autoStart?: boolean; onRunChange?: (id: string, status: string) => void; context?: ComposerContextReference[]; contextDetails?: readonly Pick<ComposerContextItem, "id" | "sourceKind">[]; children?: (composer: ResearchComposer) => ReactNode; target: ResearchTarget; userId: string; planContext?: ResearchPlanContext; stale?: boolean; initialPrompt?: string; onPromptChange?: (prompt: string) => void; onProposal?: (result: ResearchResult, draft?: ResearchDraft, placement?: ResearchPlacement) => Promise<boolean>; onClose: () => void }
+type RunResponse = { run?: unknown; checkpoint?: ResearchDraftCheckpoint; error?: string; failure?: { code?: unknown } }
 const scopeIdentity = (target: ResearchTarget) => target.mode === "new_objective" ? `${target.organizationId}:new_objective:${target.canvasId ?? "default"}` : `${target.organizationId}:${target.objectiveId}:${target.plan?.id ?? "new"}${target.proposalId ? `:proposal:${target.proposalId}` : ""}`
 const identity = (target: ResearchTarget) => `${scopeIdentity(target)}:${target.revision}:${target.plan?.revision ?? ""}`
 const initialResearchSkill = (target: ResearchTarget): ResearchRequest["skill"] => target.plan || target.mode === "new_objective" ? "planning" : "research"
 
 export function WorkspaceResearch(props: Props) {
   // A target change owns a new session; late responses cannot reach its state or storage.
-  return <ResearchSession key={`${props.userId}:${identity(props.target)}`} {...props} />
+  return <WorkspaceProposalSession key={`${props.userId}:${identity(props.target)}`} {...props} />
 }
-function ResearchSession({ backgroundReview = false, parentRunId, restoreRunId, autoStart, onRunChange, context, contextDetails, children, target, userId, planContext, stale: targetStale, initialPrompt = "", onPromptChange, onProposal, onClose }: Props) {
+function WorkspaceProposalSession({ backgroundReview = false, shownSummary, parentRunId, restoreRunId, autoStart, onRunChange, context, contextDetails, children, target, userId, planContext, stale: targetStale, initialPrompt = "", onPromptChange, onProposal, onClose }: Props) {
   const { send: sendChat, activity } = useResearchChatStream(userId)
   const [prompt, setPrompt] = useState(initialPrompt), [skill, setSkill] = useState<ResearchRequest["skill"]>(initialResearchSkill(target))
   const [quote, setQuote] = useState<Quote | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false)
@@ -134,6 +135,7 @@ function ResearchSession({ backgroundReview = false, parentRunId, restoreRunId, 
       if (draft && (draft.runId !== expectedRun || draft.base !== JSON.stringify(saved))) {
         fail({ error: "Saved research changed. Discard this preview and reopen it." }); return
       }
+      recovery.restoreWithResult(saved, value.checkpoint)
       setResult(saved); setError(null); setMessage(isResearchReply(saved) ? "" : "Research ready. Review the proposed changes.")
     } else {
       setResult(null)
@@ -236,7 +238,7 @@ function ResearchSession({ backgroundReview = false, parentRunId, restoreRunId, 
     checkingRun.current = expectedRun; setChecking(true)
     setResult(current => children && !stop ? current : null); setReceipt(current => children && !stop ? current : null); setError(null); setFailure(null); setMessage(stop ? "Stopping research…" : "Checking research sources…")
     try {
-      const value = await (stop ? stopWorkspaceResearch(expectedRun, target) : getWorkspaceResearch(expectedRun, target))
+      const value = await (stop ? stopWorkspaceResearch(expectedRun, target) : getWorkspaceResearch(expectedRun, target, backgroundReview && !result))
       if (!alive.current || activeRun.current !== expectedRun || readVersion.current !== version) return
       if ("error" in value) fail(value)
       else if (stop) setMessage("Stop requested. Finishing usage accounting.")
@@ -285,7 +287,12 @@ function ResearchSession({ backgroundReview = false, parentRunId, restoreRunId, 
       setAttempted(true)
       // Freeze the exact retry payload durably before any canonical save attempt.
       const prepared = await prepareReviewedResearchSources({ result, preserveDraft: Boolean(children) || target.mode === "new_objective", draft: draft?.value, saveDraft: recovery.save,
-        applySources: sourceEffects.apply, isCurrent: () => alive.current && activeRun.current === result.runId })
+        applySources: async () => {
+          const ready = await sourceEffects.apply()
+          if (!ready && alive.current && activeRun.current === result.runId)
+            setError("The plan couldn’t be added because a data view could not be confirmed. Retry adding this plan.")
+          return ready
+        }, isCurrent: () => alive.current && activeRun.current === result.runId })
       if (!prepared.ready) return
       if (!alive.current || activeRun.current !== result.runId) return
       const saved = await onProposal(result, prepared.draft, placement)
@@ -327,14 +334,14 @@ function ResearchSession({ backgroundReview = false, parentRunId, restoreRunId, 
   }
   const addDisabled = busy || checking || stale || !validDraft || !recovery.ready || recovery.busy || recovery.uncertain || !hasResearchPlanPayload(preview)
   const canCheck = !failure || researchRecovery[failure].action === "check_status"
-  const panel = <form aria-label={target.mode === "new_objective" ? "Plan a new objective" : target.plan ? "Revise plan with AI" : "Research objective"} inert={Boolean(children) ? checking : undefined} className="particle-ui min-w-0 space-y-3 p-1 text-left [&_button]:touch-manipulation [@media(pointer:coarse)]:[&_button]:min-h-11" onSubmit={event => { event.preventDefault(); void start() }}>
+  const panel = <form {...proposalPanelAppearance(Boolean(children), result, unsavedPreview)} aria-label={target.mode === "new_objective" ? "Plan a new objective" : target.plan ? "Revise plan with AI" : "Research objective"} inert={Boolean(children) ? checking : undefined} onSubmit={event => { event.preventDefault(); void start() }}>
     {!result && <>{!children && <Textarea aria-label="Research request" placeholder={target.mode === "new_objective" ? "What do you want to accomplish?" : target.plan ? "What should change in this plan?" : "What should we find or develop?"} value={prompt} onChange={event => { setPrompt(event.target.value); onPromptChange?.(event.target.value) }} maxLength={2000} required rows={3} disabled={busy || Boolean(runId)} className="rounded-xl px-3 py-2" />}
       {!children && target.mode !== "new_objective" && <ParticleSelect aria-label="Research approach" value={skill} onChange={event => setSkill(event.target.value as ResearchRequest["skill"])} disabled={busy || Boolean(runId)}><option value="research">Research</option><option value="partnerships">Find partners &amp; resources</option><option value="planning">Develop the plan</option></ParticleSelect>}
       {nativeContextNotice(quote)}
       <ResearchPublicOptions available={publicAvailable} disabled={busy || Boolean(runId)} quote={quote} embeddingApproved={embeddingApproved} onApproveEmbedding={()=>setApprovedEmbeddingTariff(quote?.tariffVersion ?? null)} publicResearch={publicResearch} hasRun={Boolean(runId)} onChange={(value,awaitingReview)=>void updatePublicResearch(value,awaitingReview)} /></>}
     {showVerifiedPreview(Boolean(preview), stale, checking, Boolean(children)) && <>
       {editing && draft ? <ResearchDraftEditor result={result!} draft={draft.value} disabled={busy || attempted || (recovery.busy && !autosaving) || recovery.uncertain || !recovery.ready} onChange={value => setDraft({ ...draft, value })} />
-        : <><p className="text-sm font-medium">{preview!.title}</p><ResearchReview result={preview!} plan={planContext} compact={Boolean(children)} /></>}
+        : <><p className="text-sm font-medium">{preview!.title}</p><ResearchReview result={preview!} shownSummary={shownSummary} plan={planContext} compact={Boolean(children)} /></>}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <ResearchDraftStatus dirty={dirty} autosaving={autosaving} saved={Boolean(recovery.checkpoint.draft)} attempted={attempted} busy={busy} />
         {draft && dirty && !attempted && <Button color="secondary" type="button" variant="ghost" size="md" disabled={!dirty || !recoverableDraft || busy || recovery.busy || recovery.uncertain || !recovery.ready} onClick={() => void recovery.save(draft.value)}>Save draft</Button>}
@@ -381,7 +388,7 @@ function ResearchSession({ backgroundReview = false, parentRunId, restoreRunId, 
       {!children && !runId && !result && <Button color="primary" type="submit" size="md" disabled={busy || !quote || !embeddingApproved || !prompt.trim() || Boolean(failure && researchRecovery[failure].action === "reopen")}>{target.mode === "new_objective" ? "Generate plan" : "Research"}</Button>}
     </div>
   </form>
-  const quietReview = hideEmptyReview(backgroundReview, result, Boolean(children), Boolean(sidebarUsage), target.mode, [publicAvailable, quote?.embedding, runId, result, error, message, receipt, leaving, checking])
+  const quietReview = hideEmptyReview(backgroundReview && !error, result, Boolean(children), Boolean(sidebarUsage), target.mode, [publicAvailable, quote?.embedding, runId, result, error, message, receipt, leaving, checking])
   const followup = researchFollowupReady({ target, applied, receipt, busy, checking, stale, error, attempted, result, recovery, validDraft })
     ? { id: receipt!.id, prepare: async () => {
       if (working.current || checkingRun.current) return false
@@ -391,6 +398,15 @@ function ResearchSession({ backgroundReview = false, parentRunId, restoreRunId, 
   const questionPanel = renderQuestionPanel({ question: pendingQuestion, runId, target, userId, onResponse: respondToQuestion,
     onRefreshRun: async () => { await recover(false, runId, true) }, onBusyChange: setQuestionBusy })
   return renderResearchSession({ children, activity, navigationBlocked: [busy, dirty, recovery.uncertain, questionBusy].some(Boolean), followup, panel: questionPanel ?? (hideResearchPanel(quietReview, Boolean(children), checking, Boolean(result)) ? null : replyOrProposal(result, error, panel)), prompt, setPrompt, onPromptChange, busy: questionInputBusy(busy, pendingQuestion), checking, runId, result, stale, quote, embeddingApproved, failure, start })
+}
+
+function proposalPanelAppearance(embedded: boolean, result: ResearchResult | null, unsavedPreview: ResearchResult | null) {
+  const widget = embedded && hasResearchPlanPayload(result ?? unsavedPreview)
+  const layout = widget ? chatPlanWidgetClass : "min-w-0 space-y-3 p-1"
+  return {
+    style: widget ? chatPlanWidgetStyle : undefined,
+    className: `particle-ui text-left [&_button]:touch-manipulation [@media(pointer:coarse)]:[&_button]:min-h-11 ${layout}`,
+  }
 }
 
 function hideEmptyReview(background: boolean, result: ResearchResult | null, embedded: boolean, sidebar: boolean, mode: ResearchTarget["mode"], content: unknown[]) {
@@ -440,8 +456,7 @@ function questionInputBusy(busy: boolean, question: ManagedQuestionProjection | 
 function stagingContextError(quote: Quote, context: ComposerContextReference[] | undefined, details: Props["contextDetails"]) {
   if (quote.billingMode !== "staging_allowance" || !context?.length) return null
   if (!quote.nativeContext) return "Staging chat supports messages without attachments. Remove the attached context and try again."
-  return context.length > quote.nativeContext.maximumSources || context.some(reference => !/^document:[\w-]+$/.test(reference.id)
-    || ["Google Drive", "Uploaded file"].includes(details?.find(item => item.id === reference.id)?.detail ?? ""))
+  return context.length > quote.nativeContext.maximumSources || context.some(reference => !isNativeDocumentContextItem(details?.find(item => item.id === reference.id) ?? reference))
     ? "Select at most one Coach House native document. Uploaded files, Google Drive and other context are not supported." : null
 }
 

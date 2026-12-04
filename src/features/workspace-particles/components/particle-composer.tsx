@@ -112,8 +112,8 @@ export function ParticleComposer({
       setHint(parsedCommand.error)
       return
     }
-    const { type, title } = parsedCommand.value
-    if (await onCreate(type, title)) {
+    const { type, title: particleTitle } = parsedCommand.value
+    if (await onCreate(type, particleTitle)) {
       setInput("")
       setHint(null)
       onBrowse?.("", false)

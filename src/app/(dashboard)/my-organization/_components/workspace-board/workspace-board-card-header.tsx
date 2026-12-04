@@ -1,7 +1,8 @@
 "use client"
 
 import Link from "next/link"
-import type { MouseEvent, ReactNode } from "react"
+import { useContext, type MouseEvent, type ReactNode } from "react"
+import { WorkspaceBoardCanvasChrome, WorkspaceBoardCanvasHeader } from "./workspace-board-canvas-header"
 import CheckIcon from "lucide-react/dist/esm/icons/check"
 import ExpandIcon from "lucide-react/dist/esm/icons/expand"
 import Maximize2Icon from "lucide-react/dist/esm/icons/maximize-2"
@@ -76,6 +77,7 @@ export function WorkspaceBoardCardHeader({
   surface = "frame",
   compact = false,
 }: WorkspaceBoardCardHeaderProps) {
+  const canvasChrome = useContext(WorkspaceBoardCanvasChrome)
   const showCanvasFullscreenAction = Boolean(onToggleCanvasFullscreen)
   const showInlineFullscreenControl =
     showCanvasFullscreenAction && fullscreenControlMode === "inline"
@@ -102,20 +104,16 @@ export function WorkspaceBoardCardHeader({
   const defaultTitleClassName = presentationMode
     ? WORKSPACE_TEXT_STYLES.cardTitleCompact
     : WORKSPACE_TEXT_STYLES.cardTitle
-  const handleEditorLinkClick = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (
-      !onEditorOpen ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    ) {
-      return
-    }
+  const handleEditorLinkClick = (event: MouseEvent<HTMLAnchorElement>) =>
+    handleEditorNavigation(event, onEditorOpen)
 
-    event.preventDefault()
-    onEditorOpen()
-  }
+  if (canvasChrome && !isCanvasFullscreen && !presentationMode) return (
+    <WorkspaceBoardCanvasHeader canEdit={canEdit} editorHref={editorHref} onEditorOpen={onEditorOpen}
+      onToggleCanvasFullscreen={onToggleCanvasFullscreen} menuActions={menuActions}
+      headerMeta={headerMeta} headerAction={headerAction} />
+  )
+
+  if (!showHeaderCopy && !headerMeta && !headerAction && !showDirectEditorLink && !showOverflowMenu && !onToggleCanvasFullscreen) return null
 
   return (
     <Header
@@ -172,6 +170,7 @@ export function WorkspaceBoardCardHeader({
                     </span>
                   ) : null}
                   <span
+                    data-workspace-card-title
                     className={cn(
                       "min-w-0 truncate",
                       surface === "frame" && defaultTitleClassName
@@ -404,4 +403,11 @@ export function WorkspaceBoardCardHeader({
       ) : null}
     </Header>
   )
+}
+
+
+function handleEditorNavigation(event: MouseEvent<HTMLAnchorElement>, onOpen?: () => void) {
+  if (!onOpen || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  onOpen()
 }

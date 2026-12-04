@@ -7,7 +7,6 @@ import {
   resolveWorkspaceCanvasTutorialVisibleCardIds,
 } from "@/features/workspace-canvas-tutorial"
 import { buildAutoLayoutNodesForMode } from "./workspace-board-auto-layout-modes"
-import { buildDefaultWorkspaceConnections } from "./workspace-board-layout"
 import { resolveCardDimensions, roundToSnap } from "./workspace-board-layout-config"
 import type {
   WorkspaceBoardOnboardingFlowState,
@@ -138,26 +137,6 @@ export function buildRestartedWorkspaceTutorialBoardState(
   })
 }
 
-function ensureWorkspaceTutorialCompletionConnections(
-  connections: WorkspaceBoardState["connections"],
-) {
-  const nextConnections = new Map(
-    connections.map((connection) => [
-      `${connection.source}->${connection.target}`,
-      connection,
-    ]),
-  )
-
-  for (const connection of buildDefaultWorkspaceConnections()) {
-    const key = `${connection.source}->${connection.target}`
-    if (!nextConnections.has(key)) {
-      nextConnections.set(key, connection)
-    }
-  }
-
-  return Array.from(nextConnections.values())
-}
-
 const WORKSPACE_TUTORIAL_COMPLETION_LEFT_X = 96
 const WORKSPACE_TUTORIAL_COMPLETION_TOP_Y = 192
 const WORKSPACE_TUTORIAL_COMPLETION_COLUMN_GAP = 72
@@ -245,9 +224,7 @@ export function buildCompletedWorkspaceTutorialBoardState(
     !boardState.hiddenCardIds.includes("fiscal-sponsorship")
   const nextHiddenCardIds = buildWorkspaceCanvasTutorialCompletionHiddenCardIds()
     .filter((id) => id !== "fiscal-sponsorship" || !fiscalAlreadyVisible)
-  const nextConnections = ensureWorkspaceTutorialCompletionConnections(
-    boardState.connections,
-  )
+  const nextConnections = boardState.connections
   const compactCompletionNodes = boardState.nodes.map((node) =>
     node.id === "accelerator" && node.size === "lg"
       ? { ...node, size: "sm" as const }

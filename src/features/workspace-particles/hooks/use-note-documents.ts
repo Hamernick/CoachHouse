@@ -4,13 +4,11 @@ import { useEffect } from "react"
 import { z } from "zod"
 import { noteDocumentSchema } from "../lib/particle-notes"
 import { NOTES_CHANGED_EVENT } from "@/lib/modules/notes-events"
-import { documentLibraryUrl, useDocumentLibraryRead, type DocumentLibraryScope } from "@/components/organization/org-profile-card/tabs/documents-tab/hooks/use-document-library-read"
+import { type DocumentListReader, documentLibraryUrl, useDocumentLibraryRead, type DocumentLibraryScope } from "@/components/organization/org-profile-card/tabs/documents-tab/hooks/use-document-library-read"
 
 const responseSchema = z.object({ notes: z.array(noteDocumentSchema) })
-async function readNotes(signal: AbortSignal, scope: DocumentLibraryScope) {
-  const response = await fetch(documentLibraryUrl("/api/account/workspace-notes", scope), { cache: "no-store", signal })
-  if (!response.ok) throw new Error("Unable to load notes.")
-  return responseSchema.parse(await response.json())
+async function readNotes(readList: DocumentListReader, scope: DocumentLibraryScope) {
+  return readList(documentLibraryUrl("/api/account/workspace-notes", scope), responseSchema.parse)
 }
 
 export function useNoteDocuments(scope: DocumentLibraryScope) {

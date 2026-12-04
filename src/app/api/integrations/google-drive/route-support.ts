@@ -1,3 +1,4 @@
+import { documentListResponse } from "@/lib/organization/document-list-response"
 import { randomUUID } from "node:crypto"
 import { NextResponse } from "next/server"
 import { logger } from "@/lib/logger"
@@ -11,7 +12,8 @@ export function googleDriveJson(
   body: Record<string, unknown>,
   status: number,
   requestId: string,
-  capability: string
+  capability: string,
+  listRequest?: Request,
 ) {
   logger[status < 400 ? "info" : "warn"]("google_drive_result", {
     capability,
@@ -19,6 +21,7 @@ export function googleDriveJson(
     requestId,
     status,
   })
+  if (listRequest && status === 200) return documentListResponse(listRequest, body, { "x-request-id": requestId })
   return NextResponse.json(body, {
     status,
     headers: { "cache-control": "no-store", "x-request-id": requestId },

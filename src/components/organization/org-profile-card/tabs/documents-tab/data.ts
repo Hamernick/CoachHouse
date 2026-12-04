@@ -196,7 +196,10 @@ export function buildDocumentsRoadmapSections({
     .filter((section) => isDocumentsSectionVisible(section.id))
     .map((section) => ({
       content: section.content,
-      driveSource: section.driveSource,
+      ...(section.emailRecipients ? { emailRecipients: section.emailRecipients } : {}),
+      ...(section.particleKind ? { particleKind: section.particleKind } : {}),
+      budgetRows: section.budgetRows,
+      driveSource: section.documentSource === "editor" ? null : section.driveSource,
       documentSource: section.documentSource,
       hasContent:
         Boolean(

@@ -3,6 +3,7 @@
 @import "@maily-to/core/style.css";
 @import "../components/scroll-reveal.css";
 @import "../components/gradual-blur.css";
+@import "../components/glass/glass.css";
 
 @source "../../node_modules/@openai/apps-sdk-ui/dist/es";
 @particle-ui-foundation;
@@ -541,6 +542,10 @@ html body:has([data-public-home-landing]) {
   height: 100%;
 }
 
+[data-workspace-external-title] [data-workspace-card-title] {
+  display: none;
+}
+
 /* Canvas headers omit the decorative type slot; shared library previews retain it. */
 .workspace-flow .react-flow__node [data-particle-header-icon] {
   display: none;
@@ -556,7 +561,8 @@ html body:has([data-public-home-landing]) {
     pointer-events: none;
   }
 
-  [data-workspace-canvas-chat] [data-workspace-chat-session] > :not([data-chat-welcome], [aria-hidden="true"]),
+  [data-workspace-canvas-chat] [data-workspace-chat-session] > :not([data-workspace-chat-frame], [data-chat-welcome], [aria-hidden="true"]),
+  [data-workspace-canvas-chat] [data-chat-transcript-layer]:not([inert]) > :not([data-chat-welcome]),
   [data-workspace-canvas-chat] [data-workspace-document-assistance] {
     pointer-events: auto;
   }
@@ -711,6 +717,15 @@ body[style*="pointer-events: none"] .workspace-flow * {
   .workspace-ontology-layout-edge
   .workspace-ontology-edge-presence[data-transition-phase="stable"] {
   opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .react-flow__node.workspace-group-reordering { transition: transform 140ms ease-out; }
+}
+
+/* Keep the active Table's external buttons above neighboring canvas nodes. */
+.workspace-flow .react-flow__node:has([data-particle-frame][data-particle-kind="data_view"]):is(:hover, :focus-within) {
+  z-index: 1001 !important;
 }
 
 .workspace-flow .react-flow__node:focus-visible [data-workspace-card],
@@ -1102,12 +1117,106 @@ html:has([data-public-home-flat-surfaces]) body *::after {
     backdrop-filter: blur(24px);
   }
 }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  [data-canvas-particle-group] > [data-slot="glass"] {
+    background: var(--muted);
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
 /* Shared opaque material for the persistent canvas controls. */
 .canvas-planning-material {
   --canvas-planning-background: color-mix(in srgb, var(--muted) 95%, var(--foreground));
   --canvas-overlay-solid: light-dark(#fff, var(--canvas-planning-background));
   --canvas-overlay-tint: light-dark(#fff, var(--canvas-planning-background));
   --canvas-overlay-border: light-dark(rgb(212 212 212 / 0.65), var(--border));
+}
+[data-workspace-team-sidebar] {
+  --background: var(--canvas-overlay-solid);
+}
+[data-workspace-account-frame] {
+  --workspace-canvas-top: max(8px, env(safe-area-inset-top));
+  --workspace-canvas-left: max(8px, env(safe-area-inset-left));
+  --workspace-canvas-right: max(8px, env(safe-area-inset-right));
+  --workspace-canvas-bottom: max(8px, env(safe-area-inset-bottom));
+  --workspace-account-actions-inset: calc(var(--workspace-account-actions-width, 94px) + var(--workspace-canvas-right) + 8px);
+}
+[data-workspace-account-frame]:has([data-workspace-window-maximized="true"], [data-workspace-canvas-drawer-fullscreen="true"]) :is([data-workspace-canvas-account-actions], [data-workspace-team-sidebar]) {
+  display: none;
+}
+@container workspace-account-frame (width < 840px) {
+  [data-workspace-canvas-account-actions] {
+    top: var(--workspace-canvas-top, 8px);
+    right: var(--workspace-canvas-right, 8px);
+  }
+  [data-workspace-team-sidebar] {
+    top: calc(var(--workspace-canvas-top, 8px) + 52px);
+    right: var(--workspace-canvas-right, 8px);
+    bottom: var(--workspace-canvas-bottom, 8px);
+    max-width: calc(100% - var(--workspace-canvas-left, 8px) - var(--workspace-canvas-right, 8px));
+  }
+  [data-workspace-canvas-account-actions] button,
+  [data-workspace-canvas-menu][aria-expanded="false"] {
+    width: 44px;
+    height: 44px;
+  }
+  [data-workspace-team-trigger] {
+    position: relative;
+    justify-content: center;
+    padding-inline: 0;
+    gap: 0;
+  }
+  [data-team-avatars] > :not(:first-child) { display: none; }
+}
+@container workspace-canvas (width < 840px) {
+  [data-workspace-canvas-utilities] {
+    position: absolute;
+    top: calc(var(--workspace-canvas-top, 8px) + 60px);
+    right: var(--workspace-canvas-right, 8px);
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+  }
+  [data-workspace-canvas-utilities] [data-workspace-canvas-viewport-controls] { position: static; }
+  [data-workspace-canvas-utilities] [data-workspace-canvas-viewport-controls] > div {
+    flex-direction: row;
+    padding: 1px;
+  }
+  [data-workspace-mobile-shortcuts] { display: block; }
+  [data-workspace-desktop-shortcuts] { display: none; }
+  [data-workspace-chat-docked] {
+    /* Active content windows take the space between the top row and composer. */
+    --workspace-top-row: calc(var(--workspace-canvas-top, 8px) + 44px + 8px);
+    --workspace-disclosure-height: 0px;
+    --workspace-chat-panel-height: clamp(0px, calc(var(--workspace-visible-height, 100dvh) - var(--workspace-top-row) - var(--workspace-canvas-bottom, 8px) - var(--workspace-composer-height, 150px) - var(--workspace-disclosure-height) - 12px), 34rem);
+    bottom: max(var(--workspace-canvas-bottom, 8px), calc(var(--workspace-covered-bottom, 0px) + 8px));
+    left: var(--workspace-canvas-left, 8px);
+    right: var(--workspace-canvas-right, 8px);
+    width: auto;
+    max-width: 40rem;
+  }
+  [data-workspace-chat-docked]:has([data-chatkit-disclosure], [data-chat-disclosure-placeholder]) { --workspace-disclosure-height: 52px; }
+  [data-composer-context-bar] { flex-wrap: wrap; }
+  .workspace-layout-surface:has(
+    [data-workspace-chat-docked] [data-workspace-chat-panel-host]:not([hidden]),
+    [data-workspace-chat-docked] [data-chatkit-disclosure][aria-expanded="true"],
+    [data-workspace-chat-docked] [data-setup-guide-tab="tasks"][aria-expanded="true"]
+  ) [data-workspace-canvas-utilities] { visibility: hidden; }
+  .workspace-layout-surface:has([data-workspace-particle-navigation][data-state="open"],
+    [data-workspace-content-window][aria-hidden="false"]) [data-workspace-chat-docked],
+  [data-workspace-account-frame]:has([data-workspace-team-sidebar]:not([hidden])) [data-workspace-canvas-overlay-drawer],
+  [data-workspace-account-frame]:has([data-workspace-team-sidebar]:not([hidden])) [data-workspace-canvas-utilities] {
+    visibility: hidden;
+  }
+  .workspace-layout-surface:has(
+    [data-workspace-particle-navigation][data-state="open"],
+    [data-workspace-content-window][aria-hidden="false"],
+    [data-workspace-canvas-drawer-fullscreen="true"]) [data-workspace-canvas-utilities] {
+    visibility: hidden;
+  }
 }
 .workspace-loading-surface {
   background-image: radial-gradient(circle, var(--border) 1px, transparent 1px);
@@ -1136,7 +1245,18 @@ html:has([data-public-home-flat-surfaces]) body *::after {
 
 /* Suspend blur while dragging and let each surface keep its own background. */
 @media (forced-colors: none) {
+  :where(.workspace-layout-surface:has(.workspace-flow .react-flow__node.dragging)) [data-canvas-particle-group] > [data-slot="glass"] {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
   :where(.workspace-layout-surface:has(.workspace-flow .react-flow__node.dragging)) .canvas-glass {
+    background: var(--canvas-overlay-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (width < 48rem) and (forced-colors: none) {
+  .canvas-glass[data-workspace-canvas-overlay-drawer] {
     background: var(--canvas-overlay-solid);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -1162,4 +1282,21 @@ html:has([data-public-home-flat-surfaces]) body *::after {
 /* The streamed route and canvas admission share the same loading surface. */
 body:not(:has([data-workspace-loading], [data-workspace-chat-loading])) [data-workspace-loading-only] {
   display: none;
+}
+
+
+@media (prefers-reduced-motion: no-preference) {
+  .react-flow__node.workspace-files-grid-node {
+    transition: width 150ms ease-out, height 150ms ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-particle-exiting="true"] {
+    animation: workspace-particle-exit 150ms ease-out both;
+  }
+}
+
+@keyframes workspace-particle-exit {
+  to { opacity: 0; scale: 0.97; }
 }

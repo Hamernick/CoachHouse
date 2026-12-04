@@ -130,6 +130,31 @@ describe("direct authorized workspace reads",()=>{
  })
 })
 
+it("finds a permitted plan by its summary, member or approval wording and rechecks its source before disclosure", async () => {
+ const { planKnowledgeRecords } = await import("@/features/workspace-ai/server/knowledge-context-records")
+ const objective = particle(1, "objective"), member = particle(2)
+ if (objective.type !== "objective") throw Error("Objective fixture required")
+ member.title = "Offer evening shifts"
+ objective.data.planning = { plans: [{ id: ID(50), revision: 0, title: "Outreach", summary: "Coordinate volunteers", particleIds: [member.id] }], proposals: [] }
+ const current = { ...context, objective, graph: graph([objective, member]) }
+ const [source] = planKnowledgeRecords(current)
+ const { rankingTerms: _derived, ...oldSource } = source
+ expect(knowledgeFingerprint(source)).toBe(knowledgeFingerprint(oldSource))
+ mocks.context.mockResolvedValue(current)
+ mocks.load.mockResolvedValue([source])
+ for (const query of ["volunteers", "evening shifts", "approved"]) {
+   const tools = createKnowledgeTools(current)
+   const result = await tools.execute("search_workspace", { query, kinds: ["particle"] })
+   expect(result).toMatchObject({ results: [{ id: source.id, title: "Outreach", content: "Accepted" }] })
+   expect(JSON.stringify(result)).not.toMatch(/Coordinate volunteers|Offer evening shifts|rankingTerms/)
+   expect(tools.sources.get(source.id)?.revision).toBe(source.revision)
+ }
+ mocks.load.mockImplementation(async (_kind, _query, exact) => exact ? [] : [source])
+ const revoked = createKnowledgeTools(current)
+ await expect(revoked.execute("search_workspace", { query: "approved", kinds: ["particle"] })).rejects.toThrow()
+ expect(revoked.sources.size).toBe(0)
+})
+
 it("reads selected-plan members without rediscovery and binds only used baseline evidence",async()=>{
  const objective=particle(1,"objective"), member=particle(2), other=particle(3)
  if(objective.type!=="objective")throw Error()

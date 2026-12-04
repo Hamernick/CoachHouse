@@ -1,3 +1,4 @@
+import { dashboardWidgetIdSchema } from "../dashboard-widgets"
 import { z } from "zod"
 import { workspaceToolIdSchema } from "./workspace-tool-contract"
 import type { Particle, ParticleGraph, ParticlePosition } from "../types"
@@ -13,6 +14,7 @@ export const particleDragSchema = z.discriminatedUnion("kind", [
     workspaceId: z.string().uuid(),
     id: z.string().uuid(),
   }),
+  z.strictObject({ kind: z.literal("dashboard"), workspaceId: z.string().uuid(), id: dashboardWidgetIdSchema }),
   z.strictObject({
     kind: z.literal("tool"),
     workspaceId: z.string().uuid(),
@@ -44,6 +46,7 @@ export function placeParticle(
   return {
     ...particle,
     canvasHidden: !visible,
+    ...(particle.type === "objective" && { canvasPinned: visible }),
     ...(visible && position && !particle.locked
       ? { position, positionMode: "manual" as const }
       : {}),

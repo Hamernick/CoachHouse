@@ -1,5 +1,9 @@
 "use client"
 
+import { WORKSPACE_PARTICLE_CHROME } from "@/components/workspace/workspace-particle-chrome"
+import { useContext } from "react"
+import { WorkspaceBoardCanvasChrome } from "./workspace-board-canvas-header"
+
 import {
   Frame,
   FrameBody,
@@ -42,12 +46,15 @@ export function WorkspaceBoardCardFrame({
   fullscreenControlMode = "overflow",
   children,
 }: WorkspaceCardFrameProps) {
+  const canvasChrome = useContext(WorkspaceBoardCanvasChrome)
   const canvasShellStyle = resolveWorkspaceCardCanvasShellStyle({
     size,
     cardId,
     isCanvasFullscreen,
   })
+  const particle = Boolean(canvasChrome) && !isCanvasFullscreen
   const showHeader =
+    Boolean(canvasChrome) ||
     cardId !== "accelerator" ||
     !hideTitle ||
     !hideSubtitle ||
@@ -63,15 +70,16 @@ export function WorkspaceBoardCardFrame({
     <Frame
       data-workspace-card={cardId}
       style={canvasShellStyle}
-      className={resolveWorkspaceCardCanvasShellClassName({
+      className={cn(particle && [WORKSPACE_PARTICLE_CHROME.corner, WORKSPACE_PARTICLE_CHROME.frameInset], resolveWorkspaceCardCanvasShellClassName({
         size,
         cardId,
         isCanvasFullscreen,
-      })}
+      }))}
     >
       <FramePanel
         className={cn(
           "border-border/70 bg-card flex min-h-0 min-w-0 flex-1 flex-col overflow-visible p-0",
+          particle && [WORKSPACE_PARTICLE_CHROME.insetCorner, "before:rounded-[inherit]"],
           tone === "accelerator" &&
             "shadow-[0_14px_36px_-30px_rgba(15,23,42,0.18)]"
         )}

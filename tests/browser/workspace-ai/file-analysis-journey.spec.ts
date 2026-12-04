@@ -1,17 +1,21 @@
+import { readFile } from "node:fs/promises"
+import { calculateCsvCategorySummary } from "../../../src/features/workspace-data-views/lib/table-analysis"
+import { serializeCsvCategorySummary } from "../../../src/features/workspace-data-views/lib/table-csv"
 import { expect, test } from "@playwright/test"
 import { uploadedCsvBudgetReply } from "../../../src/features/workspace-ai/lib/uploaded-csv-budget"
 import { creditOrg } from "./credit-actions"
 import { startHistoryDatabase } from "./managed-chat-history-database"
 
-test("analyzes a private uploaded budget and reopens one saved result", async ({ page }) => {
+for (const grouped of [false, true]) test(`analyzes a private uploaded budget as ${grouped ? "a category chart, table and CSV" : "a single total"} and reopens it`, async ({ page }, testInfo) => {
   const database = await startHistoryDatabase([], { privateAttachments: true })
   const file = {
     name: "campaign-budget.csv",
     content: "Category,USD\nOutreach,350.01\nMaterials,800.50\nOutreach,245.02\nTravel,200\nOutreach,275\n",
   }
-  const question = "What is the total outreach amount in the attached budget?"
-  const expected = "Outreach total: $870.03."
-  const evidence = [[2, "Outreach,350.01"], [4, "Outreach,245.02"], [6, "Outreach,275"]] as const
+  const question = grouped ? "Show spending by category as a table and chart with a downloadable CSV." : "What is the total outreach amount in the attached budget?"
+  const expected = grouped ? "1870.53" : "Outreach total: $870.03."
+  const evidence = (grouped ? [[2, "Outreach,350.01"], [3, "Materials,800.50"], [4, "Outreach,245.02"], [5, "Travel,200"], [6, "Outreach,275"]]
+    : [[2, "Outreach,350.01"], [4, "Outreach,245.02"], [6, "Outreach,275"]]) as [number, string][]
   const uploads: { run: string; reference: { id: string; revision: string } }[] = []
   const sends: string[] = []
   try {
@@ -41,6 +45,16 @@ test("analyzes a private uploaded budget and reopens one saved result", async ({
       uploads.push({ run, reference: receipt.reference })
       return route.fulfill({ json: receipt })
     })
+    await page.route("**/api/workspace-ai/attachments?**", async route => {
+      const run = new URL(route.request().url()).searchParams.get("runId") ?? ""
+      try {
+        const history = database.read(run)
+        if (!("turns" in history) || !history.turns?.some(turn => turn.id === run)) throw new Error("Unavailable")
+        const { content } = database.attachment(run, { reference: uploads[0].reference })
+        return route.fulfill({ contentType: "text/csv; charset=utf-8", headers: { "Content-Disposition": 'attachment; filename="campaign-budget-by-category.csv"' },
+          body: serializeCsvCategorySummary(calculateCsvCategorySummary(content)) })
+      } catch { return route.fulfill({ status: 404 }) }
+    })
     await page.route("**/api/workspace-ai/chatkit", route => {
       const request = route.request()
       const { type, params } = request.postDataJSON()
@@ -53,7 +67,7 @@ test("analyzes a private uploaded budget and reopens one saved result", async ({
       expect(params.input.attachments).toEqual([uploads[0].reference])
       const attachedText = database.attachment(run, { reference: params.input.attachments[0] })
       // Use the application calculation on the bytes returned by the attachment RPC.
-      const reply = uploadedCsvBudgetReply(question, attachedText)
+      const reply = uploadedCsvBudgetReply(question, attachedText, uploads[0].reference)
       if (!reply) throw new Error("The application did not recognize the uploaded budget question")
       database.create(run, JSON.stringify({ message: question, attachedText }), reply)
       sends.push(run)
@@ -67,6 +81,7 @@ test("analyzes a private uploaded budget and reopens one saved result", async ({
     await composer.locator("input[type=file]").setInputFiles({
       name: file.name, mimeType: "text/csv", buffer: Buffer.from(file.content),
     })
+    await composer.getByRole("button", { name: "Ask about file" }).click()
     await expect(composer.getByRole("button", { name: `Remove ${file.name}` })).toBeVisible()
     await editor.fill(question)
     const send = composer.getByRole("button", { name: "Send message" })
@@ -92,6 +107,23 @@ test("analyzes a private uploaded budget and reopens one saved result", async ({
     await expect(transcript.getByText(expected, { exact: true })).toBeVisible()
     await expect(transcript.locator(":scope > [role=listitem]")).toHaveCount(1)
     await expect(transcript.getByText(question)).toBeVisible()
+    if (grouped) {
+      await expect(transcript.getByRole("table", { name: "USD totals by category" })).toBeVisible()
+      const chart = transcript.getByRole("figure", { name: "USD by category" })
+      await expect(chart.locator(".recharts-bar-rectangles path").first()).toBeVisible()
+      const chartBounds = await chart.boundingBox()
+      const highestTick = await chart.getByText("1000", { exact: true }).boundingBox()
+      expect(highestTick!.x).toBeGreaterThanOrEqual(chartBounds!.x)
+      await transcript.getByRole("region", { name: "Spending by category" }).screenshot({ path: testInfo.outputPath("category-summary.png") })
+      const link = transcript.getByRole("link", { name: "Download CSV" })
+      const download = page.waitForEvent("download")
+      await link.click()
+      const saved = await download
+      expect(saved.suggestedFilename()).toBe("campaign-budget-by-category.csv")
+      const path = await saved.path()
+      if (!path) throw new Error("The browser did not save a CSV")
+      expect(await readFile(path, "utf8")).toBe('\ufeff"Category","USD","Source rows"\r\n"Outreach",870.03,"2, 4, 6"\r\n"Materials",800.50,"3"\r\n"Travel",200.00,"5"\r\n"Total",1870.53,""\r\n')
+    }
     const attachment = transcript.locator("details").filter({ has: page.locator("summary").filter({ hasText: file.name }) })
     await expect(attachment).toHaveJSProperty("open", false)
     for (const [row, original] of evidence) {

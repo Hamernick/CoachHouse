@@ -163,6 +163,6 @@ export async function verifyCoreDocumentFolderAuthority({sql,file,migration,race
  assert.equal(search('restrictedneedle'),'1','Published unbound narrative remains searchable')
  sql(`update organizations set is_public=false where user_id='${org}';`)
  assert.deepEqual(batch(),[]);assert.equal(search('restrictedneedle'),'0')
- verifyWorkspaceAiSourceContext({sql,migration,org,viewer,project,folder,canvas,identity})
+ verifyWorkspaceAiSourceContext({sql,migration,org,viewer,project,folder,canvas,identity,readFile:file})
  console.log('Passed: core folder read/commit/profile/history/session/presence authority; legacy aliases, keyed/duplicate sections, owner retention, raw RLS, team/workspace capability intersection, actor/ACL six write/revocation races, public section/lineage veto, closure/publication revocation and two publication races. Controlled prerequisite schema; no private activation.')
 }

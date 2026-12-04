@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react"
 
 import { createClient } from "@/lib/supabase/client"
 
+import { onlineWorkspaceMembers, workspacePresenceKeys, type WorkspaceMemberPresence } from "./workspace-member-presence"
+
 const useThrottleCallback = <Params extends unknown[], Return>(
   callback: (...args: Params) => Return,
   delay: number,
@@ -92,11 +94,13 @@ export const useRealtimeCursors = ({
   roomName,
   username,
   throttleMs,
+  memberPresence,
   suspendPublishing = false,
 }: {
   roomName: string
   username: string
   throttleMs: number
+  memberPresence?: WorkspaceMemberPresence
   suspendPublishing?: boolean
 }) => {
   const [color] = useState(generateColor)
@@ -175,7 +179,19 @@ export const useRealtimeCursors = ({
       }),
     )
 
+    let disposed = false
+    let subscribed = false
+    let generation = 0
+    let keys = new Map<string, string>()
+    const roster = memberPresence ? workspacePresenceKeys(safeRoomName, memberPresence.memberIds) : null
+    const syncPresence = () => {
+      if (!disposed && subscribed && memberPresence) {
+        memberPresence.onChange(onlineWorkspaceMembers(keys, channel.presenceState<{ memberKey?: string }>()))
+      }
+    }
+
     channel
+      .on("presence", { event: "sync" }, syncPresence)
       .on("presence", { event: "leave" }, (event: { leftPresences: Array<{ key: string }> }) => {
         for (const presence of event.leftPresences) {
           setCursors((previous) => {
@@ -187,7 +203,7 @@ export const useRealtimeCursors = ({
         }
       })
       .on("presence", { event: "join" }, () => {
-        if (!payloadRef.current) return
+        if (suspendPublishing || !payloadRef.current) return
         channelRef.current?.send({
           type: "broadcast",
           event: EVENT_NAME,
@@ -202,18 +218,27 @@ export const useRealtimeCursors = ({
         }))
       })
       .subscribe(async (status: string) => {
+        if (disposed) return
+        const attempt = ++generation
         const nextConnectionState = resolveRealtimeCursorConnectionState({
           networkAvailable,
           subscribeStatus: status,
         })
 
-        if (nextConnectionState === "live") {
-          await channel.track({ key: userId })
+        subscribed = nextConnectionState === "live"
+        if (subscribed) {
+          if (roster) keys = await roster
+          if (disposed || attempt !== generation) return
+          const memberKey = !suspendPublishing && memberPresence ? keys.get(memberPresence.viewerId) : undefined
           channelRef.current = channel
+          await channel.track({ key: userId, ...(memberKey && { memberKey }) })
+          if (disposed || attempt !== generation) return
+          syncPresence()
           setConnectionState(nextConnectionState)
           return
         }
 
+        memberPresence?.onChange(new Set())
         if (nextConnectionState === "degraded") {
           setConnectionState(nextConnectionState)
           setCursors({})
@@ -225,12 +250,14 @@ export const useRealtimeCursors = ({
       })
 
     return () => {
+      disposed = true
+      memberPresence?.onChange(new Set())
       void channel.unsubscribe()
       channelRef.current = null
       setCursors({})
       setConnectionState("connecting")
     }
-  }, [networkAvailable, safeRoomName, userId])
+  }, [memberPresence, networkAvailable, safeRoomName, suspendPublishing, userId])
 
   useEffect(() => {
     const timer = window.setInterval(() => {

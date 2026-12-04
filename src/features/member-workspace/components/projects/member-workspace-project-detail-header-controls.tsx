@@ -254,7 +254,7 @@ export function MembersAssignmentMenu({
                 onCheckedChange={() => togglePerson(person.name)}
                 onSelect={(event) => event.preventDefault()}
               >
-                <Avatar className="size-6">
+                <Avatar presenceKey={`user:${person.id}`} className="size-6">
                   {person.avatarUrl ? (
                     <AvatarImage src={person.avatarUrl} alt="" />
                   ) : null}
@@ -314,7 +314,7 @@ export function MembersAssignmentMenu({
                       updateNames([person.name])
                     }}
                   >
-                    <Avatar className="size-6">
+                    <Avatar presenceKey={`user:${person.id}`} className="size-6">
                       {person.avatarUrl ? (
                         <AvatarImage src={person.avatarUrl} alt="" />
                       ) : null}

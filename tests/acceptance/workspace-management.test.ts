@@ -25,12 +25,21 @@ const A = "10000000-0000-4000-8000-000000000002"
 const B = "10000000-0000-4000-8000-000000000003"
 const NOW = "2026-10-19T20:00:00.000Z"
 const create = (id = A, name = "Planning") => ({ kind: "create" as const, orgId: ORG, id, name })
+function rpcRequest<A extends unknown[], T>(run: (...args: A) => Promise<T>) {
+  return vi.fn((...args: A) => {
+    const request = run(...args)
+    return Object.assign(request, { setHeader: (name: string, value: string) => {
+      expect([name, value]).toEqual(["x-coach-house-board-write", "particle-compiler-v1"])
+      return request
+    } })
+  })
+}
 function database(initial: Json = {}) {
   let state = initial
   let revision = 1
   let conflict: (() => void) | undefined
   const writes: Array<Record<string, unknown>> = []
-  const client = { rpc: vi.fn(async (name: string, args?: { p_expected_revision: string; p_expected_state: Json; p_state: Json }) => {
+  const client = { rpc: rpcRequest(async (name: string, args?: { p_expected_revision: string; p_expected_state: Json; p_state: Json }) => {
     if (name === "read_workspace_canvas_projection") return { data: { state }, error: null }
     if (name !== "commit_workspace_board") return { data: 1, error: null }
     if (conflict) { const run = conflict; conflict = undefined; run(); revision++ }
@@ -132,6 +141,7 @@ describe("named organization workspaces", () => {
   it("retries a named board write against fresh sibling changes", async () => {
     let root = changeWorkspaceCatalog({ particleGraph: { main: true } }, create(), NOW)
     const db = database(root)
+    mocks.admin.mockReturnValue(db.client)
     db.race(() => { root = changeWorkspaceCatalog(db.read(), create(B, "Concurrent"), NOW); db.change(root) })
     const result = await persistWorkspaceBoardState({ orgId: ORG, workspaceCanvasId: A, userId: B, supabase: db.client,
       buildState: (stored) => ({ ...normalizeWorkspaceBoardState(stored), preset: "calendar-focused" }),
@@ -171,7 +181,7 @@ describe("named organization workspaces", () => {
 
 
 describe("starting workspace lifecycle", () => {
-  const removeRoot = { kind: "delete" as const, orgId: ORG, id: null, previousName: "Build" }
+  const legacyEmpty = { workspaceCatalog: { version: 1, defaultName: "Build", defaultDeleted: true, entries: [] } }
   it("starts with four ordered presets and persists them on first save", () => {
     const initial = summarizeWorkspaces(undefined)
     expect(initial.map(({ name }) => name)).toEqual(["Build", "Board", "Communications", "Finance"])
@@ -187,7 +197,7 @@ describe("starting workspace lifecycle", () => {
   it("persists all four starters when a preset is the first canvas edited", async () => {
     const boardId = summarizeWorkspaces(undefined)[1].id!
     let inserted: { org_id: string; state: Json; updated_by: string | null } | undefined
-    const client = { rpc: vi.fn(async (_name: string, args: { p_org_id: string; p_actor_id: string; p_expected_state: Json; p_expected_revision: string | null; p_state: Json }) => {
+    const client = { rpc: rpcRequest(async (_name: string, args: { p_org_id: string; p_actor_id: string; p_expected_state: Json; p_expected_revision: string | null; p_state: Json }) => {
       if (_name === "read_workspace_canvas_projection") return { data: inserted ? { state: inserted.state } : null, error: null }
       expect(args.p_expected_revision).toBeNull(); expect(args.p_expected_state).toBeNull()
       inserted = { org_id: args.p_org_id, updated_by: args.p_actor_id, state: args.p_state }
@@ -201,6 +211,7 @@ describe("starting workspace lifecycle", () => {
       }
       return query
     }) } as unknown as SupabaseClient<Database>
+    mocks.admin.mockReturnValue(client)
     const result = await persistWorkspaceBoardState({ orgId: ORG, workspaceCanvasId: boardId, userId: B, supabase: client,
       buildState: (stored) => normalizeWorkspaceBoardState(stored),
       updateParticleGraph: () => emptyParticleGraph(ORG),
@@ -219,51 +230,33 @@ describe("starting workspace lifecycle", () => {
     const custom = changeWorkspaceCatalog({ nodes: [{ id: "existing" }] }, create(A, "Custom"), NOW)
     expect(summarizeWorkspaces(mergeWorkspaceState(custom, { nodes: [] }))).toEqual(summarizeWorkspaces(custom))
   })
-  it("allows first-save edits in a preset without losing its siblings or recreating deleted presets", () => {
-    const boardId = summarizeWorkspaces(undefined)[1].id!
-    let saved = mergeWorkspaceState(undefined, { particleGraph: { sentinel: "Board content" } }, boardId)
-    expect(selectWorkspaceState(saved, boardId).particleGraph).toEqual({ sentinel: "Board content" })
-    expect(summarizeWorkspaces(saved)).toHaveLength(4)
-    for (const { id, name } of summarizeWorkspaces(saved)) {
-      saved = changeWorkspaceCatalog(saved, { kind: "delete", orgId: ORG, id, previousName: name }, NOW)
-    }
-    expect(summarizeWorkspaces(JSON.parse(JSON.stringify(saved)))).toEqual([])
-    expect(summarizeWorkspaces(changeWorkspaceCatalog(saved, create(A, "Fresh"), NOW))).toEqual([{ id: A, name: "Fresh" }])
+  it.each(summarizeWorkspaces(undefined))("protects starter $name by ID after rename, while custom names remain deletable", async ({ id, name }) => {
+    const renamed = changeWorkspaceCatalog(undefined, { kind: "rename", orgId: ORG, id, previousName: name, name: "Renamed starter" }, NOW)
+    const cmd = { kind: "delete" as const, orgId: ORG, id, previousName: "Renamed starter" }
+    expect(() => changeWorkspaceCatalog(renamed, cmd, NOW)).toThrow(/Starting workspaces cannot be deleted/)
+    const db = database(renamed)
+    mocks.context.mockResolvedValue({ supabase: db.client, activeOrg: { orgId: ORG, role: "owner" }, profileAudience: { isAdmin: false }, user: { id: B } })
+    expect(await saveWorkspaceCommand(cmd)).toEqual({ error: "Starting workspaces cannot be deleted." })
+    expect(db.client.from).not.toHaveBeenCalled()
+    expect(db.writes).toHaveLength(0)
+    const custom = changeWorkspaceCatalog(renamed, create(A, name), NOW)
+    expect(summarizeWorkspaces(changeWorkspaceCatalog(custom, { ...cmd, id: A, previousName: name }, NOW))).toEqual(summarizeWorkspaces(renamed))
   })
-  it("persists an empty catalog without restoring Build or its cards", () => {
-    const root = mergeWorkspaceState({}, { particleGraph: { private: "deleted" } })
-    expect(() => changeWorkspaceCatalog(root, { ...removeRoot, previousName: "Outdated" }, NOW)).toThrow(/changed/)
-    const empty = changeWorkspaceCatalog(root, removeRoot, NOW)
+  it("preserves a previously deleted starting workspace when creating new workspaces", () => {
+    const empty = legacyEmpty
     expect(summarizeWorkspaces(JSON.parse(JSON.stringify(empty)))).toEqual([])
     expect(allWorkspaceStates(empty)).toEqual([])
-    expect(JSON.stringify(empty)).not.toContain("private")
     expect(() => selectWorkspaceState(empty)).toThrow(/not found/)
     expect(() => mergeWorkspaceState(empty, { particleGraph: { restored: true } })).toThrow(/not found/)
-    expect(changeWorkspaceCatalog(empty, removeRoot, NOW)).toEqual(empty)
     expect(() => changeWorkspaceCatalog(empty, { kind: "rename", orgId: ORG, id: null, name: "Revive", previousName: "Build" }, NOW)).toThrow(/not found/)
     const next = changeWorkspaceCatalog(empty, create(A, "Fresh"), NOW)
     expect(summarizeWorkspaces(next)).toEqual([{ id: A, name: "Fresh" }])
     expect(selectWorkspaceState(next, A).particleGraph).toBeUndefined()
   })
-  it("deletes the original independently and keeps sibling content", () => {
-    let root = changeWorkspaceCatalog({}, create(), NOW)
-    root = mergeWorkspaceState(root, { particleGraph: { sibling: true } }, A)
-    const next = changeWorkspaceCatalog(root, removeRoot, NOW)
-    expect(summarizeWorkspaces(next)).toEqual([{ id: A, name: "Planning" }])
-    expect(selectWorkspaceState(next, A).particleGraph).toEqual({ sibling: true })
-  })
-  it("requires the durable database guard before deleting the starting workspace", async () => {
+  it("rejects a stale default-canvas save against a legacy tombstone", async () => {
     const db = database(mergeWorkspaceState({}, {}))
-    mocks.context.mockResolvedValue({ supabase: db.client, activeOrg: { orgId: ORG, role: "owner" }, profileAudience: { isAdmin: false }, user: { id: B } })
-    expect(await saveWorkspaceCommand(removeRoot)).toHaveProperty("error")
-    expect(db.client.from).not.toHaveBeenCalled()
-    vi.mocked(db.client.rpc).mockResolvedValue({ success: true, data: 2, error: null, count: null, status: 200, statusText: "OK" })
-    expect(await saveWorkspaceCommand(removeRoot)).toMatchObject({ ok: true, workspaces: [], id: null })
-    expect(await saveWorkspaceCommand(create())).toMatchObject({ ok: true, workspaces: [{ id: A, name: "Planning" }] })
-  })
-  it("rejects a default-canvas save racing with deletion", async () => {
-    const db = database(mergeWorkspaceState({}, {}))
-    db.race(() => db.change(changeWorkspaceCatalog(db.read(), removeRoot, NOW)))
+    mocks.admin.mockReturnValue(db.client)
+    db.race(() => db.change(legacyEmpty))
     const result = await persistWorkspaceBoardState({ orgId: ORG, userId: B, supabase: db.client,
       buildState: (stored) => normalizeWorkspaceBoardState(stored),
       updateParticleGraph: () => ({ restored: true }),
@@ -286,7 +279,8 @@ it("does not mount an editable canvas when the last workspace is deleted", () =>
   const started = renderToStaticMarkup(createElement(MyOrganizationWorkspaceView, {
     ...props, seed: { ...props.seed, workspaceCatalog: [{ id: null, name: "Build" }] },
   }))
-  expect(started).toContain('data-live-canvas="true"')
+  expect(started).toContain('aria-label="Loading canvas"')
+  expect(started).not.toContain('aria-label="Empty workspace area"')
 })
 
 
@@ -386,11 +380,12 @@ describe("catalog changes on mixed-audience boards", () => {
     expect(db.commits).toHaveLength(1)
   })
   it.each(["source deletion", "parent revocation"])("preserves the board when the atomic commit rejects %s", async () => {
-    const db = restricted(hidden)
+    const original = changeWorkspaceCatalog(hidden, create(), NOW)
+    const db = restricted(original)
     const transport = db.rpc.getMockImplementation()!
     db.rpc.mockImplementationOnce(transport).mockImplementationOnce(async () => ({ data: null, error: { code: "42501", message: "Access revoked" } }))
-    expect(await saveWorkspaceCommand({ kind: "delete", orgId: ORG, id: null, previousName: "Main workspace" })).toHaveProperty("error")
-    expect(db.read()).toEqual(hidden)
+    expect(await saveWorkspaceCommand({ kind: "delete", orgId: ORG, id: A, previousName: "Planning" })).toHaveProperty("error")
+    expect(db.read()).toEqual(original)
     expect(db.commits).toHaveLength(0)
     expect(mocks.revalidate).not.toHaveBeenCalled()
   })

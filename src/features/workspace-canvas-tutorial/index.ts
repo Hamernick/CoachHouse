@@ -1,5 +1,4 @@
 export {
-  WorkspaceCanvasTutorialNode,
   WorkspaceCanvasTutorialPanel,
 } from "./public-components"
 export {

@@ -1,5 +1,6 @@
 "use client"
 
+import { DocumentsLibraryTypeIcon } from "./documents-library-type-icon"
 import { useEffect, useRef, useState } from "react"
 import type {
   PdfPageLike,
@@ -15,10 +16,12 @@ export function DocumentPdfThumbnail({
   url,
   name,
   onError,
+  onReady,
 }: {
   url: string
   name: string
   onError: () => void
+  onReady: () => void
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [ready, setReady] = useState(false)
@@ -53,7 +56,7 @@ export function DocumentPdfThumbnail({
         canvas.height = Math.ceil(viewport.height)
         renderTask = page.render({ canvasContext: context, viewport })
         await renderTask.promise
-        if (!cancelled) setReady(true)
+        if (!cancelled) { setReady(true); onReady() }
       } catch {
         if (!cancelled) onError()
       }
@@ -64,15 +67,18 @@ export function DocumentPdfThumbnail({
       renderTask?.cancel?.()
       void loadingTask?.destroy().catch(() => undefined)
     }
-  }, [onError, url])
+  }, [onError, onReady, url])
 
   return (
+    <>
+    {!ready && <DocumentsLibraryTypeIcon type="pdf" />}
     <canvas
       ref={canvasRef}
       role="img"
       aria-label={`${name} first page`}
       data-preview-ready={ready || undefined}
-      className="h-auto max-h-full w-auto max-w-full rounded-lg object-contain"
+      className={ready ? "h-auto max-h-full w-auto max-w-full rounded-lg object-contain" : "hidden"}
     />
+    </>
   )
 }

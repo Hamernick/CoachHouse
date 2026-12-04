@@ -26,7 +26,6 @@ describe("workspace canvas v2 node builders", () => {
         },
       },
       allowEditing: true,
-      acceleratorStepNodeData: null,
       tutorialNodeData: null,
     } as unknown as Parameters<typeof buildInitialWorkspaceCanvasNodes>[0]
 
@@ -73,7 +72,6 @@ describe("workspace canvas v2 node builders", () => {
       >,
       cardDataLookup: {},
       allowEditing: true,
-      acceleratorStepNodeData: null,
       tutorialNodeData,
     } as unknown as Parameters<typeof buildInitialWorkspaceCanvasNodes>[0]
 

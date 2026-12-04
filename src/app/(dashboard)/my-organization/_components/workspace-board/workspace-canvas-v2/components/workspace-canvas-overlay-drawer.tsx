@@ -3,6 +3,9 @@ import {
   useWorkspaceDrawerGuide,
   useWorkspaceDrawerGuideState,
 } from "./use-workspace-drawer-guide"
+import { createPortal } from "react-dom"
+import { useWorkspaceTeamSidebar } from "../../workspace-team-sidebar"
+import { WorkspacePeoplePanel } from "./workspace-people-panel"
 import type { WorkspaceOverlayDrawerProps } from "./workspace-overlay-drawer-props"
 
 import {
@@ -14,6 +17,7 @@ import {
   type SetStateAction,
 } from "react"
 
+import { WorkspaceChatPanelsProvider } from "./workspace-canvas-top-tabs"
 import { WorkspaceChatPlanning } from "./workspace-chat-planning"
 import { WorkspaceChatDockLoading } from "@/components/workspace/workspace-chat-loading"
 import { WorkspaceDockHost } from "./workspace-dock-host"
@@ -69,18 +73,22 @@ export const WorkspaceCanvasOverlayDrawer = memo(
     particleInspectorTitle,
     particleInspectorMaxWidth,
     particleLibrary,
+    particleNavigation,
     planningSidebar,
     particleComposer,
-    topRailZoom,
+    chatPanels = false,
     particleSelectionId,
     particleSelectionKey,
+    openParticleFullscreen = false,
     onCloseParticleInspector,
   }: WorkspaceOverlayDrawerProps) {
     const { composerRef, composerHeight, composerPeek, chrome, windowDockHeight } =
-      useWorkspaceComposerHeight()
+      useWorkspaceComposerHeight(chatPanels)
     const canvasContainer = useWorkspaceCanvasOverlayDrawerContainer()
     const { height: canvasHeight, width: canvasWidth } =
       useWorkspaceDrawerCanvasSize(canvasContainer)
+    const teamSidebar = useWorkspaceTeamSidebar()
+    const selectTeamSection = teamSidebar?.select
     const guideState = useWorkspaceDrawerGuideState()
     const restoredPreferencesScopeRef = useRef<string | null>(null)
     const [preferencesReady, setPreferencesReady] = useState(false)
@@ -131,7 +139,8 @@ export const WorkspaceCanvasOverlayDrawer = memo(
     const retainOnParticleClear = useWorkspaceParticleDrawerRequest(
       particleSelectionId,
       particleSelectionKey,
-      handleActiveSnapPointChange
+      handleActiveSnapPointChange,
+      openParticleFullscreen
     )
 
     const { handleTabChange, handleTabOpen, leaveParticle } =
@@ -148,8 +157,9 @@ export const WorkspaceCanvasOverlayDrawer = memo(
 
     const { tabIndicator, tabsHeaderRef, tabsListRef } =
       useWorkspaceDataDrawerTabIndicator({ tab, expanded: drawerExpanded })
-    // Keep the organization sidebar clearance; regular windows hug navigation.
-    const dockHeight = particleComposer
+    // On compact canvases a separate content window takes the composer's space.
+    const compactWindow = chatPanels && canvasWidth > 0 && canvasWidth < 840
+    const dockHeight = compactWindow ? 0 : particleComposer
       ? (tab === "organization" && !particleInspector ? composerHeight + 60 : windowDockHeight)
       : chrome.total + composerHeight
     const windowState = useWorkspaceContentWindow({
@@ -161,6 +171,7 @@ export const WorkspaceCanvasOverlayDrawer = memo(
       activeSnapPoint,
       onSnap: handleActiveSnapPointChange,
       leaveParticle,
+      navigationRef: tabsHeaderRef,
       tabsListRef,
     })
     const desktop = Boolean(windowState.geometry)
@@ -213,6 +224,14 @@ export const WorkspaceCanvasOverlayDrawer = memo(
       setSnap: setActiveSnapPoint,
     })
 
+    // Existing People links, saved open panels, and guide steps share the same sidebar.
+    useLayoutEffect(() => {
+      if (preferencesReady && selectTeamSection && drawerExpanded && tab === "people" && !particleSelectionId) {
+        selectTeamSection("people")
+        handleActiveSnapPointChange(WORKSPACE_DATA_DRAWER_COLLAPSED_SNAP_POINT)
+      }
+    }, [preferencesReady, selectTeamSection, drawerExpanded, tab, particleSelectionId, handleActiveSnapPointChange])
+
     const handleAddPeopleToCanvas = useCallback(
       (personIds: string[]) => {
         const added = peopleCanvasActions.add(personIds)
@@ -252,6 +271,14 @@ export const WorkspaceCanvasOverlayDrawer = memo(
     }
 
     return (
+      <WorkspaceChatPanelsProvider enabled={chatPanels} taskLibraryScope={{ organizationId: uiPreferencesScope.orgId, userId: viewerId }} taskScope={JSON.stringify([viewerId, uiPreferencesScope.orgId, uiPreferencesScope.workspaceCanvasId ?? null])} activePanel={drawerExpanded && !particleSelectionId && (tab === "documents" || tab === "tools" || tab === "tasks" || tab === "calendar" || tab === "accelerator") ? tab : null}
+        toggle={panel => tab === panel ? handleTabOpen(panel, true) : handleTabChange(panel)}>
+      {teamSidebar?.peopleHost && createPortal(
+        <WorkspacePeoplePanel people={people} initialSegments={organizationEditorData.peopleSegments}
+          initialTags={organizationEditorData.peopleTags} viewerId={viewerId} uiPreferencesScope={uiPreferencesScope}
+          placedPersonIds={placedPersonIds} canEdit={canEdit} canvasActions={peopleCanvasActions} />,
+        teamSidebar.peopleHost
+      )}
       <WorkspaceDockHost
         floating={Boolean(particleComposer)}
         composerHeight={composerHeight}
@@ -304,11 +331,11 @@ export const WorkspaceCanvasOverlayDrawer = memo(
               key={`${uiPreferencesScope.orgId}:${uiPreferencesScope.viewerId}`}
               windowState={windowState}
               composerMode={Boolean(particleComposer)}
-              topRailZoom={topRailZoom}
               bodyOverride={particleInspector}
               particleInspectorTitle={particleInspectorTitle}
               particleInspectorMaxWidth={particleInspectorMaxWidth}
               particleLibrary={particleLibrary}
+              particleNavigation={particleNavigation}
               planningSidebar={planningSidebar}
               acceleratorHasAccess={acceleratorHasAccess}
               acceleratorInput={acceleratorInput}
@@ -338,7 +365,7 @@ export const WorkspaceCanvasOverlayDrawer = memo(
               viewerId={viewerId}
             />
             {particleComposer ? (
-              <WorkspaceDrawerComposer
+              <WorkspaceDrawerComposer docked={chatPanels}
                 desktop={desktop}
                 composerRef={composerRef}
                 activeSnapPoint={activeSnapPoint}
@@ -350,6 +377,7 @@ export const WorkspaceCanvasOverlayDrawer = memo(
           </div>
         </div>
       </WorkspaceDockHost>
+      </WorkspaceChatPanelsProvider>
     )
   }
 )

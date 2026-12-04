@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { organizationFormLifecycleFixture, formFixtureId as id } from "../fixtures/organization-form-lifecycle"
+import { pageChoice } from "@/features/workspace-sharing/lib/page-editor"
 import { formVersionSchema } from "@/features/organization-forms/lib/form-version"
 import { workspacePageSnapshotSchema } from "@/features/workspace-sharing/lib/page-schema"
 import { bindPageForms, resolvePageFormSources } from "@/features/workspace-sharing/server/page-form-publication"
@@ -121,6 +122,19 @@ describe("selected canonical publication sources", () => {
   const resolve = (graph = sourceGraph(), particleIds = reviewInput.draft.particleIds) => resolvePageFormSources({
     graph, particleIds, organizationId: actor.orgId, actorId: actor.actorId,
   })
+  it("reviews the canonical questions when a linked placement still has an empty form", async () => {
+    const graph = sourceGraph()
+    const placement = graph.particles[0]
+    placement.data.widget.definition = { questions: [] }
+    expect(pageChoice(placement)).toMatchObject({ isForm: true, reason: null })
+    const { graph: reviewed } = await resolve(graph, [placement.id])
+    const form = reviewed.particles.find(item => item.id === placement.id)
+    expect(form?.type === "activity" && form.data.widget?.kind === "form" && form.data.widget.definition)
+      .toEqual(f.shared.source.definition)
+    const { source: _source, sourceRevision: _revision, ...inline } = placement.data.widget
+    expect(pageChoice({ ...placement, data: { ...placement.data, widget: inline } }).reason)
+      .toBe("Add at least one question.")
+  })
   it("hydrates canonical content without mutating board CAS or placement geometry", async () => {
     const graph = sourceGraph(), original = structuredClone(graph)
     const result = await resolve(graph)
@@ -141,6 +155,7 @@ describe("selected canonical publication sources", () => {
   it("refuses foreign sources and missing placements before source disclosure", async () => {
     const graph = sourceGraph()
     graph.particles[0].data.widget.source = { ...f.standalone.reference, organizationId: f.actors.foreignOrganizationId }
+    expect(pageChoice(graph.particles[0]).reason).toBe("This form belongs to a different organization.")
     await expect(resolve(graph, [graph.particles[0].id])).rejects.toMatchObject({ code: "scope" })
     expect(mocks.source).not.toHaveBeenCalled()
     await expect(resolve(sourceGraph(), [id(999)])).rejects.toMatchObject({ code: "conflict" })

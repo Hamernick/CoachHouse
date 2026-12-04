@@ -14,6 +14,7 @@ async function setup(page: Page) {
   const entries = () => [...notes.values()].map(source => ({ id: `organization-note:${source.noteId}`,
     title: source.body.content.split("\n")[0] || "New note", summary: source.body.content.split("\n").slice(1).join("\n"), updatedAt: source.updatedAt,
     source: { kind: "organization_note", organizationId, noteId: source.noteId } }))
+  await page.route("**/api/account/document-folders?**", route => route.fulfill({ json: { canEdit: true, canManage: true, folders: [] } }))
   await page.route("**/api/account/organization-document-library?**", route => {
     const userId = new URL(route.request().url()).searchParams.get("expectedUserId")
     return route.fulfill({ status: state.denied ? 403 : 200, json: { userId, organizationId, canEdit: true, documents: {}, policyEntries: [], policyProgramOptions: [], policyPeopleOptions: [], roadmapSections: [], publicSlug: null } })
@@ -36,6 +37,16 @@ async function setup(page: Page) {
       return route.fulfill({ json: { ok: true, value: { ...value, canEdit: state.canEdit } } })
     }
     if (command.action === "list") return route.fulfill({ json: { ok: true, value: { notes: [], next: null } } })
+    if (command.action === "versions" || command.action === "version") {
+      const versions = [...receipts.values()].map(receipt => receipt.source).filter(source => source.noteId === command.noteId)
+      if (!versions.length) return failure("scope")
+      if (command.action === "version") {
+        const prior = versions.find(source => source.revision === command.revision)
+        return prior ? route.fulfill({ json: { ok: true, value: { organizationId, noteId: command.noteId, revision: prior.revision, body: prior.body } } }) : failure("scope")
+      }
+      const page = versions.map((source, index) => ({ version: index + 1, revision: source.revision, updatedAt: source.updatedAt })).reverse()
+      return route.fulfill({ json: { ok: true, value: { organizationId, noteId: command.noteId, versions: page, next: null } } })
+    }
     if (!state.canEdit) return failure("scope")
     const earlier = receipts.get(command.operationId)
     if (earlier) {
@@ -87,7 +98,7 @@ for (const mobile of [false, true]) test(`native note create/save/reopen preserv
   await card.focus(); await card.press("Enter")
   await expect(input).toHaveText("Garden meeting")
   await expect(input.locator("strong")).toHaveText("Garden meeting")
-  await expect(page.getByRole("button", { name: /Add .* to canvas/ })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: /Add .* to workspace/ })).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   expect(state.createWrites).toBe(1)
 })
@@ -221,4 +232,32 @@ test("lost creation followed by another edit recovers the same current note afte
   expect(state.saveWrites).toBe(0)
   expect(notes.get(original.noteId)?.revision).toBe(revision(50))
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith("workspace:note-create:")).length)).toBe(0)
+})
+
+test("selection assistance in a note dialog remains clickable and saves a reviewable version", async ({ page }) => {
+  const { create, input, notes } = await setup(page)
+  await create()
+  await input.fill("We support neighborhood gardens.")
+  await expect.poll(() => [...notes.values()][0]?.body.content).toBe("We support neighborhood gardens.")
+  await input.evaluate(element => {
+    const text = element.querySelector("p")!.firstChild!
+    const range = document.createRange()
+    const from = text.textContent!.indexOf("neighborhood")
+    range.setStart(text, from)
+    range.setEnd(text, from + "neighborhood".length)
+    const selection = document.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+    document.dispatchEvent(new Event("selectionchange"))
+  })
+  await page.getByRole("button", { name: "Ask for changes" }).click()
+  await page.getByRole("textbox", { name: "Requested changes" }).fill("Use community")
+  await page.getByRole("button", { name: "Generate selection suggestion" }).click()
+  await page.getByRole("button", { name: "Apply", exact: true }).click()
+  await expect.poll(() => [...notes.values()][0]?.body.content).toBe("We support community gardens.")
+  await page.getByRole("button", { name: "Discard selection suggestion" }).click()
+  await page.getByRole("button", { name: "Version history" }).click()
+  const history = page.getByRole("dialog", { name: "Note version history" })
+  await history.getByRole("button", { name: /^Version 2 / }).click()
+  await expect(history.getByRole("article")).toHaveText("We support neighborhood gardens.")
 })

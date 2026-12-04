@@ -1,5 +1,6 @@
 "use client"
 
+import { WORKSPACE_PARTICLE_CHROME } from "@/components/workspace/workspace-particle-chrome"
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
 
 import { useRef, useState, type ReactNode } from "react"
@@ -7,7 +8,7 @@ import ImageIcon from "lucide-react/dist/esm/icons/image"
 import LoaderCircleIcon from "lucide-react/dist/esm/icons/loader-circle"
 
 import { PARTICLE_IMAGE_ACCEPT } from "../lib/particle-image"
-import { PARTICLE_IMAGE_CAPTION_HEIGHT } from "../lib/particle-size"
+import { PARTICLE_CAPTION_HEIGHT } from "../lib/particle-assignment-geometry"
 import { ParticleFrame } from "./particle-frame"
 import { ParticleActionMenu } from "./particle-action-menu"
 import { useParticleSurface } from "./particle-surface"
@@ -68,13 +69,13 @@ export function ParticleImagePlaceholder({
     </>
   )
   return (
-    <ParticleFrame selected={selected} className="gap-0 rounded-[22px] p-0">
+    <ParticleFrame selected={selected} flush>
       {controls && <ParticleActionMenu data={data} selected={selected} />}
       {editorFields && <div className="min-w-0 p-3">{editorFields}</div>}
       <figure {...surface()} className="particle-file-figure workspace-card-drag-handle cursor-grab active:cursor-grabbing">
         <div
           {...surface()}
-          className="particle-file-preview bg-muted/40 text-muted-foreground border-border/60 data-[over=true]:border-ring data-[over=true]:bg-accent relative overflow-hidden rounded-[21px] border border-dashed"
+          className={`particle-file-preview bg-muted/40 text-muted-foreground border-border/60 data-[over=true]:border-ring data-[over=true]:bg-accent relative overflow-hidden ${WORKSPACE_PARTICLE_CHROME.insetCorner} border border-dashed`}
           data-over={hovering}
           style={{ aspectRatio: "16 / 9" }}
           onDragOver={(event) => {
@@ -109,7 +110,7 @@ export function ParticleImagePlaceholder({
               onClick={() => input.current?.click()}
               aria-label="Choose image for this placeholder"
               aria-busy={pending}
-              className="nodrag nopan absolute top-1/2 left-1/2 h-auto min-h-11 w-auto max-w-[calc(100%_-_2rem)] -translate-x-1/2 -translate-y-1/2 flex-col gap-2 rounded-xl px-3 py-2 shadow-none"
+              className="nodrag nopan absolute top-1/2 left-1/2 h-auto min-h-11 w-auto max-w-[calc(100%_-_2rem)] -translate-x-1/2 -translate-y-1/2 flex-col gap-1 rounded-xl px-2 py-2 whitespace-normal shadow-none"
             >
               {content}
             </Button>
@@ -137,8 +138,8 @@ export function ParticleImagePlaceholder({
           {...surface()}
           className="truncate px-3 text-sm font-medium"
           style={{
-            height: PARTICLE_IMAGE_CAPTION_HEIGHT,
-            lineHeight: `${PARTICLE_IMAGE_CAPTION_HEIGHT}px`,
+            height: PARTICLE_CAPTION_HEIGHT,
+            lineHeight: `${PARTICLE_CAPTION_HEIGHT}px`,
           }}
           title={data.particle.title}
         >

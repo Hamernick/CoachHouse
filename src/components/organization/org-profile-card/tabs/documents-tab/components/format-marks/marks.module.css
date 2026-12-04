@@ -1,0 +1,9 @@
+/* Bundled Google Workspace product marks keep private file previews local. */
+.drive, .docs, .sheets {
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
+}
+.drive { background-image: url("./drive.png"); }
+.docs { background-image: url("./docs.png"); }
+.sheets { background-image: url("./sheets.png"); }

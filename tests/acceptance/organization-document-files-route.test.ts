@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/features/document-editing/server", () => ({
   permanentlyPurgeDocument: mocks.purge,
   reconcileAbandonedDocumentStages: vi.fn(),
+  purgeExpiredGeneratedDocuments: vi.fn(),
 }))
 vi.mock("@/lib/organization/document-file-audience", () => ({ filterDocumentFileAudience: mocks.audience }))
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: mocks.deadline, storage: mocks.client().storage }) }))
@@ -44,6 +45,7 @@ import { MAX_BYTES } from "@/lib/organization/document-storage"
 const row = {
   id: "file-1",
   name: "archive.bin",
+  created_by: "org-1",
   mime_type: "application/octet-stream",
   size_bytes: 3,
   storage_path: "org-1/library/archive.bin",
@@ -212,6 +214,22 @@ describe("organization document file routes", () => {
     expect(await response.json()).toMatchObject({ files: [], quota: { usedBytes: 0 } })
     expect(response.headers.get("cache-control")).toContain("no-store")
   })
+  it("reuses an unchanged listing only after checking current file access", async () => {
+    setup({ userId: "org-1" })
+    const url = "http://localhost/api/account/organization-document-files"
+    const initial = await GET(new NextRequest(url))
+    expect((await initial.json()).files[0]).toMatchObject({ isMine: true })
+    const tag = initial.headers.get("etag")
+    expect(tag).toBeTruthy()
+    const reopen = () => GET(new NextRequest(url, { headers: { "If-None-Match": tag! } }))
+    const unchanged = await reopen()
+    expect(unchanged.status).toBe(304)
+    expect(await unchanged.text()).toBe("")
+    mocks.audience.mockResolvedValue([])
+    const revoked = await reopen()
+    expect(revoked.status).toBe(200)
+    expect(await revoked.json()).toMatchObject({ files: [], quota: { usedBytes: 0 } })
+  })
   it("delivers file bytes through the authenticated content address", async () => {
     const calls = setup({ userId: "org-1" })
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("bin", { headers: { "Content-Length": "3" } })))
@@ -292,7 +310,7 @@ describe("organization document file routes", () => {
     expect(calls.upload).toHaveBeenCalledWith(
       expect.stringMatching(/^org-1\/library\//),
       expect.any(Buffer),
-      { contentType: "application/octet-stream" }
+      { contentType: "application/octet-stream", cacheControl: "0" }
     )
   })
   it.each([['42501', 403], ['40001', 409], ['PT409', 409]])('reports folder write denial %s without a server error', async (code, status) => {
@@ -309,7 +327,7 @@ describe("organization document file routes", () => {
     expect(calls.upload).toHaveBeenCalledWith(
       expect.stringMatching(/^org-1\/library\/core\/budget\//),
       expect.any(Buffer),
-      { contentType: "application/octet-stream" }
+      { contentType: "application/octet-stream", cacheControl: "0" }
     )
     const listed = await GET(
       new NextRequest(

@@ -85,3 +85,11 @@ export { formParticleBatchSchema } from "./particle-command"
 export { noteParticleBatchSchema } from "./particle-command"
 export * from "./note-placement"
 export { workspaceFormSourceContract } from "./particle-capability-contract"
+
+export { describeCanvasParticleKind, getCanvasParticleCatalog } from "./canvas-particle-catalog"
+export {
+  canvasParticleBodiesForKind, documentParticleKind, graphParticleKind,
+  isCanvasParticleKind, type CanvasParticleKind, type ParticleBody,
+} from "./canvas-particle-kinds"
+export { prepareParticleContentMutation, readParticleContent } from "./particle-content-operations"
+export { preparePlacedParticleSourceCommand } from "./particle-content-contract"

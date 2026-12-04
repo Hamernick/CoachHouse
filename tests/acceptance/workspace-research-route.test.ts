@@ -196,6 +196,15 @@ describe("default-off managed message route and existing stop action", () => {
   vi.stubEnv("WORKSPACE_AI_CHAT_BACKEND", "managed"); vi.stubEnv("OPENAI_PROJECT_ID", "proj_fixture")
   mocks.context.mockResolvedValue({ user: { id: ID(90) }, canvasId: null, graph: graph(), target: chatTarget })
  }
+ it("quotes and reserves existing-objective research on the scoped wallet while managed chat is selected", async () => {
+  selectManaged()
+  vi.stubEnv("WORKSPACE_AI_ENABLED_ORG_ID", WORKSPACE)
+  mocks.context.mockResolvedValue({ user: { id: ID(90) }, canvasId: null, graph: graph(), objective: particle(1, "objective"), target })
+  expect(await quoteWorkspaceResearch(target)).toMatchObject({ maximumCredits: input.maximumCredits, tariffVersion: input.tariffVersion })
+  await handleWorkspaceResearch(request(input))
+  expect(mocks.reserve).toHaveBeenCalledWith(expect.objectContaining({ organizationId: WORKSPACE, task: "research" }))
+  expect(mocks.managedRun).not.toHaveBeenCalled()
+ })
  it("reads and saves through the scoped question port without a new quote/reservation", async () => {
   selectManaged()
   const projection = { id: ID(50), revision: 1, draftRevision: 2 }
@@ -683,7 +692,7 @@ describe("default-off managed message route and existing stop action", () => {
   expect(mocks.account).not.toHaveBeenCalled()
   expect(mocks.provider).not.toHaveBeenCalled()
  })
- it("quotes an exhausted commercial wallet and rereads its verified refill without starting a run", async () => {
+ it("rejects an arbitrary funded ceiling even when its hash and nonempty evidence match", async () => {
   selectManaged()
   vi.stubEnv("WORKSPACE_AI_MANAGED_CHAT_ENABLED", "1")
   const { configuration } = managedNormalChatDeployment()
@@ -693,10 +702,8 @@ describe("default-off managed message route and existing stop action", () => {
     tariff: { ...configuration.tariff, version: "fixture-paid" },
   }))
   try {
-    mocks.account.mockResolvedValue({ enabled: true, lots: [], history: [] })
-    expect(await quoteWorkspaceResearch(chatTarget)).toMatchObject({ availableCredits: 0, maximumCredits: 10, tariffVersion: "fixture-paid" })
-    mocks.account.mockResolvedValue({ enabled: true, lots: [{ kind: "purchased", credits: 1000, spent: 0, reserved: 0, expiresAt: null }], history: [] })
-    expect(await quoteWorkspaceResearch(chatTarget)).toMatchObject({ availableCredits: 1000, maximumCredits: 10 })
+    expect(await quoteWorkspaceResearch(chatTarget)).toMatchObject({ failure: { code: "provider_exposure_unbounded" } })
+    expect(mocks.account).not.toHaveBeenCalled()
     expect(mocks.managedRun).not.toHaveBeenCalled()
     expect(mocks.reserve).not.toHaveBeenCalled()
   } finally { vi.stubEnv("WORKSPACE_AI_MANAGED_COMMERCIAL_PROFILE", undefined) }
@@ -1338,7 +1345,7 @@ describe("reviewed public brief admission and recovery",()=>{
  it("quotes only the exact reviewed public intent and hashes it into the existing reservation",async()=>{
   const base=mocks.config();mocks.config.mockReturnValue({...base,maxSearchCalls:1,publicResearchAvailable:true})
   expect(await quoteWorkspaceResearch(target,publicResearch)).toMatchObject({maximumCredits:20,publicResearchAvailable:true})
-  expect(mocks.config).toHaveBeenLastCalledWith(publicResearch)
+  expect(mocks.config).toHaveBeenLastCalledWith(publicResearch,target.organizationId)
   await handleWorkspaceResearch(request({...input,publicResearch}))
   expect(mocks.provider.mock.calls[0][0].request.publicResearch).toEqual(publicResearch)
   const first=mocks.reserve.mock.calls[0][0].hash

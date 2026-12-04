@@ -16,6 +16,8 @@ export type OrganizationAccessMember = {
   email: string | null
   role: OrganizationMemberRole
   joinedAt: string | null
+  name?: string | null
+  avatarUrl?: string | null
   isTester?: boolean
 }
 

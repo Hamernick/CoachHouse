@@ -12,10 +12,12 @@ import {
 export function WorkspaceDrawerComposer({
   children,
   desktop = false,
+  docked,
   composerRef,
   activeSnapPoint,
   onSnapChange,
 }: {
+  docked: boolean
   desktop?: boolean
   children: ReactNode
   composerRef: Ref<HTMLDivElement>
@@ -49,7 +51,7 @@ export function WorkspaceDrawerComposer({
         )
       }}
     >
-      <WorkspaceCanvasChat>{children}</WorkspaceCanvasChat>
+      <WorkspaceCanvasChat docked={docked}>{children}</WorkspaceCanvasChat>
     </div>
   )
 }

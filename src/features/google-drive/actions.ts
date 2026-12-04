@@ -1,5 +1,5 @@
 export { requireGoogleDriveContext } from "./server/context"
-export { readRoadmapGoogleDriveContent } from "./server/roadmap-content"
+export { downloadRoadmapDriveFile, readRoadmapGoogleDriveContent } from "./server/roadmap-content"
 export {
   readGoogleSheetRange,
   getSelectedGoogleDriveFile,
@@ -11,6 +11,10 @@ export {
   disconnectGoogleDrive,
   getGoogleDriveConnection,
   getGoogleDriveDocumentThumbnail,
+  downloadForDriveViewer,
   listGoogleDriveDocuments,
   startGoogleDriveConnection,
 } from "./server/service"
+
+export { openFormResponseSheetDestination } from "./server/service"
+export { sheetCopySnapshot } from "./server/reviewed-sheet-copy"

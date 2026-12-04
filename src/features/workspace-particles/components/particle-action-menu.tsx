@@ -7,26 +7,18 @@ import CopyIcon from "lucide-react/dist/esm/icons/copy"
 import LockIcon from "lucide-react/dist/esm/icons/lock"
 import UnlockIcon from "lucide-react/dist/esm/icons/lock-open"
 import MinusIcon from "lucide-react/dist/esm/icons/minus"
-import RulerIcon from "lucide-react/dist/esm/icons/ruler"
 import ShareIcon from "lucide-react/dist/esm/icons/share-2"
 import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubTrigger,
-  DropdownMenuSubContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
 } from "@/components/ui/dropdown-menu"
-import { cn } from "@/lib/utils"
-import { PARTICLE_SIZES, supportedParticleSizes } from "../lib/particle-size"
+import { supportedParticleSizes, resolvedParticleSize } from "../lib/particle-size"
+import { ParticleSizeMenu } from "./particle-size-menu"
 import type { ParticleNodeData } from "./particle-node"
 import { ParticleMenuOverlay } from "./particle-menu-overlay"
 
 const ITEM = "min-h-9 rounded-lg px-2.5 gap-2.5 [@media(hover:none)]:min-h-11"
-const PANEL =
-  "nodrag nopan nowheel w-52 rounded-2xl p-1.5 shadow-none motion-reduce:animate-none"
 
 export function ParticleActionMenu({
   data,
@@ -44,9 +36,9 @@ export function ParticleActionMenu({
   const hasDataView = particle.type === "activity" && particle.data.widget?.kind === "data_view"
   const Lock = particle.locked ? UnlockIcon : LockIcon
   const sizes = supportedParticleSizes(particle)
-  const size = particle.size ?? ""
-  if (!editable)
-    return onPreview || hasDataView ? (
+  const size = resolvedParticleSize(particle)
+  if (!(data.menuCanEdit ?? editable))
+    return (
       <ParticleMenuOverlay
         title={particle.title}
         selected={selected}
@@ -59,7 +51,7 @@ export function ParticleActionMenu({
           <ExpandIcon aria-hidden />
           Full screen
         </DropdownMenuItem>}
-        {hasDataView && <DropdownMenuItem className={ITEM} onSelect={() => {
+        {(hasDataView || !onPreview) && <DropdownMenuItem className={ITEM} onSelect={() => {
           openingInspector.current = true
           data.onOpen(particle.id)
         }}>
@@ -67,11 +59,12 @@ export function ParticleActionMenu({
           View details…
         </DropdownMenuItem>}
       </ParticleMenuOverlay>
-    ) : null
+    )
   return (
     <ParticleMenuOverlay
       title={particle.title}
       selected={selected}
+      onEdit={() => data.onOpen(particle.id)}
       onOpen={() => {
         openingInspector.current = false
       }}
@@ -100,7 +93,7 @@ export function ParticleActionMenu({
           }}
         >
           <PencilIcon aria-hidden />
-          {editable ? "Edit details…" : "View details…"}
+          Edit details…
         </DropdownMenuItem>
         <DropdownMenuItem
           className={ITEM}
@@ -119,34 +112,8 @@ export function ParticleActionMenu({
       </DropdownMenuGroup>
       <DropdownMenuSeparator />
       <DropdownMenuGroup>
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger
-            className={ITEM}
-            disabled={disabled || particle.locked}
-          >
-            <RulerIcon aria-hidden className="text-muted-foreground size-4" />
-            Size
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className={cn(PANEL, "w-40")}>
-            <DropdownMenuRadioGroup
-              value={size}
-              onValueChange={(value) => {
-                const choice = sizes.find((size) => size === value)
-                if (choice) void onAction?.(particle.id, `family_${choice}`)
-              }}
-            >
-              {sizes.map((item) => (
-                <DropdownMenuRadioItem
-                  key={item}
-                  value={item}
-                  className="min-h-9 rounded-lg [@media(hover:none)]:min-h-11"
-                >
-                  {PARTICLE_SIZES[item].label}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
+        <ParticleSizeMenu sizes={sizes} value={size} disabled={disabled || particle.locked}
+          onSelect={choice => { void onAction?.(particle.id, `family_${choice}`) }} />
         <DropdownMenuItem
           className={ITEM}
           disabled={disabled}
@@ -161,7 +128,7 @@ export function ParticleActionMenu({
       <DropdownMenuSeparator />
       <DropdownMenuItem
         className={ITEM}
-        disabled={disabled}
+        disabled={!(data.canRemove ?? editable) || !onAction}
         onSelect={() => void onAction?.(particle.id, "remove")}
       >
         <MinusIcon aria-hidden />

@@ -1,8 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { type OnNodeDrag } from "@xyflow/react"
+import { useEffect, useMemo, useRef, useState } from "react"
 
 import {
-  type WorkspaceCanvasTutorialNodeData,
   type WorkspaceCanvasTutorialPresentationMaskLayout,
   clampWorkspaceCanvasTutorialStepIndex,
   resolveWorkspaceCanvasTutorialVisibleCardIds,
@@ -16,7 +14,6 @@ import {
   type WorkspaceCanvasTutorialSceneBreakpoint,
 } from "./workspace-canvas-surface-v2-onboarding-scenes"
 import {
-  WORKSPACE_CANVAS_TUTORIAL_NODE_ID,
   resolveWorkspaceCanvasTutorialRuntime,
   resolveWorkspaceCanvasTutorialSceneSignature,
 } from "./workspace-canvas-surface-v2-tutorial-runtime"
@@ -47,8 +44,6 @@ function usePrefersReducedMotion() {
 
 export function useWorkspaceCanvasTutorialScene({
   boardState,
-  onPrevious,
-  onNext,
   acceleratorModuleViewerOpen = false,
 }: {
   boardState: WorkspaceBoardState
@@ -57,12 +52,6 @@ export function useWorkspaceCanvasTutorialScene({
   acceleratorModuleViewerOpen?: boolean
 }) {
   const [viewportWidth, setViewportWidth] = useState(readViewportWidth)
-  const [tutorialNodeDragOverride, setTutorialNodeDragOverride] = useState<{
-    x: number
-    y: number
-  } | null>(null)
-  const [tutorialPresentationMaskLayout, setTutorialPresentationMaskLayout] =
-    useState<WorkspaceCanvasTutorialPresentationMaskLayout | null>(null)
   const [tutorialLayoutAnimating, setTutorialLayoutAnimating] = useState(false)
   const previousSceneSignatureRef = useRef<string | null>(null)
   const previousStepIndexRef = useRef<number | null>(null)
@@ -101,8 +90,6 @@ export function useWorkspaceCanvasTutorialScene({
       previousSceneSignatureRef.current = null
       previousStepIndexRef.current = null
       previousBreakpointRef.current = null
-      setTutorialNodeDragOverride(null)
-      setTutorialPresentationMaskLayout(null)
       setTutorialLayoutAnimating(false)
     }
   }, [tutorialActive])
@@ -186,8 +173,6 @@ export function useWorkspaceCanvasTutorialScene({
     if (!tutorialActive || !tutorialSceneSignature) return
 
     const previousSignature = previousSceneSignatureRef.current
-    const previousStepIndex = previousStepIndexRef.current
-    const previousBreakpoint = previousBreakpointRef.current
 
     previousSceneSignatureRef.current = tutorialSceneSignature
     previousStepIndexRef.current = tutorialStepIndex
@@ -195,13 +180,6 @@ export function useWorkspaceCanvasTutorialScene({
 
     if (!previousSignature || previousSignature === tutorialSceneSignature) {
       return
-    }
-
-    const didStepChange = previousStepIndex !== tutorialStepIndex
-    const didBreakpointChange = previousBreakpoint !== tutorialBreakpoint
-
-    if (didStepChange || didBreakpointChange) {
-      setTutorialNodeDragOverride(null)
     }
 
     setTutorialLayoutAnimating(false)
@@ -214,83 +192,10 @@ export function useWorkspaceCanvasTutorialScene({
     tutorialTransitionPlan,
   ])
 
-  const handleTutorialNodeDragStop = useCallback<OnNodeDrag>(
-    (_, node) => {
-      if (!tutorialActive) return
-      if (node.id !== WORKSPACE_CANVAS_TUTORIAL_NODE_ID) return
-
-      setTutorialLayoutAnimating(false)
-      setTutorialNodeDragOverride({
-        x: Math.round(node.position.x),
-        y: Math.round(node.position.y),
-      })
-    },
-    [tutorialActive],
-  )
-
-  const handleTutorialPresentationMaskLayoutChange = useCallback(
-    (layout: WorkspaceCanvasTutorialPresentationMaskLayout | null) => {
-      setTutorialPresentationMaskLayout((current: WorkspaceCanvasTutorialPresentationMaskLayout | null) => {
-        if (
-          current?.cardId === layout?.cardId &&
-          current?.x === layout?.x &&
-          current?.y === layout?.y &&
-          current?.width === layout?.width &&
-          current?.height === layout?.height
-        ) {
-          return current
-        }
-
-        return layout
-      })
-    },
-    [],
-  )
-
-  const tutorialNodeData = useMemo(() => {
-    if (!tutorialActive || !tutorialRuntime) return null
-
-    const data: WorkspaceCanvasTutorialNodeData = {
-      stepIndex: tutorialStepIndex,
-      openedStepIds: boardState.onboardingFlow.openedTutorialStepIds,
-      attached: tutorialRuntime.tutorialNodeAttached,
-      dragEnabled: false,
-      variant:
-        tutorialTransitionPlan.shellMode === "guided-shell"
-          ? "attached"
-          : "welcome",
-      onPresentationMaskLayoutChange: handleTutorialPresentationMaskLayoutChange,
-      onPrevious,
-      onNext,
-    }
-
-    return {
-      id: WORKSPACE_CANVAS_TUTORIAL_NODE_ID,
-      type: "workspace-tutorial" as const,
-      position: tutorialNodeDragOverride ?? tutorialRuntime.tutorialNodePosition,
-      zIndex: 20,
-      draggable: false,
-      selectable: false,
-      className: "workspace-tutorial-node select-none",
-      style: tutorialRuntime.tutorialNodeStyle,
-      data,
-    }
-  }, [
-    boardState.onboardingFlow.openedTutorialStepIds,
-    handleTutorialPresentationMaskLayoutChange,
-    onNext,
-    onPrevious,
-    tutorialActive,
-    tutorialNodeDragOverride,
-    tutorialRuntime,
-    tutorialStepIndex,
-    tutorialTransitionPlan.shellMode,
-  ])
-
   return {
     tutorialActive,
     tutorialSelectedCardId,
-    tutorialNodeData,
+    tutorialNodeData: null,
     tutorialEdgeTargetId: tutorialRuntime?.tutorialEdgeTargetCardId ?? null,
     tutorialSceneCardPositionOverrides:
       tutorialRuntime?.cardPositionOverrides ?? null,
@@ -308,10 +213,9 @@ export function useWorkspaceCanvasTutorialScene({
         }
       : null,
     tutorialSceneNodeIds: tutorialRuntime?.sceneNodeIds ?? [],
-    tutorialPresentationMaskLayout,
+    tutorialPresentationMaskLayout: null as WorkspaceCanvasTutorialPresentationMaskLayout | null,
     tutorialSceneSignature,
     tutorialLayoutAnimating,
     emptyStateMessage,
-    handleTutorialNodeDragStop,
   }
 }

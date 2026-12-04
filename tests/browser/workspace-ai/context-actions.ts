@@ -11,8 +11,8 @@ export async function listWorkspaceComposerContext(target: NewObjectiveTarget, q
   return response.json()
 }
 
-export async function restoreWorkspaceComposerSources(target: NewObjectiveTarget, references: ComposerContextReference[]) {
-  const response = await fetch("/__fixture/composer-restore", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target, references }) })
+export async function restoreWorkspaceComposerSources(target: NewObjectiveTarget, references: ComposerContextReference[], nativeDocumentsOnly = false) {
+  const response = await fetch("/__fixture/composer-restore", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target, references, ...(nativeDocumentsOnly ? {nativeDocumentsOnly} : {}) }) })
   if (!response.ok) throw new Error("Context unavailable")
   return response.json()
 }
@@ -20,5 +20,11 @@ export async function restoreWorkspaceComposerSources(target: NewObjectiveTarget
 export async function searchWorkspaceComposerFileContents(target: NewObjectiveTarget, query: string) {
   const response = await fetch("/__fixture/composer-file-contents", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target, query }) })
   if (!response.ok) throw new Error("File contents unavailable")
+  return response.json()
+}
+
+export async function listWorksheetReportSources(target: NewObjectiveTarget, query:string, selected?: ComposerContextReference) {
+  const response = await fetch("/__fixture/worksheet-report-sources",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({target,query,selected})})
+  if (!response.ok) throw Error("Worksheet source unavailable")
   return response.json()
 }

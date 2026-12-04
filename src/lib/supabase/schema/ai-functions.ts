@@ -1,9 +1,34 @@
 import type { Json } from "./json"
 
 export type AiCreditFunctions = {
+  read_saved_private_editor_file: { Args: { p_format: "pdf" | "pptx"; p_org: string; p_actor: string; p_file: string; p_version: string }; Returns: Json }
+  list_saved_private_editor_files: { Args: { p_format: "pdf" | "pptx"; p_org: string; p_actor: string; p_section: string; p_before_sequence: number | null; p_limit: number }; Returns: Json }
+  private_editor_pdf_source: { Args: { p_org: string; p_actor: string; p_canvas: string | null; p_run: string }; Returns: Json }
+  private_editor_presentation_source: { Args: { p_org: string; p_actor: string; p_canvas: string | null; p_run: string }; Returns: Json }
+  manage_generated_grant_pdf: {
+    Args: { p_action: string; p_request: string; p_run: string; p_org: string; p_actor: string; p_canvas: string | null;
+      p_source_digest: string; p_source_revision?: string; p_section_updated_at?: string; p_sha256?: string; p_size?: number }
+    Returns: Json
+  }
+  manage_saved_public_grant_document: { Args: { p_action:string; p_run:string; p_org:string; p_actor:string; p_canvas:string|null; p_digest:string; p_revision?:string|null; p_section?:Json|null;p_support?:boolean }; Returns: Json }
+  read_saved_generated_grant_pdf: { Args: { p_org: string; p_actor: string; p_file: string; p_version: string }; Returns: Json }
+  list_saved_generated_grant_files: { Args: { p_format: "pdf" | "pptx"; p_org: string; p_actor: string; p_section: string; p_before_sequence: number | null; p_limit: number }; Returns: Json }
+  read_saved_generated_grant_file: { Args: { p_format: "pdf" | "pptx"; p_org: string; p_actor: string; p_file: string; p_version: string }; Returns: Json }
+  manage_generated_grant_file: {
+    Args: { p_format: "pdf" | "pptx"; p_action: string; p_request: string; p_run: string; p_org: string; p_actor: string; p_canvas: string | null;
+      p_source_digest: string; p_source_revision?: string; p_section_updated_at?: string; p_sha256?: string; p_size?: number }
+    Returns: Json
+  }
+  list_saved_generated_grant_pdfs: { Args: { p_org: string; p_actor: string; p_section: string; p_before_sequence: number | null; p_limit: number }; Returns: Json }
+  workspace_memory_provider_route: { Args: { p_parent: string; p_org: string; p_actor: string; p_canvas: string | null; p_runtime: "managed_chat" | "bounded_responses_chat" }; Returns: Json }
+  conversational_memory_turn: { Args: { p_phase: "prepare" | "save" | "cancel"; p_id: string; p_org: string; p_canvas: string | null; p_revision: number; p_root: string | null; p_audience: "personal" | "organization" | null; p_value: string | null; p_context_hash: string | null }; Returns: Json }
   manage_workspace_ai_managed_question: { Args: { p_action: string; p_id: string; p_org_id: string; p_actor_id: string; p_payload: Json }; Returns: Json }
   read_workspace_ai_staging_managed_policy: { Args: { p_org_id: string; p_actor_id: string; p_policy_id: string; p_environment: string; p_provider_project_id: string }; Returns: Json }
   manage_workspace_ai_conversation: { Args: { p_action: string; p_id: string; p_org_id: string; p_actor_id: string; p_payload: Json }; Returns: Json }
+  manage_workspace_ai_grants_evidence: { Args: { p_action: string; p_id: string; p_org_id: string; p_actor_id: string; p_payload: Json }; Returns: Json }
+  manage_workspace_ai_canvas_plan: { Args: { p_action: string; p_id: string; p_org_id: string; p_actor_id: string; p_payload: Json }; Returns: Json }
+  manage_workspace_ai_grant_plan: { Args: { p_action: string; p_id: string; p_org_id: string; p_actor_id: string; p_payload: Json }; Returns: Json }
+  quarantine_workspace_ai_staging_delivery: { Args: { p_run_id: string; p_org_id: string; p_actor_id: string; p_provider_project_id: string }; Returns: Json }
   manage_workspace_ai_managed_stop: { Args: { p_action: string; p_id: string; p_org_id: string; p_actor_id: string; p_payload: Json }; Returns: Json }
   manage_workspace_bounded_chat: { Args: { p_action: string; p_id: string; p_org_id: string | null; p_actor_id: string | null; p_payload: Json }; Returns: Json }
   managed_workspace_ai_accounting: { Args: { p_action: string; p_id: string; p_org_id: string; p_actor_id: string; p_payload: Json }; Returns: Json }

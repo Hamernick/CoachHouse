@@ -4,20 +4,41 @@ import { createSupabaseServerClient } from "@/lib/supabase/server"
 import { runResponseDataView } from "./response-source"
 import { runSheetDataView } from "./sheet-source"
 import type { Json } from "@/lib/supabase"
+import { nativeTableAccessCommand, nativeTableAccessSchema } from "../lib/native-table-access"
 import { dataViewCommandSchema, nativeTableViewDirectorySchema, type DataViewResult } from "../lib/schema"
 
 export async function runDataViewCommand(input: unknown): Promise<DataViewResult> {
-  const parsed = dataViewCommandSchema.safeParse(input)
+  const accessCommand = input !== null && typeof input === "object" && "action" in input && input.action === "native_table_access"
+  const parsed = accessCommand ? nativeTableAccessCommand.safeParse(input) : dataViewCommandSchema.safeParse(input)
   if (!parsed.success) return { ok: false, code: "invalid", error: parsed.error.issues[0]?.message ?? "Check the view settings." }
   try {
   const client = await createSupabaseServerClient()
   const { data: auth, error: authError } = await client.auth.getUser()
   if (authError || !auth.user) return { ok: false, code: "denied", error: "Sign in to access this dataset." }
+  if (parsed.data.action === "native_table_access") {
+    const command = parsed.data
+    const { data, error } = await client.rpc("native_table_access", {
+      p_org: command.organizationId, p_table: command.tableId,
+      ...("changes" in command ? { p_expected_revision: command.revision, p_changes: command.changes } : {}),
+    }).abortSignal(AbortSignal.timeout(10000))
+    if (error?.code === "42501") return { ok: false, code: "denied", error: "changes" in command ? "Permission denied. Table access was not changed." : "Table access is unavailable." }
+    if (error?.code === "40001" || error?.code === "55P03") return { ok: false, code: "conflict", error: "Table access changed. Reload before saving." }
+    if (error?.code === "22023") return { ok: false, code: "invalid", error: "Choose an available field and folder." }
+    const result = nativeTableAccessSchema.safeParse(data)
+    if (error || !result.success) return { ok: false, code: "unavailable", error: "Unable to confirm table access. Reload to check." }
+    if ("changes" in command && (!result.data.canManage || result.data.revision !== command.revision + 1 || command.changes.some(change => {
+      const saved = result.data.bindings.find(row => row.columnKey === change.columnKey)
+      return change.folderId === null ? Boolean(saved) : saved?.folderId !== change.folderId || saved.projectId !== change.projectId
+    }))) return { ok: false, code: "unavailable", error: "Unable to confirm the saved permissions. Reload to check." }
+    return { ok: true, data: result.data }
+  }
   if (parsed.data.action === "native_table_views") {
     const command = parsed.data
-    const { data, error } = await client.rpc("list_native_table_views", {
-      p_org: command.organizationId, p_after: command.cursor,
-    }).abortSignal(AbortSignal.timeout(10_000))
+    const args = { p_org: command.organizationId, p_after: command.cursor }
+    const directoryQuery = command.canvasId === undefined
+      ? client.rpc("list_native_table_views", args)
+      : client.rpc("list_native_table_views_in_context", { ...args, p_canvas: command.canvasId })
+    const { data, error } = await directoryQuery.abortSignal(AbortSignal.timeout(10_000))
     if (error) {
       const code = error.code === "42501" ? "denied"
         : ["40001", "55P03"].includes(error.code) ? "conflict" : "unavailable"
@@ -38,7 +59,7 @@ export async function runDataViewCommand(input: unknown): Promise<DataViewResult
     const createBudget = parsed.data.action === "create_view" && parsed.data.source.kind === "new_table"
       && parsed.data.source.columns.some(c => c.key === "category" && c.type === "text")
       && parsed.data.source.columns.some(c => c.key === "amount" && c.type === "number")
-    const name = createBudget ? "workspace_create_budget_grid" : parsed.data.action === "write_budget_grid" || (parsed.data.action === "edit_cell" && parsed.data.canvasId) || (parsed.data.action === "read" && parsed.data.budgetGrid)
+    const name = parsed.data.action === "import_workbook" || parsed.data.action === "workbook_tabs" ? "workspace_workbook" : createBudget ? "workspace_create_budget_grid" : parsed.data.action === "write_budget_grid" || (parsed.data.action === "edit_cell" && parsed.data.canvasId) || (parsed.data.action === "read" && parsed.data.budgetGrid)
       ? "workspace_budget_grid" : parsed.data.action === "edit_table_column" ? "workspace_edit_table_column" : "workspace_data_view_command"
     const { data, error } = await client.rpc(name, { p_command: parsed.data as Json }).abortSignal(AbortSignal.timeout(10_000))
     if (!error) return { ok: true, data }

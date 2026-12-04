@@ -24,9 +24,9 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
   const sheetRevision = useRef<{ scope: string; revision: string } | undefined>(undefined)
   const load = useCallback(async ({ clear = false, background = false, keepError = false } = {}) => {
     const current = ++generation.current
-    const scope = `${organizationId}:${viewId}`
+    const scope = JSON.stringify([organizationId, viewId, canvasId])
     if (clear) { setData(null); setError(null) }
-    const command = { action: "read" as const, organizationId, viewId, page, ...(budgetGrid ? { budgetGrid: true as const, ...(canvasId ? { canvasId } : {}) } : {}), ...(page > 0 && sheetRevision.current?.scope === scope ? { sourceRevision: sheetRevision.current.revision } : {}) }
+    const command = { action: "read" as const, organizationId, viewId, page, ...(budgetGrid ? { budgetGrid: true as const } : {}), ...(canvasId ? { canvasId } : {}), ...(page > 0 && sheetRevision.current?.scope === scope ? { sourceRevision: sheetRevision.current.revision } : {}) }
     const read = () => runDataViewCommand(command).catch(() => ({
       ok: false as const, code: "unavailable" as const, error: "Unable to load saved view.",
     }))
@@ -78,7 +78,7 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
     const epoch = generation.current
     try {
       const result = await runDataViewCommand(command)
-      if (command.action === "create_view" && epoch !== generation.current) return false
+      if ((command.action === "create_view" || command.action === "import_workbook") && epoch !== generation.current) return false
       if (!result.ok) {
         setError(result.error)
         setUncertain(result.code === "unavailable" ? command : null)
@@ -98,7 +98,7 @@ export function useWorkspaceDataViewsController(organizationId: string, viewId: 
         setError("Unable to confirm the table change.")
         return false
       }
-      if (command.action !== "create_view") throw cause
+      if (command.action !== "create_view" && command.action !== "import_workbook") throw cause
       if (epoch === generation.current) {
         setUncertain(command)
         setError("Unable to confirm this request. Retry the same request to reconcile its result.")

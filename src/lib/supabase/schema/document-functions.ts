@@ -1,6 +1,8 @@
 import type { Json } from "./json"
 
 export type DocumentFunctions = {
+  set_generated_document_trash: { Args: { p_org: string; p_actor: string; p_file: string; p_version: string; p_action: "trash" | "restore" }; Returns: Json }
+  list_expired_generated_document_trash: { Args: { p_org: string; p_actor: string }; Returns: string[] }
   reserve_legacy_document_upload: { Args: { p_org: string; p_kind: string; p_path: string; p_size: number; p_actor: string; p_support?: boolean }; Returns: Json }
   abandon_legacy_document_upload: { Args: { p_org: string; p_path: string; p_actor: string; p_support?: boolean }; Returns: string }
   reserve_legacy_document_stage_cleanup: { Args: { p_org: string; p_actor: string; p_support?: boolean; p_path?: string | null }; Returns: Json }

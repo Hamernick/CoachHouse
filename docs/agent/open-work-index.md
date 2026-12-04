@@ -1,6 +1,6 @@
 # Open Work Index
 
-**November 23 · Local unified delivery.** The [Unified Delivery Plan](</Users/calebhamernick/Downloads/Coach House - Unified Delivery Plan.md>) owns both journey results, verification commands and remaining gates. Isolated branch `feat/unified-delivery-20261123` from `d0e4d078`.
+**November 23 · Local unified delivery.** The [Unified Delivery Checklist](</Users/calebhamernick/Downloads/Coach House - Unified Delivery Checklist.rtf>) tracks the current rows. The [December runlog](../runlog/2026-12.md) records verification and remaining gates. Isolated branch `feat/unified-delivery-20261123` from `d0e4d078`. See the [size contract](../runlog/2026-11.md#canvas-particle-sizing), [particle fit checks](../runlog/2026-12.md#canvas-particle-fit), and [Home resize reflow](../runlog/2026-12.md#home-particle-resize-reflow). [Canvas performance and document loading](../runlog/2026-12.md#canvas-movement-and-document-verification). [Shared canvas grid movement and resize](../runlog/2026-12.md#shared-canvas-grid-movement-and-resize).
 
 **November19 task38 native tables:** Local CSV-entry/race and320px export fixes verified75 domain/export +24 browser cases, types/lint. `fix/m2-native-tables-20261119`; canonical PRD B0 holds exact staging491→494 package and independent readback plan. Package unapplied; authenticated staging acceptance pending. Total11/76 complete.
 
@@ -374,3 +374,5 @@ November4 composer context: [grouped @/+ picker and slash dismissal](../plans/20
 - P10 November17: readercfb + terminalcomposerd90 live; actual saved question200, stoppedchat editable/reload and same-parent probe blockedbeforewire (0inference). Approved oneGET + existing700 clears acce; post4136 exactcanceled/member0/4used16remain0active, originalexpiry/unknownbill retained. Last tokenestimate$0.024939; user requires planned/actual costline. Next paidcase5398 frozen/sourceD90, planned$0.05–$0.24,1slot/2infer/≤8requests; NOTapproved/executed. All7ASThashescurrent, no broad reruns. Canonical B0/private receipt is authoritative.
 
 - P10 November17: approved one-run test 5398 ended before admission during a cold route startup. Read-only receipt f8d46336 found no run and 16 remaining, 0 active. Planned USD 0.05–0.24, actual model spend USD 0. Warmed shared preview route via GET 405. Exact next test scope and evidence are in B0 and the existing integration receipt.
+
+- November 29 workspace performance on [the chat-bar preview](../runlog/2026-11.md#workspace-performance-on-the-chat-bar-preview). Local changes and verified fixtures for the branch serving localhost:3190.

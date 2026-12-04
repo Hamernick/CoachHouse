@@ -11,20 +11,22 @@ export const dataColumnSchema = z.strictObject({
   writable: z.boolean().default(true),
   queryable: z.boolean().optional(),
 }).refine(column => column.type !== "select" || column.options.length > 0, "Selection columns need options.")
-export const dataColumnsSchema = z.array(dataColumnSchema).min(1).max(12)
+export const nativeTableColumnLimit = 26
+export const dataColumnsSchema = z.array(dataColumnSchema).min(1).max(nativeTableColumnLimit)
   .refine(columns => new Set(columns.map(column => column.key)).size === columns.length, "Column keys must be unique.")
 export const dataCellSchema = z.union([z.string().max(10000), z.number().finite(), z.boolean(), z.null()])
 export const dataRowValuesSchema = z.record(key, dataCellSchema)
 export const dataViewConfigSchema = z.strictObject({
-  columns: z.array(key).min(1).max(12),
+  columns: z.array(key).min(1).max(nativeTableColumnLimit),
   filter: z.strictObject({ column: key, value: z.string().max(120) }).nullable(),
   sort: z.strictObject({ column: key, direction: z.enum(["asc", "desc"]) }),
 })
 const target = { organizationId: z.uuid(), viewId: z.uuid() }
 const mutation = { ...target, requestId: z.uuid() }
+const canvasContext = z.string().min(1).max(128).optional()
 const nativeDirectoryId = z.uuid().toLowerCase()
 export const nativeTableViewDirectoryCommandSchema = z.strictObject({
-  action: z.literal("native_table_views"),
+  action: z.literal("native_table_views"), canvasId: z.union([z.literal("default"), z.uuid()]).optional(),
   organizationId: nativeDirectoryId,
   cursor: nativeDirectoryId.nullable().default(null),
 })
@@ -47,9 +49,14 @@ export const nativeTableViewDirectorySchema = z.strictObject({
 export type NativeTableViewDirectory = z.infer<typeof nativeTableViewDirectorySchema>
 export const dataViewCommandSchema = z.discriminatedUnion("action", [
   responseViewEditCommandSchema, responseViewDirectoryCommandSchema, nativeTableViewDirectoryCommandSchema,
-  z.strictObject({ ...target, action: z.literal("read"), budgetGrid: z.literal(true).optional(), canvasId: z.string().min(1).max(128).optional(), page: z.number().int().min(0).max(400).default(0), sourceRevision: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
-  z.strictObject({ ...target, action: z.literal("sources") }),
-  z.strictObject({ ...mutation, action: z.literal("create_view"), name: z.string().trim().min(1).max(100),
+  z.strictObject({ ...target, action: z.literal("workbook_tabs"), canvasId: canvasContext }),
+  z.strictObject({ ...mutation, action: z.literal("import_workbook"), name: z.string().trim().min(1).max(100),
+    filename: z.string().min(1).max(255), audienceConfirmed: z.literal(true), sheets: z.array(z.strictObject({
+      name: z.string().min(1).max(100), columns: dataColumnsSchema, rows: z.array(dataRowValuesSchema).max(500),
+    })).min(1).max(16) }),
+  z.strictObject({ ...target, action: z.literal("read"), budgetGrid: z.literal(true).optional(), canvasId: canvasContext, page: z.number().int().min(0).max(400).default(0), sourceRevision: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
+  z.strictObject({ ...target, action: z.literal("sources"), canvasId: canvasContext }),
+  z.strictObject({ ...mutation, action: z.literal("create_view"), canvasId: canvasContext, name: z.string().trim().min(1).max(100),
     source: z.discriminatedUnion("kind", [
       z.strictObject({ kind: z.literal("projects") }),
       responseViewSourceSchema,
@@ -61,17 +68,17 @@ export const dataViewCommandSchema = z.discriminatedUnion("action", [
       }),
     ]),
   }),
-  z.strictObject({ ...mutation, action: z.literal("save_view"), revision: z.number().int().positive(), config: dataViewConfigSchema }),
-  z.strictObject({ ...mutation, action: z.literal("edit_cell"), canvasId: z.string().min(1).max(128).optional(), rowId: z.uuid(), revision: z.string().min(1).max(80), column: key, value: dataCellSchema }),
-  z.strictObject({ ...mutation, action: z.literal("write_budget_grid"), canvasId: z.string().min(1).max(128).optional(),
+  z.strictObject({ ...mutation, action: z.literal("save_view"), canvasId: canvasContext, revision: z.number().int().positive(), config: dataViewConfigSchema }),
+  z.strictObject({ ...mutation, action: z.literal("edit_cell"), canvasId: canvasContext, rowId: z.uuid(), revision: z.string().min(1).max(80), column: key, value: dataCellSchema }),
+  z.strictObject({ ...mutation, action: z.literal("write_budget_grid"), canvasId: canvasContext,
     revision: z.int().positive(), mode: z.enum(["cell", "header"]), row: z.int().min(1).max(500).nullable(),
     columnIndex: z.int().min(1).max(12), rowId: z.uuid().nullable(), rowRevision: z.string().max(80).nullable(),
     type: z.enum(["text", "number"]), value: z.union([z.string().max(4000), z.number().finite(), z.null()]),
   }),
-  z.strictObject({ ...mutation, action: z.literal("edit_table_column"), canvasId: z.string().min(1).max(128).optional(), revision: z.int().positive().max(2_147_483_647),
+  z.strictObject({ ...mutation, action: z.literal("edit_table_column"), canvasId: canvasContext, revision: z.int().positive().max(2_147_483_647),
     column: key, label: z.string().trim().min(1).max(80), type: z.enum(["text", "number"]), mode: z.enum(["add", "rename"]),
   }),
-  z.strictObject({ ...mutation, action: z.literal("add_row"), values: dataRowValuesSchema }),
+  z.strictObject({ ...mutation, action: z.literal("add_row"), canvasId: canvasContext, values: dataRowValuesSchema }),
 ]).refine(withinDataViewSizeLimit, "This request exceeds 1 MB. Split the import into a smaller file.")
 export const dataViewPageSchema = z.strictObject({
   view: z.strictObject({ id: z.uuid(), name: z.string(), revision: z.number().int().positive(), source: z.enum(["projects", "table", "responses", "sheets"]), tableId: z.uuid().nullable(), config: dataViewConfigSchema }).nullable(),

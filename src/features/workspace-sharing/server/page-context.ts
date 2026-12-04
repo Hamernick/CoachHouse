@@ -7,19 +7,23 @@ import { readWorkspaceBoardForProjection } from "@/lib/organization/particle-boa
 import { allWorkspaceStates } from "@/features/workspace-management"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import { canEditOrganization, resolveActiveOrganization } from "@/lib/organization/active-org"
-import { workspacePageSchema } from "../lib"
+import { workspacePageSchema, workspacePageSnapshotSchema } from "../lib"
 import type { Database, Json } from "@/lib/supabase"
 import { WorkspaceSharingError } from "./page-projection"
 
 type PageRow = Database["public"]["Tables"]["organization_workspace_pages"]["Row"]
 
 export function decodeWorkspacePage(row: PageRow) {
+  const guest = workspacePageSnapshotSchema.safeParse(row.guest_snapshot)
+  const guestFormVersions = guest.success ? Object.fromEntries(guest.data.items.flatMap(item =>
+    item.content.kind === "form" && item.content.intakeVersionId ? [[item.id, item.content.intakeVersionId]] : [])) : {}
   return workspacePageSchema.parse({
     id: row.id, orgId: row.org_id, canvasId: row.canvas_id ?? null, linkId: row.link_id, revision: row.revision,
     draft: { title: row.title, description: row.description, particleIds: row.particle_ids },
     guestSharingReady: Boolean(row.guest_snapshot),
+    ...(Object.keys(guestFormVersions).length ? { guestFormVersions } : {}),
     visibility: row.visibility, publishedSnapshot: row.published_snapshot,
-    publishedAt: row.published_at, createdAt: row.created_at, updatedAt: row.updated_at,
+    publicExpiresAt: row.public_expires_at ?? null, publishedAt: row.published_at, createdAt: row.created_at, updatedAt: row.updated_at,
   })
 }
 
@@ -71,6 +75,7 @@ export const committedPageRowSchema = z.object({
   canvas_id: z.uuid().nullable().default(null),
   id: z.uuid(), org_id: z.uuid(), link_id: z.uuid(), title: z.string(), description: z.string(),
   particle_ids: z.array(z.uuid()), revision: z.number(), visibility: z.enum(["private", "public"]),
+  public_expires_at: z.iso.datetime({ offset: true }).nullable().optional(),
   published_snapshot: z.json().nullable(), published_at: z.string().nullable(),
   created_at: z.string(), updated_at: z.string(),
   last_operation_id: z.uuid().nullable(), last_operation_actor: z.uuid().nullable(), last_operation_hash: z.string().nullable(),

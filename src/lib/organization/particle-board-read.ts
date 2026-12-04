@@ -7,10 +7,16 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin"
  * legacy kinds while hydrating independent forms from canonical sources. Raw
  * board JSON is not a form reader after cutover and is never a success fallback.
  * Callers must still apply source audiences; never persist this read projection. */
-export async function readWorkspaceBoardForProjection(_supabase: SupabaseClient<Database>, orgId: string, actorId: string, signal?: AbortSignal) {
+export async function readWorkspaceBoardForProjection(
+  _supabase: SupabaseClient<Database>,
+  orgId: string,
+  actorId: string,
+  signal?: AbortSignal,
+  requestTimeoutMs = 10_000,
+) {
   const unavailable = { code: "PGRST000", message: "Unable to load the authorized workspace projection.", details: "", hint: "" }
   try {
-    const admin = createSupabaseAdminClient({ actorId, requestTimeoutMs: 10000 })
+    const admin = createSupabaseAdminClient({ actorId, requestTimeoutMs })
     const query = admin.rpc("read_workspace_canvas_projection", { p_org_id: orgId, p_actor_id: actorId })
     const result = await (signal ? query.abortSignal(signal) : query)
     if (result.error) return { data: null, error: result.error }

@@ -2,6 +2,7 @@ import type { WorkspaceBoardNodeData } from "./workspace-board-node"
 
 type WorkspaceBoardCardProps = {
   data: WorkspaceBoardNodeData
+  organizationCanvasSelected?: boolean
 }
 
 export function workspaceBoardCardPropsEqual(
@@ -11,9 +12,10 @@ export function workspaceBoardCardPropsEqual(
   const prevData = previous.data
   const nextData = next.data
 
+  if (previous.organizationCanvasSelected !== next.organizationCanvasSelected || prevData.onReturnToLibrary !== nextData.onReturnToLibrary) return false
   if (prevData === nextData) return true
   if (prevData.cardId !== nextData.cardId) return false
-  if (prevData.size !== nextData.size) return false
+  if (prevData.size !== nextData.size || prevData.canvasPreset !== nextData.canvasPreset) return false
   if (prevData.canEdit !== nextData.canEdit) return false
   if (prevData.presentationMode !== nextData.presentationMode) return false
   if (prevData.isCanvasFullscreen !== nextData.isCanvasFullscreen) return false

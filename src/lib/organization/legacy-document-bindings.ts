@@ -1,5 +1,6 @@
 import "server-only"
 import { z } from "zod"
+import { logger } from "@/lib/logger"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { DOCUMENTS } from "./core-document-definitions"
 import { filterDocumentFileAudience } from "./document-file-audience"
@@ -58,6 +59,7 @@ export async function readableLegacyDocumentBindings(
 /** Display projection only. Never write the filtered result back to a profile. */
 export async function projectLegacyDocumentBindings(
   profile: Record<string, unknown>, organizationId: string, actorId: string, scope?: WorkspaceAiSourceScope,
+  unavailable: "throw" | "omit" = "throw",
 ) {
   const documents = record(profile.documents) ? profile.documents : {}
   const policies = Array.isArray(profile.policies) ? profile.policies : []
@@ -67,7 +69,11 @@ export async function projectLegacyDocumentBindings(
   for (const policy of policies)
     if (record(policy) && typeof policy.id === "string" && record(policy.document) && typeof policy.document.path === "string")
       references.push({ kind: `policy:${policy.id}`, path: policy.document.path })
-  const bindings = await readableLegacyDocumentBindings(references, organizationId, actorId, scope)
+  const lookup = readableLegacyDocumentBindings(references, organizationId, actorId, scope)
+  const bindings = await (unavailable === "omit" ? lookup.catch(() => {
+    logger.warn("workspace_document_bindings_withheld")
+    return new Map<string, { id: string; path: string }>()
+  }) : lookup)
   return {
     ...profile,
     ...(profile.documents !== undefined ? { documents: Object.fromEntries(Object.entries(documents).filter(([kind, document]) =>

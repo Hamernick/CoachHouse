@@ -1,7 +1,7 @@
 import { researchVisiblePlacement } from "@/features/workspace-particles/lib/research-visible-placement"
 import { researchPlanOperations } from "@/features/workspace-particles/lib/research-plan"
 import { particlePlacementBounds } from "@/features/workspace-particles/lib/particle-creation-placement"
-import { CHAT_RETURN_FOOTPRINT, buttonRect, free, isChatAway, overlaps, resolveChatReturnDock } from "@/lib/workspace-canvas/canvas-chat-geometry"
+import { CHAT_RETURN_FOOTPRINT, buttonRect, free, isChatAway, overlaps, edgeTarget } from "@/lib/workspace-canvas/canvas-chat-geometry"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -15,7 +15,7 @@ import type { ResearchTransport } from "@/features/workspace-particles/hooks/use
 import { useParticleSession } from "@/features/workspace-particles/hooks/use-particle-session"
 const mocks = vi.hoisted(() => ({ context: vi.fn(), read: vi.fn(), load: vi.fn(), write: vi.fn() }))
 vi.mock("@/features/workspace-ai/server/research-context", () => ({ loadResearchContext: mocks.context }))
-vi.mock("@/features/ai-credits", () => ({ readAiRun: mocks.read }))
+vi.mock(import("@/features/ai-credits"), async importOriginal => ({ ...await importOriginal(), readAiRun: mocks.read }))
 vi.mock("@/features/workspace-ai/server/knowledge-records", () => ({ knowledgeLoader: () => mocks.load }))
 vi.mock("@/features/workspace-ai/server", async () => ({ prepareResearchApplication: (await import("@/features/workspace-ai/server/research-application")).prepareResearchApplication }))
 vi.mock("@/app/(dashboard)/my-organization/_lib/workspace-particle-write", () => ({ writeWorkspaceParticleBatch: mocks.write }))
@@ -291,7 +291,7 @@ describe("server-owned research application", () => {
   it("routes the default canvas through the canonical writer and refuses a different canvas", async () => {
     mocks.write.mockResolvedValue({ ok: true, value: { graph: before, inverse: [], replayed: false } })
     expect((await applyWorkspaceResearchAction(input)).ok).toBe(true)
-    expect(mocks.write).toHaveBeenCalledWith(expect.objectContaining({ requireExactRevision: true }), undefined, { runId: ID(8), objectiveId: ID(1) })
+    expect(mocks.write).toHaveBeenCalledWith(expect.objectContaining({ requireExactRevision: true }), undefined, { runId: ID(8), objectiveId: ID(1), grantCanvasPlan: false })
     mocks.write.mockClear()
     expect(await applyWorkspaceResearchAction(input, ID(50))).toMatchObject({ ok: false, code: "scope" })
     expect(mocks.write).not.toHaveBeenCalled()
@@ -494,6 +494,8 @@ describe("atomic new objective application", () => {
   })
   it("moves the dropped plan around existing locked cards, never moving those cards", async () => {
     const existing = { ...particle(11, "activity"), locked: true, position: { x: 100, y: 100 } }
+    if (existing.type !== "activity") throw Error("Expected an activity")
+    existing.data.widget = { kind: "notes", source: { kind: "workspace", content: "Locked reference note" } }
     const context = setup(graph([existing])), before = structuredClone(context.graph)
     const prepared = await prepareResearchApplication({ ...newInput, placement: { x: 100, y: 100 } })
     const writes = prepared.batch!.operations.filter(op => op.kind === "put_particle")
@@ -513,6 +515,20 @@ describe("atomic new objective application", () => {
     await expect(prepareResearchApplication(newInput)).rejects.toThrow(/Workspace changed/)
     expect(mocks.write).not.toHaveBeenCalled()
     await expect(prepareResearchApplication({ ...newInput, result: result() })).rejects.toThrow()
+  })
+  it("places an independent saved chat proposal at the current revision and still binds the write to that revision", async () => {
+    const context = setup({ ...graph(), revision: 1 })
+    const run = await mocks.read()
+    const plan: ResearchResult = { ...JSON.parse(run.proposal), responseKind: "proposal" }
+    mocks.read.mockResolvedValue({ ...run, proposal: JSON.stringify(plan) })
+    const prepared = await prepareResearchApplication(newInput)
+    expect(prepared.batch).toMatchObject({ baseRevision: 1, requireExactRevision: true })
+    expect(await applyParticleBatch({ ...context.graph, revision: 2 }, prepared.batch!, NOW)).toMatchObject({ ok: false })
+
+    plan.dependencies!.nativeFileIds = [ID(22)]
+    mocks.read.mockResolvedValue({ ...run, proposal: JSON.stringify(plan) })
+    await expect(prepareResearchApplication(newInput)).rejects.toThrow(/Workspace changed/)
+    expect(mocks.write).not.toHaveBeenCalled()
   })
   it("does not let manual writes forge a research origin", async () => {
     const context = setup(), prepared = await prepareResearchApplication(newInput)
@@ -585,7 +601,7 @@ describe("chat Return docking", () => {
       [{ x: 2000, y: 300 }, { x: 746, y: 300 }],
       [{ x: 400, y: 2000 }, { x: 400, y: 568 }],
     ]) {
-      const dock: { x: number; y: number } = resolveChatReturnDock(previous, target, target, surface, [], true)!
+      const dock: { x: number; y: number } = edgeTarget(target, surface, [], previous, CHAT_RETURN_FOOTPRINT)!
       expect(dock).toEqual(expected)
       previous = dock
     }
@@ -594,7 +610,7 @@ describe("chat Return docking", () => {
     let previous: { x: number; y: number } | null = null
     for (let angle = -0.9; angle <= -0.6; angle += 0.001) {
       const target = { x: 400 + 2000 * Math.cos(angle), y: 300 + 2000 * Math.sin(angle) }
-      const dock: { x: number; y: number } = resolveChatReturnDock(previous, target, target, surface, [], true)!
+      const dock: { x: number; y: number } = edgeTarget(target, surface, [], previous, CHAT_RETURN_FOOTPRINT)!
       if (previous) expect(Math.hypot(dock.x - previous.x, dock.y - previous.y)).toBeLessThan(1)
       previous = dock
     }
@@ -603,26 +619,26 @@ describe("chat Return docking", () => {
     const previous = { x: 200, y: 100 }
     const obstacles = [{ x: 238, y: 80, width: 20, height: 40 }]
     expect(free(previous, surface, obstacles)).toBe(true)
-    const dock = resolveChatReturnDock(previous, previous, { x: -1000, y: 100 }, surface, obstacles, true)!
+    const dock = edgeTarget({ x: -1000, y: 100 }, surface, obstacles, previous, CHAT_RETURN_FOOTPRINT)!
     expect(dock).not.toEqual(previous)
     expect(free(dock, surface, obstacles, 10, CHAT_RETURN_FOOTPRINT)).toBe(true)
   })
   it("finds a new safe dock when resizing removes the current one", () => {
     const small = { x: 320, y: 240 }, previous = { x: 700, y: 550 }
-    const dock = resolveChatReturnDock(previous, previous, { x: -1000, y: 300 }, small, [], true)!
+    const dock = edgeTarget({ x: -1000, y: 300 }, small, [], previous, CHAT_RETURN_FOOTPRINT)!
     expect(dock).not.toEqual(previous)
     expect(free(dock, small, [], 10, CHAT_RETURN_FOOTPRINT)).toBe(true)
   })
   it("keeps expanded controls inside the frame around corners and obstacles", () => {
     const small = { x: 320, y: 240 }, obstacles = [{ x: 90, y: 0, width: 140, height: 60 }]
     for (const target of [{ x: -1000, y: -1000 }, { x: 2000, y: -1000 }, { x: 2000, y: 2000 }, { x: -1000, y: 2000 }]) {
-      const dock = resolveChatReturnDock(null, target, target, small, obstacles, true)!
+      const dock = edgeTarget(target, small, obstacles, null, CHAT_RETURN_FOOTPRINT)!
       expect(dock).not.toBeNull()
       expect(free(dock, small, obstacles, 10, CHAT_RETURN_FOOTPRINT)).toBe(true)
     }
   })
   it("does not place a control over a fully occupied surface", () => {
-    expect(resolveChatReturnDock(null, { x: 400, y: 300 }, { x: -1000, y: 300 }, surface, [{ x: 0, y: 0, width: 800, height: 600 }], true)).toBeNull()
+    expect(edgeTarget({ x: -1000, y: 300 }, surface, [{ x: 0, y: 0, width: 800, height: 600 }], null, CHAT_RETURN_FOOTPRINT)).toBeNull()
   })
   it("does not flicker when camera distance oscillates near the old threshold", () => {
     let away = false

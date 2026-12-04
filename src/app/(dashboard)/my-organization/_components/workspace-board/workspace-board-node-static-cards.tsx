@@ -9,7 +9,6 @@ import { OrgProfileHeaderLinks } from "@/components/organization/org-profile-car
 import { GridPattern } from "@/components/ui/shadcn-io/grid-pattern/index"
 import { ORG_BANNER_ASPECT_RATIO } from "@/lib/organization/banner-spec"
 import { WORKSPACE_TEXT_STYLES } from "@/components/workspace/workspace-typography"
-import { Progress } from "@/components/ui/progress"
 import {
   FiscalSponsorshipWorkspaceCardSummary,
   FiscalLinkedWorkspaceCard,
@@ -26,16 +25,6 @@ import type {
   WorkspaceOrganizationEditorData,
   WorkspaceSeedData,
 } from "./workspace-board-types"
-
-function compactUsd(cents: number) {
-  const dollars = Math.max(0, cents) / 100
-  return new Intl.NumberFormat(undefined, {
-    style: "currency",
-    currency: "USD",
-    notation: "compact",
-    maximumFractionDigits: 1,
-  }).format(dollars)
-}
 
 function safeText(value: string | null | undefined) {
   return typeof value === "string" ? value : ""
@@ -194,6 +183,7 @@ export function OrganizationOverviewCard({
     <div className="flex min-h-0 flex-col gap-0">
       <div
         className="border-border/60 bg-background relative w-full overflow-hidden border-b"
+        data-organization-banner
         style={{
           aspectRatio: ORG_BANNER_ASPECT_RATIO,
         }}
@@ -232,8 +222,8 @@ export function OrganizationOverviewCard({
         )}
       </div>
 
-      <div className="bg-background relative min-w-0 px-3 pt-11 pb-3">
-        <div className="border-border bg-background absolute -top-8 left-3 size-16 overflow-hidden rounded-xl border">
+      <div data-organization-identity className="bg-background relative min-w-0 px-3 pt-11 pb-3">
+        <div data-organization-logo className="border-border bg-background absolute -top-8 left-3 size-16 overflow-hidden rounded-xl border">
           {logoUrl ? (
             <>
               <Image
@@ -329,44 +319,6 @@ export function BrandKitCard({
             : "Add a concise public narrative for funders and press."}
         </p>
       </div>
-    </div>
-  )
-}
-
-export function EconomicEngineCard({
-  size,
-  seed,
-  presentationMode,
-}: {
-  size: WorkspaceCardSize
-  seed: WorkspaceSeedData
-  presentationMode: boolean
-}) {
-  const progressPercent =
-    seed.fundingGoalCents > 0
-      ? Math.min(
-          100,
-          Math.round((seed.raisedCents / seed.fundingGoalCents) * 100)
-        )
-      : 0
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2.5 pb-1">
-      <div className="grid grid-cols-2 gap-2">
-        <div className="min-w-0">
-          <p className="text-muted-foreground text-xs">Raised</p>
-          <p className="mt-1 truncate text-sm font-semibold tabular-nums">
-            {compactUsd(seed.raisedCents)}
-          </p>
-        </div>
-        <div className="min-w-0">
-          <p className="text-muted-foreground text-xs">Need</p>
-          <p className="mt-1 truncate text-sm font-semibold tabular-nums">
-            {compactUsd(seed.fundingGoalCents)}
-          </p>
-        </div>
-      </div>
-      <Progress value={progressPercent} className="h-1.5" />
     </div>
   )
 }

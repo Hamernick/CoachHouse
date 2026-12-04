@@ -7,7 +7,7 @@ export function WorkspaceCanvasSurfaceV2MobileShortcutOverlay({
   items: WorkspaceCardShortcutItemModel[]
 }) {
   return (
-    <div className="pointer-events-none absolute bottom-4 left-4 z-10 md:hidden">
+    <div data-workspace-mobile-shortcuts className="hidden">
       <WorkspaceCardShortcutsMobile items={items} />
     </div>
   )

@@ -1,12 +1,24 @@
 import type { Rect, Viewport } from "@xyflow/react"
 import type { Particle } from "../types"
+import { isCanvasGraphParticle } from "./canvas-particle-kinds"
+import { canvasPresetDimensions } from "@/lib/workspace-canvas/particle-presets"
+import { supportedParticleSizes } from "./particle-size"
 
 /** Source-specific editors retain their existing focused surface. */
 export function supportsParticleExpansion(particle: Particle) {
   return particle.type !== "activity" || !particle.data.widget || particle.data.widget.kind === "form"
 }
 
-export const PARTICLE_EXPANDED_SIZE = { width: 560, height: 400 } as const
+export function expandedCanvasPreset(particle: Particle) {
+  if (!isCanvasGraphParticle(particle)) return undefined
+  return supportedParticleSizes(particle).at(-1)
+}
+
+export function particleExpandedDimensions(particle: Particle, current?: { width?: number; height?: number }) {
+  const preset = expandedCanvasPreset(particle)
+  return preset ? canvasPresetDimensions(preset) : { width: Math.max(560, current?.width ?? 0), height: Math.max(400, current?.height ?? 0) }
+}
+
 const overlaps = (a: Rect, b: Rect, gap = 16) => a.x < b.x + b.width + gap && a.x + a.width + gap > b.x && a.y < b.y + b.height + gap && a.y + a.height + gap > b.y
 const valid = (r: Rect) => [r.x, r.y, r.width, r.height].every(Number.isFinite) && r.width > 0 && r.height > 0
 

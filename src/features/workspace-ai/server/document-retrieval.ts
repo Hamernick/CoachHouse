@@ -1,4 +1,5 @@
 import "server-only"
+import { retrievalSourceKind, isSearchableCsv } from "../lib/knowledge-availability"
 import { isDriveKnowledgeRecord } from "./knowledge-drive"
 import { createHash } from "node:crypto"
 import { z } from "zod"
@@ -32,7 +33,8 @@ export type DocumentRetrieval = ReturnType<typeof createDocumentRetrieval>
 export function createDocumentRetrieval(context: ResearchContext, options: DocumentRetrievalOptions, transport?: Rpc) {
   if (!options.model.trim() || options.model.length > 120 || !Number.isInteger(options.dimensions) || options.dimensions < 1 || options.dimensions > 2000)
     throw new Error("Invalid retrieval configuration.")
-  if (options.qualifiedSourceIds.size > 5 || [...options.qualifiedSourceIds].some(id => !/^document:[^:\s]+$/.test(id)))
+  const nativeDocumentsOnly = options.model === OPENAI_DOCUMENT_EMBEDDING_MODEL
+  if (options.qualifiedSourceIds.size > 5 || [...options.qualifiedSourceIds].some(id => !retrievalSourceKind(id,nativeDocumentsOnly)))
     throw new Error("Invalid retrieval source qualification.")
   const scope = { organizationId: context.target.organizationId, actorId: context.user.id, canvasId: context.canvasId }
   if (options.model === OPENAI_DOCUMENT_EMBEDDING_MODEL && (!options.qualifiedScope
@@ -65,8 +67,15 @@ export function createDocumentRetrieval(context: ResearchContext, options: Docum
   }
   return {
     scope,
+    sourceIds(kinds: readonly string[]) {
+      return [...qualified].filter(id => kinds.includes(retrievalSourceKind(id,nativeDocumentsOnly)!))
+    },
     accepts(record: KnowledgeRecord) {
-      return !isDriveKnowledgeRecord(record) && qualified.has(record.id) && record.kind === "document" && /^document:[^:\s]+$/.test(record.id)
+      if (!qualified.has(record.id) || isDriveKnowledgeRecord(record) || retrievalSourceKind(record.id,nativeDocumentsOnly) !== record.kind) return false
+      if (record.id.startsWith("file:")) return isSearchableCsv(record.file) || Boolean(record.file
+        && ["txt", "md"].includes(record.file.format) && record.file.size > 0 && record.file.size <= 256000)
+      if (record.kind === "particle") return record.nativeParagraphs?.length === 1
+      return true
     },
     eligible(record: KnowledgeRecord) {
       return this.accepts(record) && record.contentAvailable && Boolean(record.revision) && Boolean(record.content.trim())

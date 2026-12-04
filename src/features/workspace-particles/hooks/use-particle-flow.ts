@@ -1,5 +1,6 @@
 "use client"
 
+import { isCanvasGraphParticle } from "../lib/canvas-particle-kinds"
 import {
   useCallback,
   useEffect,
@@ -25,10 +26,10 @@ import { useParticleLayout } from "./use-particle-layout"
 import { useParticleHistoryControls } from "./use-particle-history-controls"
 import { useParticleCloseGuard } from "./use-particle-close-guard"
 import { useParticleSelection } from "./use-particle-selection"
-import { useParticleResize } from "./use-particle-resize"
+import { useParticleResize, type ParticleGroupResize } from "./use-particle-resize"
+import type { ParticleCardAction } from "../lib/particle-card-actions"
 import {
   visibleParticleIds,
-  particleResizeChanges,
 } from "../lib/particle-node-state"
 import { useParticleCardActions } from "./use-particle-card-actions"
 import { useParticleNodeProjection } from "./use-particle-node-projection"
@@ -76,6 +77,7 @@ export function useParticleFlow({
   const currentNodes = useRef(nodes)
   currentNodes.current = nodes
   const flow = useRef<ReactFlowInstance | null>(null)
+  const groupResize = useRef<ParticleGroupResize | null>(null)
   const [positionVersion, reconcilePositions] = useReducer(
     (value: number) => value + 1,
     0
@@ -134,12 +136,33 @@ export function useParticleFlow({
     flush: positions.flush,
     flow,
   })
-  const cardAction = useParticleCardActions({
+  const [removing, setRemoving] = useState<ReadonlySet<string>>(() => new Set())
+  const removalChanged = useCallback((id: string, pending: boolean) => {
+    setRemoving(current => {
+      const next = new Set(current)
+      if (pending) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }, [])
+  const menuCanEdit = canEdit && session.canEditParticles
+  const canMoveGroup = menuCanEdit && !session.error && !layout.busy && !history.busy
+  const canRemove = canMoveGroup && !resizeBusy && (sessionEditable || removing.size > 0)
+  const flushGroupPlacement = useCallback(async () =>
+    canMoveGroup && !dirty.current && await positions.flush() && !dirty.current, [canMoveGroup, dirty, positions])
+  const runCardAction = useParticleCardActions({
+    removalChanged,
     session,
     flush: positions.flush,
     dirty,
-    blocked: layout.busy || history.busy,
+    blocked: !canEdit || layout.busy || history.busy,
+    resizeBusy,
+    groupResize,
   })
+  const cardAction = useCallback(
+    (id: string, action: ParticleCardAction) => runCardAction(id, action),
+    [runCardAction]
+  )
   const prepareObjectiveEdit = useCallback(async () => {
     if (dirty.current) throw new Error("Save or discard the open edits first.")
     return editable && await flushBeforeLayout() && !dirty.current
@@ -151,9 +174,10 @@ export function useParticleFlow({
   const resize = useParticleResize({
     session,
     dirty,
-    blocked: layout.busy || history.busy,
+    blocked: !canEdit || layout.busy || history.busy,
     setNodes,
-    action: cardAction,
+    action: runCardAction,
+    groupResize,
   })
   const isResizing = resize.isActive
   useEffect(() => setResizeBusy(resize.busy), [resize.busy])
@@ -198,7 +222,7 @@ export function useParticleFlow({
   const setPlacement = useCallback(
     async (id: string, visible: boolean, position?: ParticlePosition) => {
       const particle = graph?.particles.find((item) => item.id === id)
-      if (!editable || !particle) return false
+      if (!editable || !particle || (visible && !isCanvasGraphParticle(particle))) return false
       if (id === selectedId && !visible && !select(null)) return false
       if (!(await positions.flush())) return false
       const current = getCurrentGraph()?.particles.find(
@@ -208,7 +232,7 @@ export function useParticleFlow({
       const snapshot = getCurrentGraph()
       const context = snapshot && particlePlanMemberships(snapshot).find(({ plan }) => plan.particleIds.includes(current.id))
       const managed = visible && !position && current.positionMode === "managed" && !current.locked && snapshot
-      const placed = managed ? { ...current, canvasHidden: false, position: particleCreationPosition(snapshot, current, context || undefined, particlePlacementMeasurements(flow.current)) } : placeParticle(current, visible, position)
+      const placed = managed ? { ...placeParticle(current, true), position: particleCreationPosition(snapshot, current, context || undefined, particlePlacementMeasurements(flow.current)) } : placeParticle(current, visible, position)
       return editParticle(placed, { optimistic: true })
     },
     [
@@ -222,10 +246,10 @@ export function useParticleFlow({
     ]
   )
   const assignmentContext = walkthrough.reference ? membershipResponsibilityKey(walkthrough.reference) : undefined
-  const nodeData = useMemo(() => ({ assignment, onExpand: expand, onCollapse: collapse, editable,
+  const nodeData = useMemo(() => ({ assignment, onExpand: expand, onCollapse: collapse, editable, menuCanEdit, canRemove,
     onOpen: select, onEdit: edit, onAction: cardAction, onUploadImage: images.uploadToPlaceholder, resize: resizeControls }),
-  [assignment, expand, collapse, editable, select, edit, cardAction, images.uploadToPlaceholder, resizeControls])
-  useParticleNodeProjection({ graph, previous: currentNodes, setNodes, selectedId, expandedId, movable, pending,
+  [assignment, expand, collapse, editable, menuCanEdit, canRemove, select, edit, cardAction, images.uploadToPlaceholder, resizeControls])
+  useParticleNodeProjection({ removing, graph, previous: currentNodes, setNodes, selectedId, expandedId, movable, pending,
     layoutBusy: layout.busy, positionVersion, positionPending: positions.has, isResizing, isAssignmentDirty,
     memberships, assignmentContext, assignmentVersion, walkthroughId: walkthrough.currentId, data: nodeData })
   const records = useMemo(
@@ -253,7 +277,7 @@ export function useParticleFlow({
       })
       setNodes((current) =>
         applyNodeChanges<Node<ParticleNodeData>>(
-          particleResizeChanges(accepted, records, new Set(memberships.keys())),
+          accepted,
           current
         )
       )
@@ -265,7 +289,7 @@ export function useParticleFlow({
       )
         positions.schedule()
     },
-    [movable, records, memberships, positions, isResizing, walkthroughId, cancelWalkthrough, expandedId, collapse]
+    [movable, records, positions, isResizing, walkthroughId, cancelWalkthrough, expandedId, collapse]
   )
   const move = useCallback(
     async (moved: Node[]) => {
@@ -294,6 +318,7 @@ export function useParticleFlow({
       ...session,
       recordPlanFormOutcome,
       planningAccess,
+      memberships,
       assignmentOnCanvas: true,
       canEdit,
       images,
@@ -309,6 +334,7 @@ export function useParticleFlow({
       inspectorView,
       shareParticleIds,
       focusCanvas,
+      flushGroupPlacement,
       walkthrough,
       canvasSelectedId,
       expandedId, expand, collapse,
@@ -320,12 +346,14 @@ export function useParticleFlow({
       setPlacement,
       create,
       flow,
+      groupResize,
       selected: graph?.particles.find((item) => item.id === selectedId) ?? null,
     }),
     [
       session,
       recordPlanFormOutcome,
       planningAccess,
+      memberships,
       canEdit,
       images,
       visibleToolIds,
@@ -339,6 +367,7 @@ export function useParticleFlow({
       inspectorView,
       shareParticleIds,
       focusCanvas,
+      flushGroupPlacement,
       walkthrough,
       canvasSelectedId,
       expandedId, expand, collapse,

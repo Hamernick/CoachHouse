@@ -1,9 +1,10 @@
 import { z } from "zod"
+import { canvasPlanBudgetRows } from "@/lib/workspace/managed-canvas-plan"
 import { projectDataViewSourceSchema, composableDataViewSchema } from "@/features/workspace-data-views"
 
 export const researchDataViewSchema = z.union([projectDataViewSourceSchema, z.strictObject({kind:z.enum(["table","responses","sheets"]),sourceViewId:z.uuid()})])
 export const researchOutputBindingsSchema = z.array(z.strictObject({
-  kind: z.literal("data_view"), itemKey: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/), viewId: z.uuid(), requestId: z.uuid(), existingSource:composableDataViewSchema.optional(),
+  kind: z.literal("data_view"), itemKey: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/), viewId: z.uuid(), requestId: z.uuid(), existingSource:composableDataViewSchema.optional(), budgetRows: canvasPlanBudgetRows.optional(),
 })).max(12).refine(bindings => ["itemKey", "viewId", "requestId"].every(field =>
   new Set(bindings.map(binding => binding[field as keyof typeof binding])).size === bindings.length), "Output identities must be distinct.")
 export type ResearchOutputBinding = z.infer<typeof researchOutputBindingsSchema>[number]

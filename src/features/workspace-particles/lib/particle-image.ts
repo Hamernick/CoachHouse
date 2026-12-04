@@ -1,3 +1,4 @@
+import { graphKindSizeSupport } from "./particle-size"
 import { z } from "zod"
 import { MAX_BYTES, MAX_UPLOAD_MB } from "@/lib/organization/document-storage"
 import { createParticle } from "./particle-registry"
@@ -112,7 +113,7 @@ export function createImageParticle(
     throw new Error("Invalid image Particle type.")
   return {
     ...particle,
-    size: "large",
+    size: graphKindSizeSupport("image").defaultSize,
     position,
     positionMode: "manual",
     data: { ...particle.data, widget: image },

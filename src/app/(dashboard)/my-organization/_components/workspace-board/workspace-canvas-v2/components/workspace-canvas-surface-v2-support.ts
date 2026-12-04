@@ -4,7 +4,6 @@ import { useCallback, useEffect, useMemo, useState } from "react"
 
 import { resolveWorkspaceCanvasTutorialCallout } from "@/features/workspace-canvas-tutorial"
 
-import { buildAcceleratorStepNodeData } from "../../workspace-board-flow-surface-accelerator-graph-composition"
 import type {
   WorkspaceBoardState,
   WorkspaceCardId,
@@ -13,7 +12,6 @@ import { useWorkspaceCanvasAcceleratorRuntime } from "./workspace-canvas-surface
 import { resolveWorkspaceAcceleratorTutorialInteractionPolicy } from "./workspace-canvas-surface-v2-accelerator-interaction-policy"
 import type { WorkspaceCanvasSurfaceV2Props } from "./workspace-canvas-surface-v2-types"
 import type {
-  WorkspaceCanvasNode,
   WorkspaceCanvasV2CardId,
 } from "./workspace-canvas-surface-v2-helpers"
 import { resolveAcceleratorTutorialCallout } from "./workspace-canvas-surface-v2-accelerator-tutorial"
@@ -246,70 +244,4 @@ export function useWorkspaceAcceleratorTutorialInteractionPolicy({
       }),
     [acceleratorRuntimeSnapshot, tutorialActive, tutorialStepIndex]
   )
-}
-
-export function useWorkspaceAcceleratorStepNodeData({
-  acceleratorRuntimeSnapshot,
-  acceleratorStepNodePositionOverride,
-  acceleratorStepNodeVisible,
-  autoLayoutMode,
-  allowEditing,
-  tutorialActive,
-  acceleratorWorkspaceNode,
-  presentationMode,
-  onPrevious,
-  onNext,
-  onComplete,
-  onClose,
-  onWorkspaceOnboardingSubmit,
-}: {
-  acceleratorRuntimeSnapshot: ReturnType<
-    typeof useWorkspaceCanvasAcceleratorRuntime
-  >["acceleratorRuntimeSnapshot"]
-  acceleratorStepNodePositionOverride: { x: number; y: number } | null
-  acceleratorStepNodeVisible: boolean
-  autoLayoutMode: WorkspaceBoardState["autoLayoutMode"]
-  allowEditing: boolean
-  tutorialActive: boolean
-  acceleratorWorkspaceNode: WorkspaceBoardState["nodes"][number] | null
-  presentationMode: boolean
-  onPrevious: () => void
-  onNext: () => void
-  onComplete: () => void
-  onClose: () => void
-  onWorkspaceOnboardingSubmit: (form: FormData) => Promise<void>
-}) {
-  return useMemo<WorkspaceCanvasNode | null>(() => {
-    const node = buildAcceleratorStepNodeData({
-      acceleratorRuntimeSnapshot,
-      acceleratorStepNodePositionOverride,
-      acceleratorStepNodeVisible,
-      autoLayoutMode,
-      allowEditing: allowEditing && !tutorialActive,
-      acceleratorWorkspaceNode,
-      isCanvasFullscreen: false,
-      presentationMode,
-      onPrevious,
-      onNext,
-      onComplete,
-      onClose,
-      tutorialCallout: null,
-      onWorkspaceOnboardingSubmit,
-    })
-    return node as WorkspaceCanvasNode | null
-  }, [
-    acceleratorRuntimeSnapshot,
-    acceleratorStepNodePositionOverride,
-    acceleratorStepNodeVisible,
-    autoLayoutMode,
-    allowEditing,
-    tutorialActive,
-    acceleratorWorkspaceNode,
-    presentationMode,
-    onPrevious,
-    onNext,
-    onComplete,
-    onClose,
-    onWorkspaceOnboardingSubmit,
-  ])
 }

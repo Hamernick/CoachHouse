@@ -6,7 +6,7 @@ import { createServer, type ViteDevServer } from "vite"
 describe("branded publication reading and review, controlled local transport", () => {
   let server: ViteDevServer, browser: Browser, origin: string
   beforeAll(async () => {
-    server = await createServer({ configFile: false, root: process.cwd(), cacheDir: "/tmp/ch-s06-reading-vite-cache",
+    server = await createServer({ configFile: false, envDir: false, root: process.cwd(), cacheDir: "/tmp/ch-s06-reading-vite-cache",
       optimizeDeps: { entries: ["tests/acceptance/fixtures/workspace-publication-reading-browser.tsx"],
         // The adapter's SDK exports are also reached through the dynamic Share
         // preview. Resolve that known dependency set during fixture setup so
@@ -15,13 +15,15 @@ describe("branded publication reading and review, controlled local transport", (
       },
       define: { "process.env": "{}" }, resolve: { alias: { "@": path.resolve("src") } }, esbuild: { jsx: "automatic" }, server: { host: "127.0.0.1", port: 0, watch: null },
       plugins: [{ name: "publication-reading-boundaries", enforce: "pre", resolveId(source, importer) {
-        if ((source === "@/features/workspace-particles" || source === path.resolve("src/features/workspace-particles")) && importer?.includes("workspace-sharing/")) return path.resolve("src/features/workspace-particles/lib/particle-public-content.ts")
+        if ((source === "@/features/workspace-particles" || source === path.resolve("src/features/workspace-particles")) && importer?.includes("workspace-sharing/")) return "\0publication-particle-readers"
         if ((source === "@/features/workspace-particles/client" || source === path.resolve("src/features/workspace-particles/client")) && importer?.includes("workspace-sharing/")) return path.resolve("src/features/workspace-particles/components/notes-rich-editor.tsx")
         if ((source === "../actions" || source === "../server/actions") && importer?.includes("workspace-sharing/")) return path.resolve("tests/browser/workspace-ai/sharing-actions.ts")
         if (source === "../note-actions" && importer?.includes("workspace-sharing/")) return "\0publication-note-action"
         if (source === "../source-actions" && importer?.includes("workspace-data-views/")) return "\0publication-data-view-action"
         if (source === "../access-actions" && importer?.includes("workspace-sharing/")) return path.resolve("tests/browser/workspace-ai/guest-actions.ts")
       }, load(id) {
+        if (id === "\0publication-particle-readers") return `export * from "/src/features/workspace-particles/lib/particle-public-content.ts";
+          export { calendarLocalDateTime, calendarUtcDateTime } from "/src/features/workspace-particles/lib/particle-calendar.ts";`
         if (id === "\0publication-data-view-action") return 'export async function runDataViewCommand(){throw new Error("No data view operation authorized by reading fixture")}'
         if (id === "\0publication-note-action") return 'export async function workspacePageNoteAction(){throw new Error("No note operation authorized by reading fixture")} '
       }, configureServer(instance) { instance.middlewares.use((request, response, next) => {
@@ -90,11 +92,12 @@ describe("branded publication reading and review, controlled local transport", (
     page.on("pageerror", error => console.error(error.stack))
     await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
     try {
-      await page.goto(`${origin}/?review`, { waitUntil: "domcontentloaded" })
-      const title = page.getByRole("textbox", { name: "Page title" }); await title.waitFor()
-      await page.addStyleTag({ content: "html{font-size:200%}" }); await title.fill("Reviewed community page")
+      await page.goto(`${origin}/?review`, { waitUntil: "domcontentloaded", timeout: 30_000 })
+      const note = page.getByRole("article", { name: "Named first" })
+      await note.waitFor()
+      await page.addStyleTag({ content: "html{font-size:200%}" })
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
-      expect(await page.getByText("Named first", { exact: true }).evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThan(120)
+      expect(await note.evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThan(120)
       await page.screenshot({ path: `/tmp/ch-b1-sharing-${colorScheme}.png`, fullPage: true })
       const actions = page.getByRole("button", { name: "Page actions", exact: true })
       await actions.focus(); await page.keyboard.press("Enter")
@@ -104,14 +107,16 @@ describe("branded publication reading and review, controlled local transport", (
       await page.getByRole("button", { name: "Preview", exact: true }).focus(); await page.keyboard.press("Enter")
       const preview = page.getByLabel("Public page preview"); await preview.waitFor()
       expect(await preview.innerText()).toContain("Fixture organization")
-      expect(await preview.innerText()).toContain("Reviewed community page")
+      expect(await preview.innerText()).toContain("Named first")
       await page.getByRole("button", { name: "Edit", exact: true }).focus()
       await page.keyboard.press("Enter")
-      await title.waitFor()
-      await title.fill("Private changed draft")
+      const grip = page.getByRole("button", { name: "Reorder Named first" })
+      await grip.focus()
+      await grip.press("ArrowDown")
+      await page.locator("[data-share-member]").first().getByRole("article", { name: "Named second" }).waitFor()
       expect(await preview.count()).toBe(0)
       const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("sharing-canvas-fixture")!))
-      expect(saved.calls.filter((call: { action: string }) => call.action === "review")).toHaveLength(1)
+      expect(saved.calls.filter((call: { action: string; cardWorkspaceId?: string }) => call.action === "review" && !call.cardWorkspaceId)).toHaveLength(1)
       expect(saved.calls.some((call: { action: string }) => call.action === "commit")).toBe(false)
       expect(saved.pages).toEqual([])
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)

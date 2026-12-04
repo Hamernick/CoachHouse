@@ -39,7 +39,6 @@ type WorkspaceBoardContextMenuProps = {
   onConnect: (source: WorkspaceCardId, target: WorkspaceCardId) => void
   onDisconnect: (edgeId: string) => void
   onDisconnectAll: () => void
-  onResetDefaultConnections: () => void
 }
 
 function menuSectionTitle(value: string) {
@@ -56,7 +55,6 @@ export function WorkspaceBoardContextMenu({
   onConnect,
   onDisconnect,
   onDisconnectAll,
-  onResetDefaultConnections,
 }: WorkspaceBoardContextMenuProps) {
   const nodeDetails = useMemo(() => {
     if (state.kind !== "node") return null
@@ -123,17 +121,6 @@ export function WorkspaceBoardContextMenu({
               }}
             >
               Repair rails + recenter
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              className="w-full rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent/60"
-              onClick={() => {
-                onResetDefaultConnections()
-                onClose()
-              }}
-            >
-              Reset rails to default
             </Button>
             <Button
               type="button"

@@ -32,6 +32,7 @@ function WorkspaceContentWindowSurface({
   children,
   windowState,
   collapsed,
+  concealed = false,
   title,
   headerActions,
   headerSlots = false,
@@ -41,6 +42,7 @@ function WorkspaceContentWindowSurface({
 }: {
   children?: ReactNode | ((present: boolean) => ReactNode)
   windowState?: WorkspaceContentWindowState
+  concealed?: boolean
   collapsed: boolean
   title: string
   headerSlots?: boolean
@@ -123,11 +125,11 @@ function WorkspaceContentWindowSurface({
         aria-labelledby={
           desktop || headerActions || headerSlots ? titleId : undefined
         }
-        aria-hidden={collapsed}
-        inert={collapsed ? true : undefined}
-        hidden={desktop && !present && !sidebar}
+        aria-hidden={collapsed || concealed}
+        inert={collapsed || concealed ? true : undefined}
+        hidden={concealed || (desktop && !present && !sidebar)}
         data-workspace-content-window={desktop ? "true" : undefined}
-        data-workspace-window-maximized={desktop && windowState?.maximized && !collapsed ? "true" : undefined}
+        data-workspace-window-maximized={desktop && windowState?.maximized && !collapsed && !concealed ? "true" : undefined}
         data-workspace-presentation={windowState?.presentation ?? "window"}
         className={cn(
           "flex min-h-0 flex-1 flex-col overflow-hidden",
@@ -135,7 +137,7 @@ function WorkspaceContentWindowSurface({
           desktop && styles.contentWindow,
           desktop && "canvas-glass",
           sidebar && styles.organizationSidebar,
-          desktop && !present && !sidebar && "hidden"
+          (concealed || (desktop && !present && !sidebar)) && "hidden"
         )}
         style={
           paintedGeometry

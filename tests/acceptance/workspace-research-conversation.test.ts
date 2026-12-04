@@ -310,6 +310,43 @@ it("reads persisted replies as messages without inventing a saved-plan reference
   expect(response.turns?.[0].savedPlan).toBeUndefined()
 })
 
+it("names a recent chat from its verified opening request across follow-ups and honors a rename", async () => {
+  const raw = await mocks.read()
+  const opening = JSON.stringify({
+    message: "> Prior quote\n\nCould you build a volunteer schedule?",
+    attachedText: { name: "contacts.csv", content: "Private file contents" },
+  })
+  const followup = "Add a column"
+  mocks.read.mockImplementation(async (id: string) => ({
+    ...raw, id, target: { ...raw.target, conversation: { id: ID(1), turn: id === ID(1) ? 1 : 2 } },
+    conversation_messages: [
+      { id: id + ":user", role: "user", parts: [{ type: "text", text: id === ID(1) ? opening : followup }] },
+      { id: id + ":assistant", role: "assistant", parts: [
+        { type: "text", text: result.summary }, { type: "data-reply", data: { runId: id, title: "Answer", kind: "answer" } },
+      ] },
+    ],
+  }))
+  const row = { rootId: ID(1), id: ID(1), turn: 1, createdAt: "2026-11-26T12:00:00Z", status: "succeeded", customTitle: null as string | null }
+  mocks.rpc.mockImplementation(async name => name === "manage_workspace_research_conversation" ? { data: { deleted: false } } : { data: [row] })
+  const title = async () => (await getWorkspaceConversation(target)).entries?.[0]?.title
+  expect(await title()).toBe("Build a volunteer schedule")
+  Object.assign(row, { id: ID(2), turn: 2 })
+  expect(await title()).toBe("Build a volunteer schedule")
+  mocks.access.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Opening source revoked"))
+  expect(await title()).toBeNull()
+  row.customTitle = "Fall volunteer roster"
+  expect(await title()).toBe("Fall volunteer roster")
+})
+
+it("uses a concise opening topic before an assistant reply exists", async () => {
+  const raw = await mocks.read()
+  const prompt = "Please summarize our volunteer survey " + "with detailed recommendations ".repeat(5)
+  mocks.read.mockResolvedValue({ ...raw, proposal: null, status: "running",
+    conversation_messages: [{ ...raw.conversation_messages[0], parts: [{ type: "text", text: prompt }] }] })
+  expect((await getWorkspaceConversation(target)).entries?.[0]?.title)
+    .toBe("Summarize our volunteer survey with detailed recommendations with…")
+})
+
 const hiddenCanvas = { workspaceCatalog: { version: 1, defaultName: "Workspace", defaultDeleted: true, entries: [] } }
 it.each([null, ID(50)])("withholds all recent/page metadata when canvas %s becomes inaccessible", async canvasId => {
   const scoped = { ...context, canvasId, target: { ...target, canvasId } }

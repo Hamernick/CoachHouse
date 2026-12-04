@@ -27,6 +27,7 @@ describe("objective list ordering", () => {
     expect(restored.particles.map(item => item.position)).toEqual(original.particles.map(item => item.position))
     expect(restored.particles.find(item => item.id === ID(2))).toEqual(original.particles[1])
     const saved = restored.particles.find(item => item.id === ID(1))
+    expect(saved?.type === "objective" && (saved.updateCount ?? 0)).toBe(0)
     expect(saved?.type === "objective" && saved.data.planning).toEqual(objective.data.planning)
     expect(particlePlanningPermissionError(particleGraphSchema.parse(original), restored, { userId: ID(90), isOrganizationOwner: false }, NOW)).toBeNull()
     const undone = await applyParticleBatch(restored, batch(51, result.value.inverse, restored.revision), NOW)
@@ -97,4 +98,12 @@ it("orders and reveals specifically added opportunity widgets alongside objectiv
   expect(orderedWorkItems([{ ...opportunity, canvasHidden: true }])).toEqual([])
   expect(projectWorkParticles(nodes, reopened.particles.map(item => item.id === ID(2) ? { ...item, status: "done" } : item), view)
     .filter(node => !node.hidden).map(item => item.id)).toEqual([ID(3)])
+})
+
+it("retains explicitly placed objectives after a graph reload and closing the work view", () => {
+  const objective = { ...particle(1, "objective"), canvasPinned: true, position: { x: 900, y: 600 } }
+  const restored = particleGraphSchema.parse(JSON.parse(JSON.stringify(graph([objective]))))
+  const nodes = [{ id: objective.id, position: objective.position, data: {}, hidden: false }]
+  expect(projectWorkParticles(nodes, restored.particles, closedWorkView)).toEqual(nodes)
+  expect(projectWorkParticles(nodes, [{ ...objective, canvasPinned: false }], closedWorkView)[0].hidden).toBe(true)
 })

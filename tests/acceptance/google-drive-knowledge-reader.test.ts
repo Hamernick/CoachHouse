@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { readGoogleDriveKnowledgeDocument } from "@/features/google-drive"
+import { describe, afterEach, beforeEach, expect, it, vi } from "vitest"
+import { createGoogleDrivePickerToken, readGoogleDriveKnowledgeDocument } from "@/features/google-drive"
 
 const mocks = vi.hoisted(() => ({ connection: vi.fn(), eq: vi.fn(), admin: vi.fn(), decrypt: vi.fn(), fetch: vi.fn() }))
 vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: (...args: unknown[]) => {
@@ -19,7 +19,7 @@ const input = { userId: "acting-user", fileId: "selected-file-id" }
 const connection = { id: "viewer-connection", google_subject: "viewer-subject", google_email: "private@example.org", connected_at: "2026-11-12T00:00:00Z",
   granted_scopes: ["https://www.googleapis.com/auth/drive.file"],
   refresh_token_ciphertext: "viewer-cipher", refresh_token_iv: "iv", refresh_token_auth_tag: "tag", key_version: 1 }
-const metadata = () => ({ id: input.fileId, name: "Operating plan", mimeType: "application/vnd.google-apps.document", version: "12",
+const metadata = () => ({ id: input.fileId, name: "Operating plan", mimeType: "application/vnd.google-apps.document", capabilities: { canDownload: true }, version: "12",
   modifiedTime: "2026-11-12T01:00:00Z", webViewLink: `https://docs.google.com/document/d/${input.fileId}/edit` })
 let source: ReturnType<typeof metadata>
 let body: string | Uint8Array
@@ -42,6 +42,41 @@ beforeEach(() => {
   })
 })
 afterEach(() => vi.unstubAllGlobals())
+
+it("issues the picker token only for the viewer's current selected-file grant", async () => {
+  await expect(createGoogleDrivePickerToken(input.userId)).resolves.toMatchObject({ accessToken: "viewer-access" })
+  expect(mocks.admin).toHaveBeenCalledWith({ actorId: input.userId, requestTimeoutMs: 10000 })
+  expect(mocks.connection).toHaveBeenCalledTimes(2)
+  expect(mocks.fetch).toHaveBeenCalledTimes(1)
+})
+
+it.each(["missing stored scope", "narrowed OAuth scope", "reconnected account", "scope removed during refresh"])(
+  "withholds the picker token after %s", async scenario => {
+    const narrowed = { ...connection, granted_scopes: [] }
+    if (scenario === "missing stored scope") mocks.connection.mockResolvedValue({ data: narrowed, error: null })
+    if (scenario === "narrowed OAuth scope") mocks.fetch.mockResolvedValueOnce(Response.json({ access_token: "viewer-access", scope: "openid" }))
+    if (scenario === "reconnected account" || scenario === "scope removed during refresh")
+      mocks.connection.mockResolvedValueOnce({ data: connection, error: null }).mockResolvedValueOnce({
+        data: scenario === "reconnected account" ? { ...connection, google_subject: "new-account" } : narrowed, error: null,
+      })
+
+    await expect(createGoogleDrivePickerToken(input.userId)).rejects.toMatchObject({
+      code: scenario === "reconnected account" ? "google_revoked" : "scope_denied",
+    })
+    expect(mocks.fetch).toHaveBeenCalledTimes(scenario === "missing stored scope" ? 0 : 1)
+  },
+)
+
+it("restricts a failed refresh cleanup to the original grant even when the same connection row has been reused", async () => {
+  mocks.connection.mockResolvedValueOnce({ data: connection, error: null })
+    .mockResolvedValue({ data: { ...connection, connected_at: "2026-11-13T00:00:00Z" }, error: null })
+  mocks.fetch.mockResolvedValueOnce(Response.json({ error: "invalid_grant" }, { status: 400 }))
+  await expect(createGoogleDrivePickerToken(input.userId)).rejects.toMatchObject({ code: "google_revoked" })
+  expect(mocks.connection).toHaveBeenCalledTimes(1)
+  expect(mocks.eq).toHaveBeenCalledWith("id", connection.id)
+  expect(mocks.eq).toHaveBeenCalledWith("google_subject", connection.google_subject)
+  expect(mocks.eq).toHaveBeenCalledWith("connected_at", connection.connected_at)
+})
 
 it("reads the selected Google Doc through the viewer and returns only bounded evidence metadata", async () => {
   const result = await readGoogleDriveKnowledgeDocument(input)
@@ -99,6 +134,20 @@ it.each([
 it.each([{ id: "replacement" }, { google_subject: "replacement" }, { connected_at: "2026-11-12T02:00:00Z" }, { refresh_token_ciphertext: "replacement" }])("withholds text after account replacement %j", async change => {
   mocks.connection.mockResolvedValueOnce({ data: connection, error: null }).mockResolvedValueOnce({ data: { ...connection, ...change }, error: null })
   await expect(readGoogleDriveKnowledgeDocument(input)).rejects.toMatchObject({ code: "google_revoked" })
+})
+
+describe.each(["application/vnd.google-apps.document", "text/plain"])("%s body permission", mimeType => {
+  it.each([false, undefined])("rejects canDownload=%s before requesting any body", async allowed => {
+    metadataReply = () => ({ ...source, mimeType, capabilities: allowed === undefined ? {} : { canDownload: allowed } })
+    await expect(readGoogleDriveKnowledgeDocument(input)).rejects.toMatchObject({ code: "file_not_authorized" })
+    expect(mocks.fetch.mock.calls.some(([url]) => /\/export\?|alt=media/.test(String(url)))).toBe(false)
+  })
+  it.each([false, undefined])("withholds previously fetched bytes if permission becomes %s", async allowed => {
+    metadataReply = read => ({ ...source, mimeType,
+      capabilities: read === 1 ? { canDownload: true } : allowed === undefined ? {} : { canDownload: allowed } })
+    await expect(readGoogleDriveKnowledgeDocument(input)).rejects.toMatchObject({ code: "file_not_authorized" })
+    expect(mocks.fetch.mock.calls.filter(([url]) => /\/export\?|alt=media/.test(String(url)))).toHaveLength(1)
+  })
 })
 
 it("requires the actor's own connection and rechecks disconnection", async () => {

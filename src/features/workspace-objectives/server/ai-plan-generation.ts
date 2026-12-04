@@ -12,8 +12,8 @@ export async function handleWorkspaceAiPlan(request: Request) {
   if (request.headers.get("origin") !== new URL(request.url).origin) return Response.json({ error: "Request origin not allowed." }, { status: 403 })
   let reservedId: string | null = null; let responseId: string | null = null
   try {
-    const config = workspaceAiConfig()
     const input = aiPlanRequestSchema.parse(await readAiRequestBody(request))
+    const config = workspaceAiConfig(input.target.organizationId)
     if (input.tariffVersion !== config.tariff.version || input.maximumCredits < config.maxCredits) throw new Error("The AI price changed. Review the current maximum before continuing.")
     const actor = await loadPlanObjective(input.target)
     const previous = input.reviseRunId ? (await loadAiPlan(input.reviseRunId, input.target)).proposal : null

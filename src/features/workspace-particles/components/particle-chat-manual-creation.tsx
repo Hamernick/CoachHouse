@@ -12,7 +12,7 @@ export function ParticleChatManualCreation({ onBrowse, onCreate, children }: {
 }) {
   const planning = usePlanningComposer()
   const choose = (kind: ManualParticleKind) => planning?.choose({
-    kind, maxLength: 240, submit: title => onCreate(kind === "resource" ? "activity" : kind, title),
+    kind, maxLength: 240, submit: title => onCreate(kind, title),
   })
   return children(particleChatCommands(onBrowse, planning ? choose : undefined))
 }

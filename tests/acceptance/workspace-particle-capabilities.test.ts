@@ -1,3 +1,5 @@
+import { describeParticleContent, preparePlacedParticleSourceCommand } from "@/features/workspace-particles/lib/particle-content-contract"
+import { prepareParticleContentMutation, readParticleContent } from "@/features/workspace-particles/lib/particle-content-operations"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { bindParticleSource, getParticleCapabilities, getParticleCapabilityCatalog, particleRegistry } from "@/features/workspace-particles/lib/particle-registry"
 import { particleSchema } from "@/features/workspace-particles/lib/particle-schema"
@@ -79,4 +81,33 @@ describe("registered manual Particle capabilities", () => {
     await expect(writeNote(document, { ...detail, particle: { ...original, id: ID(99) } }, detail.body, ID(102))).rejects.toThrow(/Reload/)
     expect(fetchMock).toHaveBeenCalledTimes(calls)
   })
+})
+
+it.each(["objective", "activity", "event", "timer", "decision", "calendar", "people", "opportunity", "finance", "workflow", "metric"])("rejects standalone %s canvas commands", kind => {
+  const fields = { title: "Standalone" }
+  const saved = graph([])
+  expect(prepareParticleContentMutation(saved, { action: "create", kind, fields }, {
+    id: ID(24), now: NOW, position: { x: 8, y: 16 }, positionMode: "manual",
+  })).toMatchObject({ ok: false, code: "invalid" })
+  expect(prepareParticleContentMutation(saved, { action: "update", kind, id: ID(24), expectedRevision: 0, fields })).toMatchObject({ ok: false, code: "invalid" })
+})
+
+it("resolves an existing source by identity and advertises its own writer fields", () => {
+  const item = particle(3)
+  const table = particleSchema.parse({ ...item, data: { ...item.data, widget: { kind: "data_view", viewId: ID(42) } } })
+  expect(readParticleContent(graph([table]), table.id)?.source).toEqual({ source: { viewId: ID(42) } })
+  const board = graph([table])
+  expect(preparePlacedParticleSourceCommand(board, table.id, { action: "read" })).toMatchObject({
+    ok: true, value: { owner: "workspace_data_view", command: { viewId: ID(42), organizationId: WORKSPACE } },
+  })
+  expect(preparePlacedParticleSourceCommand(board, table.id, { action: "read", viewId: ID(22) }).ok).toBe(false)
+  expect(preparePlacedParticleSourceCommand(board, table.id, { action: "save_view" }).ok).toBe(false)
+  const contract = describeParticleContent("data_view", "workspace-particle")
+  expect(contract.updateSchema).toBeNull()
+  expect(contract.sourceOperations.find(entry => entry.action === "edit_cell")?.inputSchema).toMatchObject({ properties: { rowId: {}, revision: {}, value: {} } })
+  const read = contract.sourceOperations.find(entry => entry.action === "read")
+  expect(read?.inputSchema.required).toContain("viewId")
+  expect(read?.placementInputSchema?.properties).not.toHaveProperty("viewId")
+  expect(read?.boundFields).toEqual(["organizationId", "viewId"])
+  expect(describeParticleContent("image", "dashboardDocument").actions).toEqual([])
 })

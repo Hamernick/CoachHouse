@@ -233,7 +233,7 @@ describe("Google Drive route contracts", () => {
   })
 
   it("attaches only server-verified file IDs for the active organization", async () => {
-    mocks.attachGoogleDriveDocuments.mockResolvedValue(2)
+    mocks.attachGoogleDriveDocuments.mockResolvedValue(["local-one", "local-two"])
     const request = new NextRequest(
       "https://coachhouse.app/api/integrations/google-drive/documents",
       {
@@ -247,6 +247,7 @@ describe("Google Drive route contracts", () => {
     const response = await POST(request)
 
     expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ attached: 2, documentIds: ["local-one", "local-two"] })
     expect(mocks.attachGoogleDriveDocuments).toHaveBeenCalledWith({
       userId: "user-1",
       orgId: "org-1",

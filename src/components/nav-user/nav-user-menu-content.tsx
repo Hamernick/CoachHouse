@@ -10,6 +10,7 @@ import { UpgradeButton } from "./upgrade-button"
 import ShieldIcon from "lucide-react/dist/esm/icons/shield"
 
 import type { AppShellAccountMenuAction } from "@/components/app-shell/account-menu-actions-context"
+import { ThemeToggle } from "@/components/theme-toggle"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import type { AccountSettingsTabKey } from "@/components/account-settings/types"
@@ -71,7 +72,7 @@ export function NavUserMenuContent({
       className="border-border bg-popover z-50 w-60 rounded-lg border p-2 text-sm shadow-lg"
     >
       <div className="flex items-center gap-2 rounded-md px-2 py-1.5">
-        <Avatar className="h-8 w-8 rounded-lg">
+        <Avatar presenceKey={"self"} className="h-8 w-8 rounded-lg">
           {user.avatar ? (
             <AvatarImage src={user.avatar} alt={displayName} />
           ) : null}
@@ -111,6 +112,7 @@ export function NavUserMenuContent({
         <CircleUserIcon className="size-4" />
         Account settings
       </Button>
+      <ThemeToggle inMenu />
       {showOrgAdmin && canAccessOrgAdmin ? (
         <Link
           href="/admin"

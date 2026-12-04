@@ -19,8 +19,9 @@
 
 Workspace's sidebar action creates a named canvas inside the active organization.
 Names are trimmed, 1–80 characters, rendered as text, and editable with the
-sidebar options menu. Named canvases can be deleted after confirmation; the main
-canvas remains attached to the organization. No public-sharing flow is introduced.
+sidebar options menu. Users with workspace management access can delete custom
+canvases after confirmation. The default canvas and the Board, Communications,
+and Finance presets stay protected by ID, including after a rename.
 
 The existing default board remains in `organization_workspace_boards.state`.
 Additional canvases live in its versioned `workspaceCatalog` collection with
@@ -46,7 +47,7 @@ new-tab behavior. Leaving the workspace route clears the retained catalog.
 Validation: workspace-management.test.ts covers permissions, naming, idempotency,
 rename conflicts, original/sibling preservation and concurrent board writes.
 
-The three-dot menu opens Edit, Invite people and Delete. Delete is a server-authorized
+The three-dot menu offers Delete on custom canvases. Delete is a server-authorized
 CAS catalog update, rejects stale names, preserves siblings and rejects stale writes
 to a deleted canvas. The confirmation explains the permanent canvas deletion.
 Invite reuses the existing organization team/collaboration flow and entitlement

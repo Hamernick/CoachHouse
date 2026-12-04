@@ -2,7 +2,6 @@
 
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
-import { ParticleInput as Input } from "@/components/ui/particle-ui"
 import { ParticleTextarea as Textarea } from "@/components/ui/particle-ui"
 import { ParticleSwitch as Switch } from "@/components/ui/particle-ui"
 import { ParticleSelect as Select } from "@/components/ui/particle-ui"
@@ -50,10 +49,10 @@ export function OrganizationFormQuestionEditor({
   return (
     <FieldGroup className={styles.questionFields}>
       <Field>
-        <FieldLabel htmlFor={`${id}-label`} className="sr-only">
-          Question {index + 1} label
+        <FieldLabel htmlFor={`${id}-label`}>
+          Question<span className="sr-only"> {index + 1} label</span>
         </FieldLabel>
-        <Input size="2xl"
+        <Textarea size="2xl" rows={1} autoResize maxRows={8}
           id={`${id}-label`}
           autoFocus={autoFocus}
           value={question.label}

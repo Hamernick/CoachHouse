@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { getWorkspaceConversation, updateWorkspaceConversation } from "../conversation-actions"
 import type { NewObjectiveTarget, ResearchTarget } from "../research-types"
 import { chatRoleRequired, type ChatMutation, type ResearchConversationTurn } from "../lib/research-conversation"
+import type { SavedChatPage } from "./use-submitted-chat-recovery"
 import { useConversationList } from "./use-conversation-list"
 
 export function useResearchConversation(target: NewObjectiveTarget, enabled: boolean, onRestore: (id: string, automatic: boolean, target?: ResearchTarget, threadId?: string) => void, initialThread?: string | null, rememberedThread?: () => string | undefined, onMissingThread?: () => void) {
@@ -23,7 +24,7 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
   const retryAttempts = useRef(0)
   const initialRestorePending = useRef(true)
   const restore = useRef(onRestore); restore.current = onRestore
-  async function refresh(options: { id?: string; rootId?: string; preferredRoot?: string; restore?: boolean; automatic?: boolean } = {}) {
+  async function refresh(options: { id?: string; rootId?: string; preferredRoot?: string; restore?: boolean; automatic?: boolean; savedPage?: SavedChatPage } = {}) {
     if (options.rootId || options.id) initialRestorePending.current = false
     const version = ++epoch.current
     refreshing.current = true
@@ -39,7 +40,7 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
       let selected = options.rootId ?? options.preferredRoot ?? (options.id ? list.entries.find(entry => entry.id === options.id)?.rootId : root.current)
         ?? accessibleThread ?? (options.restore ? list.entries.at(-1)?.rootId : undefined)
       if (!selected) { initialRestorePending.current = false; setError(null); return }
-      let reply = await getWorkspaceConversation(latestTarget.current, selected)
+      let reply = options.savedPage ?? await getWorkspaceConversation(latestTarget.current, selected)
       if (!current()) return
       // A remembered thread can be beyond the first page, or deleted on another device.
       // Use the authorized thread read before restoring its draft or selecting a fallback.
@@ -71,6 +72,8 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
       initialRestorePending.current = false
       setError(null)
       root.current = selected; setRootId(selected); setTurns(restored); setBeforeTurn(cursor)
+      // Publish the verified transcript before refreshing the independent Recents list.
+      if (options.savedPage) await chats.refresh(latestTarget.current, current)
       if (options.restore && reply.entries.at(-1)) restore.current(reply.entries.at(-1)!.id, Boolean(options.automatic), reply.turns.at(-1)?.target, selected)
     } catch (cause) {
       if (options.id) recorded.current.delete(options.id)
@@ -110,7 +113,13 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
   const initial = useEffectEvent(() => { void refresh({ restore: true, automatic: true, preferredRoot: initialThread ?? undefined }) })
   useEffect(() => {
     alive.current = true
-    if (enabled) { initialRestorePending.current = true; initial() }
+    if (enabled) {
+      initialRestorePending.current = true
+      // A development effect replay or an immediate scope change invalidates
+      // this mount before its server action enters the request queue.
+      const version = epoch.current
+      queueMicrotask(() => { if (alive.current && epoch.current === version) initial() })
+    }
     let timer: ReturnType<typeof setTimeout> | undefined
     const visibility = () => {
       clearTimeout(timer)
@@ -170,6 +179,7 @@ export function useResearchConversation(target: NewObjectiveTarget, enabled: boo
     catch { if (current()) setError("Chat list could not be loaded. Retry.") }
   }
   return { hasOlderChats: Boolean(chats.cursor), loadingOlderChats: chats.loadingMore, loadOlderChats, entries, entriesLoaded: chats.entries !== null, turns, rootId, error, loading, mutating, update, beforeTurn, loadingEarlier, loadEarlier,
+    adoptSavedTurn: (rootId: string, savedPage: SavedChatPage) => refresh({ rootId, savedPage }),
     show: (id: string) => {
       const entry = entries.find(entry => entry.rootId === id)
       if (entry) restore.current(entry.id, false, entry.target, entry.rootId)

@@ -1,3 +1,4 @@
+import { isSearchableCsv } from "../lib/knowledge-availability"
 import "server-only"
 import { knowledgeEvidenceSchema, type KnowledgeRecord } from "../research-types"
 import type { ResearchContext } from "./research-context"
@@ -10,7 +11,7 @@ import { KnowledgeChangedError } from "./knowledge-failure"
 import { documentPassages } from "./document-passages"
 
 export const readableUploadedDocument = (record: KnowledgeRecord) => Boolean(record.id.startsWith("file:") && record.revision && record.file &&
-  ["txt","md","docx","pdf"].includes(record.file.format) && record.file.size <= (["docx","pdf"].includes(record.file.format) ? 2097152 : 256000))
+  (isSearchableCsv(record.file) || (["txt","md","docx","pdf"].includes(record.file.format) && record.file.size <= (["docx","pdf"].includes(record.file.format) ? 2097152 : 256000))))
 
 export function rankUploadedDocumentCandidates(records: KnowledgeRecord[], query: string) {
   const terms = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])].slice(0,80)
@@ -27,7 +28,7 @@ export async function searchUploadedDocumentKnowledge(context: ResearchContext, 
   for (const record of selected) {
     signal?.throwIfAborted()
     const detail = await readKnowledgeFile(context,record,undefined,signal)
-    if (!detail.contentAvailable || !detail.fileText) continue
+    if (!detail.contentAvailable || (!detail.fileText && !(isSearchableCsv(detail.file) && !detail.contentTruncated))) continue
     onRead?.()
     const passages = matchingUploadedPassages(detail,query)
     if (!passages.length) continue
@@ -79,20 +80,22 @@ export async function searchPdfWindowKnowledge(context: ResearchContext, window:
  * and again after ranking; this includes revision, actor, closure and audience.
  */
 export async function searchDocumentKnowledge(context: ResearchContext, query: string, retrieval: DocumentRetrieval,
-  freshness: ReturnType<typeof createKnowledgeFreshness>, signal?: AbortSignal, mode: DocumentRetrievalMode = "hybrid") {
-  const records = (await knowledgeLoader(context)("document", "")).filter(record => retrieval.accepts(record))
+  freshness: ReturnType<typeof createKnowledgeFreshness>, signal?: AbortSignal, mode: DocumentRetrievalMode = "hybrid", kinds: readonly string[] = ["document"]) {
+  const loadSource = knowledgeLoader(context)
+  const candidates = await Promise.all(retrieval.sourceIds(kinds).map(id => readKnowledgeRecord(loadSource, id)))
+  const records = candidates.filter((record): record is KnowledgeRecord => Boolean(record && retrieval.accepts(record)))
     .sort((a,b) => a.id.localeCompare(b.id))
   const details: KnowledgeRecord[] = []
   for (let index = 0; index < records.length; index += 4) {
     signal?.throwIfAborted()
-    details.push(...await Promise.all(records.slice(index,index+4).map(record => readKnowledgeFile(context,record,freshness.fileCache))))
+    details.push(...await Promise.all(records.slice(index,index+4).map(record => readKnowledgeFile(context,record,undefined,signal))))
   }
   const recheckSources = async () => {
     signal?.throwIfAborted()
     const current = await freshness.context(), load = knowledgeLoader(current)
     for (const original of records) {
       const checked = await freshness.read(load,original)
-      const detail = await readKnowledgeFile(current,checked,freshness.fileCache)
+      const detail = await readKnowledgeFile(current,checked,undefined,signal)
       if (knowledgeFingerprint(detail) !== knowledgeFingerprint(details.find(value => value.id === original.id)!)) throw new KnowledgeChangedError()
     }
     signal?.throwIfAborted()
@@ -105,7 +108,7 @@ export async function searchDocumentKnowledge(context: ResearchContext, query: s
     if (reread.has(hit.record.id)) continue
     const original = records.find(record => record.id === hit.record.id)!
     const checked = await freshness.read(load,original)
-    const detail = await readKnowledgeFile(current,checked,freshness.fileCache)
+    const detail = await readKnowledgeFile(current,checked,undefined,signal)
     if (knowledgeFingerprint(detail) !== knowledgeFingerprint(hit.record)) throw new KnowledgeChangedError()
     freshness.observe(checked,detail)
     reread.set(hit.record.id,{ record: checked, detail })

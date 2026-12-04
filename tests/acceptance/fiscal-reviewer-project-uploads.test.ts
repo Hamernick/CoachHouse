@@ -65,6 +65,7 @@ describe("fiscal reviewer project uploads", () => {
     const body = await result.json()
     expect(body.assets).toHaveLength(1)
     expect(rpc).toHaveBeenCalledWith("register_fiscal_guest_project_asset", expect.objectContaining({ p_actor_id: actorId, p_project_id: projectId, p_size_bytes: 9 }))
+    expect(upload.mock.calls[0][2]).toEqual({ contentType: "application/pdf", cacheControl: "0" })
     expect(upload.mock.calls[0][0]).toMatch(new RegExp(`^${orgId}/${projectId}/fiscal-uploads/${actorId}/`))
     expect(from.mock.calls.every(([table]) => ["organization_projects", "organization_project_assets"].includes(table))).toBe(true)
     expect(remove).not.toHaveBeenCalled()

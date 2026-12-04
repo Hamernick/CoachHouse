@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
 } from "react"
 import { toast } from "sonner"
 
@@ -227,12 +228,26 @@ export function usePersistWorkspaceBoardState({
   persistRequestIdRef: MutableRefObject<number>
   setBoardState: Dispatch<SetStateAction<WorkspaceBoardState>>
 }) {
+  const waiters = useRef(new Set<(ready: boolean) => void>())
+  const failed = useRef<WorkspaceBoardState | null>(null)
+  const settle = useCallback((ready: boolean) => {
+    for (const finish of waiters.current) finish(ready)
+    waiters.current.clear()
+  }, [])
+  const waitForBoardPlacements = useCallback(() => {
+    if (!allowEditing || failed.current === boardState) return Promise.resolve(false)
+    if (!nodePositionSavePendingRef.current && isBoardStateContentEqual(boardState, lastPersistedBoardContentRef.current)) return Promise.resolve(true)
+    return new Promise<boolean>(resolve => waiters.current.add(resolve))
+  }, [allowEditing, boardState, lastPersistedBoardContentRef, nodePositionSavePendingRef])
+  useEffect(() => () => settle(false), [settle])
   useEffect(() => {
-    if (!allowEditing) return
+    if (!allowEditing) { settle(false); return }
     if (
       isBoardStateContentEqual(boardState, lastPersistedBoardContentRef.current)
-    )
+    ) {
+      if (!nodePositionSavePendingRef.current) settle(true)
       return
+    }
 
     const requestId = persistRequestIdRef.current + 1
     persistRequestIdRef.current = requestId
@@ -252,6 +267,8 @@ export function usePersistWorkspaceBoardState({
           .catch(() => ({ error: "Unable to save workspace layout." }))
         if (!current) return
         if (!("ok" in response)) {
+          failed.current = boardState
+          settle(false)
           logWorkspaceBoardDebug("persist_board_state_error", {
             requestId,
             error: response.error,
@@ -273,15 +290,18 @@ export function usePersistWorkspaceBoardState({
           responseUpdatedAt: response.boardState.updatedAt,
           ...summarizeWorkspaceBoardVisibility(response.boardState),
         })
-        setBoardState((previous) => {
-          if (!isBoardStateContentEqual(previous, boardState)) return previous
-          const reconciled = reconcileWorkspaceBoardSaveResult({
-            current: previous,
-            persisted: response.boardState,
-          })
-          lastPersistedBoardContentRef.current = reconciled
-          return reconciled
+        // React can replay state updaters. Compare and publish the same confirmed
+        // field references each time so an acknowledged save stays clean.
+        const confirmed = reconcileWorkspaceBoardSaveResult({
+          current: boardState,
+          persisted: response.boardState,
         })
+        lastPersistedBoardContentRef.current = confirmed
+        setBoardState(previous => isBoardStateContentEqual(previous, boardState)
+          ? { ...previous, nodes: confirmed.nodes, dashboardLayout: confirmed.dashboardLayout,
+              particles: confirmed.particles, particleGraph: confirmed.particleGraph,
+              forwardCompatibility: confirmed.forwardCompatibility, updatedAt: confirmed.updatedAt }
+          : previous)
       })()
     }, 550)
 
@@ -296,7 +316,9 @@ export function usePersistWorkspaceBoardState({
     persistRequestIdRef,
     nodePositionSavePendingRef,
     setBoardState,
+    settle,
   ])
+  return waitForBoardPlacements
 }
 
 export type WorkspaceRightRailCurrentUser = ReturnType<

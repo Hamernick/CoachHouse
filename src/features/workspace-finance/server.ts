@@ -11,6 +11,7 @@ export { mapOrganizationFinanceOpportunity, loadOrganizationFinanceOpportunities
 export { opportunityCalendarEvents } from "./lib/opportunity-calendar"
 
 export { loadChatFundingComparison, refreshSavedChatFundingComparison } from "./server/chat-funding-comparison"
+export { discoverOfficialOpportunities } from "./server/opportunity-discovery"
 export { decideChatFundingMatch } from "./server/chat-funding-decision"
 export { addChatFundingOpportunityToWork } from "./server/chat-funding-work"
 export type { ResourceOpportunityMatch } from "./matching-types"

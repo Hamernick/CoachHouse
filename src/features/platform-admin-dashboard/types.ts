@@ -76,6 +76,7 @@ export type PlatformAdminDashboardLabProject = {
   priority: PlatformAdminDashboardLabPriority
   tags: string[]
   members: string[]
+  primaryPersonId?: string
   primaryPersonName?: string
   primaryPersonAvatarUrl?: string | null
   organizationImageUrl?: string | null

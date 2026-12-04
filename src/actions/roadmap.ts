@@ -39,9 +39,12 @@ import {
   canEditOrganization,
   resolveActiveOrganization,
 } from "@/lib/organization/active-org"
+import { emailRecipientsSchema, type EmailRecipients } from "@/lib/roadmap/email-recipients"
 import { createNotification } from "@/lib/notifications"
 
 type SaveInput = {
+  emailRecipients?: EmailRecipients
+  particleKind?: "email"
   createOnly?: boolean
   aiRunId?: string
   reviewedAiRevision?: string
@@ -112,6 +115,8 @@ async function documentSourceError(sectionId: string, organizationId: string, ac
 
 export async function saveRoadmapSectionAction({
   createOnly,
+  particleKind,
+  emailRecipients,
   aiRunId,
   reviewedAiRevision,
   driveFileId,
@@ -290,7 +295,12 @@ export async function saveRoadmapSectionAction({
         ? normalizeOrganizationNarrativeHtml(content)
         : sanitizeHtml(content)
       : content
+  const recipients = emailRecipientsSchema.optional().safeParse(emailRecipients)
+  if (!recipients.success || (recipients.data && !(createOnly && particleKind === "email" && isPublic === false)))
+    return { error: "Invalid draft recipients." }
   const sectionUpdates = {
+    emailRecipients: recipients.data,
+    particleKind: createOnly && particleKind === "email" ? particleKind : undefined,
     driveSource,
     title: driveFileId !== undefined ? previousSection?.title : title,
     subtitle,

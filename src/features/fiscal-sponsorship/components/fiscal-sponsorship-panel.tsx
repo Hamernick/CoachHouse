@@ -402,7 +402,7 @@ export function FiscalSponsorshipPanel({
               <FiscalSponsorshipMark />
               <div className="min-w-0">
                 <div className="flex min-w-0 items-center gap-2">
-                  <CardTitle className="truncate text-xl font-semibold tracking-tight">
+                  <CardTitle data-workspace-card-title className="truncate text-xl font-semibold tracking-tight">
                     Fiscal Sponsorship
                   </CardTitle>
                   <Badge variant="secondary" className="rounded-full px-3 py-1">

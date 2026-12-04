@@ -6,6 +6,8 @@ export type WorkspaceAiRunsTable = {
     id: string
     org_id: string
     actor_id: string
+    prompt: string
+    provider_response_id: string | null
     target: Json
     usage: Json
     status: string

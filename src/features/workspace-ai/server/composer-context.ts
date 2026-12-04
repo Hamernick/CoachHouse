@@ -10,6 +10,7 @@ import type { DocumentRetrieval } from "./document-retrieval"
 import { createKnowledgeTools } from "./knowledge-tools"
 import { knowledgeDisclosedRecordSchema, knowledgeReadResultSchema } from "../lib/knowledge-tool-contract"
 import { ResearchRecoveryError } from "./research-recovery"
+import type { KnowledgeRecord } from "../research-types"
 import type { ResearchContext } from "./research-context"
 import { assertPersonalMemoryCurrent, personalMemoryEnabled, readPersonalMemory, assertOrganizationMemoryCurrent, organizationMemoryEnabled, readOrganizationMemory } from "./personal-memory"
 import { prepareManagedNativeContext } from "./managed-conversation"
@@ -55,8 +56,14 @@ export function fitManagedNativeComposerContext(prepared: ManagedNativeContextPr
   }) }
 }
 
+// The canonical native editor reader is the sole issuer of this capability.
+function nativePickerMetadata(record: KnowledgeRecord): Pick<ComposerContextItem, "sourceKind"> {
+  return record.sourceKind === "native_document" && record.contentAvailable
+    ? { sourceKind: "native_document" } : {}
+}
+
 /** Exact authorized reads, not the bounded picker search. No content leaves this check. */
-export async function resolveComposerContextLabels(context: ResearchContext, references: readonly ComposerContextReference[]) {
+export async function resolveComposerContextLabels(context: ResearchContext, references: readonly ComposerContextReference[], nativeDocumentsOnly = false) {
   const refs = composerContextReferencesSchema.parse(references)
   const load = knowledgeLoader(context)
   const results = await Promise.allSettled(refs.map(ref => readKnowledgeRecord(load, ref.id)))
@@ -64,7 +71,9 @@ export async function resolveComposerContextLabels(context: ResearchContext, ref
     const result = results[index]
     if (result.status !== "fulfilled" || !result.value || result.value.revision !== ref.revision ||
       !(result.value.contentAvailable || result.value.file || isDriveKnowledgeRecord(result.value))) return []
-    return [{ ...ref, title: result.value.title }]
+    const metadata = nativePickerMetadata(result.value)
+    if (nativeDocumentsOnly && !metadata.sourceKind) return []
+    return [{ ...ref, title: result.value.title, ...metadata }]
   })
 }
 
@@ -84,7 +93,7 @@ export async function listComposerContext(context: ResearchContext, query: strin
     const group = /:(plan|proposal):/.test(record.id) ? "Plans" : particle?.type === "objective" ? "Objectives" : groups[index]
     if (group === "Particles" && particle?.canvasHidden) return []
     if (search && !`${record.title} ${group} ${record.searchContent ?? ""}`.toLocaleLowerCase().includes(search)) return []
-    return [{ id: record.id, revision: record.revision, title: record.title, group,
+    return [{ id: record.id, revision: record.revision, title: record.title, group, ...nativePickerMetadata(record),
       available: record.contentAvailable || Boolean(record.file) || isDriveKnowledgeRecord(record),
       detail: record.id.includes(":proposal:") ? "Proposed" : record.id.startsWith("person:team:") ? "Team" : group === "People" ? "Contact" : isDriveKnowledgeRecord(record) ? "Google Drive" : record.id.startsWith("file:") ? "Uploaded file" : undefined }]
   }))

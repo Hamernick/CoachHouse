@@ -10,6 +10,7 @@ import type {
   WorkspaceFinanceSourceKind,
   WorkspaceFinanceView,
 } from "../types"
+import { programBudgetCents } from "./record-amount"
 
 const WORKSPACE_FINANCE_VIEWS = new Set<WorkspaceFinanceView>([
   "activity",
@@ -27,23 +28,12 @@ export function buildWorkspaceFinanceProgramInputs(
   programs: WorkspaceFinanceOrganizationProgramInput[]
 ): WorkspaceFinanceProgramInput[] {
   return programs.map((program) => {
-    const rawBudget = program.wizard_snapshot?.budgetUsd
-    const budgetUsd =
-      typeof rawBudget === "number"
-        ? rawBudget
-        : typeof rawBudget === "string"
-          ? Number(rawBudget)
-          : 0
-
     return {
       id: program.id,
       title: program.title,
       goalCents: program.goal_cents,
       raisedCents: program.raised_cents,
-      budgetCents:
-        Number.isFinite(budgetUsd) && budgetUsd > 0
-          ? Math.round(budgetUsd * 100)
-          : null,
+      budgetCents: programBudgetCents(program.wizard_snapshot?.budgetUsd),
     }
   })
 }

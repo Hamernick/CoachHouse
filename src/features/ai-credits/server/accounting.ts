@@ -1,8 +1,12 @@
 import "server-only"
+import { grantPlanBindingSchema } from "@/lib/workspace/managed-grant-plan"
+import { publicGrantReceiptSchema } from "@/lib/workspace/managed-public-grants"
 import { z } from "zod"
 import { reservationError, managedChatAdmissionDenial } from "./admission-error"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import type { Json } from "@/lib/supabase"
+import { managedWorksheetSelectionSchema } from "@/lib/workspace/managed-worksheet-selection"
+import { managedWorksheetEvidenceSchema } from "@/lib/workspace/managed-worksheet-evidence"
 import { priceAiUsage } from "../lib"
 import type { ManagedChatStagingReadinessInput, ManagedChatStagingReadiness, ManagedChatAccountingPorts, ManagedChatAccountingUnknown, ManagedChatScope, AiCreditAccount, AiRateCard, AiUsage } from "../types"
 import { stagingSubmissionLimit } from "../types"
@@ -196,7 +200,7 @@ const chatClaim = z.union([
   z.object({ state: z.literal("claimed"), runId: z.uuid(), dispatch: z.literal(true) }).strict(),
   z.object({ state: z.literal("denied"), runId: z.uuid(), reason: z.enum(["admission_closed", "conversation_changed"]) }).strict(), chatExisting, chatUnknown,
 ])
-const chatRecorded = z.union([z.object({ state: z.literal("recorded"), runId: z.uuid() }).strict(), chatUnknown])
+const chatRecorded = z.union([z.object({ state: z.literal("recorded"), runId: z.uuid(), createRejected: z.literal(true).optional() }).strict(), chatUnknown])
 const chatMemberBilling = z.enum(["disabled", "pending_usage", "zero", "settled"])
 const chatAmount = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const chatUsage = z.object({ inputTokens: chatAmount.nullable(), cachedInputTokens: chatAmount.nullable(), outputTokens: chatAmount.nullable() }).strict()
@@ -218,7 +222,7 @@ function unknownChat(runId: string): ManagedChatAccountingUnknown {
 async function chatAccounting<T extends { runId: string }>(action: string, input: ManagedChatScope & Record<string, unknown>, schema: z.ZodType<T>): Promise<T | ManagedChatAccountingUnknown> {
   const { runId, organizationId, actorId, ...payload } = input
   try {
-    const { data, error } = await createSupabaseAdminClient({ actorId, requestTimeoutMs: 10000 }).rpc("manage_workspace_ai_conversation", {
+    const { data, error } = await createSupabaseAdminClient({ actorId, requestTimeoutMs: 10000 }).rpc(action === "result" && input.canvasPlan ? "manage_workspace_ai_canvas_plan" : action === "result" && input.publicGrantPlan ? "manage_workspace_ai_grant_plan" : action === "result" && input.publicFunding ? "manage_workspace_ai_grants_evidence" : "manage_workspace_ai_conversation", {
       p_action: action, p_id: runId, p_org_id: organizationId, p_actor_id: actorId, p_payload: z.json().parse(payload),
     })
     if (error) {
@@ -256,7 +260,7 @@ export const managedChatNativeContextSchema = z.object({
     evidence: chatNativeEvidence }).strict()]),
 }).strict().refine(context => context.sourceId === context.dependencies.records[0].id && context.sourceId === context.sources[0].id
   && context.sources[0].checkedAt === context.sources[0].evidence.readAt)
-const chatReserveCommon = chatIdentity.extend({ questionProfileHash: chatHash.nullable().optional(), nativeContext: managedChatNativeContextSchema.optional(), conversation: z.object({ prompt: z.string().min(1).max(2000), canvasId: z.uuid().nullable(), targetRevision: z.number().int().nonnegative() }).strict(),
+const chatReserveCommon = chatIdentity.extend({ worksheetSelection: managedWorksheetSelectionSchema.optional(), worksheetProfileHash: chatHash.optional(), questionProfileHash: chatHash.nullable().optional(), nativeContext: managedChatNativeContextSchema.optional(), conversation: z.object({ prompt: z.string().min(1).max(2000), canvasId: z.uuid().nullable(), targetRevision: z.number().int().nonnegative() }).strict(),
   generationEnabled: z.literal(true), memberBillingEnabled: z.boolean(),
   tariff: z.object({ version: chatText, model: chatText, inputMicrodollarsPerMillion: chatAmount,
     cachedMicrodollarsPerMillion: chatAmount, outputMicrodollarsPerMillion: chatAmount, microdollarsPerCredit: chatAmount.positive() }).strict(),
@@ -267,6 +271,9 @@ export const reserveManagedChatTurn: ManagedChatAccountingPorts["reserveManagedC
     || (input.sessionSpendLimitCents ?? 0) * 10_000 > input.maximumProviderExposureMicrodollars
     || input.maxCredits > 125 || input.maxCredits !== Math.ceil(input.maximumProviderExposureMicrodollars / input.tariff.microdollarsPerCredit))))
     return { state: "denied", runId: input.runId, reason: "ai_disabled" }
+  if ((input.worksheetSelection || input.worksheetProfileHash) && (!input.worksheetSelection || input.worksheetProfileHash !== input.configurationHash || !input.staging ||
+    input.nativeContext || input.questionProfileHash != null || input.parentRunId !== null || input.turn !== 1 || input.conversationId !== input.runId))
+    return { state: "denied", runId: input.runId, reason: "staging_not_authorized" }
   if (input.questionProfileHash != null && (!input.staging || input.questionProfileHash !== input.configurationHash))
     return { state: "denied", runId: input.runId, reason: "staging_not_authorized" }
   if (input.nativeContext !== undefined && (!input.staging || input.nativeContext?.profileHash !== input.configurationHash))
@@ -286,18 +293,25 @@ export const reserveManagedChatTurn: ManagedChatAccountingPorts["reserveManagedC
   return chatAccounting("reserve", { ...input }, chatAdmission)
 }
 export const claimManagedChatTurn: ManagedChatAccountingPorts["claimManagedChatTurn"] = async input => {
-  if (!chatIdentity.extend({ kind: z.enum(["start", "continue"]), providerSessionId: chatText.nullable() }).strict().safeParse(input).success
+  if (!chatIdentity.extend({ kind: z.enum(["start", "continue"]), providerSessionId: chatText.nullable(), createAttemptMarker: chatHash.optional() }).strict().safeParse(input).success
+    || (input.createAttemptMarker !== undefined && input.kind !== "start")
     || (input.kind === "start" ? input.providerSessionId !== null : input.providerSessionId === null)) return unknownChat(input.runId)
   return chatAccounting("claim", { ...input }, chatClaim)
 }
 export const correlateManagedChatTurn: ManagedChatAccountingPorts["correlateManagedChatTurn"] = async input => {
   if (!chatIdentity.extend({ providerSessionId: chatText.nullable(), rootTurnId: chatText.nullable(), providerRequestId: chatText.nullable(),
-    transport: z.enum(["accepted", "unknown"]) }).strict().safeParse(input).success
-    || (input.rootTurnId !== null && input.providerSessionId === null)) return unknownChat(input.runId)
+    transport: z.enum(["accepted", "unknown"]),
+    createRejection: z.strictObject({ httpStatus: z.literal(400), code: z.literal("invalid_json_schema"), providerProjectId: chatText }).optional(),
+  }).strict().safeParse(input).success
+    || (input.rootTurnId !== null && input.providerSessionId === null)
+    || (input.createRejection && (input.parentRunId !== null || input.turn !== 1 || input.transport !== "unknown"
+      || input.providerSessionId !== null || input.rootTurnId !== null || !/^req_[A-Za-z0-9_-]{1,190}$/.test(input.providerRequestId ?? "")))) return unknownChat(input.runId)
   return chatAccounting("bind", { ...input }, chatRecorded)
 }
 export const recordManagedChatResult: ManagedChatAccountingPorts["recordManagedChatResult"] = async input => {
   if (!chatIdentity.extend({ outcome: z.enum(["succeeded", "failed", "canceled"]), replyKind: z.enum(["answer", "clarify"]).nullable(),
+    canvasPlan: z.record(z.string(), z.unknown()).optional(), publicGrantPlan: grantPlanBindingSchema.optional(), publicFunding: publicGrantReceiptSchema.optional(),
+    worksheet: z.strictObject({callId:chatText,evidence:managedWorksheetEvidenceSchema}).optional(),
     replyText: z.string().min(1).max(1500).nullable(), usage: chatUsage.nullable(), observationSequence: z.number().int().positive(),
     providerSessionId: chatText, rootTurnId: chatText }).strict().safeParse(input).success
     || (input.outcome === "succeeded" ? input.replyKind === null || !input.replyText?.trim() : input.replyKind !== null || input.replyText !== null)

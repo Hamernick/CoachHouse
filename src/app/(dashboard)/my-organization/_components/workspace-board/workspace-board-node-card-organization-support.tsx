@@ -42,6 +42,7 @@ export function resolveOrganizationHeaderAction({
 }
 
 export function renderOrganizationOverviewCard({
+  canvasSelected, onRemove,
   size,
   presentationMode,
   canEdit,
@@ -54,6 +55,8 @@ export function renderOrganizationOverviewCard({
   seed,
   organizationEditorData,
 }: {
+  canvasSelected?: boolean
+  onRemove?: () => void
   size: WorkspaceCardSize
   presentationMode: boolean
   canEdit: boolean
@@ -71,6 +74,9 @@ export function renderOrganizationOverviewCard({
   return (
     <WorkspaceBoardOrganizationCardShell
       title={cardMeta.title}
+      organizationName={seed.organizationTitle}
+      canvasSelected={canvasSelected}
+      menuActions={canvasSelected !== undefined && onRemove ? [{ id: "remove", kind: "callback", label: "Remove from canvas", onSelect: onRemove }] : []}
       subtitle={cardMeta.subtitle}
       headerMeta={undefined}
       size={size}

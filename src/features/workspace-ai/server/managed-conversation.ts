@@ -1,4 +1,8 @@
 import "server-only"
+import { withManagedPublicGrantSources } from "./managed-public-grants-history"
+import { managedWorksheetSelectionSchema, type ManagedWorksheetSelection } from "@/lib/workspace/managed-worksheet-selection"
+import { revalidateWorksheetReport } from "./managed-worksheet-request"
+import { withManagedWorksheetResult, worksheetLookupPlaceholder } from "./managed-worksheet-history"
 import { createHash } from "node:crypto"
 import { z } from "zod"
 import {
@@ -7,6 +11,7 @@ import {
   managedChatNativeContextSchema,
   type ManagedChatIdentity, type ManagedChatFinancialState,
 } from "@/features/ai-credits/accounting"
+import { readMemoryProviderRoute } from "./conversational-memory"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { researchRequestSchema, managedQuestionnaireSchema, managedQuestionDraftSchema, validateManagedQuestionDraft, type ResearchRequest } from "../research-types"
 import { researchSnapshotSchema } from "../lib/research-snapshot"
@@ -108,6 +113,7 @@ const identitySchema = z.strictObject({
 const authorizedSchema = z.strictObject({
   state: z.literal("authorized"), identity: identitySchema, canvasId: z.uuid().nullable(),
   providerSessionId: providerId.nullable(), rootTurnId: providerId.nullable(),
+  startsProviderSessionAfterMemory: z.literal(true).optional(),
   previousRootTurnId: providerId.nullable(), knownRootTurnIds: z.array(providerId).max(12),
   nativeContext: managedChatNativeContextSchema.optional(),
   nativeContextProfileHash: digest.optional(),
@@ -129,8 +135,8 @@ export class ManagedConversationUnavailable extends Error {
   }
 }
 
-async function command(action: string, scope: Pick<ManagedChatIdentity, "runId" | "organizationId" | "actorId">, payload: unknown) {
-  const { data, error } = await createSupabaseAdminClient({ actorId: scope.actorId, requestTimeoutMs: 10000 }).rpc("manage_workspace_ai_conversation", {
+async function command(action: string, scope: Pick<ManagedChatIdentity, "runId" | "organizationId" | "actorId">, payload: unknown, plan = false) {
+  const { data, error } = await createSupabaseAdminClient({ actorId: scope.actorId, requestTimeoutMs: 10000 }).rpc(plan ? "manage_workspace_ai_canvas_plan" : "manage_workspace_ai_conversation", {
     p_action: action, p_id: scope.runId, p_org_id: scope.organizationId, p_actor_id: scope.actorId, p_payload: z.json().parse(payload),
   })
   if (error) throw error
@@ -144,7 +150,8 @@ async function bindStopReceipt(scope: Pick<ManagedChatIdentity, "runId" | "organ
   } catch { return unknown(scope.runId) }
 }
 
-function conversationPort({ identity, prompt, previousResponseCanceled, canvasId, authorize, reserve, claimInput, questions, nativeContext, nativeContextProfileHash }: {
+function conversationPort({ identity, prompt, previousResponseCanceled, canvasId, authorize, reserve, claimInput, questions, nativeContext, nativeContextProfileHash, worksheetSelection }: {
+  worksheetSelection?: ManagedWorksheetSelection
   previousResponseCanceled?: true
   identity: Readonly<ManagedChatIdentity>; prompt: string; canvasId: string | null
   authorize?: () => Promise<void>; reserve: ManagedChatPort["reserve"]; claimInput: boolean; questions?: ManagedQuestionPort
@@ -176,12 +183,14 @@ function conversationPort({ identity, prompt, previousResponseCanceled, canvasId
     reserve,
     readAuthority,
     verifyFileFreeHistory: () => managedHistoryWithoutAttachments(identity, canvasId),
+    mayRestoreSavedReply: async () => (await ownedStopRecovery(scope).read()).state === "not_requested",
     readBudgetHistory: () => readManagedBudgetHistory(identity, canvasId),
-    async claim({ kind }) {
+    async claim({ kind, createAttemptMarker }) {
       if (!claimInput) return { state: "existing", runId: scope.runId, dispatch: false }
       try {
         const current = await authorized()
-        return await claimManagedChatTurn({ ...identity, kind, providerSessionId: current.providerSessionId })
+        return await claimManagedChatTurn({ ...identity, kind, providerSessionId: current.providerSessionId,
+          ...(createAttemptMarker ? { createAttemptMarker } : {}) })
       } catch { return unknown(scope.runId) }
     },
     bind: receipt => correlateManagedChatTurn({ ...identity, ...receipt }),
@@ -190,13 +199,29 @@ function conversationPort({ identity, prompt, previousResponseCanceled, canvasId
         if (result.outcome === "succeeded") {
           await authorized()
           z.string().trim().min(1).max(1500).parse(result.summary)
+          if (worksheetSelection || result.worksheet) {
+            if (!worksheetSelection || !result.worksheet || result.replyKind !== "answer" || result.summary !== worksheetLookupPlaceholder
+              || JSON.stringify(worksheetSelection) !== JSON.stringify(result.worksheet.evidence.selection)) return unknown(scope.runId)
+            const current = await revalidateWorksheetReport({user:{id:scope.actorId},target:{organizationId:scope.organizationId},canvasId},result.worksheet.evidence,prompt)
+            if (!current) return unknown(scope.runId)
+          }
         }
         const { summary, ...terminal } = result
         const receipt = await recordManagedChatResult({ ...identity, ...terminal, replyText: summary })
         if (receipt.state !== "recorded") return receipt
-        const raw = await command("snapshot", scope, {})
+        const raw = await command("snapshot", scope, {}, result.outcome === "succeeded" && Boolean(result.canvasPlan))
         const snapshot = researchSnapshotSchema.parse(raw)
         if (snapshot.id !== scope.runId) return unknown(scope.runId)
+        if (result.outcome === "succeeded" && result.worksheet && snapshot.result) {
+          const current = await withManagedWorksheetResult({user:{id:scope.actorId},target:{organizationId:scope.organizationId},canvasId},
+            scope.runId,snapshot.result,prompt)
+          return { ...receipt, snapshot: { ...snapshot, result:current } }
+        }
+        if (result.outcome === "succeeded" && (result.publicFunding || result.publicGrantPlan) && snapshot.result) {
+          const current = await withManagedPublicGrantSources({user:{id:scope.actorId},target:{organizationId:scope.organizationId},canvasId},
+            scope.runId,snapshot.result)
+          return { ...receipt, snapshot:{...snapshot,result:current,applicability:current.responseKind === "proposal" ? "review_required" : snapshot.applicability} }
+        }
         return { ...receipt, snapshot }
       } catch { return unknown(scope.runId) }
     },
@@ -217,12 +242,23 @@ function conversationPort({ identity, prompt, previousResponseCanceled, canvasId
   return port
 }
 
+/** Restore an existing private root without granting a new reservation or claim. */
+export function savedManagedChatPort(context: ResearchContext, saved: ManagedChatIdentity, prompt: string) {
+  const identity = identitySchema.parse(saved)
+  if (identity.actorId !== context.user.id || identity.organizationId !== context.target.organizationId ||
+    identity.turn !== 1 || identity.parentRunId || identity.conversationId !== identity.runId)
+    throw new ManagedConversationUnavailable("unsupported_scope")
+  return conversationPort({ identity, prompt, canvasId: context.canvasId, claimInput: false,
+    authorize: () => assertResearchCanvasAccess(context), reserve: async () => unknown(identity.runId) })
+}
+
 /** Only new plain-chat roots and their managed descendants enter this port.
  * The provider receives this prompt and its own authorized session history;
  * selected sources, implicit canvas content and legacy sessions are excluded.
  */
 export async function createManagedConversationPort(input: {
   context: ResearchContext; request: ResearchRequest; configurationHash: string; questionsEnabled?: boolean;
+  worksheetSelection?: ManagedWorksheetSelection
   nativeContextEnabled?: boolean; nativeContext?: ManagedNativeContextBinding
 }): Promise<ManagedChatPort> {
   const request = researchRequestSchema.parse(input.request), configurationHash = digest.parse(input.configurationHash)
@@ -232,6 +268,9 @@ export async function createManagedConversationPort(input: {
     || context.target.mode !== "new_objective") throw new ManagedConversationUnavailable("unsupported_scope")
   await assertResearchCanvasAccess(context)
   const scope = { runId: request.id, organizationId: request.target.organizationId, actorId: context.user.id }
+  const worksheetSelection=input.worksheetSelection && managedWorksheetSelectionSchema.parse(input.worksheetSelection)
+  if (worksheetSelection && (input.nativeContextEnabled || input.questionsEnabled || request.context?.length))
+    throw new ManagedConversationUnavailable("unsupported_scope")
   const explicitNative = input.nativeContext !== undefined
   let nativeContext = explicitNative ? managedChatNativeContextSchema.parse(input.nativeContext) : undefined
   let nativeProfileHash = nativeContext?.profileHash
@@ -242,30 +281,39 @@ export async function createManagedConversationPort(input: {
   let previousResponseCanceled: true | undefined
   let rootId = request.id, turn = 1
   if (request.parentRunId) {
-    const rawParent = await command("parent", { ...scope, runId: request.parentRunId }, { canvasId: context.canvasId }).catch(error => {
-      if (input.nativeContextEnabled && rejectedNativeAuthority(error)) throw new ResearchRecoveryError("conversation_changed")
-      throw error
-    })
-    const parent = authorizedSchema.extend({ status: z.enum(["succeeded", "failed", "canceled"]), targetRevision: z.number().int().nonnegative() }).safeParse(rawParent)
-    if (!parent.success) throw new ManagedConversationUnavailable("conversation_changed")
-    if (parent.data.identity.configurationHash !== configurationHash) throw new ManagedConversationUnavailable("profile_changed")
-    if (parent.data.canvasId !== context.canvasId || parent.data.targetRevision !== request.target.revision)
-      throw new ManagedConversationUnavailable("conversation_changed")
-    if (parent.data.status === "canceled" && !input.questionsEnabled && !parent.data.nativeContextProfileHash) previousResponseCanceled = true
-    rootId = parent.data.identity.conversationId; turn = parent.data.identity.turn + 1
-    if (parent.data.nativeContextProfileHash) {
-      if (parent.data.nativeContextProfileHash !== configurationHash) throw new ManagedConversationUnavailable("profile_changed")
-      nativeProfileHash = parent.data.nativeContextProfileHash
-    } else if (nativeContext) throw new ManagedConversationUnavailable("conversation_changed")
-    if (parent.data.nativeContext) {
-      const retained = parent.data.nativeContext
-      if (nativeContext) {
-        if (retained.sourceId !== nativeContext.sourceId || retained.sourceVersion !== nativeContext.sourceVersion
-          || retained.profileHash !== nativeContext.profileHash || JSON.stringify(retained.dependencies) !== JSON.stringify(nativeContext.dependencies))
-          throw new ManagedConversationUnavailable("conversation_changed")
-        if (retained.sources[0].evidence.characters >= nativeContext.sources[0].evidence.characters)
-          nativeContext = { ...nativeContext, sources: retained.sources }
-      } else nativeContext = retained
+    const memory = await readMemoryProviderRoute(request.parentRunId, scope.organizationId, scope.actorId, context.canvasId, "managed_chat")
+    if (memory && memory.revision !== request.target.revision) throw new ManagedConversationUnavailable("conversation_changed")
+    if (memory) { rootId = memory.rootId; turn = memory.turn + 1 }
+    const providerParentId = memory ? memory.providerParentId : request.parentRunId
+    if (providerParentId) {
+      const rawParent = await command("parent", { ...scope, runId: providerParentId }, { canvasId: context.canvasId }).catch(error => {
+        if (input.nativeContextEnabled && rejectedNativeAuthority(error)) throw new ResearchRecoveryError("conversation_changed")
+        throw error
+      })
+      const parent = authorizedSchema.extend({ status: z.enum(["succeeded", "failed", "canceled"]), targetRevision: z.number().int().nonnegative() }).safeParse(rawParent)
+      if (!parent.success) throw new ManagedConversationUnavailable("conversation_changed")
+      const parentIdentity = parent.data.identity
+      if (parentIdentity.runId !== providerParentId || (memory && parentIdentity.conversationId !== memory.rootId) || parentIdentity.organizationId !== scope.organizationId
+        || parentIdentity.actorId !== scope.actorId) throw new ManagedConversationUnavailable("conversation_changed")
+      if (parentIdentity.configurationHash !== configurationHash) throw new ManagedConversationUnavailable("profile_changed")
+      if (parent.data.canvasId !== context.canvasId || parent.data.targetRevision !== request.target.revision)
+        throw new ManagedConversationUnavailable("conversation_changed")
+      if (parent.data.status === "canceled" && !input.questionsEnabled && !parent.data.nativeContextProfileHash) previousResponseCanceled = true
+      if (!memory) { rootId = parentIdentity.conversationId; turn = parentIdentity.turn + 1 }
+      if (parent.data.nativeContextProfileHash) {
+        if (parent.data.nativeContextProfileHash !== configurationHash) throw new ManagedConversationUnavailable("profile_changed")
+        nativeProfileHash = parent.data.nativeContextProfileHash
+      } else if (nativeContext) throw new ManagedConversationUnavailable("conversation_changed")
+      if (parent.data.nativeContext) {
+        const retained = parent.data.nativeContext
+        if (nativeContext) {
+          if (retained.sourceId !== nativeContext.sourceId || retained.sourceVersion !== nativeContext.sourceVersion
+            || retained.profileHash !== nativeContext.profileHash || JSON.stringify(retained.dependencies) !== JSON.stringify(nativeContext.dependencies))
+            throw new ManagedConversationUnavailable("conversation_changed")
+          if (retained.sources[0].evidence.characters >= nativeContext.sources[0].evidence.characters)
+            nativeContext = { ...nativeContext, sources: retained.sources }
+        } else nativeContext = retained
+      }
     }
   }
   const identity = Object.freeze(identitySchema.parse({ ...scope, conversationId: rootId, parentRunId: request.parentRunId ?? null,
@@ -273,16 +321,18 @@ export async function createManagedConversationPort(input: {
     accessRevision: hash({ runtime: "managed_chat", organizationId: scope.organizationId, actorId: scope.actorId, canvasId: context.canvasId, rootId }),
     inputHash: hash({ request, actorId: scope.actorId, canvasId: context.canvasId, rootId, turn, draftRevision: 0, configurationHash,
       ...(previousResponseCanceled ? { previousResponseCanceled } : {}),
+      ...(worksheetSelection ? {worksheetSelection} : {}),
       ...(nativeContext ? { nativeContext: { sourceId: nativeContext.sourceId, sourceVersion: nativeContext.sourceVersion,
         fingerprint: nativeContext.dependencies.records[0].fingerprint, disclosureHash: explicitNative ? nativeContext.disclosureHash : null } } : {}) }),
   }))
   const questions = input.questionsEnabled ? questionPort(scope, { configurationHash, questionsEnabled: true }) : undefined
   return conversationPort({ identity, previousResponseCanceled, prompt: request.prompt, canvasId: context.canvasId,
-    authorize: () => assertResearchCanvasAccess(context), claimInput: true, questions,
+    authorize: () => assertResearchCanvasAccess(context), claimInput: true, questions, worksheetSelection,
     nativeContext: () => nativeContext, nativeContextProfileHash: () => nativeProfileHash,
     async reserve(configuration) {
       if (configuration.configurationHash !== identity.configurationHash || configuration.tariff.version !== request.tariffVersion
         || configuration.maxCredits !== request.maximumCredits
+        || (worksheetSelection ? configuration.worksheetProfileHash !== configurationHash || !configuration.staging : configuration.worksheetProfileHash !== undefined)
         || (input.questionsEnabled ? configuration.questionProfileHash !== configurationHash : configuration.questionProfileHash != null)
         || (configuration.nativeContextProfileHash != null && configuration.nativeContextProfileHash !== configurationHash)
         || ((nativeContext || nativeProfileHash) && configuration.nativeContextProfileHash !== configurationHash)) return unknown(scope.runId)
@@ -306,7 +356,7 @@ export async function createManagedConversationPort(input: {
       }
       // The data profile is private adapter configuration, not a finance DTO field.
       const { nativeContextProfileHash: _nativeProfile, ...financial } = configuration
-      return reserveManagedChatTurn({ ...identity, ...financial, ...(nativeContext ? { nativeContext } : {}), conversation })
+      return reserveManagedChatTurn({ ...identity, ...financial, ...(nativeContext ? { nativeContext } : {}), ...(worksheetSelection ? {worksheetSelection} : {}), conversation })
     },
   })
 }
@@ -314,10 +364,11 @@ export async function createManagedConversationPort(input: {
 const stopSettledSchema = z.strictObject({ state: z.literal("settled"), runId: z.uuid(),
   status: z.enum(["succeeded", "failed", "canceled"]), memberChargedCredits: z.number().int().nonnegative().nullable() })
 const stopUnknownSchema = z.strictObject({ state: z.literal("unknown"), runId: z.uuid(), reason: z.literal("accounting_unavailable") })
+const stopRoot = { runId: z.uuid(), providerSessionId: providerId, rootTurnId: providerId, stopRequestedAt: z.string().datetime({ offset: true }) }
 const stopReadSchema = z.union([stopSettledSchema, stopUnknownSchema,
   z.strictObject({ state: z.literal("not_requested"), runId: z.uuid() }),
-  z.strictObject({ state: z.literal("pending"), runId: z.uuid(), providerProjectId: z.string().regex(/^proj_[A-Za-z0-9_-]{1,190}$/),
-    providerSessionId: providerId, rootTurnId: providerId, stopRequestedAt: z.string().datetime({ offset: true }) }),
+  z.strictObject({ ...stopRoot, state: z.literal("pending"), providerProjectId: z.string().regex(/^proj_[A-Za-z0-9_-]{1,190}$/) }),
+  z.strictObject({ ...stopRoot, state: z.literal("commercial_pending"), configurationHash: digest, usageCheckId: z.uuid().optional() }),
 ])
 const stopUsageSchema = z.strictObject({ inputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable(),
   cachedInputTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable(),
@@ -327,6 +378,7 @@ const stopObservationSchema = z.strictObject({ providerProjectId: z.string().reg
   providerSessionId: providerId, rootTurnId: providerId, providerStatus: z.enum(["completed", "failed", "cancelled"]),
   providerRequestId: z.string().min(1).max(200).regex(/^[A-Za-z0-9_-]+$/).nullable(), observedAt: z.string().datetime({ offset: true }),
   providerCompletedAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable(), usage: stopUsageSchema.nullable(),
+  commercialConfigurationHash: digest.optional(), usageCheckId: z.uuid().optional(),
 })
 
 function ownedStopRecovery(scope: { runId: string; organizationId: string; actorId: string }): ManagedChatStopRecoveryPort {

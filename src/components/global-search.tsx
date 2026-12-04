@@ -17,6 +17,7 @@ import { getWorkspaceDrawerPath } from "@/lib/workspace/routes"
 import { GlobalSearchTriggers } from "@/components/global-search/global-search-triggers"
 
 type GlobalSearchProps = {
+  organizationHost?: HTMLSpanElement | null
   isAdmin?: boolean
   showOrgAdmin?: boolean
   context?: "platform" | "accelerator"
@@ -26,6 +27,7 @@ type GlobalSearchProps = {
 }
 
 export function GlobalSearch({
+  organizationHost,
   isAdmin = false,
   showOrgAdmin = false,
   context = "platform",
@@ -225,7 +227,7 @@ export function GlobalSearch({
 
   return (
     <>
-      <GlobalSearchTriggers onOpen={() => setOpen(true)} />
+      <GlobalSearchTriggers organizationHost={organizationHost} onOpen={() => setOpen(true)} />
 
       <GlobalSearchCommandDialog
         open={open}

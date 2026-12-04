@@ -7,8 +7,8 @@ import { RESEARCH_CONTRACT_VERSION } from "../lib/research-skills"
 import { workspaceAiConfig } from "./config"
 import { researchFormOutputsEnabled, researchDataViewOutputsEnabled } from "./research-output-config"
 
-export function researchConfig(publicBrief?: ResearchPublicBrief) {
-  const base = workspaceAiConfig()
+export function researchConfig(publicBrief?: ResearchPublicBrief, organizationId?: string) {
+  const base = workspaceAiConfig(organizationId)
   if(!process.env.WORKSPACE_AI_RATE_CARD) throw new Error("Research model and pricing need configuration.")
   // A flag cannot authorize a payload. Price is explicit; no guessed tool tariff.
   const enabled = process.env.WORKSPACE_AI_PUBLIC_RESEARCH_ENABLED === "1"

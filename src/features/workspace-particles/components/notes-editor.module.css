@@ -36,3 +36,20 @@
   .search { width: 100%; order: -1; }
   .list { border: 0; }
 }
+
+@container notes-editor (max-width: 640px) {
+  .root[data-embedded] .toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    gap: 4px;
+    padding: 3px 6px;
+  }
+  .root[data-embedded]:has([data-detail="true"]) .search {
+    width: 7rem;
+    order: 1;
+  }
+  .root[data-embedded] .formatting:not(:empty) {
+    flex: 1 0 5rem;
+  }
+}

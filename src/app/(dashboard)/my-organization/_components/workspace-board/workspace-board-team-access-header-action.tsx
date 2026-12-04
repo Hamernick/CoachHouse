@@ -1,19 +1,22 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 
+import { PersonPresenceContext } from "@/components/people/person-presence-context"
+import type { OrgPersonWithImage } from "@/components/people/supporters-showcase"
+import Settings from "lucide-react/dist/esm/icons/settings"
 import { PaywallOverlay } from "@/components/paywall/paywall-overlay"
-import { HeaderActionsPortal } from "@/components/header-actions-portal"
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
+import { createPortal } from "react-dom"
+import { CanvasTeamAccessHost } from "@/components/workspace/workspace-canvas-account-actions"
+import { Avatar, AvatarFallback, AvatarGroup, AvatarGroupCount, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
-import { HoverCard, HoverCardTrigger } from "@/components/ui/hover-card"
+import { WorkspaceTeamSidebar, useWorkspaceTeamSidebar } from "./workspace-team-sidebar"
 import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip"
 import { WORKSPACE_TUTORIAL_INVERSE_TOOLTIP_CLASSNAME } from "@/components/workspace/workspace-tutorial-theme"
-import { cn } from "@/lib/utils"
 
 import { useWorkspaceBoardOrganizationAccessState } from "./workspace-board-organization-access-state"
-import { WorkspaceSidebarInviteBridge } from "./workspace-sidebar-invite-bridge"
-import { WorkspaceBoardTeamAccessHoverCard } from "./workspace-board-team-access-hover-card"
+import { WorkspaceBoardInviteSheet } from "./workspace-board-invite-sheet"
+import { WorkspaceBoardTeamPanel } from "./workspace-board-team-panel"
 import {
   buildWorkspaceAccessPeople,
   countActiveWorkspaceInvites,
@@ -29,10 +32,12 @@ import type {
 import { WorkspaceTutorialCallout } from "./workspace-tutorial-callout"
 
 type WorkspaceBoardTeamAccessHeaderActionProps = {
+  organizationId: string
   canInvite: boolean
   members: WorkspaceMemberOption[]
+  contacts?: OrgPersonWithImage[]
+  canEditContacts?: boolean
   invites: WorkspaceCollaborationInvite[]
-  realtimeState: "connecting" | "live" | "degraded"
   currentUser: {
     id: string
     name: string
@@ -52,26 +57,22 @@ function toInitials(value: string) {
   return `${parts[0]!.slice(0, 1)}${parts.at(-1)!.slice(0, 1)}`.toUpperCase()
 }
 
-function hueFromSeed(seed: string) {
-  let hash = 0
-  for (let index = 0; index < seed.length; index += 1) {
-    hash = (hash << 5) - hash + seed.charCodeAt(index)
-    hash |= 0
-  }
-  return Math.abs(hash) % 360
-}
-
 export function WorkspaceBoardTeamAccessHeaderActionContent({
+  organizationId,
   canInvite,
   members,
+  contacts = [],
+  canEditContacts = false,
   invites,
-  realtimeState,
   currentUser,
   tutorialCallout,
   onInvitesChange,
 }: WorkspaceBoardTeamAccessHeaderActionProps) {
   const [nowMs, setNowMs] = useState(() => Date.now())
-  const organizationAccessState = useWorkspaceBoardOrganizationAccessState()
+  const sidebar = useWorkspaceTeamSidebar()
+  const organizationAccessState = useWorkspaceBoardOrganizationAccessState({ organizationId, teamOpen: sidebar?.section === "team" })
+  const sidebarId = useId()
+  const settingsTrigger = useRef<HTMLButtonElement>(null)
   const [upgradeOpen, setUpgradeOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const requiresUpgrade =
@@ -107,9 +108,21 @@ export function WorkspaceBoardTeamAccessHeaderActionContent({
     requests: organizationAccessState.requests,
     nowMs,
   })
+  const roster = useMemo<WorkspaceMemberOption[]>(() => {
+    if (!organizationAccessState.members.length) return members
+    const seedById = new Map(members.map(member => [member.userId, member]))
+    return organizationAccessState.members.map(member => ({
+      userId: member.id,
+      name: member.name ?? seedById.get(member.id)?.name ?? null,
+      avatarUrl: member.avatarUrl ?? seedById.get(member.id)?.avatarUrl ?? null,
+      email: member.email,
+      role: member.role,
+      isOwner: member.role === "owner",
+    }))
+  }, [members, organizationAccessState.members])
   const accessPeople = useMemo(
-    () => buildWorkspaceAccessPeople({ currentUser, members }),
-    [currentUser, members]
+    () => buildWorkspaceAccessPeople({ currentUser, members: roster }),
+    [currentUser, roster]
   )
   const activeInviteRows = useMemo(
     () =>
@@ -127,12 +140,11 @@ export function WorkspaceBoardTeamAccessHeaderActionContent({
     0,
     accessPeople.length - visiblePeople.length
   )
-  const realtimeLabel =
-    realtimeState === "live"
-      ? "Live"
-      : realtimeState === "connecting"
-        ? "Connecting…"
-        : "Realtime degraded"
+  const presence = useContext(PersonPresenceContext)
+  const presenceLabel = (id: string) => {
+    const online = presence?.states?.get(`user:${id}`)
+    return online === undefined ? "Status unavailable" : online ? "Online" : "Offline"
+  }
   const summaryText = resolveWorkspaceTeamAccessSummary({
     accessPeopleCount: accessPeople.length,
     activeInviteCount,
@@ -143,85 +155,38 @@ export function WorkspaceBoardTeamAccessHeaderActionContent({
 
   const trigger = (
     <Button
-
+      data-workspace-team-trigger
       ref={triggerRef}
-      onClick={requiresUpgrade ? () => setUpgradeOpen(true) : undefined}
-      aria-haspopup={requiresUpgrade ? "dialog" : undefined}
+      onClick={() => sidebar?.select(sidebar.section ? null : "team")}
+      aria-expanded={Boolean(sidebar?.section)}
+      aria-controls={sidebar?.section ? sidebarId : undefined}
+      data-setup-guide-tab={sidebar?.section ? undefined : "people"}
       type="button"
       variant="ghost"
       size="sm"
-      className="border-border/65 bg-card hover:bg-muted/20 mr-2 h-9 max-w-[13rem] min-w-0 rounded-full border py-1 pr-2 pl-1 text-left transition-colors"
-      aria-label={`Team access. ${summaryText}. ${realtimeLabel}.`}
+      className="canvas-glass canvas-planning-material h-9 [@media(pointer:coarse)]:min-h-11 max-w-[13rem] min-w-0 rounded-full border p-1 text-left transition-colors"
+      aria-label={`Team access. ${summaryText}.`}
+      aria-description={visiblePeople.map(person => `${person.name}: ${presenceLabel(person.id)}`).join(", ")}
     >
-      <span className="flex min-w-0 items-center">
-        <span className="flex -space-x-2 pr-1">
-          {visiblePeople.map((person) => {
-            const hue = hueFromSeed(person.id)
-            return (
-              <Avatar
-                key={person.id}
-                className="border-card size-7 border-2"
-                title={`${person.name} · ${person.subtitle}`}
-                aria-label={person.name}
-              >
-                {person.avatarUrl ? (
-                  <AvatarImage src={person.avatarUrl} alt={person.name} />
-                ) : null}
-                <AvatarFallback
-                  className="text-[10px] font-semibold"
-                  style={{
-                    backgroundColor: `hsl(${hue} 28% 88%)`,
-                    color: `hsl(${hue} 32% 26%)`,
-                  }}
-                >
-                  {toInitials(person.name)}
-                </AvatarFallback>
-              </Avatar>
-            )
-          })}
-          {extraPeopleCount > 0 ? (
-            <span className="border-card bg-muted text-muted-foreground flex size-7 items-center justify-center rounded-full border-2 text-[10px] font-semibold">
-              +{extraPeopleCount}
-            </span>
-          ) : null}
-        </span>
-      </span>
-
-      <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[11px]">
-        <span
-          aria-hidden
-          className={cn(
-            "bg-muted-foreground/70 size-1.5 shrink-0 rounded-full",
-            realtimeState === "live" && "bg-emerald-500",
-            realtimeState === "connecting" &&
-              "animate-pulse motion-reduce:animate-none",
-            realtimeState === "degraded" && "bg-amber-500"
-          )}
-        />
-        <span className="hidden min-w-0 truncate sm:block">{realtimeLabel}</span>
-      </span>
+      <AvatarGroup data-team-avatars>
+        {visiblePeople.map(person => (
+          <Avatar presenceKey={`user:${person.id}`} key={person.id} className="border-card size-7 overflow-visible border-2"
+            aria-label={person.name} title={`${person.name} · ${person.subtitle} · ${presenceLabel(person.id)}`}>
+            {person.avatarUrl && <AvatarImage className="rounded-full object-cover" src={person.avatarUrl} alt={person.name} />}
+            <AvatarFallback className="text-[10px] font-semibold">{toInitials(person.name)}</AvatarFallback>
+          </Avatar>
+        ))}
+        {extraPeopleCount > 0 && <AvatarGroupCount>+{extraPeopleCount}</AvatarGroupCount>}
+      </AvatarGroup>
     </Button>
   )
 
-  if (requiresUpgrade) {
-    return (
-      <>
-        {trigger}
-        <PaywallOverlay
-          open={upgradeOpen}
-          onOpenChange={setUpgradeOpen}
-          restoreFocus={() => triggerRef.current?.focus({ preventScroll: true })}
-        />
-      </>
-    )
-  }
-
   return (
-    <HoverCard openDelay={150} closeDelay={100}>
+    <>
       {tutorialCallout ? (
         <Tooltip open>
           <TooltipTrigger asChild>
-            <HoverCardTrigger asChild>{trigger}</HoverCardTrigger>
+            {trigger}
           </TooltipTrigger>
           <WorkspaceTutorialCallout
             calloutId="workspace-board-team-access-header-action:callout"
@@ -235,38 +200,48 @@ export function WorkspaceBoardTeamAccessHeaderActionContent({
             }
           />
         </Tooltip>
-      ) : (
-        <HoverCardTrigger asChild>{trigger}</HoverCardTrigger>
-      )}
+      ) : trigger}
 
-      <WorkspaceBoardTeamAccessHoverCard
-        accessPeople={accessPeople}
-        activeInviteRows={activeInviteRows}
-        activeInviteCount={activeInviteCount}
-        pendingTeamAccessCount={pendingTeamAccessCount}
-        pendingTeamInvites={pendingTeamInvites}
-        pendingAccessRequests={pendingAccessRequests}
-        organizationAccessLoading={organizationAccessState.loading}
-        organizationAccessLoadError={organizationAccessState.loadError}
-        canInvite={canInvite}
-        members={members}
-        invites={invites}
-        onInvitesChange={onInvitesChange}
-        organizationAccessState={organizationAccessState}
-      />
-    </HoverCard>
+      <WorkspaceTeamSidebar id={sidebarId} trigger={triggerRef} settingsButton={
+        <Button ref={settingsTrigger} type="button" data-manage-workspace-access variant="ghost" size="icon"
+          className="size-8 rounded-full [@media(pointer:coarse)]:size-11" aria-label="Manage access" title="Manage access"
+          aria-haspopup={requiresUpgrade ? "dialog" : undefined} disabled={organizationAccessState.loading || Boolean(organizationAccessState.loadError)}
+          onClick={() => requiresUpgrade ? setUpgradeOpen(true) : sidebar?.select("access")}><Settings aria-hidden /></Button>
+      } accessView={
+        <WorkspaceBoardInviteSheet key={sidebar?.inviteRequest?.workspace.id ?? (sidebar?.inviteRequest ? "default" : "manage")}
+          embedded open manageAccess={!sidebar?.inviteRequest}
+          workspaceName={sidebar?.inviteRequest?.workspace.name}
+          initialAccessLevel={sidebar?.inviteRequest ? "editor" : "viewer"}
+          canInvite={canInvite} members={roster} invites={invites} onInvitesChange={onInvitesChange}
+          organizationAccessState={organizationAccessState}
+          onOpenChange={open => { if (!open) sidebar?.select("team") }} />
+      }>
+        {requiresUpgrade ? <p className="p-3 text-sm text-muted-foreground">Team access requires an Organization plan.</p> : <WorkspaceBoardTeamPanel
+          accessPeople={accessPeople}
+          contacts={contacts}
+          canEditContacts={canEditContacts}
+          activeInviteRows={activeInviteRows}
+          activeInviteCount={activeInviteCount}
+          pendingTeamAccessCount={pendingTeamAccessCount}
+          pendingTeamInvites={pendingTeamInvites}
+          pendingAccessRequests={pendingAccessRequests}
+          organizationAccessLoading={organizationAccessState.loading}
+          organizationAccessLoadError={organizationAccessState.loadError}
+        />}
+      </WorkspaceTeamSidebar>
+      {requiresUpgrade && <PaywallOverlay open={upgradeOpen} onOpenChange={setUpgradeOpen}
+        restoreFocus={() => settingsTrigger.current?.focus({ preventScroll: true })} />}
+    </>
   )
 }
 
 export function WorkspaceBoardTeamAccessHeaderAction(
   props: WorkspaceBoardTeamAccessHeaderActionProps
 ) {
+  const host = useContext(CanvasTeamAccessHost)
   return (
     <>
-      <HeaderActionsPortal slot="right">
-        <WorkspaceBoardTeamAccessHeaderActionContent {...props} />
-      </HeaderActionsPortal>
-      <WorkspaceSidebarInviteBridge {...props} />
+      {host && createPortal(<WorkspaceBoardTeamAccessHeaderActionContent {...props} />, host)}
     </>
   )
 }

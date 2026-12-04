@@ -199,6 +199,51 @@ describe("Shared Particle card actions", () => {
     }
   )
 
+  it.each([
+    { label: "menu saves the group", grip: false, groupResult: true },
+    { label: "active grip saves the group", grip: true, groupResult: true },
+    { label: "group failure does not resize independently", grip: false, groupResult: false },
+    { label: "unhandled group delegates to the native save", grip: true, groupResult: undefined },
+  ])("$label through the accepted size action", async ({ grip, groupResult }) => {
+    const source = particle(1, "activity")
+    const persisted = graph([source])
+    const transport = vi.fn<ParticleTransport>(async request => applyParticleBatch(persisted, request, NOW))
+    const commit = vi.fn(() => groupResult === undefined ? undefined : Promise.resolve(groupResult))
+    const flush = vi.fn(async () => true)
+    let run: ReturnType<typeof useParticleCardActions> | undefined
+    function Harness() {
+      const session = useParticleSession({
+        workspaceId: WORKSPACE,
+        stored: persisted,
+        canEdit: true,
+        transport,
+        load: async () => ({ ok: true, value: persisted }),
+      })
+      run = useParticleCardActions({
+        session,
+        flush,
+        dirty: { current: false },
+        blocked: false,
+        resizeBusy: grip,
+        groupResize: { current: { commit, clear: vi.fn(), preview: vi.fn() } },
+      })
+      return null
+    }
+    renderToStaticMarkup(createElement(Harness))
+    if (!run) throw new Error("Not mounted")
+    if (grip) {
+      expect(await run(source.id, "family_large")).toBe(false)
+      expect(await run(source.id, "family_large", source.revision + 1)).toBe(false)
+      expect(commit).not.toHaveBeenCalled()
+      expect(transport).not.toHaveBeenCalled()
+      flush.mockClear()
+    }
+    expect(await run(source.id, "family_large", grip ? source.revision : undefined)).toBe(groupResult ?? true)
+    expect(flush).toHaveBeenCalledOnce()
+    expect(commit).toHaveBeenCalledExactlyOnceWith(source.id, "large")
+    expect(transport).toHaveBeenCalledTimes(groupResult === undefined ? 1 : 0)
+  })
+
   it.each(["duplicate", "delete"] as const)("flushes positions before a single %s operation and keeps it undoable", async (action) => {
     let persisted = graph([particle(1), particle(2)], [edge(50, 1, 2)])
     const transport = vi.fn<ParticleTransport>(async (request) => {

@@ -38,7 +38,7 @@ function DocumentTextPreview({ url }: { url: string }) {
             remaining -= value.byteLength
           }
         } finally { await reader.cancel().catch(() => undefined) }
-        if (!controller.signal.aborted) setText(content + decoder.decode() + (remaining <= 0 ? "\n\nPreview truncated. Open the original to read the entire file." : ""))
+        if (!controller.signal.aborted) setText(content + decoder.decode() + (remaining <= 0 ? "\n\nPreview truncated. Showing the first 1 MB." : ""))
       } catch {
         if (!controller.signal.aborted) setError(true)
       }
@@ -50,7 +50,9 @@ function DocumentTextPreview({ url }: { url: string }) {
   return <pre className="size-full overflow-auto whitespace-pre-wrap break-words p-4 text-sm">{text}</pre>
 }
 
-function DocumentPreviewContent({ item, organizationId, fullScreen }: { item: LibraryItem; organizationId?: string; fullScreen: boolean }) {
+export function DocumentPreviewContent({ item, organizationId, fullScreen, embedded = false }: {
+  item: LibraryItem; organizationId?: string; fullScreen: boolean; embedded?: boolean
+}) {
   useCanvasDocumentSource("file", item.uploadedFile?.id)
   const driveThumbnail = Boolean(item.driveDocument)
   const preview = useDocumentPreviewUrl(
@@ -75,15 +77,15 @@ function DocumentPreviewContent({ item, organizationId, fullScreen }: { item: Li
       : null)
   return (
     <>
-      <DialogHeader className="pr-10">
+      {!embedded && <DialogHeader className="pr-10">
         <DialogTitle className="break-words">{preview.error ? "Document preview" : item.name}</DialogTitle>
         <DialogDescription>
           {driveThumbnail ? "Google Drive thumbnail preview" : "Document preview"}
         </DialogDescription>
-      </DialogHeader>
+      </DialogHeader>}
       <div className={cn("bg-muted/40 flex min-h-0 items-center justify-center overflow-hidden rounded-lg", fullScreen ? "flex-1" : "h-[65dvh]")}>
         {error ? (
-          <div className="flex flex-col items-center gap-2 p-4">
+          <div className={cn("flex flex-col items-center gap-2", embedded ? "max-h-full overflow-y-auto overscroll-contain p-2" : "p-4")}>
             <p role="alert" className="text-sm">
               {error}
             </p>
@@ -118,13 +120,14 @@ function DocumentPreviewContent({ item, organizationId, fullScreen }: { item: Li
         ) : !fullScreen || item.fileType === "pdf" ? (
           <DocumentPdfViewer
             key={preview.url}
+            compact={embedded}
             url={preview.url}
             name={item.name}
             onError={onPreviewError}
           />
-        ) : <p className="p-4 text-sm text-muted-foreground">Open the original to view this file type.</p>}
+        ) : <p className="p-4 text-sm text-muted-foreground">{embedded ? "Preview unavailable for this file type." : "Open the original to view this file type."}</p>}
       </div>
-      {originalUrl ? (
+      {!embedded && originalUrl ? (
         <div className="flex justify-end">
           <Button variant="outline" asChild>
             <a href={originalUrl} target="_blank" rel="noopener noreferrer">
@@ -164,7 +167,7 @@ export function DocumentPreviewDialog({
           : "max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-3xl"}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
-          returnFocusRef.current?.focus()
+          returnFocusRef.current?.focus({ preventScroll: true })
         }}
       >
         {item ? (

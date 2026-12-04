@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { WorkspacePageLoading } from "@/components/workspace/workspace-page-loading"
 import { subscribeWorkspaceAccessChanged } from "@/lib/workspace/access-events"
-import { revalidateWorkspaceCanvasAccess } from "../canvas-access-actions"
+import type { revalidateWorkspaceCanvasAccess } from "../canvas-access-actions"
 import { useWorkspaceManagement } from "./workspace-management-context"
 
 import { CanvasSourceContext } from "@/components/workspace/workspace-canvas-source-context"
@@ -37,6 +37,7 @@ function CanvasAccessSession({ children, orgId, canvasId, viewerId, role, canEdi
   }, [orgId, canvasId, viewerId, beginScope, setAccessRequest])
   useEffect(() => {
     let active = true, retired = false, inFlight = false, epoch = 0
+    let request: AbortController | undefined
     let admitted = false, failures = 0
     let timeout: ReturnType<typeof setTimeout> | undefined
     let retryTimer: ReturnType<typeof setTimeout> | undefined
@@ -49,6 +50,8 @@ function CanvasAccessSession({ children, orgId, canvasId, viewerId, role, canEdi
       if (!active || retired || (inFlight && !supersede)) return
       clearTimeout(retryTimer)
       if (document.visibilityState === "hidden" || !navigator.onLine) return
+      request?.abort()
+      request = new AbortController()
       const version = ++epoch
       clearTimeout(timeout)
       inFlight = true
@@ -58,6 +61,7 @@ function CanvasAccessSession({ children, orgId, canvasId, viewerId, role, canEdi
         inFlight = false
         epoch++
         if (transportFailed || (!result.allowed && "retryable" in result && result.retryable)) {
+          request?.abort()
           suspend()
           failures = Math.min(failures + 1, 6)
           // Back off to one check every 30 seconds while the tab is visible and online.
@@ -76,12 +80,21 @@ function CanvasAccessSession({ children, orgId, canvasId, viewerId, role, canEdi
         }
       }
       timeout = setTimeout(() => finish({ allowed: false }, true), admitted ? 15000 : 45000)
-      void revalidateWorkspaceCanvasAccess({ orgId, canvasId, sources: sources.current }).then(finish, () => finish({ allowed: false }, true))
+      // Access checks have their own deadline, independent of the Server Action queue.
+      void fetch("/api/workspace/canvas-access", {
+        method: "POST", cache: "no-store", signal: request.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orgId, canvasId, sources: sources.current }),
+      }).then(response => {
+        if (!response.ok) throw new Error("Workspace access check unavailable")
+        return response.json()
+      }).then(finish, () => finish({ allowed: false }, true))
     }
     const focus = () => check()
     const invalidate = () => check(true)
     const pause = () => {
       epoch++
+      request?.abort()
       inFlight = false
       clearTimeout(timeout)
       clearTimeout(retryTimer)
@@ -103,6 +116,7 @@ function CanvasAccessSession({ children, orgId, canvasId, viewerId, role, canEdi
     return () => {
       recheck.current = null
       active = false
+      request?.abort()
       epoch++
       clearTimeout(timeout)
       clearTimeout(retryTimer)

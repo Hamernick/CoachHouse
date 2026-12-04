@@ -161,7 +161,7 @@ function UsageNavigation() {
 }
 const root = document.getElementById("root")!
 if (new URLSearchParams(location.search).has("board-save")) {
-  void import("./board-save-fixture").then(({ BoardSaveFixture }) => createRoot(root).render(<BoardSaveFixture />))
+  void import("./board-save-fixture").then(({ BoardSaveFixture }) => createRoot(root).render(<StrictMode><BoardSaveFixture /></StrictMode>))
 } else if (new URLSearchParams(location.search).has("flow-frame")) {
   void import("./flow-frame-fixture").then(({ FlowFrameFixture }) => createRoot(root).render(<StrictMode><FlowFrameFixture /></StrictMode>))
 } else if (new URLSearchParams(location.search).has("unpublished-form")) {

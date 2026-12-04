@@ -53,6 +53,7 @@
   gap: 0.75rem;
   padding-top: 0.5rem;
 }
+.check { min-height: 2.25rem; }
 @media (pointer: coarse), (max-width: 640px) {
   .input,
   .check {
@@ -73,3 +74,38 @@
 
 /* Enlarged text must wrap inside a narrow embedded form. */
 .check { max-width: 100%; height: auto; white-space: normal; }
+
+.compact {
+  display: grid;
+  min-width: 0;
+  gap: 0.75rem;
+}
+.previewHeader { display: grid; gap: 0.5rem; }
+.previewMeta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.progress {
+  display: block;
+  width: 100%;
+  height: 0.1875rem;
+  appearance: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--foreground);
+}
+.progress::-webkit-progress-bar { background: var(--muted); }
+.progress::-webkit-progress-value { background: var(--foreground); border-radius: inherit; }
+.progress::-moz-progress-bar { background: var(--foreground); border-radius: inherit; }
+.compact .field { gap: 0.625rem; padding: 0.25rem 0; }
+.compact .label { font-size: 1rem; line-height: 1.4; }
+.compactActions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 0.5rem; }
+.compactActions > :first-child:not(:last-child) { margin-right: auto; }

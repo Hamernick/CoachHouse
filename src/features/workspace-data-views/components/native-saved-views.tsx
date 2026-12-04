@@ -5,7 +5,7 @@ import { ParticleButton as Button } from "@/components/ui/particle-ui"
 import { useSupabaseClient } from "@/hooks/use-supabase-client"
 import { nativeTableViewDirectorySchema, type NativeTableViewDirectory } from "../lib/schema"
 import { runDataViewCommand } from "../source-actions"
-import { WorkspaceDataViewsPanel } from "./workspace-data-views-panel"
+import { SavedSheetDialog } from "./saved-sheet-dialog"
 
 /** Reopen saved views, never create a replacement table/view or require canvas. */
 export function NativeSavedViews({ organizationId, onDirtyChange }: {
@@ -89,23 +89,18 @@ function NativeSavedViewsForActor({ organizationId, actorId, currentActor, onDir
     <div className="flex flex-wrap items-center gap-2">
       <strong className="min-w-0 flex-1">Saved tables</strong>
       {!selected && <Button size="lg" color="primary" className="h-auto min-h-11 max-w-full whitespace-normal" disabled={pending}
-        ref={element => { if (element && returnFocus.current === "new") { element.focus(); returnFocus.current = null } }}
+        ref={element => { if (element && !element.disabled && returnFocus.current === "new") { element.focus(); returnFocus.current = null } }}
         onClick={() => { if (!pending) { setCreating(true); setSelected(crypto.randomUUID()) } }}>New table</Button>}
       <Button size="lg" color="primary" variant="outline" className="h-auto min-h-11 max-w-full whitespace-normal" disabled={pending || editorBusy} onClick={() => void load(cursor.current)}>Refresh saved tables</Button>
     </div>
     {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
-    {selected ? <>
-      <Button size="lg" color="primary" variant="ghost" className="h-auto min-h-11 max-w-full self-start whitespace-normal" disabled={editorBusy} onClick={() => {
-        if (editorBusy) return
+    {selected ? <SavedSheetDialog organizationId={organizationId} viewId={selected} creating={creating} onDirtyChange={setEditorBusy} closeLabel="All saved tables"
+      title={creating ? "Workspace table" : directory?.views.find(view => view.viewId === selected)?.name ?? "Saved sheet"}
+      onClose={() => {
         returnFocus.current = creating ? "new" : selected
         setSelected(null)
         if (creating) { setCreating(false); cursor.current = null; setHistory([null]); void load(null) }
-      }}>All saved tables</Button>
-      <WorkspaceDataViewsPanel key={selected} organizationId={organizationId} viewId={selected} onDirtyChange={setEditorBusy}
-        creationMode={creating ? "native-table" : undefined} onCancelCreate={creating ? () => {
-          returnFocus.current = "new"; setSelected(null); setCreating(false)
-        } : undefined} />
-    </> : <>
+      }} /> : <>
       {pending && <p role="status" className="text-muted-foreground text-sm">Loading saved tables…</p>}
       {directory && <>
         <div className="flex flex-col gap-2">{directory.views.map(view => <Button key={view.viewId} size="lg" color="primary" variant="outline"

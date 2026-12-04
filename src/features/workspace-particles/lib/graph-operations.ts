@@ -1,3 +1,4 @@
+import { graphParticleKind, isCanvasGraphParticle } from "./canvas-particle-kinds"
 import { getParticleNotes } from "./particle-notes"
 import { resolvePlanCommand } from "./particle-plan-command"
 import { isWorkspaceToolId } from "./workspace-tool-contract"
@@ -16,6 +17,10 @@ import {
   particleBatchSchema,
 } from "./operation-schema"
 import { particleGraphSchema } from "./particle-schema"
+
+function objectiveContent(item: Extract<Particle, { type: "objective" }>) {
+  return JSON.stringify([item.title, item.description, item.status, item.responsibility, { ...item.data, listOrder: undefined }])
+}
 
 export type PreparedParticleBatch = {
   batch: ParticleBatch
@@ -110,9 +115,12 @@ function inverseOperations(
 export function applyPreparedParticleBatch(
   current: ParticleGraph,
   prepared: PreparedParticleBatch,
-  now: string
+  now: string,
+  allowBoardMoves = false
 ): ParticleResult<ParticleCommit> {
   const { batch, fingerprint } = prepared
+  if (batch.boardMoves && !allowBoardMoves)
+    return { ok: false, code: "unsupported", error: "Board moves require the workspace Board writer." }
   if (batch.workspaceId !== current.workspaceId)
     return {
       ok: false,
@@ -141,10 +149,11 @@ export function applyPreparedParticleBatch(
       error: "Workspace changed. Refresh this operation before applying it.",
     }
   const revision = current.revision + 1
-  const particles = new Map(current.particles.map((item) => [item.id, item]))
+  const particles = new Map(valid.value.particles.map((item) => [item.id, item]))
   const connections = new Map(
     current.connections.map((item) => [item.id, item])
   )
+  const planRecords: string[] = []
   const touched = new Set<string>()
   let rootId = current.rootId
   const conflict = (): ParticleResult<ParticleCommit> => ({
@@ -187,6 +196,22 @@ export function applyPreparedParticleBatch(
       case "put_particle": {
         let item = operation.particle
         const existing = particles.get(item.id)
+        if (!isCanvasGraphParticle(item)) {
+          const kind = graphParticleKind(item)
+          if (item.type === "objective") {
+            // Work owns objectives. New records belong to the list, never the canvas.
+            if (!existing) item = { ...item, canvasHidden: true, canvasPinned: false }
+            else if (item.canvasPinned && !existing.canvasPinned)
+              return { ok: false, code: "invalid", error: "Objectives belong to the Objectives list." }
+          } else if (!existing || graphParticleKind(existing) !== kind || (existing.canvasHidden && !item.canvasHidden)) {
+            const workOpportunity = item.type === "activity" && item.data.widget?.kind === "opportunity" && item.data.widget.work
+            if (!workOpportunity) {
+              if (!["decision", "event", "activity", "opportunity"].includes(kind))
+                return { ok: false, code: "invalid", error: "This particle type has been removed." }
+              planRecords.push(item.id)
+            }
+          }
+        }
         if (item.workspaceId !== current.workspaceId)
           return {
             ok: false,
@@ -229,8 +254,14 @@ export function applyPreparedParticleBatch(
             }),
           } } }
         }
+        if (item.type === "objective") {
+          const prior = existing?.type === "objective" ? existing : undefined
+          const changed = prior && objectiveContent(prior) !== objectiveContent(item)
+          item = { ...item, updateCount: (prior?.updateCount ?? 0) + (changed ? 1 : 0) }
+        }
         particles.set(item.id, {
           ...item,
+          ...(item.resizeReturn && (item.resizeReturn.to.x !== item.position.x || item.resizeReturn.to.y !== item.position.y) && { resizeReturn: undefined }),
           revision,
           createdAt: existing?.createdAt ?? now,
           updatedAt: now,
@@ -288,6 +319,7 @@ export function applyPreparedParticleBatch(
           particles.set(move.id, {
             ...stationaryNote,
             position: move.position,
+            resizeReturn: move.resizeReturn,
             positionMode: operation.mode,
             revision,
             updatedAt: now,
@@ -333,6 +365,15 @@ export function applyPreparedParticleBatch(
       code: "invalid",
       error: "Result exceeds Particle limits or contains invalid values.",
     }
+  if (planRecords.length) {
+    // Managed plans store decisions, tasks and references in the same graph.
+    // Only accept them as members of a real plan or proposal.
+    const members = new Set(graph.particles.flatMap(item => item.type === "objective"
+      ? [...(item.data.planning?.plans ?? []), ...(item.data.planning?.proposals ?? [])].flatMap(plan => plan.particleIds)
+      : []))
+    if (planRecords.some(id => !members.has(id)))
+      return { ok: false, code: "invalid", error: "This particle type has been removed." }
+  }
   const error = validateParticleGraph(graph)
   if (error) return { ok: false, code: "invalid", error }
   const inverse = inverseOperations(current, graph)

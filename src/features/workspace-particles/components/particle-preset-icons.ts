@@ -38,6 +38,7 @@ export const PARTICLE_PRESET_ICONS = {
 export function particlePresetIcon(particle: Particle) {
   if (particle.type === "activity" && particle.data.widget) {
     const kind = particle.data.widget.kind
+    if (kind === "canvas_component") return ClipboardListIcon
     if (kind === "opportunity") return FileIcon
     if (kind === "document") return FileIcon
     if (kind === "image" || kind === "image_placeholder") return ImageIcon

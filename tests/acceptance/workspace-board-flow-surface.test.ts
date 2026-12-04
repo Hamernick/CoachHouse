@@ -75,8 +75,7 @@ function createProps(
     onConnectCards: vi.fn(),
     onDisconnectConnection: vi.fn(),
     onDisconnectAllConnections: vi.fn(),
-    onResetDefaultConnections: vi.fn(),
-    onCursorConnectionStateChange: vi.fn(),
+    memberPresence: { viewerId: "viewer", memberIds: ["viewer"], onChange: vi.fn() },
     onTutorialCompletionExitHandled: vi.fn(),
     ...overrides,
   }
@@ -89,12 +88,12 @@ describe("WorkspaceBoardFlowSurface", () => {
   })
 
   it("mounts the board-only realtime cursor overlay with the workspace room and callback", () => {
-    const onCursorConnectionStateChange = vi.fn()
+    const memberPresence = { viewerId: "viewer", memberIds: ["viewer"], onChange: vi.fn() }
 
     renderToStaticMarkup(
       createElement(WorkspaceBoardFlowSurface, {
         ...createProps({
-          onCursorConnectionStateChange,
+          memberPresence,
         }),
       })
     )
@@ -110,7 +109,7 @@ describe("WorkspaceBoardFlowSurface", () => {
       roomName: "org:org-1:workspace",
       username: "Caleb Hamernick",
       suspendPublishing: false,
-      onConnectionStateChange: onCursorConnectionStateChange,
+      memberPresence,
     })
   })
 

@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto"
+import { readFile } from "node:fs/promises"
+import { creditOrg } from "./credit-actions"
 import { expect, test } from "@playwright/test"
 import type { ResearchConversationTurn } from "../../../src/features/workspace-ai/lib/research-conversation"
 
@@ -51,4 +53,52 @@ test("a header-only chat revision extends one editable tracker and preserves all
   await expect(sheet.locator('[data-sheet-cell="11:3"] input')).toHaveValue("100")
   await send(2)
   await expect(sheet).toHaveCount(2)
+})
+
+test("a saved variance report opens its cited row and downloads until source access changes", async ({ page }) => {
+  const runId = randomUUID()
+  const rowId = randomUUID()
+  const columns = ["budget", "actual", "period", "currency", "category"]
+  const citation = {
+    version: 1 as const, actorId: randomUUID(), organizationId: creditOrg, canvasId: "default" as const,
+    selection: { workbookId: randomUUID(), viewId: randomUUID(), tableId: randomUUID(), viewRevision: 1, columns },
+    rowId, rowRevision: "3", columns,
+  }
+  const totals = { budget: "115.00", actual: "120.00", delta: "5.00", matchedRows: 1, deltaDefinition: "actual_minus_budget" as const }
+  const report: NonNullable<ResearchConversationTurn["varianceReport"]> = { ...totals, period: "2026-12", currency: "USD", publishedAt: "2026-12-03T21:00:00Z",
+    sourceRevision: "a".repeat(64), selectedRows: 1, filter: null, groups: [{ ...totals, label: "Travel", citation }] }
+  const turn: ResearchConversationTurn = { id: runId, rootId: runId, title: "December variance", status: "succeeded",
+    turn: 1, createdAt: report.publishedAt, prompt: "Show December variance", summary: "Saved variance report",
+    responseKind: "answer", managedChat: true, applied: false, unavailable: false, varianceReport: report }
+  const csv = "group,budget,actual,delta\r\nTravel,115.00,120.00,5.00\r\n"
+  let readable = true
+  await page.route("**/__fixture/conversation", route => {
+    const saved = readable ? turn : { ...turn, summary: null, varianceReport: undefined, unavailable: true }
+    return route.fulfill({ json: { entries: [saved], turns: route.request().postDataJSON().rootId ? [saved] : [] } })
+  })
+  await page.route("**/__fixture/worksheet-report-row", route => {
+    expect(route.request().postDataJSON()).toMatchObject({ runId, rowId, rowRevision: "3" })
+    return route.fulfill({ json: { ok: true, values: { category: "Travel", actual: 120 } } })
+  })
+  await page.route("**/__fixture/worksheet-report-csv", route => {
+    expect(route.request().postDataJSON()).toMatchObject({ id: runId, target: { organizationId: creditOrg } })
+    return route.fulfill({ json: { ok: true, csv, filename: "budget-vs-actual-2026-12-USD.csv" } })
+  })
+  await page.route("**/__fixture/worksheet-report", route => route.fulfill({ json: readable ? report : null }))
+  await page.goto("/managed-chat-history.html?staging-quote&chat=managed&staff")
+  await page.getByRole("button", { name: "December variance", exact: true }).click()
+  const panel = page.getByRole("region", { name: "Budget versus actual", exact: true })
+  await expect(panel.getByRole("heading")).toHaveText("Budget versus actual · 2026-12 · USD")
+  await expect(panel.getByRole("row", { name: /Total/ })).toContainText("115.00")
+  await panel.getByRole("button", { name: "Open source row for Travel" }).click()
+  await expect(panel.getByRole("region", { name: "Source row for Travel" })).toContainText(rowId)
+  const download = page.waitForEvent("download")
+  await panel.getByRole("button", { name: "Download CSV" }).click()
+  const saved = await download
+  expect(saved.suggestedFilename()).toBe("budget-vs-actual-2026-12-USD.csv")
+  expect(await readFile((await saved.path())!, "utf8")).toBe(csv)
+  readable = false
+  await page.evaluate(orgId => window.dispatchEvent(new CustomEvent("coach-house:workspace-access-changed", { detail: { orgId } })), creditOrg)
+  await expect(panel).toHaveCount(0)
+  await expect(page.getByText(rowId, { exact: false })).toHaveCount(0)
 })

@@ -1,5 +1,6 @@
 "use client"
 
+import type { WorkspaceMemberPresence } from "@/hooks/workspace-member-presence"
 import type { PlaceWorkspaceTool } from "./workspace-board-tool-placement"
 import { memo } from "react"
 
@@ -29,6 +30,7 @@ export type WorkspaceBoardFlowSurfaceProps = {
   organizationEditorData: WorkspaceOrganizationEditorData
   financeInput: WorkspaceFinanceInput
   boardState: WorkspaceBoardState
+  setupGuideActive?: boolean
   allowEditing: boolean
   workspaceDataDrawerCanEdit: boolean
   presentationMode: boolean
@@ -61,10 +63,7 @@ export type WorkspaceBoardFlowSurfaceProps = {
   onConnectCards: (source: WorkspaceCardId, target: WorkspaceCardId) => void
   onDisconnectConnection: (connectionId: string) => void
   onDisconnectAllConnections: () => void
-  onResetDefaultConnections: () => void
-  onCursorConnectionStateChange: (
-    state: "connecting" | "live" | "degraded"
-  ) => void
+  memberPresence?: WorkspaceMemberPresence
   onTutorialCompletionExitHandled: () => void
 }
 
@@ -74,6 +73,7 @@ export const WorkspaceBoardFlowSurface = memo(
       <>
         <WorkspaceCanvasSurfaceV2
           boardState={props.boardState}
+          setupGuideActive={props.setupGuideActive}
           allowEditing={props.allowEditing}
           workspaceDataDrawerCanEdit={props.workspaceDataDrawerCanEdit}
           presentationMode={props.presentationMode}
@@ -112,7 +112,7 @@ export const WorkspaceBoardFlowSurface = memo(
           roomName={props.workspaceRoomName}
           username={props.seed.viewerName}
           suspendPublishing={props.presentationMode}
-          onConnectionStateChange={props.onCursorConnectionStateChange}
+          memberPresence={props.memberPresence}
         />
       </>
     )

@@ -95,7 +95,7 @@ export function AccessDialog({ orgId, kind, load, saveChange, returnFocus, fallb
           {members.length > 8 && <Input type="search" aria-label="Find a team member" placeholder="Find a team member…" className="rounded-full" value={query} onChange={event => setQuery(event.target.value)} />}
           <ul aria-label={`${kind} access`} className="flex flex-col gap-1">
             {visible.map(member => <li key={member.id} className="flex min-w-0 items-center gap-2 py-1">
-              <Avatar className="size-7 shrink-0"><AvatarFallback className="text-xs">{member.name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("")}</AvatarFallback></Avatar>
+              <Avatar presenceKey={`user:${member.id}`} className="size-7 shrink-0"><AvatarFallback className="text-xs">{member.name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("")}</AvatarFallback></Avatar>
               <div className="min-w-0 flex-1"><p className="truncate text-sm" title={member.name}>{member.name}</p>{member.inheritedCapability && <p className="text-xs text-muted-foreground">{label[member.inheritedCapability]} via workspace</p>}</div>
               {data.canManage && !member.owner && !member.retained ? <NativeSelect aria-label={`${kind === "Folder" ? "Direct access" : "Access"} for ${member.name}`} value={member.capability ?? "none"} disabled={pending || needsReload}
                 className={kind === "Folder" ? "h-11 w-36 text-base sm:h-9 sm:text-sm" : "h-11 w-28 text-base sm:h-9 sm:text-sm"} onChange={event => {

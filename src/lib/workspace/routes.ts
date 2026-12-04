@@ -12,6 +12,8 @@ export const WORKSPACE_DRAWER_TABS = [
   "documents",
   "particles",
   "tools",
+  "tasks",
+  "calendar",
   "accelerator",
   "roadmap",
 ] as const

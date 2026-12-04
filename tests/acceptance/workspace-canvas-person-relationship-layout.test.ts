@@ -19,6 +19,7 @@ import {
 import {
   WORKSPACE_CANVAS_PERSON_NODE_SIZE,
   buildWorkspacePeopleDropPlacements,
+  fitWorkspacePersonPlacementSizes,
   getWorkspaceCanvasPersonNodeId,
   type WorkspaceCanvasPersonPlacement,
 } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-canvas-person-node-model"
@@ -28,16 +29,27 @@ describe("explicit people drops", () => {
     "centers a person on the converted drop point %j without relocating them",
     (center) => {
       const [placement] = buildWorkspacePeopleDropPlacements(["person"], center)
-      expect(placement).toEqual({ personId: "person", x: center.x - 122, y: center.y - 32 })
+      expect(placement).toEqual({ personId: "person", x: center.x - WORKSPACE_CANVAS_PERSON_NODE_SIZE.width / 2, y: center.y - WORKSPACE_CANVAS_PERSON_NODE_SIZE.height / 2 })
     }
   )
 
+  it("keeps a resized person centered and leaves room for adjacent people", () => {
+    const center = { x: 120, y: 390 }
+    const placements = buildWorkspacePeopleDropPlacements(["a", "b", "c"], center)
+    const [a, b, c] = fitWorkspacePersonPlacementSizes(placements, [{ ...placements[0], size: "large" }], center)
+    expect(a.x + 338 / 2).toBe(center.x)
+    expect(a.y + 354 / 2).toBe(center.y)
+    expect(b.x).toBeGreaterThanOrEqual(a.x + 338)
+    expect(c.y).toBeGreaterThanOrEqual(a.y + 354)
+  })
+
   it("keeps the first selected person at the pointer and spaces the others without overlap", () => {
-    const placements = buildWorkspacePeopleDropPlacements(["a", "b", "c"], { x: 122, y: 32 })
+    const { width, height } = WORKSPACE_CANVAS_PERSON_NODE_SIZE
+    const placements = buildWorkspacePeopleDropPlacements(["a", "b", "c"], { x: width / 2, y: height / 2 })
     expect(placements).toEqual([
       { personId: "a", x: 0, y: 0 },
-      { personId: "b", x: 268, y: 0 },
-      { personId: "c", x: 0, y: 88 },
+      { personId: "b", x: width + 24, y: 0 },
+      { personId: "c", x: 0, y: height + 24 },
     ])
     expect(buildWorkspacePeopleDropPlacements([], { x: 0, y: 0 })).toEqual([])
   })
@@ -175,8 +187,8 @@ describe("workspace canvas person relationship layout", () => {
     const reportBPlacement = requirePlacement(placements, "report-b")
 
     expect(ceoPlacement).toMatchObject({
-      x: 878,
-      y: 768,
+      x: 1000 - WORKSPACE_CANVAS_PERSON_NODE_SIZE.width / 2,
+      y: 800 - WORKSPACE_CANVAS_PERSON_NODE_SIZE.height / 2,
     })
     expect(placementCenterX(managerPlacement)).toBe(
       placementCenterX(ceoPlacement)
@@ -219,8 +231,8 @@ describe("workspace canvas person relationship layout", () => {
     const reportBPlacement = requirePlacement(placements, "report-b")
 
     expect(managerPlacement).toMatchObject({
-      x: 878,
-      y: 768,
+      x: 1000 - WORKSPACE_CANVAS_PERSON_NODE_SIZE.width / 2,
+      y: 800 - WORKSPACE_CANVAS_PERSON_NODE_SIZE.height / 2,
     })
     expect(reportAPlacement.y).toBeGreaterThan(managerPlacement.y)
     expect(reportBPlacement.y).toBe(reportAPlacement.y)

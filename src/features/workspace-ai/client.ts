@@ -23,3 +23,5 @@ export { ManagedPlanFormAnswer } from "./components/managed-plan-form-answer"
 export type { PlanFormExecution } from "./lib/managed-plan-form-step"
 export { WorkspaceChatKit, WorkspaceChatKitDocuments } from "./components/workspace-chatkit"
 export { placeManagedForm } from "./managed-form-canvas-action"
+
+export { SavedPrivateFileDownload } from "./components/managed-document-version"

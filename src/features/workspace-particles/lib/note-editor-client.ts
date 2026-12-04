@@ -67,10 +67,10 @@ function workspaceDetail(particle: Particle, revision: number): NoteDetail {
   return { body: { content: note.content, ...(note.html !== undefined ? { html: note.html } : {}) },
     updatedAt: note.contentEditedAt ?? particle.updatedAt, particle, revision, version: null }
 }
-export async function readNote(note: NoteDocument, organizationId: string, signal?: AbortSignal): Promise<NoteDetail> {
+export async function readNote(note: NoteDocument, organizationId: string, signal?: AbortSignal, expectedUserId?: string): Promise<NoteDetail> {
   if (note.source.kind === "organization_note") {
     if (note.source.organizationId !== organizationId) throw new NoteAccessError()
-    const source = await sourceCommand({ action: "read", organizationId, noteId: note.source.noteId })
+    const source = await sourceCommand({ action: "read", organizationId, noteId: note.source.noteId }, expectedUserId)
     return { body: source.body, updatedAt: source.updatedAt, version: source.revision, organizationSource: source }
   }
   if (note.source.kind === "module_note") {

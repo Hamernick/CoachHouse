@@ -7,7 +7,6 @@ import type { Particle, ParticleBatch, ParticleGraph, ParticleResult } from "../
 
 export const PARTICLE_CREATE_TYPES = [
   "objective",
-  "activity",
 ] as const
 export function parseParticleCreateCommand(input: string): ParticleResult<{
   type: (typeof PARTICLE_CREATE_TYPES)[number]
@@ -18,7 +17,7 @@ export function parseParticleCreateCommand(input: string): ParticleResult<{
   )
   const requestedType = match?.[1]?.toLowerCase()
   const type = PARTICLE_CREATE_TYPES.find(
-    (item) => item === (requestedType === "resource" ? "activity" : requestedType)
+    (item) => item === requestedType
   )
   const title = match?.[2]?.trim()
   if (!type || !title || title.length > 240)
@@ -26,7 +25,7 @@ export function parseParticleCreateCommand(input: string): ParticleResult<{
       ok: false,
       code: "invalid",
       error:
-        "Use: create objective Your goal or create resource Your title (up to 240 characters). Or choose +.",
+        "Use: create objective Your goal (up to 240 characters). Or choose +.",
     }
   return { ok: true, value: { type, title } }
 }
@@ -43,7 +42,8 @@ export function isParticlePlanningRequest(input: string): boolean {
 }
 
 const trustedPlacementFields = { schemaVersion: true, organizationId: true, canvasId: true } as const
-export const formParticleBatchSchema = particleBatchSchema.extend({
+export const formParticleBatchSchema = particleBatchSchema.safeExtend({
+  boardMoves: z.never().optional(),
   formPlacement: z.discriminatedUnion("action", [
     formPlaceCommandSchema.omit(trustedPlacementFields), formSavePlacementCommandSchema.omit(trustedPlacementFields),
     formUnplaceCommandSchema.omit(trustedPlacementFields),
@@ -108,7 +108,8 @@ export function canonicalNoteWidget(particle?: Particle) {
   const widget = particle?.type === "activity" ? particle.data.widget : undefined
   return widget?.kind === "notes" && widget.source.kind === "organization_note" && widget.sourceRevision ? { ...widget, source: widget.source, sourceRevision: widget.sourceRevision } : null
 }
-export const noteParticleBatchSchema = particleBatchSchema.extend({
+export const noteParticleBatchSchema = particleBatchSchema.safeExtend({
+  boardMoves: z.never().optional(),
   notePlacement: z.discriminatedUnion("action", [notePlaceCommandSchema.omit(trustedPlacementFields),
     noteSavePlacementCommandSchema.omit(trustedPlacementFields), noteUnplaceCommandSchema.omit(trustedPlacementFields)]),
 }).superRefine((batch, context) => {

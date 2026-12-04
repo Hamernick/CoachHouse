@@ -1,4 +1,5 @@
 export * from "./lib"
+export { calendarLocalDateTime, calendarUtcDateTime } from "./lib/particle-calendar"
 export type {
   Particle,
   ParticleType,

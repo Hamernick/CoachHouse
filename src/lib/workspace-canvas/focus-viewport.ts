@@ -2,6 +2,15 @@ import type { Rect, Viewport } from "@xyflow/react"
 
 const valid = (rect: Rect) => [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) && rect.width > 0 && rect.height > 0
 
+/** Both the saved transform and the available screen area are canvas-local. */
+export function viewportShowsParticle(viewport: Viewport, screen: Rect, particle: Rect) {
+  if (!valid(screen) || !valid(particle)) return false
+  const left = viewport.x + particle.x * viewport.zoom
+  const top = viewport.y + particle.y * viewport.zoom
+  return left < screen.x + screen.width && left + particle.width * viewport.zoom > screen.x &&
+    top < screen.y + screen.height && top + particle.height * viewport.zoom > screen.y
+}
+
 /** Largest useful empty rectangle, in canvas-local screen pixels. No graph writes. */
 export function workspaceFocusViewport(frame: Rect, target: Rect, obstacles: readonly Rect[], maxZoom = 1): Viewport | null {
   if (!valid(frame) || !valid(target)) return null
@@ -41,7 +50,7 @@ export function workspaceFocusViewport(frame: Rect, target: Rect, obstacles: rea
 }
 
 /** Undefined means unmeasured. Only painted surfaces count. */
-export function readWorkspaceCanvasSpace(excludeAnchoredChat = false): { frame: Rect; obstacles: Rect[] } | undefined {
+export function readWorkspaceCanvasSpace(excludeAnchoredChat = false, ignoredOccluder?: Element): { frame: Rect; obstacles: Rect[] } | undefined {
   if (typeof document === "undefined") return undefined
   const frame = document.querySelector<HTMLElement>("[data-workspace-canvas-flow-frame]")
   if (!frame) return undefined
@@ -50,7 +59,8 @@ export function readWorkspaceCanvasSpace(excludeAnchoredChat = false): { frame: 
   const surface = frame.closest(".workspace-layout-surface") ?? frame
   const selector = "[data-workspace-canvas-occluder], [data-workspace-top-navigation], [data-workspace-content-window]"
   const obstacles = [...surface.querySelectorAll<HTMLElement>(excludeAnchoredChat ? `${selector}, [data-planning-sidebar]` : selector)]
-    .filter(element => !excludeAnchoredChat || !element.closest("[data-workspace-canvas-chat]"))
+    .filter(element => element !== ignoredOccluder)
+    .filter(element => !excludeAnchoredChat || !element.closest("[data-workspace-canvas-chat]:not([data-workspace-chat-docked])"))
     .filter(element => !element.closest('[hidden], [inert], [aria-hidden="true"]') && getComputedStyle(element).visibility !== "hidden" && getComputedStyle(element).display !== "none")
     .map(element => {
       const box = element.getBoundingClientRect()
@@ -59,7 +69,7 @@ export function readWorkspaceCanvasSpace(excludeAnchoredChat = false): { frame: 
   return { frame: { x: 0, y: 0, width: bounds.width, height: bounds.height }, obstacles }
 }
 
-export function readWorkspaceFocusViewport(target: Rect): Viewport | null | undefined {
-  const space = readWorkspaceCanvasSpace()
+export function readWorkspaceFocusViewport(target: Rect, ignoredOccluder?: Element): Viewport | null | undefined {
+  const space = readWorkspaceCanvasSpace(false, ignoredOccluder)
   return space && workspaceFocusViewport(space.frame, target, space.obstacles)
 }

@@ -31,9 +31,11 @@ export type WorkspaceOverlayDrawerProps = {
   particleInspectorMaxWidth?: number
   planningSidebar?: ReactNode
   particleLibrary?: WorkspaceParticleLibraryContent
+  particleNavigation?: ReactNode
+  chatPanels?: boolean
   particleComposer?: ReactNode
-  topRailZoom?: ReactNode
   particleSelectionId?: string | null
   particleSelectionKey?: number
+  openParticleFullscreen?: boolean
   onCloseParticleInspector?: (onAccepted?: () => void) => boolean
 }

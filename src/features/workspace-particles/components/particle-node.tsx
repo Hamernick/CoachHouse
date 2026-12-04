@@ -3,13 +3,15 @@
 import type { MembershipResponsibility } from "../lib/particle-membership-responsibility"
 import type { ParticleResponsibility } from "../lib/particle-responsibility"
 import { ParticleAssignmentRail } from "./particle-assignment-rail"
-import { particleAssignmentHeight } from "../lib/particle-assignment-geometry"
+import { particleAssignmentHeight, PARTICLE_CAPTION_HEIGHT } from "../lib/particle-assignment-geometry"
 import { particleInspectionProps } from "./particle-surface"
 
+import { WorkspaceParticleCaption } from "@/components/workspace/workspace-node-frame"
+import { expandedCanvasPreset } from "../lib/particle-expansion"
+import { resolvedParticleSize, type ParticleSize } from "../lib/particle-size"
 import { WorkspaceConnectionHandle } from "@/components/workspace/workspace-connection-handle"
 
 import type { Node as ReactFlowNode } from "@xyflow/react"
-import { cn } from "@/lib/utils"
 import { protectWorkspaceControlDrag } from "@/lib/workspace-canvas/control-drag-boundary"
 import { memo, useEffect, useMemo, useState } from "react"
 import { Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react"
@@ -38,7 +40,7 @@ export type ParticleNodeData = {
   onUploadImage?: (id: string, files: File[]) => Promise<boolean>
   resize?: {
     begin: (id: string, size: { width: number; height: number }) => boolean
-    preview: (id: string, size: { width: number; height: number }) => void
+    preview: (id: string, size: { width: number; height: number }) => ParticleSize | null
     finish: (
       id: string,
       size: { width: number; height: number },
@@ -46,14 +48,13 @@ export type ParticleNodeData = {
     ) => Promise<void>
   }
   particle: Particle
+  menuCanEdit?: boolean
+  canRemove?: boolean
   editable: boolean
   onOpen: (id: string, options?: { calendarEntryId?: string; view?: "details" | "share" }) => void
   onEdit: (particle: Particle) => void
   onAction?: (id: string, action: ParticleCardAction) => Promise<boolean>
 }
-const HANDLE_CLASS =
-  "transition-opacity duration-150 motion-reduce:transition-none group-hover/particle-node:opacity-100 group-focus-within/particle-node:opacity-100 [@media(hover:none)]:opacity-100"
-
 // React Flow owns position/drag props. Keep that high-frequency state outside
 // the card contents and handles, which only depend on these three values.
 export const ParticleNode = memo(function ParticleNode({
@@ -73,6 +74,8 @@ const ParticleNodeContent = memo(function ParticleNodeContent({
   "id" | "data" | "selected"
 >) {
   const { particle } = data
+  const displaySize = (data.expanded ? expandedCanvasPreset(particle) : undefined) ?? resolvedParticleSize(particle)
+  const compactRail = displaySize === "small"
   const railHeight = particleAssignmentHeight(particle, Boolean(data.memberships))
   const [menuOpen, setMenuOpen] = useState(false)
   const menuState = useMemo(() => ({ open: menuOpen, setOpen: setMenuOpen }), [menuOpen])
@@ -88,20 +91,22 @@ const ParticleNodeContent = memo(function ParticleNodeContent({
     if (data.expanded) document.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"] [data-particle-collapse]`)?.focus({ preventScroll: true })
   }, [data.expanded, id])
   return (
-    <ParticleMenuProvider value={menuState}><div className="h-full" inert={data.exiting} aria-hidden={data.exiting || undefined}><div
-      style={railHeight ? { height: `calc(100% - ${railHeight}px)` } : undefined}
-
-      className="group/particle-node workspace-card-drag-handle relative h-full cursor-grab active:cursor-grabbing motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:zoom-in-95 motion-safe:duration-300 motion-safe:ease-out"
-      inert={data.exiting}
-      aria-hidden={data.exiting || undefined}
-      onMouseDownCapture={protectWorkspaceControlDrag}
-      onTouchStartCapture={protectWorkspaceControlDrag}
+    <ParticleMenuProvider value={menuState}><div className="group/placement grid h-full min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto]" data-particle-exiting={data.exiting || undefined} inert={data.exiting} aria-hidden={data.exiting || undefined}
       onContextMenu={(event) => {
-        if (!data.editable || (event.target instanceof Element && event.target.closest('input, textarea, button, a, [contenteditable="true"], [role="menu"], [role="dialog"]'))) return
+        const target = event.target
+        if (!(target instanceof Element) || !event.currentTarget.contains(target) || event.defaultPrevented) return
+        if (target.closest('input:not([readonly]), textarea:not([readonly]), a, [contenteditable="true"], [role="menu"], [role="dialog"], [data-particle-assignment-rail]')) return
+        if (target.closest("button") && !(particle.type === "activity" && particle.data.widget?.kind === "data_view")) return
         event.preventDefault()
         event.stopPropagation()
         setMenuOpen(true)
       }}
+    ><div
+        className="group/particle-node workspace-card-drag-handle relative min-h-0 min-w-0 cursor-grab active:cursor-grabbing motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:zoom-in-95 motion-safe:duration-300 motion-safe:ease-out"
+      inert={data.exiting}
+      aria-hidden={data.exiting || undefined}
+      onMouseDownCapture={protectWorkspaceControlDrag}
+      onTouchStartCapture={protectWorkspaceControlDrag}
       onKeyDown={(event) => {
         if (event.key === "Escape" && data.expanded && !event.defaultPrevented && !(event.target instanceof Element && event.target.closest('[role="menu"], [role="dialog"], input, textarea, select'))) {
           event.preventDefault()
@@ -109,13 +114,14 @@ const ParticleNodeContent = memo(function ParticleNodeContent({
           data.onCollapse?.()
         }
       }}
+      data-assignment-footer={railHeight > 0 || undefined}
       data-particle-expanded={data.expanded || undefined}
-      data-particle-size={particle.size ?? "medium"}
+      data-particle-size={displaySize}
       {...particleInspectionProps(particle)}
 
     >
-      <ParticleCard data={data.expanded ? { ...data, editable: false } : data} selected={selected} headerAction={data.onExpand && <ParticleInspectionActions data={data} />} />
-      {selected && !data.expanded && <ParticleResizeControl id={id} data={data} />}
+      <ParticleCard canvasCaption data={data.expanded ? { ...data, editable: false, menuCanEdit: false, canRemove: false } : data} selected={selected} headerAction={data.onExpand && <ParticleInspectionActions data={data} />} />
+      {!data.expanded && data.editable && !particle.locked && data.resize && <ParticleResizeControl id={id} data={data} selected={selected} />}
       {PARTICLE_HANDLE_SIDES.map((side) => (
         <WorkspaceConnectionHandle
           key={`in-${side}`}
@@ -125,7 +131,6 @@ const ParticleNodeContent = memo(function ParticleNodeContent({
           isConnectable={data.editable}
           aria-label="Connect to this Particle"
           title="Connect to this Particle"
-          className={cn(HANDLE_CLASS, selected ? "opacity-100" : "opacity-0")}
         />
       ))}
       {PARTICLE_HANDLE_SIDES.flatMap((side) =>
@@ -154,10 +159,14 @@ const ParticleNodeContent = memo(function ParticleNodeContent({
                 : "left"]:
                 `${((index + 1) / (handles.outputs.length + 1)) * 100}%`,
             }}
-            className={cn(HANDLE_CLASS, selected ? "opacity-100" : "opacity-0")}
           />
         ))
       )}
-    </div>{railHeight > 0 && <ParticleAssignmentRail data={data} />}</div></ParticleMenuProvider>
+    </div>
+      <div className="workspace-card-drag-handle grid min-w-0 cursor-grab items-center" style={{ minHeight: PARTICLE_CAPTION_HEIGHT }}>
+        <WorkspaceParticleCaption title={particle.title}
+          leadingControl={railHeight > 0 && <ParticleAssignmentRail data={data} selected={selected} compact={compactRail} />} />
+      </div>
+    </div></ParticleMenuProvider>
   )
 })

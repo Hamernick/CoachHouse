@@ -4,7 +4,7 @@ import { readTableAnalysisSnapshot } from "@/features/workspace-data-views/serve
 import { calculateTableBudget } from "@/features/workspace-data-views"
 import { tableAnalysisEvidenceSchema, type TableAnalysisRequest } from "@/lib/workspace/table-analysis-schema"
 import type { KnowledgeRecord } from "../research-types"
-import type { ResearchContext } from "./research-context"
+import { loadResearchContext, type ResearchContext } from "./research-context"
 import { readKnowledgeCsvAnalysis } from "./knowledge-csv-analysis"
 import { ResearchRecoveryError } from "./research-recovery"
 
@@ -13,12 +13,26 @@ function viewFor(context: ResearchContext, id: string) {
   const particle = context.graph.particles.find(item => `particle:${item.id}` === id)
   return particle?.type === "activity" && particle.data.widget?.kind === "data_view" ? particle.data.widget.viewId : null
 }
+async function readPlacedTable(context: ResearchContext, particleId: string, viewId: string, signal?: AbortSignal) {
+  const snapshot = await readTableAnalysisSnapshot(context.target.organizationId, viewId, context.user.id, signal, context.canvasId)
+  if (snapshot.view.source === "sheets") {
+    // Google can finish after a collaborator removes or rebinds this placement.
+    const current = await loadResearchContext(context.target, false, { includeDataViewSources: false })
+    signal?.throwIfAborted()
+    if (current.user.id !== context.user.id || current.target.organizationId !== context.target.organizationId ||
+        current.canvasId !== context.canvasId || viewFor(current, particleId) !== viewId ||
+        current.inaccessibleParticleIds?.has(particleId)) {
+      throw new ResearchRecoveryError("sources_changed")
+    }
+  }
+  return snapshot
+}
 /** Normal read exposes column declarations, never a row sample for arithmetic. */
 export async function readKnowledgeTableMetadata(context: ResearchContext, record: KnowledgeRecord): Promise<KnowledgeRecord> {
   const viewId = viewFor(context,record.id)
   if (!viewId) return record
   // Schema and arithmetic share the bounded source reader and current authority.
-  const page = await readTableAnalysisSnapshot(context.target.organizationId,viewId,context.user.id)
+  const page = await readPlacedTable(context, record.id, viewId)
   return { ...record, content: JSON.stringify({ table: { viewId, source:page.view.source, revision:page.view.revision,
     columns:page.columns.map(({key,label,type})=>({key,label,type})),filter:page.view.config.filter,total:page.total,...(page.sheet ? {sheet:{range:page.sheet.range,sheetTitle:page.sheet.sheetTitle,providerVersion:page.sheet.providerVersion,rangeRows:page.sheet.rangeRows,blankRows:page.sheet.blankRows,filterBasis:page.sheet.filterBasis,hiddenRows:page.sheet.hiddenRows}} : {}) },
     note:`Schema only; rows unread. For ${page.view.source === "sheets" ? "linked Sheets" : "native tables"} use tableAnalysis with explicit amount, currency and YYYY-MM columns. Totals require complete selected rows; never add search excerpts.` }), contentAvailable:true, contentTruncated:false }
@@ -27,7 +41,7 @@ export async function readKnowledgeTableAnalysis(context: ResearchContext, reque
   if(request.id.startsWith("file:")) return readKnowledgeCsvAnalysis(context,request,signal)
   const viewId = viewFor(context,request.id)
   if (!viewId) throw Error("Table unavailable")
-  const snapshot = await readTableAnalysisSnapshot(context.target.organizationId,viewId,context.user.id,signal)
+  const snapshot = await readPlacedTable(context, request.id, viewId, signal)
   const calculated = calculateTableBudget(snapshot,request)
   const sourceRevision = fingerprint(snapshot)
   const sheet = snapshot.sheet

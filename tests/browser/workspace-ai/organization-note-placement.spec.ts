@@ -19,6 +19,7 @@ async function setup(page: Page, persistent = false) {
       if (particle.type !== "activity") throw new Error("Expected note")
       return { ...particle, title: source.body.content.split("\n")[0], data: { ...particle.data, widget: { kind: "notes" as const, source: { schemaVersion: 1 as const, kind: "organization_note" as const, organizationId: org, noteId }, sourceRevision: source.revision } } }
     }) : [] })
+  await page.route("**/api/account/document-folders?**", route => route.fulfill({ json: { canEdit: true, canManage: true, folders: [] } }))
   await page.route("**/api/account/organization-document-library?**", route => route.fulfill({ json: { userId: new URL(route.request().url()).searchParams.get("expectedUserId"), organizationId: org, canEdit: true, documents: {}, policyEntries: [], policyProgramOptions: [], policyPeopleOptions: [], roadmapSections: [], publicSlug: null } }))
   await page.route("**/api/account/organization-document-files?**", route => route.fulfill({ json: { hasStorageAccess: false, files: [], quota: { usedBytes: 0, limitBytes: 1000 } } }))
   await page.route("**/api/integrations/google-drive/connection?**", route => route.fulfill({ json: { ok: true, connection: { connected: false } } }))
@@ -80,7 +81,8 @@ async function setup(page: Page, persistent = false) {
   await page.goto(`/organization-note.html?placement${persistent ? "&persistent-library" : ""}`)
   const add = async () => {
     await page.getByRole("region", { name: "Documents", exact: true }).locator('[data-document-id^="organization-note:"]').hover()
-    await page.getByRole("button", { name: /^(Add|Retry adding) .* to canvas$/ }).click()
+    await page.getByRole("button", { name: /^Add .+ to…$/ }).click()
+    await page.getByRole("menuitem", { name: "Add to Workspace", exact: true }).click()
   }
   const count = page.getByLabel("Placement count", { exact: true })
   const open = () => page.getByRole("button", { name: "Open note", exact: true }).click()
@@ -94,10 +96,13 @@ async function setup(page: Page, persistent = false) {
 for (const mobile of [false, true]) test(`Add/edit/unlink/reopen preserves one source (${mobile ? "mobile dark" : "desktop keyboard"})`, async ({ page }) => {
   if (mobile) { await page.setViewportSize({ width: 390, height: 844 }); await page.emulateMedia({ colorScheme: "dark" }) }
   const { source, state, placements, count, open, remove, input } = await setup(page)
-  const addButton = page.getByRole("button", { name: "Add Garden plan to canvas", exact: true })
+  const addButton = page.getByRole("button", { name: "Add Garden plan to…", exact: true })
   await addButton.focus(); await addButton.press("Enter")
+  await page.getByRole("menuitem", { name: "Add to Workspace", exact: true }).press("Enter")
   await expect(count).toHaveText("1")
-  await expect(page.getByRole("button", { name: "Added Garden plan to canvas", exact: true })).toBeDisabled()
+  await addButton.press("Enter")
+  await expect(page.getByRole("menuitem", { name: "Added to Workspace" })).toBeDisabled()
+  await page.keyboard.press("Escape")
   await expect(page.getByRole("button", { name: "Undo placement" })).toBeDisabled()
   await page.getByRole("button", { name: /^Actions for / }).click()
   await expect(page.getByRole("menuitem", { name: "Duplicate", exact: true })).toBeDisabled()
@@ -200,13 +205,13 @@ for (const change of ["canvas", "actor"] as const) test(`delayed source read can
   const finished = page.waitForResponse(response => response.url().endsWith("/__fixture/organization-note"))
   state.readGate = null; release(); await finished
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-  await expect(page.getByRole("button", { name: "Add Garden plan to canvas", exact: true })).toBeEnabled()
+  await expect(page.getByRole("button", { name: "Add Garden plan to…", exact: true })).toBeEnabled()
   expect(state.requests).toHaveLength(0)
   await expect(count).toHaveText("0")
   await add(); await expect(count).toHaveText("1")
   expect(state.requests[0]).toMatchObject({ actor: change === "actor" ? id(9) : id(3), canvasId: change === "canvas" ? id(8) : null })
   await page.getByRole("button", { name: `Switch fixture ${change}` }).click()
-  await expect(page.getByRole("button", { name: "Add Garden plan to canvas", exact: true })).toBeEnabled()
+  await expect(page.getByRole("button", { name: "Add Garden plan to…", exact: true })).toBeEnabled()
 })
 
 test("an uncertain Add stays bound to its original mounted-library scope", async ({ page }) => {
@@ -217,7 +222,7 @@ test("an uncertain Add stays bound to its original mounted-library scope", async
   const library = await page.getByRole("region", { name: "Documents", exact: true }).elementHandle()
   await page.getByRole("button", { name: "Switch fixture canvas" }).click()
   expect(await library!.evaluate(element => element.isConnected)).toBe(true)
-  await expect(page.getByRole("button", { name: "Add Garden plan to canvas", exact: true })).toBeEnabled()
+  await expect(page.getByRole("button", { name: "Add Garden plan to…", exact: true })).toBeEnabled()
   await expect(page.getByRole("button", { name: "Retry placement", exact: true })).toHaveCount(0)
   await add(); await expect(count).toHaveText("1")
   expect(state.requests).toHaveLength(2)

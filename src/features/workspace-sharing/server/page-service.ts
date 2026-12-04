@@ -24,6 +24,8 @@ function assertRevision(current: number, expected: number) {
 }
 
 async function buildReview(actor: PageActor, input: z.infer<typeof workspacePageReviewInputSchema>) {
+  if (input.publicExpiresAt && Date.parse(input.publicExpiresAt) <= Date.now())
+    throw new WorkspaceSharingError("invalid", "Choose a future expiry for this public link.")
   const loadReviewSources = async () => {
     const saved = await loadSavedPageSources(actor, input.canvasId ?? null)
     const forms = await resolvePageFormSources({ graph: saved.graph, organizationId: actor.orgId,
@@ -49,40 +51,56 @@ async function buildReview(actor: PageActor, input: z.infer<typeof workspacePage
   await assertPageCanvasManagement(actor, input.canvasId ?? null)
   const formVersions = bindPageForms(snapshot, input.pageId, input.expectedRevision,
     new Map(sources.formBindings.map(binding => [binding.placementId, binding])))
-  const reviewToken = publicationHash({ orgId: actor.orgId, pageId: input.pageId,
-    expectedRevision: input.expectedRevision, canvasId: input.canvasId ?? null, draft: input.draft, snapshot,
+  const tokenFor = (publicExpiresAt?: string | null) => publicationHash({ orgId: actor.orgId, pageId: input.pageId,
+    expectedRevision: input.expectedRevision, canvasId: input.canvasId ?? null,
+    ...(publicExpiresAt !== undefined && { publicExpiresAt }), draft: input.draft, snapshot,
     ...(sources.formBindings.length ? { formBindings: sources.formBindings } : {}) })
-  return { sources, snapshot, reviewToken, drive, images, imageReview, documents, documentReview, formVersions }
+  const reviewToken = tokenFor(input.publicExpiresAt)
+  const contentReviewToken = input.publicExpiresAt === undefined ? reviewToken : tokenFor()
+  return { sources, snapshot, reviewToken, contentReviewToken, drive, images, imageReview, documents, documentReview, formVersions }
 }
 
 export async function reviewWorkspacePage(input: unknown) {
   const parsed = workspacePageReviewInputSchema.safeParse(input)
   if (!parsed.success) throw new WorkspaceSharingError("invalid", "Review the selected Particles and try again.")
   const actor = await loadPageActor()
+  const cardRead = parsed.data.cardWorkspaceId !== undefined
+  if (cardRead && parsed.data.cardWorkspaceId !== actor.orgId)
+    throw new WorkspaceSharingError("scope", "Open Share in the original organization.")
   const page = await loadSavedPage(actor, parsed.data.pageId)
   if (page && (page.canvas_id ?? null) !== (parsed.data.canvasId ?? null))
     throw new WorkspaceSharingError("scope", "Open this page from its original workspace.")
   assertRevision(page?.revision ?? 0, parsed.data.expectedRevision)
   const review = await buildReview(actor, parsed.data)
   return {
-    page: page ? decodeWorkspacePage(page) : null,
-    snapshot: review.snapshot, reviewToken: review.reviewToken, imagePreviews: review.imageReview.previews, documentPreviews: review.documentReview.previews,
+    page: page && !cardRead ? decodeWorkspacePage(page) : null,
+    snapshot: review.snapshot, reviewToken: review.reviewToken, contentReviewToken: review.contentReviewToken,
+    imagePreviews: cardRead ? Object.fromEntries(review.snapshot.items.flatMap(({content}) =>
+      content.kind === "image" ? [[content.assetId, review.imageReview.previews[content.assetId]]] : [])) : review.imageReview.previews,
+    documentPreviews: review.documentReview.previews,
   }
 }
 
 type CommitArgs = Database["public"]["Functions"]["commit_workspace_page"]["Args"]
 async function commit(actor: PageActor, command: WorkspacePageCommand, extra: Partial<CommitArgs> = {}) {
   const admin = createSupabaseAdminClient({ actorId: actor.actorId, requestTimeoutMs: 15_000 })
-  const { data, error } = await admin.rpc("commit_workspace_page", {
+  // Older databases accept the draft JSON but do not enforce its expiry.
+  const scheduled = command.intent === "publish" && command.publicExpiresAt !== undefined
+  const { data, error } = await admin.rpc(scheduled ? "publish_workspace_page_with_expiry" : "commit_workspace_page", {
     p_canvas_id: command.canvasId ?? null,
     p_actor_id: actor.actorId, p_org_id: actor.orgId, p_page_id: command.pageId,
     p_operation_id: command.operationId, p_operation_hash: publicationHash(command),
     p_expected_revision: command.expectedRevision, p_intent: command.intent,
-    p_draft: command.intent === "make_private" ? null : command.draft,
+    p_draft: command.intent === "make_private" ? null : {
+      ...command.draft,
+      ...(command.intent === "publish" && command.publicExpiresAt !== undefined && { publicExpiresAt: command.publicExpiresAt }),
+    },
     p_snapshot: null, p_expected_graph: null, p_expected_org_updated_at: null,
     ...extra,
   })
   if (error) {
+    if (scheduled && (error.code === "PGRST202" || error.code === "42883"))
+      throw new WorkspaceSharingError("unavailable", "Scheduled links are unavailable. The page was not published.")
     if (error.code === "40001" || error.code === "23505")
       throw new WorkspaceSharingError("conflict", "This page or workspace changed. Review it again before saving.")
     if (error.code === "42501" && error.message === "Form manager required")

@@ -1,4 +1,5 @@
 import type { WorkspaceFinanceSourceKind } from "../types"
+import { parseUnsignedRecordCents } from "./record-amount"
 import {
   getWorkspaceFinanceRecordType,
   type WorkspaceFinanceManualRecordType,
@@ -53,9 +54,7 @@ export function normalizeWorkspaceFinanceManualRecord(
   }
 
   const date = new Date(`${effectiveDate}T12:00:00.000Z`)
-  const amountCents = Math.round(
-    Number(amount.replace(/^\$/, "").replaceAll(",", "")) * 100
-  )
+  const amountCents = parseUnsignedRecordCents(amount.replace(/^\$/, "").replaceAll(",", ""))
   if (
     Number.isNaN(date.valueOf()) ||
     date.toISOString().slice(0, 10) !== effectiveDate ||

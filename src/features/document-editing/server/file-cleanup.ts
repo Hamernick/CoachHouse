@@ -6,6 +6,7 @@ export type DocumentCleanupActor = { actorId: string; support: boolean }
 type CleanupFailure = { ok: false; status: number; error: string }
 const reservationSchema = z.strictObject({ fileId: z.uuid(), paths: z.array(z.string()).min(1).max(151), complete: z.boolean() })
 const stageSchema = z.strictObject({ fileId: z.uuid(), requestId: z.uuid(), actorId: z.uuid(), paths: z.array(z.string()).length(2) })
+const generatedStageSchema = z.strictObject({ fileId: z.uuid(), requestId: z.uuid(), path: z.string() })
 function failure(error: unknown): CleanupFailure {
  const code = (error as { code?: string })?.code
  return { ok: false, status: code === "42501" ? 403 : code === "PT409" ? 409 : 503,
@@ -40,12 +41,23 @@ export async function permanentlyPurgeDocument(orgId: string, fileId: string, ac
  } catch (error) { return failure(error) }
 }
 
-/** Existing library cleanup trigger only. Never guesses that an unknown staged
- * Save failed; only durable abandoned operations are eligible. */
+/** Existing library cleanup entry point. Generated reservations have a durable expiry. */
 export async function reconcileAbandonedDocumentStages(orgId: string, actor: DocumentCleanupActor) {
  try {
   const { admin, rpc } = cleanupClient(actor)
-  const read = await rpc("read_abandoned_document_stages", { p_org: orgId, p_actor: actor.actorId, p_support: actor.support })
+  const cleanupScope = { p_org: orgId, p_actor: actor.actorId, p_support: actor.support }
+  const generated = await rpc("reconcile_generated_grant_pdf_stages", cleanupScope)
+  if (!generated.error) {
+   for (const stage of z.array(generatedStageSchema).max(4).parse(generated.data)) {
+    const prefix = `${orgId}/library/versions/${stage.fileId}/${stage.requestId}`
+    if (stage.path !== prefix + ".pdf" && stage.path !== prefix + ".pptx") continue
+    const removed = await admin.storage.from("org-documents").remove([stage.path])
+    if (!removed.error) await rpc("reconcile_generated_grant_pdf_stages", {
+     ...cleanupScope, p_file: stage.fileId, p_request: stage.requestId,
+    })
+   }
+  }
+  const read = await rpc("read_abandoned_document_stages", cleanupScope)
   if (read.error) return
   const stages = z.array(stageSchema).max(4).parse(read.data)
   for (const stage of stages) {

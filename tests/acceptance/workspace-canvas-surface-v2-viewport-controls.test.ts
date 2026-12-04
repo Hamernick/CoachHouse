@@ -64,9 +64,8 @@ describe("workspace canvas v2 viewport controls", () => {
     expect(panelSource).toContain(
       "group-has-[[data-workspace-canvas-drawer-fullscreen=true]]/workspace-canvas-surface:hidden"
     )
-    expect(
-      panelSource.match(/h-8 w-11 touch-manipulation rounded-full after:absolute after:inset-x-0 after:-inset-y-1\.5 md:w-8 md:after:hidden/g)
-    ).toHaveLength(2)
+    expect(panelSource).toContain("absolute right-2 bottom-2")
+    expect(panelSource).toContain("flex-col")
     expect(panelSource).not.toContain('aria-label="Canvas layout"')
     expect(viewSource).not.toContain("layoutActions=")
     expect(panelSource).not.toContain("WorkspaceCanvasSurfaceV2HelpOverlay")

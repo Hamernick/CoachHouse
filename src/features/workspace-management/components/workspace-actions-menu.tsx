@@ -8,6 +8,7 @@ import UserPlusIcon from "lucide-react/dist/esm/icons/user-plus"
 import LockKeyholeIcon from "lucide-react/dist/esm/icons/lock-keyhole"
 import { SidebarMenuAction } from "@/components/ui/sidebar"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { isStarterWorkspace } from "../lib/starter-catalog"
 import type { WorkspaceSummary } from "../types"
 
 export type WorkspaceMenuAction = "edit" | "delete" | "access" | "permissions" | "deleted-access"
@@ -40,8 +41,8 @@ export function WorkspaceActionsMenu({ workspace, onAction, canEdit = true }: {
         {canEdit && <DropdownMenuItem className="min-h-9 rounded-lg" onSelect={() => select("edit")}><PencilIcon aria-hidden />Edit workspace</DropdownMenuItem>}
         <DropdownMenuItem className="min-h-9 rounded-lg" onSelect={() => select("permissions")}><LockKeyholeIcon aria-hidden />Access</DropdownMenuItem>
         <DropdownMenuItem className="min-h-9 rounded-lg" onSelect={() => select("deleted-access")}><Trash2Icon aria-hidden />Deleted workspaces</DropdownMenuItem>
-        {canEdit && <>
-          <DropdownMenuItem className="min-h-9 rounded-lg" onSelect={() => select("access")}><UserPlusIcon aria-hidden />Invite people</DropdownMenuItem>
+        {canEdit && <DropdownMenuItem className="min-h-9 rounded-lg" onSelect={() => select("access")}><UserPlusIcon aria-hidden />Invite people</DropdownMenuItem>}
+        {canEdit && !isStarterWorkspace(workspace.id) && <>
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" className="min-h-9 rounded-lg" onSelect={() => select("delete")}><Trash2Icon aria-hidden />Delete workspace</DropdownMenuItem>
         </>}

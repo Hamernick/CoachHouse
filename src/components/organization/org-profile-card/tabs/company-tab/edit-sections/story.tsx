@@ -117,6 +117,9 @@ export function StorySection({
   onUpdate,
   onDirty,
 }: CompanyEditProps) {
+  if (company.coreDocumentsUnavailable) {
+    return <p className="text-muted-foreground text-sm">Organization story documents are unavailable.</p>
+  }
   return (
     <FormRow
       layout="stacked"

@@ -5,6 +5,9 @@ import MoreHorizontalIcon from "lucide-react/dist/esm/icons/ellipsis"
 import PencilIcon from "lucide-react/dist/esm/icons/pencil"
 import PinIcon from "lucide-react/dist/esm/icons/pin"
 import PinOffIcon from "lucide-react/dist/esm/icons/pin-off"
+import LoaderCircle from "lucide-react/dist/esm/icons/loader-circle"
+import XIcon from "lucide-react/dist/esm/icons/x"
+import { Button } from "@/components/ui/button"
 import TrashIcon from "lucide-react/dist/esm/icons/trash-2"
 import { toast } from "sonner"
 import { Input } from "@/components/ui/input"
@@ -17,7 +20,9 @@ export function ChatSidebarRow({ entry, selected, disabled, onOpen, onUpdate, on
   entry: ResearchConversationEntry; selected: boolean; disabled: boolean; onOpen: () => void
   onUpdate: (change: ChatMutation) => Promise<string | null>; onDeleted?: () => void
 }) {
-  const title = entry.title || "Untitled chat"
+  const title = entry.title || new Date(entry.createdAt).toLocaleString(undefined, {
+    month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
+  })
   const [renaming, setRenaming] = useState(false), [name, setName] = useState(title)
   const [deleting, setDeleting] = useState(false), [pending, setPending] = useState(false)
   const input = useRef<HTMLInputElement>(null), row = useRef<HTMLButtonElement>(null)
@@ -32,7 +37,7 @@ export function ChatSidebarRow({ entry, selected, disabled, onOpen, onUpdate, on
   const identity = { rootId: entry.rootId, revision: entry.metadataRevision ?? 0 }
   const finish = async (change: ChatMutation) => {
     setPending(true)
-    const error = await onUpdate(change)
+    const error = await onUpdate(change).catch(() => "Couldn’t confirm the chat update. Please try again.")
     setPending(false)
     if (error) { toast.error(error); return }
     if (change.action === "rename") { setRenaming(false); row.current?.focus() }
@@ -62,9 +67,28 @@ export function ChatSidebarRow({ entry, selected, disabled, onOpen, onUpdate, on
         <PinIcon aria-hidden />
       </SidebarMenuAction>
     </>}
-    <AlertDialog open={deleting} onOpenChange={open => { if (!pending) setDeleting(open) }}><AlertDialogContent className="sm:max-w-sm">
-      <AlertDialogHeader><AlertDialogTitle>Delete chat?</AlertDialogTitle><AlertDialogDescription>“{title}” will be removed from your history. Plans on the board will stay.</AlertDialogDescription></AlertDialogHeader>
-      <AlertDialogFooter><AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel><AlertDialogAction disabled={pending} onClick={event => { event.preventDefault(); void finish({ ...identity, action: "delete" }) }}>Delete</AlertDialogAction></AlertDialogFooter>
+    <AlertDialog open={deleting} onOpenChange={open => { if (!pending) setDeleting(open) }}><AlertDialogContent
+      className="gap-5 rounded-3xl bg-popover p-5 text-popover-foreground sm:max-w-sm"
+      onEscapeKeyDown={event => { if (pending) event.preventDefault() }}>
+      <AlertDialogHeader className="gap-2 text-left">
+        <AlertDialogTitle className="pr-8">Delete chat?</AlertDialogTitle>
+        <AlertDialogDescription className="break-words leading-relaxed">
+          Deleting “{title}” from your history can’t be undone. Plans on the board will stay.
+        </AlertDialogDescription>
+      </AlertDialogHeader>
+      <Button type="button" variant="ghost" size="icon" aria-label="Close" disabled={pending}
+        className="absolute right-3 top-3 size-8 rounded-full text-muted-foreground" onClick={() => setDeleting(false)}>
+        <XIcon aria-hidden />
+      </Button>
+      <AlertDialogFooter className="flex-row flex-wrap justify-end">
+        <AlertDialogCancel className="rounded-full border-transparent bg-muted shadow-none dark:bg-muted" disabled={pending}>Cancel</AlertDialogCancel>
+        <AlertDialogAction className="min-w-28 rounded-full bg-destructive/10 text-destructive shadow-none hover:bg-destructive/20 disabled:opacity-100"
+          disabled={pending} aria-busy={pending} onClick={event => { event.preventDefault(); void finish({ ...identity, action: "delete" }) }}>
+          {pending && <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />}
+          {pending ? "Deleting…" : "Delete chat"}
+        </AlertDialogAction>
+      </AlertDialogFooter>
+      <span className="sr-only" role="status">{pending ? "Deleting chat…" : ""}</span>
     </AlertDialogContent></AlertDialog>
   </SidebarMenuItem>
 }

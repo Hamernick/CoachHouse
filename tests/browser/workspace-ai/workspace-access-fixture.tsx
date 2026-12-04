@@ -1,3 +1,6 @@
+import { WorkspaceTeamSidebarProvider } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-team-sidebar"
+import { WorkspaceBoardTeamAccessHeaderAction } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-board-team-access-header-action"
+import { WorkspaceCanvasAccountFrame } from "@/components/workspace/workspace-canvas-account-actions"
 import { Collapsible } from "@/components/ui/collapsible"
 import { WorkspaceManagementProvider, WorkspaceManagementBridge } from "@/features/workspace-management/components/workspace-management-context"
 import { WorkspaceSidebarActions } from "@/features/workspace-management/components/workspace-sidebar-actions"
@@ -15,6 +18,13 @@ export function WorkspaceAccessFixture() {
  const [trigger,setTrigger]=useState<HTMLButtonElement|null>(null)
  const [deleted,setDeleted]=useState<HTMLButtonElement|null>(null)
  const orgId=new URLSearchParams(location.search).get("orgId")??"99500000-0000-4000-8000-000000000001"
+ if(new URLSearchParams(location.search).has("team-sidebar")) return <WorkspaceManagementProvider>
+   <WorkspaceManagementBridge orgId={orgId} currentId={null} canEdit workspaces={mainCatalog} />
+   <ul><li><Collapsible defaultOpen><WorkspaceSidebarActions /></Collapsible></li></ul>
+   <div className="flex h-[85dvh]"><WorkspaceCanvasAccountFrame><WorkspaceTeamSidebarProvider>
+     <WorkspaceBoardTeamAccessHeaderAction organizationId={primaryViewer} canInvite members={[]} invites={[]} currentUser={{ id: primaryViewer, name: "Workspace owner", avatarUrl: null }} onInvitesChange={() => {}} />
+   </WorkspaceTeamSidebarProvider></WorkspaceCanvasAccountFrame></div>
+ </WorkspaceManagementProvider>
  if(new URLSearchParams(location.search).has("sidebar-stability"))return <SidebarStabilityFixture/>
  if(new URLSearchParams(location.search).has("empty-workspaces"))return <WorkspaceManagementProvider><WorkspaceManagementBridge orgId={orgId} currentId={null} canEdit={false} workspaces={empty}/><ul><li><Collapsible defaultOpen><WorkspaceSidebarActions/></Collapsible></li></ul></WorkspaceManagementProvider>
  return <main>{deleted&&<DeletedWorkspacesDialog orgId={orgId} returnFocus={deleted} onClose={()=>setDeleted(null)}/>}<ul><li className="group/workspace relative h-12"><WorkspaceActionsMenu workspace={{id:null,name:"Finance"}} canEdit={false} onAction={(kind,element)=>{if(kind==="permissions")setTrigger(element);if(kind==="deleted-access")setDeleted(element)}} /></li></ul><Button onClick={event=>setTrigger(event.currentTarget)}>Access</Button>{trigger&&<WorkspaceAccessDialog

@@ -42,10 +42,10 @@ describe("organization profile read safety", () => {
 
 
 const reader = vi.hoisted(() => ({
-  rpc: vi.fn(), serverClient: vi.fn(), capabilities: vi.fn(), homework: vi.fn(),
+  rpc: vi.fn(), from: vi.fn(), serverClient: vi.fn(), capabilities: vi.fn(), homework: vi.fn(),
 }))
 vi.mock("server-only", () => ({}))
-vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: reader.rpc }) }))
+vi.mock("@/lib/supabase/admin", () => ({ createSupabaseAdminClient: () => ({ rpc: reader.rpc, from: reader.from }) }))
 vi.mock("@/lib/supabase", () => ({ createSupabaseServerClient: reader.serverClient }))
 vi.mock("@/lib/organization/active-org", () => ({ resolveActiveOrganization: async () => ({ orgId: "org-1", role: "owner" }), canEditOrganization: () => true }))
 vi.mock("@/lib/organization/document-capabilities", () => ({ resolveDocumentCapabilities: reader.capabilities }))
@@ -192,6 +192,26 @@ describe("workspace profile and document projections", () => {
     expect(reader.rpc).toHaveBeenCalledTimes(2)
   })
 
+  it("retains verified sections if a separate attachment lookup fails", async () => {
+    const { projectReadableDocumentProfile } = await import("@/lib/organization/document-ai-copies")
+    const failedLookup = {
+      select() { return this }, eq() { return this }, in() { return this },
+      abortSignal: async () => ({ error: { code: "57014" }, data: null }),
+    }
+    reader.from.mockReturnValue(failedLookup)
+    const input = {
+      ...profile,
+      documents: { verificationLetter: { path: "org-1/verificationLetter/private.pdf" } },
+      policies: [{ id: "standalone" }, { id: "policy", document: { path: "org-1/policies/policy/private.pdf" } }],
+    }
+    const projected = await projectReadableDocumentProfile(input, "org-1", "reader-1", undefined, "omit")
+    expect(projected.profile.documents).toEqual({})
+    expect(projected.profile.policies).toEqual([{ id: "standalone" }])
+    expect(JSON.stringify(projected)).not.toContain("private.pdf")
+    expect(JSON.stringify(projected.roadmapSections)).toContain("Readable body")
+    expect(reader.from).toHaveBeenCalledWith("organization_document_files")
+  })
+
   it("filters organization Documents client props and fails closed when verification is unavailable", async () => {
     const { default: DocumentsPage } = await import("@/app/(dashboard)/organization/documents/organization-documents-page-content")
     const html = renderToStaticMarkup(await DocumentsPage({}))
@@ -200,7 +220,20 @@ describe("workspace profile and document projections", () => {
     reader.rpc.mockResolvedValue({ data: null, error: { message: "private failure" } })
     await expect(DocumentsPage({})).rejects.toThrow("Document sources could not be verified.")
     const { loadMyOrganizationProfileContext } = await import("@/app/(dashboard)/my-organization/_lib/my-organization-page-profile")
-    await expect(loadMyOrganizationProfileContext({ orgId: "org-1", actorId: "reader-1", supabase: client as never })).rejects.toThrow("Document sources could not be verified.")
+    const input = { orgId: "org-1", actorId: "reader-1", supabase: client as never }
+    const result = await loadMyOrganizationProfileContext(input)
+    expect(result.roadmapSections).toEqual([])
+    expect(result.initialProfile.name).toBe("Team organization")
+    expect(result.initialProfile.coreDocumentsUnavailable).toBe(true)
+    const { prepareOrgProfileSave } = await import("@/components/organization/org-profile-card/hooks/use-org-profile-editor-state-helpers")
+    const patch = prepareOrgProfileSave({ ...result.initialProfile, name: "New name" }, result.initialProfile)
+    expect(patch).not.toHaveProperty("coreDocumentsUnavailable")
+    expect(patch).not.toHaveProperty("mission")
+    expect(JSON.stringify(result)).not.toMatch(/Restricted|Readable body|private failure/)
+    reader.rpc.mockResolvedValue({ data: { blockedSectionIds: [], complete: false }, error: null })
+    const recovered = await loadMyOrganizationProfileContext(input)
+    expect(recovered.initialProfile.coreDocumentsUnavailable).toBeUndefined()
+    expect(JSON.stringify(recovered)).toContain("Readable body")
   })
 })
 

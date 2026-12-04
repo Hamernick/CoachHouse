@@ -2,7 +2,7 @@
 
 import { ParticleButton as Button, ParticleInput as Input, ParticleTextarea as Textarea } from "@/components/ui/particle-ui"
 
-import { WorkspaceDataViewsPanel } from "@/features/workspace-data-views"
+import { ParticleSheetInspector } from "./particle-sheet-inspector"
 import { OrganizationFormSourceSharing, OrganizationFormSourceEditor, useFormSourceAccess } from "@/features/organization-forms/client"
 import type { FormSourceReference } from "@/features/organization-forms"
 import { getParticleNotes, workspaceNoteDocuments, organizationNoteDocument } from "../lib/particle-notes"
@@ -51,10 +51,9 @@ const DocumentFileWindow = dynamic(() => import("@/features/document-editing/cli
 export function ParticleInspector(props: Parameters<typeof ParticleMetadataInspector>[0] & { canvasId?: string }) {
   const form = props.particle.type === "activity" && props.particle.data.widget?.kind === "form" ? props.particle.data.widget : null
   if (form?.source) return <CanonicalFormInspector key={`${form.source.organizationId}:${form.source.id}`} {...props} source={form.source} />
-  if (props.particle.type === "activity" && props.particle.data.widget?.kind === "data_view") return <section className="flex min-w-0 flex-col">
-    <ParticleEditorHeader title={props.particle.title} actions={<Button color="secondary" uniform variant="ghost" size="lg" aria-label="Close data view" onClick={props.onClose}><XIcon aria-hidden /></Button>} />
-    <div className="p-3"><WorkspaceDataViewsPanel canvasId={props.canvasId} organizationId={props.particle.workspaceId} viewId={props.particle.data.widget.viewId} showTitle={false} editable={props.editable} onDirtyChange={props.onDirtyChange} /></div>
-  </section>
+  if (props.particle.type === "activity" && props.particle.data.widget?.kind === "data_view") {
+    return <ParticleSheetInspector key={props.particle.id} {...props} viewId={props.particle.data.widget.viewId} />
+  }
   const note = getParticleNotes(props.particle)
   if (note) {
     const initialNote = note.kind === "organization_note" ? organizationNoteDocument(props.particle) : note.kind === "workspace" ? workspaceNoteDocuments([props.particle])[0] : {

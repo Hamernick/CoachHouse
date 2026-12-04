@@ -21,7 +21,8 @@ export async function GET(request: NextRequest) {
       { ok: true, connection },
       200,
       requestId,
-      "connection"
+      "connection",
+      request
     )
   } catch (error) {
     return googleDriveFailure(error, requestId, "connection")

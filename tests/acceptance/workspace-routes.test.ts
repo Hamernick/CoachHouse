@@ -33,12 +33,14 @@ describe("workspace routes", () => {
       "documents",
       "particles",
       "tools",
+      "tasks",
       "accelerator",
       "roadmap",
     ])
     expect(normalizeWorkspaceDrawerTab(" accelerator ")).toBe("accelerator")
     expect(normalizeWorkspaceDrawerTab("finance")).toBeNull()
     expect(normalizeWorkspaceDrawerTab("tools")).toBe("tools")
+    expect(normalizeWorkspaceDrawerTab("tasks")).toBe("tasks")
     expect(normalizeWorkspaceDrawerTab(" particles ")).toBe("tools")
     expect(getWorkspaceDrawerPath({ tab: "particles" })).toBe("/workspace?drawer=tools&focus=particles")
     expect(normalizeWorkspaceDrawerTab(null)).toBeNull()

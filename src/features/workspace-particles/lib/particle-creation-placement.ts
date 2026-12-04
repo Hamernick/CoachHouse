@@ -2,7 +2,8 @@ import { hasParticleMembership } from "./particle-membership-responsibility"
 import { withParticleAssignmentBounds } from "./particle-assignment-geometry"
 import type { Particle, ParticleGraph, ParticlePosition } from "../types"
 import type { ParticlePlan, ParticlePlanning } from "./particle-plan-schema"
-import { particleFamilyDimensions, PARTICLE_SIZE_SUPPORT } from "./particle-size"
+import { isCanvasGraphParticle } from "./canvas-particle-kinds"
+import { particleFamilyDimensions, resolvedParticleSize } from "./particle-size"
 
 export const PARTICLE_PLACEMENT_GAP = 80
 export const UNASSIGNED_ORIGIN = { x: -1100, y: 100 }
@@ -12,8 +13,9 @@ type Plan = Pick<ParticlePlan, "id" | "title" | "particleIds" | "links">
 export type ParticleCreationContext = { objective: Objective; plan: Plan }
 
 export function particlePlacementBounds(particle: Particle, membership = false) {
-  const size = withParticleAssignmentBounds(particle, particleFamilyDimensions(particle, particle.size ?? PARTICLE_SIZE_SUPPORT[particle.type].defaultSize), membership)
-  return { ...particle.position, ...size, ...(!particle.size && particle.width ? { width: particle.width } : {}) }
+  const size = particleFamilyDimensions(particle, resolvedParticleSize(particle))
+  const dimensions = !isCanvasGraphParticle(particle) && !particle.size && particle.width ? { ...size, width: particle.width } : size
+  return { ...particle.position, ...withParticleAssignmentBounds(particle, dimensions, membership) }
 }
 
 export function isSupportingParticle(particle: Particle) {
@@ -33,7 +35,7 @@ export function particleCreationPosition(graph: ParticleGraph, particle: Particl
     const measured = measurements.find(box => box.id === item.id)
     return { ...particlePlacementBounds(item, hasParticleMembership(graph, item.id)), ...(measured ? { width: measured.width, height: measured.height } : {}) }
   }
-  const visible = graph.particles.filter(item => item.id !== particle.id && !item.canvasHidden)
+  const visible = graph.particles.filter(item => item.id !== particle.id && !item.canvasHidden && isCanvasGraphParticle(item))
   let origin = preferred ?? (particle.type === "objective" ? { x: 100, y: 100 } : { ...UNASSIGNED_ORIGIN })
   if (context) {
     const { objective, plan } = context

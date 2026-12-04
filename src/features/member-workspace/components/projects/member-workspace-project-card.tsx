@@ -375,8 +375,7 @@ export function MemberWorkspaceProjectCard({
               size={isBoard ? 20 : 18}
             />
             {showAssignee ? (
-              <Avatar
-
+              <Avatar presenceKey={project.primaryPersonId ? `user:${project.primaryPersonId}` : undefined}
                 className="border-border size-6 border"
               >
                 {primaryPersonAvatarUrl ? (

@@ -125,9 +125,10 @@ export async function verifyWorkspaceChatCanvasAuthority({ postgresDirectory, po
   if (supplyOpenOrganization)
     sql("create function public.guard_uploaded_document_organization(uuid) returns void language plpgsql as $$begin return; end$$;")
   sql(file('20261123070000_private_chat_attachments'))
-  const attachment=(actor,thread,existing,fileValue,reference,selectedCanvas=canvas)=> {
+  sql(file('20261203170000_private_chat_attachment_extraction'))
+  const attachment=(actor,thread,existing,fileValue,reference,selectedCanvas=canvas,sourceHash=null)=> {
     const arg=value=>value ? `'${JSON.stringify(value)}'::jsonb` : "null"
-    return `${context(actor)}select public.private_chat_attachment('${owner}','${actor}','${selectedCanvas}','${thread}',${existing},${arg(fileValue)},${arg(reference)});`
+    return `${context(actor)}select public.private_chat_attachment('${owner}','${actor}','${selectedCanvas}','${thread}',${existing},${arg(fileValue)},${arg(reference)}${sourceHash ? ",'"+sourceHash+"'" : ""});`
   }
   const fileValue={name:'agenda.md',content:'Opening question'}, draftChat=id(25)
   const upload=attachment(owner,draftChat,false,fileValue,null)
@@ -140,6 +141,18 @@ export async function verifyWorkspaceChatCanvasAuthority({ postgresDirectory, po
   denied(attachment(owner,root,true,fileValue,null))
   denied(attachment(owner,id(99),true,fileValue,null))
   denied(attachment(owner,draftChat,false,null,{...receipt.reference,revision:id(99)}),/no rows/)
+  const doc={name:'agenda.docx',content:'Extracted agenda text'}
+  const saveDoc=(hash)=>attachment(owner,draftChat,false,doc,null,canvas,hash)
+  const firstDoc=parsed(saveDoc('a'.repeat(64))), secondDoc=parsed(saveDoc('b'.repeat(64)))
+  assert.deepEqual(parsed(saveDoc('a'.repeat(64))),firstDoc)
+  assert.notDeepEqual(firstDoc.reference,secondDoc.reference)
+  assert.deepEqual(parsed(attachment(owner,draftChat,false,null,secondDoc.reference)),doc)
+  denied(saveDoc(null),/Invalid file source/)
+  denied(saveDoc('invalid'),/Invalid file source/)
+  denied(attachment(owner,other,true,null,firstDoc.reference),/no rows/)
+  denied(attachment(owner,draftChat,false,null,{...firstDoc.reference,revision:secondDoc.reference.revision}),/no rows/)
+  denied(attachment(editor,draftChat,false,null,firstDoc.reference))
+  console.log('[private-chat-documents] Byte-identical retry, changed source bytes, exact private actor/chat/revision, and legacy reads passed.')
   denied("set role authenticated;select content from public.workspace_chat_attachments;",/permission denied/)
   if (supplyOpenOrganization) sql("drop function public.guard_uploaded_document_organization(uuid)")
   console.log('[private-chat-attachments] Full text, immutable retry, actor/chat/revision scope and direct read denial passed.')

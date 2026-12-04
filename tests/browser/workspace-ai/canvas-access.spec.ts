@@ -2,7 +2,7 @@ import { expect, test, type Page, type Route } from "@playwright/test"
 const orgId = "10000000-0000-4000-8000-000000000001"
 const allowed = { allowed: true, viewerId: "10000000-0000-4000-8000-000000000002", role: "staff", canEdit: true }
 async function ready(page: Page) {
-  await page.route("**/__fixture/canvas-access", route => route.fulfill({ json: allowed }))
+  await page.route("**/api/workspace/canvas-access", route => route.fulfill({ json: allowed }))
   await page.goto("/canvas-access.html")
   await expect(page.getByLabel("Canvas draft")).toBeVisible()
   await page.getByLabel("Canvas draft").fill("Unsaved work")
@@ -13,7 +13,7 @@ async function invalidate(page: Page, scope = orgId) {
 }
 test("checks before mounting; routine focus keeps the editor and unsaved draft", async ({ page }) => {
   const requests: Route[] = []
-  await page.route("**/__fixture/canvas-access", route => { requests.push(route) })
+  await page.route("**/api/workspace/canvas-access", route => { requests.push(route) })
   await page.goto("/canvas-access.html")
   await expect.poll(() => requests.length).toBeGreaterThan(0)
   await expect(page.getByLabel("Canvas draft")).toHaveCount(0)
@@ -31,7 +31,7 @@ test("preserves open portaled editors and drafts during an authorized background
   await page.getByRole("button", { name: "Open document", exact: true }).click()
   await expect(page.getByRole("dialog")).toBeVisible()
   let check: Route | undefined
-  await page.route("**/__fixture/canvas-access", route => { check = route })
+  await page.route("**/api/workspace/canvas-access", route => { check = route })
   await invalidate(page)
   await expect.poll(() => check?.request().postDataJSON()).toMatchObject({ orgId, canvasId: null, sources: { files: ["10000000-0000-4000-8000-000000000070"] } })
   await expect(page.getByRole("dialog")).toBeVisible()
@@ -45,7 +45,7 @@ test("preserves open portaled editors and drafts during an authorized background
 test("denial unmounts open documents and cannot be undone by a later successful focus check", async ({ page }) => {
   await ready(page)
   await page.getByRole("button", { name: "Open document", exact: true }).click()
-  await page.route("**/__fixture/canvas-access", route => route.fulfill({ json: { allowed: false } }))
+  await page.route("**/api/workspace/canvas-access", route => route.fulfill({ json: { allowed: false } }))
   await invalidate(page)
   await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeFocused()
   await expect(page.getByLabel("Canvas draft")).toHaveCount(0)
@@ -53,7 +53,7 @@ test("denial unmounts open documents and cannot be undone by a later successful 
   await expect(page.getByLabel("Sidebar catalog")).toBeEmpty()
   await expect(page.locator("body")).not.toHaveCSS("pointer-events", "none")
   let requests = 0
-  await page.route("**/__fixture/canvas-access", route => { requests++; return route.fulfill({ json: allowed }) })
+  await page.route("**/api/workspace/canvas-access", route => { requests++; return route.fulfill({ json: allowed }) })
   await page.evaluate(() => { window.dispatchEvent(new Event("focus")); window.dispatchEvent(new Event("online")) })
   await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeVisible()
   expect(requests).toBe(0)
@@ -61,7 +61,7 @@ test("denial unmounts open documents and cannot be undone by a later successful 
 test("newer denial wins over an older success; foreign organization hints are ignored", async ({ page }) => {
   await ready(page)
   const checks: Route[] = []
-  await page.route("**/__fixture/canvas-access", route => { checks.push(route) })
+  await page.route("**/api/workspace/canvas-access", route => { checks.push(route) })
   await invalidate(page, "10000000-0000-4000-8000-000000000009")
   await expect(page.getByLabel("Canvas draft")).toBeVisible()
   expect(checks).toHaveLength(0)
@@ -77,7 +77,7 @@ test("newer denial wins over an older success; foreign organization hints are ig
 test("hidden pages defer checks; visibility return requires fresh admission", async ({ page }) => {
   await ready(page)
   const checks: Route[] = []
-  await page.route("**/__fixture/canvas-access", route => { checks.push(route) })
+  await page.route("**/api/workspace/canvas-access", route => { checks.push(route) })
   await page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" })
     document.dispatchEvent(new Event("visibilitychange"))
@@ -95,20 +95,20 @@ test("hidden pages defer checks; visibility return requires fresh admission", as
 test("transport failure retires content and a changed scope ignores old requests", async ({ page }) => {
   await ready(page)
   const checks: Route[] = []
-  await page.route("**/__fixture/canvas-access", route => { checks.push(route) })
+  await page.route("**/api/workspace/canvas-access", route => { checks.push(route) })
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
   await expect.poll(() => checks.length).toBe(1)
   await page.getByRole("button", { name: "Switch canvas" }).click()
   await expect.poll(() => checks.some(route => route.request().postDataJSON().canvasId !== null)).toBe(true)
   await checks[0].fulfill({ json: allowed })
   await expect(page.getByLabel("Canvas draft")).toHaveCount(0)
-  await page.route("**/__fixture/canvas-access", route => route.fulfill({ status: 503, body: "unavailable" }))
+  await page.route("**/api/workspace/canvas-access", route => route.fulfill({ status: 503, body: "unavailable" }))
   for (const route of checks.slice(1)) await route.fulfill({ status: 503, body: "unavailable" })
   await expect(page.getByText("Reconnecting to workspace…", { exact: false })).toBeVisible()
 })
 test("another tab can revoke the surface without focus; an actor or role change also retires it", async ({ page, context }) => {
   await ready(page)
-  await page.route("**/__fixture/canvas-access", route => route.fulfill({ json: { ...allowed, role: "member", canEdit: false } }))
+  await page.route("**/api/workspace/canvas-access", route => route.fulfill({ json: { ...allowed, role: "member", canEdit: false } }))
   const other = await context.newPage()
   await other.goto("/canvas-access.html")
   await other.evaluate(orgId => {
@@ -122,14 +122,14 @@ test("a stalled check retires content; a different signed-in actor cannot inheri
   await ready(page)
   await page.clock.install()
   const checks: Route[] = []
-  await page.route("**/__fixture/canvas-access", route => { checks.push(route) })
+  await page.route("**/api/workspace/canvas-access", route => { checks.push(route) })
   await invalidate(page)
   await expect.poll(() => checks.length).toBe(1)
   await page.clock.fastForward(15001)
   await expect(page.getByText("Reconnecting to workspace…", { exact: false })).toBeVisible()
   await checks[0].fulfill({ json: allowed })
   await expect(page.getByLabel("Canvas draft")).toBeHidden()
-  await page.route("**/__fixture/canvas-access", route => route.fulfill({ json: { ...allowed, viewerId: orgId } }))
+  await page.route("**/api/workspace/canvas-access", route => route.fulfill({ json: { ...allowed, viewerId: orgId } }))
   await page.reload()
   await expect(page.getByText("Workspace unavailable. Refresh to check access again.", { exact: true })).toBeVisible()
   await expect(page.getByLabel("Canvas draft")).toHaveCount(0)
@@ -140,7 +140,7 @@ test("retains detached sources and revokes open content while workspace admissio
   await page.getByRole("button", { name: "Detach sources" }).click()
   await page.getByRole("button", { name: "Open document", exact: true }).click()
   let checked: { sources?: { files: string[] } } | undefined
-  await page.route("**/__fixture/canvas-access", route => {
+  await page.route("**/api/workspace/canvas-access", route => {
     checked = route.request().postDataJSON()
     // Same valid canvas/actor; only its previously viewed source was revoked.
     return route.fulfill({ json: checked?.sources?.files.includes("10000000-0000-4000-8000-000000000070") ? { allowed: false } : allowed })
@@ -154,7 +154,7 @@ test("retains detached sources and revokes open content while workspace admissio
 test("newly observed sources trigger a check; an older source snapshot cannot revive them", async ({ page }) => {
   await ready(page)
   const checks: Route[] = []
-  await page.route("**/__fixture/canvas-access", route => { checks.push(route) })
+  await page.route("**/api/workspace/canvas-access", route => { checks.push(route) })
   await invalidate(page)
   await expect.poll(() => checks.length).toBe(1)
   await page.getByRole("button", { name: "Add source" }).click()
@@ -170,7 +170,7 @@ test("newly observed sources trigger a check; an older source snapshot cannot re
 test("source registration does not poll or recheck on text edits and detachment", async ({ page }) => {
   await ready(page)
   let checks = 0
-  await page.route("**/__fixture/canvas-access", route => { checks++; return route.fulfill({ json: allowed }) })
+  await page.route("**/api/workspace/canvas-access", route => { checks++; return route.fulfill({ json: allowed }) })
   await page.getByLabel("Canvas draft").fill("Keep my draft")
   await page.getByRole("button", { name: "Detach sources" }).click()
   await expect(page.getByLabel("Canvas draft")).toHaveValue("Keep my draft")
@@ -186,7 +186,7 @@ test("native library preview binds its canonical file and closes on revocation d
   await page.route("**/__fixture/library-image", route => route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="black"/></svg>' }))
   await ready(page)
   const checks: Route[] = []
-  await page.route("**/__fixture/canvas-access", route => { checks.push(route) })
+  await page.route("**/api/workspace/canvas-access", route => { checks.push(route) })
   await page.getByRole("button", { name: "Open library preview" }).click()
   await expect.poll(() => checks.length).toBeGreaterThan(0)
   const requests = checks.splice(0)
@@ -208,7 +208,7 @@ test("native library preview binds its canonical file and closes on revocation d
 test("editor source preserves drafts through successful checks and retains canonical ID after closing", async ({ page }) => {
   await ready(page)
   const checks: Route[] = []
-  await page.route("**/__fixture/canvas-access", route => { checks.push(route) })
+  await page.route("**/api/workspace/canvas-access", route => { checks.push(route) })
   await page.getByRole("button", { name: "Open core editor" }).click()
   await expect.poll(() => checks.length).toBeGreaterThan(0)
   for (const request of checks.splice(0)) {
@@ -231,7 +231,7 @@ test("editor source preserves drafts through successful checks and retains canon
 
 test("a temporary admission failure recovers without reloading the workspace", async ({ page }) => {
   let reads = 0
-  await page.route("**/__fixture/canvas-access", route =>
+  await page.route("**/api/workspace/canvas-access", route =>
     ++reads === 1 ? route.abort() : route.fulfill({ json: allowed }))
   await page.goto("/canvas-access.html")
   await expect(page.getByLabel("Canvas draft")).toBeVisible()
@@ -241,7 +241,7 @@ test("a temporary admission failure recovers without reloading the workspace", a
 test("a slow first admission can finish after the background revocation deadline", async ({ page }) => {
   await page.clock.install()
   const checks: Route[] = []
-  await page.route("**/__fixture/canvas-access", route => { checks.push(route) })
+  await page.route("**/api/workspace/canvas-access", route => { checks.push(route) })
   await page.goto("/canvas-access.html")
   await expect.poll(() => checks.length).toBeGreaterThan(0)
   const count = checks.length
@@ -259,7 +259,7 @@ test("connection recovery closes portaled editors until verified", async ({ page
   await expect(page.getByLabel("Canvas draft")).toBeHidden()
   await expect(page.getByRole("dialog")).toBeHidden()
   const checks: Route[] = []
-  await page.route("**/__fixture/canvas-access", route => { checks.push(route) })
+  await page.route("**/api/workspace/canvas-access", route => { checks.push(route) })
   await page.evaluate(() => {
     window.dispatchEvent(new Event("pageshow"))
     window.dispatchEvent(new Event("focus"))
@@ -285,8 +285,8 @@ test("multiple resumed tabs verify independently and remove revoked content", as
     await tab.evaluate(() => window.dispatchEvent(new Event("pagehide")))
     await expect(tab.getByLabel("Canvas draft")).toHaveValue("Unsaved work")
   }
-  await page.route("**/__fixture/canvas-access", route => route.fulfill({ json: allowed }))
-  await second.route("**/__fixture/canvas-access", route => route.fulfill({ json: { allowed: false } }))
+  await page.route("**/api/workspace/canvas-access", route => route.fulfill({ json: allowed }))
+  await second.route("**/api/workspace/canvas-access", route => route.fulfill({ json: { allowed: false } }))
   for (const tab of [page, second]) await tab.evaluate(() => window.dispatchEvent(new Event("pageshow")))
   await expect(page.getByLabel("Canvas draft")).toBeVisible()
   await expect(second.getByLabel("Canvas draft")).toHaveCount(0)
@@ -296,7 +296,7 @@ test("multiple resumed tabs verify independently and remove revoked content", as
 test("failed background verification retries and recovers without a page refresh", async ({ page }) => {
   await ready(page)
   let reads = 0
-  await page.route("**/__fixture/canvas-access", route =>
+  await page.route("**/api/workspace/canvas-access", route =>
     route.fulfill({ json: ++reads === 1 ? { allowed: false, retryable: true } : allowed }))
   await invalidate(page)
   await expect(page.getByLabel("Canvas draft")).toBeHidden()
@@ -308,7 +308,7 @@ test("a prolonged outage backs off, pauses while hidden, and recovers automatica
   await ready(page)
   await page.clock.install()
   let reads = 0
-  await page.route("**/__fixture/canvas-access", route => {
+  await page.route("**/api/workspace/canvas-access", route => {
     reads++
     return route.fulfill({ json: { allowed: false, retryable: true } })
   })
@@ -325,7 +325,7 @@ test("a prolonged outage backs off, pauses while hidden, and recovers automatica
   })
   await page.clock.fastForward(60000)
   expect(reads).toBe(8)
-  await page.route("**/__fixture/canvas-access", route => route.fulfill({ json: allowed }))
+  await page.route("**/api/workspace/canvas-access", route => route.fulfill({ json: allowed }))
   await page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" })
     document.dispatchEvent(new Event("visibilitychange"))

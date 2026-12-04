@@ -200,6 +200,7 @@ export function useDocumentsLibrarySelection({
   return {
     canDelete,
     canDownload,
+    clear: () => { if (!pending) setSelectedIds([]) },
     download,
     pending,
     remove,

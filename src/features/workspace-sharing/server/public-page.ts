@@ -6,7 +6,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { publicSharingEnabled } from "@/lib/feature-flags"
 import { canonicalDrivePublicLink, workspacePageSnapshotSchema } from "../lib"
 
-const address = z.strictObject({
+export const publicPageAddressSchema = z.strictObject({
   organizationSlug: z.string().min(1).max(120).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   linkId: z.uuid(),
 })
@@ -20,7 +20,7 @@ const published = z.strictObject({
  * indexed DB lookup, no user session, source lookups, Google calls or bytes. */
 export const loadPublicWorkspacePage = cache(async (organizationSlug: string, linkId: string) => {
   if (!publicSharingEnabled) return null
-  const input = address.safeParse({ organizationSlug, linkId })
+  const input = publicPageAddressSchema.safeParse({ organizationSlug, linkId })
   if (!input.success) return null
   const supabase = createSupabaseAdminClient({ requestTimeoutMs: 10_000 })
   const { data, error } = await supabase.rpc("read_workspace_page_public", {

@@ -12,6 +12,7 @@ const fundingReply = z.strictObject({
   references: z.array(fundingReference).max(2),
   text: z.string().trim().min(1).max(1100),
   workAdded: z.literal(true).optional(),
+  publicNotices: z.literal(true).optional(),
 })
 
 export type ManagedFundingReply = z.infer<typeof fundingReply>

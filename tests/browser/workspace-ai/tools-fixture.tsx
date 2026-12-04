@@ -2,6 +2,7 @@ import { useRef, useState } from "react"
 import { Tabs } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
 import { ParticleLibrary } from "@/features/workspace-particles/components/particle-library"
+import { TOOLS_PARTICLE_PRESETS } from "@/features/workspace-particles/lib/particle-presets"
 import type { Particle } from "@/features/workspace-particles/types"
 import { WorkspaceToolsPanel } from "@/features/workspace-tools/components/workspace-tools-panel"
 import { WorkspaceRetainedPanel } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-retained-panel"
@@ -24,7 +25,7 @@ export function ToolsFixture() {
     <Tabs value={tab} onValueChange={value => setTab(normalizeWorkspaceDrawerTab(value)!)} className="flex min-h-0 flex-1 flex-col">
       <WorkspaceDrawerNavigation drawerCollapsed={collapsed} handleTabOpen={value => setTab(value)} tabsHeaderRef={tabsHeaderRef} tabsListRef={tabsListRef} tabIndicator={{ left: 0, width: 0, visible: false }} />
       <WorkspaceRetainedPanel value="tools" activeTab={tab} visible={!collapsed} className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <ParticleLibrary beforeLibrary={<WorkspaceToolsPanel input={{ stripeConnection: { state: "not_configured" } }} />} backLabel="Back to Tools"
+        <ParticleLibrary presetCatalog={TOOLS_PARTICLE_PRESETS} includeSavedParticles={false} beforeLibrary={<WorkspaceToolsPanel input={{ stripeConnection: { state: "not_configured" } }} />} backLabel="Back to Tools"
           focusRequestId={focusRequestId} workspaceId={workspaceId} particles={particles} editable canEdit pending={false} error={null}
           onRetry={() => {}} onCreate={async () => false} onAddPreset={async particle => { setParticles(value => [...value, particle]); return true }} />
       </WorkspaceRetainedPanel>

@@ -35,11 +35,12 @@ The target product-level abstraction is `WorkspaceNodeFrame`.
 Required anatomy:
 
 - **Root shell:** muted rounded workspace node surface.
-- **Header:** title, status/meta, and header-only actions.
+- **Caption:** center the canvas particle title below the card with `WorkspaceParticleCaption`.
+- **Header:** status, metadata, and header-only actions.
 - **Body:** primary card content inside the inset content surface.
 - **Footer:** progress, summaries, and primary/secondary action buttons.
 
-The title belongs in the header. Primary content belongs in the body. Progress and action rows belong in the footer unless they are truly header metadata.
+Primary content belongs in the body. Progress and action rows belong in the footer unless they are truly header metadata.
 
 ## Spacing Rules
 
@@ -49,7 +50,8 @@ The title belongs in the header. Primary content belongs in the body. Progress a
 - Header, body, and footer gaps must be visually balanced.
 - If a node has no footer, the bottom gutter must still intentionally balance the shell.
 - Do not leave a no-footer node with a collapsed bottom gap just because `CardContent` or `FrameBody` defaults to `pb-0`.
-- Child radius must be less than or equal to parent radius.
+- In chat and on the canvas, use `ParticleFrame` and `ParticleBody` for Particle cards. Specialized renderers use the same `WORKSPACE_PARTICLE_CHROME.corner` and `insetCorner` styles. The inner radius equals the outer radius minus the frame border and padding, clamped to zero. Use the flush variant for edge-to-edge content.
+- Chat plan reviews render through the Particle feature’s `ParticlePlanPreview`. Keep frame geometry and Particle content rendering there.
 - Avoid nested floating card stacks. Use the inset body panel for the main content surface.
 
 ### Particle editor window standard
@@ -389,3 +391,116 @@ The foundation is ready for broader adoption when:
 - Remaining legacy exceptions have named owners and reasons; new consumers do not create another private sizing scheme.
 
 **Next proposed usable slice:** baseline the Return control in the existing fixture, confirm compact/expanded target bounds and docking behavior, and prepare that one interaction for review. The remainder of this foundation stays staged behind its dependencies and ownership decisions. P10 records this plan and later implementation evidence in the existing canonical checkpoint.
+
+## Unified Particle sizing and reordering plan
+
+**November 30, 2026 · In implementation in the unified-delivery worktree serving localhost:3190.** This is the implementation plan for the canvas Particle system. The November 17 foundation above remains the reference for shared spacing, readability, and coordinate systems. Current preview behavior supplies the baseline where the older proposal describes a different UI.
+
+### Product contract
+
+Every product item on the canvas uses one Particle shell, one capability model, and one dimension resolver. A photo, Person, Files, Resources, and an objective can have different content and useful actions. The canvas, sidebar, library, keyboard, and touch controls use the same declared capabilities for each placement. React Flow projects the placements and relationships. Each feature continues to own its source data, access checks, and content editing.
+
+| Approach | Trade-off |
+| --- | --- |
+| **Recommended: converge behind one Particle shell and placement contract, one family at a time** | Makes each cutover testable and reversible. Existing placements can keep their IDs, source owners, and save paths through adapters. |
+| Add shared styling to the existing renderers | Improves visual consistency quickly. The separate sizing, menu, and drag behaviors would still drift. |
+| Replace every canvas record and writer together | Gives uniform storage earlier. It would combine migrations for shared boards, personal viewers, and source-backed content in one risky cutover. |
+
+Use the existing Particle registry and graph runtime as the starting point. A Particle definition declares a canonical content kind, body, size policy, and supported actions. A placement carries a stable ID and source reference, size choice, position or group membership, and revision where the existing owner supplies one. Content identity and placement identity stay independent so one file can be viewed personally, pinned on a shared board, or deliberately duplicated without copying the original. Route source mutations through their existing authorized writers. Resolve the same placement actions from both its canvas and navigation row, even while its card is offscreen. Retain feature-specific menus through shared action definitions, and make permissions and pending state explicit.
+
+### Widget sizes
+
+Reuse the existing 192-unit cell and 16-unit gutter. Calculate a span as `cells × 192 + (cells − 1) × 16` in each axis. Keep the current serialized keys and use their spans for the new shared geometry.
+
+| Size | Span | Footprint | Content |
+| --- | --- | --- | --- |
+| Small | 1 × 1 | 192 × 192 | Essential information and a primary action where it fits. |
+| Medium | 2 × 1 | 400 × 192 | A summary with room for a useful preview. |
+| Large | 2 × 2 | 400 × 400 | Details, with the existing open or edit path available. |
+| Extra large | 4 × 2 | 816 × 400 | A wider overview for tables, calendars, or collections that benefit from it. |
+
+Every Particle declares a default and the sizes its content can use. Show the same choices in the Size menu and drag-resize preview. Measure the card, caption, and hit targets consistently across placement, selection, and focus. Size determines content density. Zoom changes the camera while screen-space menus and coarse-pointer targets remain usable. Preserve existing content scrolling, keyboard focus, and readable expand/edit surfaces. [Apple widget families](https://developer.apple.com/design/human-interface-guidelines/widgets)
+
+Use explicit sizing policies for content that needs them. Photos keep their width presets and natural ratio. Reserve a stable footprint while dimensions load and use the same photo body for Files, dropped photos, and documents that resolve to images. Inside groups, reserve whole cells around measured photo bounds while preserving the visible ratio. Files keeps its current grid choices, item-count limits, and paging through the same dimension interface. Current legacy sizes and custom widths render as saved until an explicitly approved resize or conversion. [Native sizing](../../src/features/workspace-particles/lib/particle-size.ts) · [Files sizing](../../src/features/workspace-particles/dashboard-widgets.ts)
+
+### How particle sizes and group behavior fit together
+
+The current group frame already uses the Particle grid. Each extra row or column adds 208 canvas units, with a 10-unit frame inset on each side. Group resizing uses the member bounds as its minimum and preserves each member's size and position. Native Particle resizing saves the selected size through a separate path. Normal group interactions should use these paths together when a resize can displace peers in one safe save. [Group frame geometry](../../src/lib/workspace-canvas/group-frame.ts) · [Particle resize](../../src/features/workspace-particles/hooks/use-particle-resize.ts)
+
+| Operation | Existing behavior to preserve | Unified behavior in the normal workspace |
+| --- | --- | --- |
+| Resize a Particle | Preserve today's size choices and placement behavior. The group outline encloses the resulting member bounds. | Preview the proposed span and shift only affected, movable members. Within the saved frame, displace only members that can save together. Where an existing resize can expand the frame or a drop uses another writer, retain that valid path. |
+| Resize a group | Retain the existing frame grip, keyboard controls, saved bounds, and minimum member extents. | Work in whole rows and columns. Changing the frame changes capacity. Keep member sizes and positions, and show the smallest frame that encloses them. |
+| Move a group | The frame and its members translate together, preserving their offsets. | Use the same translation and magnetic alignment. Reorder only on an explicit member operation. |
+| Enter, leave, or ungroup | Retain hover-to-enter, library placement, keyboard insertion, and existing ungroup behavior. | Show the full proposed footprint and resulting peer positions before saving. Validate permissions, membership, and space at release. Preserve existing valid drops while approval for changed rules is pending. |
+
+Example: a three-column, two-row frame is 628 × 420 canvas units. Using nominal footprints, a Large Particle occupies 2 × 2 cells and leaves one column for Small Particles. If a member grows, the preview must account for its new span, caption, and adjacent members before release. Photos with natural aspect ratios reserve enough cells for their measured footprint. Measure once per relevant size change and use those bounds for the frame, drop preview, magnetic alignment, and focus.
+
+The group pilot checks Home and a user-created group, mixed and natural-ratio sizes, group and member resize, frame translation, full and locked groups, and commit, cancel, undo, and reload. Obtain approval for any proposed change to existing valid drops or automatic frame expansion before implementing it.
+
+### Apple-style movement inside a group
+
+Keep the current free canvas, magnetic alignment, multi-selection translation, and existing group entry and exit behavior. Use live displacement in existing groups through the normal controls. Prefer the unified operation when it can be saved atomically. Keep the existing valid outcome when an operation needs a different writer or the proposed arrangement cannot fit. Use the same destination resolver for pointer, touch, keyboard, menu moves, and library placement. Start from the current group insertion and magnetic geometry code. [Group insertion](../../src/lib/workspace-canvas/group-insertion.ts) · [Magnetic placement](../../src/lib/workspace-canvas/magnetic-placement.ts)
+
+| Gesture phase | Behavior |
+| --- | --- |
+| Lift | Capture stable item IDs, current positions and sizes, allowed destinations, lock state, and revisions. Show a lifted preview with the selected footprint. |
+| Move or resize | Snap to a candidate footprint and show the destination outline. Reflow only affected peers, using stable row order and a stable ID tie-break. Treat locked items as obstacles. Update immediately after entering a distinct slot. Apply a small boundary tolerance to suppress oscillation. Keep the existing hover-to-enter behavior for nearby groups. |
+| Release | Revalidate the displayed destination and commit size, position, membership, any approved frame change, and displaced peers as one undoable layout operation where they share an authorized writer. Save only the accepted change. |
+| Cancel or conflict | Escape, pointer cancellation, invalid drop, or a failed save clear the preview. Restore the last confirmed layout. Rebase once against fresh state only when the same destination intent is still valid and saved edits remain intact. Otherwise show the conflict and leave the authoritative state in place. |
+
+Offer a non-drag Move or Size action, screen-reader destination announcements when the slot changes, and reduced-motion feedback. Keep keyboard focus on the moved Particle after commit or cancellation. For a displacement spanning independent stores, prove the existing writer can commit the whole operation consistently before enabling it. Carry forward every existing valid drop and its personal or shared placement scope. Coach House owns the slot rules, hover timing, and motion constants. [SwiftUI reorder containers](https://developer.apple.com/documentation/swiftui/reordering-items-in-lists-stacks-grids-and-custom-layouts) · [UIKit cadence](https://developer.apple.com/documentation/uikit/uicollectionview/reorderingcadence-swift.property) · [Apple drag-and-drop guidance](https://developer.apple.com/design/human-interface-guidelines/drag-and-drop)
+
+### Performance budget
+
+Capture the same signed-in Board scene and dense fixture before and after. Measure the initial Board and chat requests, first usable canvas, drag/resize frame time, rendered bodies per slot change, and writes per operation. Use a 100-placement fixture with mixed sizes and a representative group, plus desktop Chromium and touch WebKit. Compare at two working zoom levels with fixed viewport, throttle, and data, reporting the median of five runs. Proposed pilot targets are p95 frame intervals at or below 20 ms on the desktop reference and 33 ms on the touch reference, zero writes during drag or cancellation, one authorized layout operation per successful release, and no added Board startup requests. Record baseline and reference hardware before treating timing targets as gates.
+
+- Index measured bounds by group and cache them until the relevant layout, membership, or permissions change. Resolve destinations at most once per animation frame and recalculate peer offsets only when the slot or size changes.
+- Render movement with transforms and preserve the identity of unaffected nodes and edges. Update edge endpoints only for moved or resized particles. Avoid layout reads inside pointer processing and full-board routing during a gesture.
+- Cull offscreen bodies while keeping their geometry and actions available. Keep active editors and drafts mounted where current behavior requires it. Reuse scoped source reads and keep image and document loading tied to visibility and access changes.
+
+### Delivery order and evidence
+
+| Slice | Reviewable outcome | Evidence required |
+| --- | --- | --- |
+| 1. Photo | A single photo body, preview/fullscreen path, size resolver, and capability definition cover uploads, Files, and library placement with or without known dimensions. | Portrait and landscape, late dimensions, private access and source removal, keyboard open/close, no lost note drafts or chat input, saved photo layout and personal viewer reload. |
+| 2. Group movement | A mixed group can reorder and resize with live displacement, then save and undo one operation. Existing free placement continues to work. | Preview equals saved result, stable nearby groups and locked items, multi-select, touch and keyboard, Escape and invalid drop, stale concurrent revision, reload, and benchmark against baseline. |
+| 3. Remaining Particle families | Native bodies, Files/Team/Objectives/Activity, Person, and the four retained tools use the same shell, sizing, actions, and placement mechanics. Contextual lessons, onboarding, and objective steps use the same projection where their current actions allow. | Per family, verify existing create/open/edit/placement and permissions. Retain grouping, links and handles, Files paging and reordering, publication and revocation, chat attachments, and the same native saved source from AI output through canvas reload. |
+| 4. Remove duplicate paths | One product-level React Flow node registration projects Particles. Retire duplicate bodies, menus, and converters once their consumers pass parity. Relationship semantics and source-owned records remain intact. | Saved legacy boards reopen with the same IDs, positions, sizes, visibility, links, and source access. Roll back each local cutover independently. Run affected browser, lint, type, graph, and applicable release checks. |
+
+### Approval before behavior changes
+
+If an edit could break, remove, or materially change existing functionality, stop before that edit and ask Caleb. Show the specific current behavior, the proposed behavior with an example, the risk, and a preservation option. This applies especially to changing saved dimensions, repacking existing groups, altering resize or drop rules, merging viewer records, changing personal/shared scope, removing a live entry point, and changing content, link, or access semantics. Retain the existing behavior while approval is pending. Caleb directed that arrangement be part of the normal workspace with no preview or per-group switch. Converting saved dimensions or changing a previously valid drop still requires review.
+
+Use the existing Particle, Board, and browser suites. The preceding read-only scan passed 132 targeted tests. The signed-in Board and new behavior need their own acceptance evidence. Where a family has a different writer, verify through its normal save and reload path. Record results here after each usable slice and keep the monthly log to a pointer. Continue from the execution checkpoint below.
+
+### Execution checkpoint
+
+#### Canvas Particle registry
+
+Editable Board tools and the Team, Objectives and Activity dashboard Particles expose the existing bottom-right resize grip on hover, focus and selection. Drag release and keyboard arrows select from their supported presets through the existing size writers. Organization supports Medium and Large. Files retains its tile-grid control.
+
+The [kind registry](../../src/features/workspace-particles/lib/canvas-particle-kinds.ts) maps a placement's content to a stable kind. Its source selects the existing editor and storage owner. The [catalog](../../src/features/workspace-particles/lib/canvas-particle-catalog.ts) describes each valid kind/source pair, including sizing, operations and current library presets. Relationships connect placements. Groups contain them.
+
+Chat plan previews and new plan placements translate saved plan item kinds through the [Particle plan mapping](../../src/features/workspace-particles/lib/plan-particle.ts). Notes, draft forms, and authored budget tables use their registered public kind and default width. Source-linked tables retain a summary until the authorized viewer opens them. A standalone structured email draft keeps its subject and body in the chat Email Particle. Saving it creates a private native document with an email content marker. Add to canvas saves any reviewed edits and places a reference to the same document in the shared board graph. Chat, the shared placement and the personal Files viewer use the same email body component. Opening a shared placement loads the current authorized subject and body. Previously saved unmarked documents retain their original kind. Each frame reports the public kind in `data-particle-kind`. Graph-backed frames also expose the underlying record type in `data-particle-storage-type`.
+
+| Source | Active canvas kinds |
+| --- | --- |
+| Content and people | Table, Form, Image, Notes, Document, Email draft, Person |
+| Board tools | Organization, Resources, Tasks, Fiscal Sponsorship |
+| Dashboard | Team, Objectives, Activity, Files |
+
+The active catalog contains 15 kinds. Groups and connections are separate canvas objects. Tools offers Table, Form, Image and Notes as creation presets. Objective and opportunity records still support the Work list and plans. The setup guide opens Accelerator lessons through the Accelerator window.
+
+Native presets, image widths, Board presets, the Files tile grid and content-sized viewers declare the dimensions their existing controls can produce. Group arrangement consumes the full scene, including viewer obstacles. Signed-in interactive review remains with Caleb on localhost:3190. Full TypeScript passed with the 8 GB Node heap. The canvas registration and catalog suites passed 11 checks, the active preset suite passed 67, and the capability, sizing, group geometry and Accelerator layout suites passed. The legacy Board layout suite reproduced the same 24 failures with the prior sizing module.
+
+- The workspace registers one canvas item type, `particle`. The source adapters supply its content kind and existing feature body. Uploads, Files images, and saved image documents resolve to the same `image` kind. Edges continue to represent relationships. Canvas menus and sidebar menus share one subscription per mounted placement. Existing content components and size recipes retain their feature capabilities.
+- Native widget sizes and group frame extents share the grid arithmetic. Normal native group drag, Alt+Arrow, the Size menu, and the Particle resize grip use the same arrangement resolver. It previews displaced peers and writes one exact-revision graph batch when the whole result fits within the same frame and writer. Source-specific placement writers continue to handle their existing interactions.
+- Uploaded, Files, and retained document photos share the same media renderer and fullscreen primitive. Existing access, retry, fixed document preview dimensions, and original links were checked. Group actions remain reachable above selected cards.
+- Verification includes 89 combined acceptance tests, 67 photo/file acceptance tests, three photo/note Chromium cases, six existing group Chromium/WebKit checks, and native group drag, Escape, keyboard, reload, resize batch and undo in both browser engines. WebKit used keyboard activation for the Size menu in the fixture. A synthetic pure resolver benchmark hit 0.77 ms p95 across 4,950 calls with 100 mixed-size members. It excluded browser rendering and network.
+- Full TypeScript passed before the final frame-preservation safeguard. The final safeguard passed all four focused Chromium and WebKit cases. The existing canvas view lint findings were reproduced against the pre-change source.
+- Remaining acceptance includes signed-in Board behavior, native touch and resize grip in-browser, and the full browser and startup performance comparison. Caleb owns interactive drag and resize acceptance on localhost:3190. Independent note and form placement, personal viewers, and automatically positioned tools continue through their respective existing writers. Replacing compatibility identities or changing existing access or layout behavior still needs explicit review.
+
+- Mixed groups containing native Particles, dashboard widgets, and manually positioned Board tools now use the same arrangement path. The existing Board compare-and-swap writes affected Board offsets and the graph together. A confirmed receipt updates the current Board and its saved baseline together, and undo and redo retain the exact Board position preconditions. Legacy automatic placement and source-specific saves retain their existing behavior. The mixed compare-and-swap regression, 41 existing persistence cases, and 44 focused history and action cases passed. Interactive testing is with Caleb.
+- Team, Objectives, and Activity use the native Particle Size menu and grid dimensions. Original size restores the prior footprint. Their saved size choices merge independently from position and membership updates. Larger sizes use available space in the group. Files still uses its content-aware tile dimensions. Scoped ESLint and the size-reset persistence regression passed. The test spent 134 of 136 seconds importing the suite. Caleb owns interactive review. The graph refresh for this slice is queued behind the existing update in session 78048.
+- Team, Objectives, and Activity now use the existing group resolver from the Size menu. When the requested footprint fits the current frame, the Board atomically commits the widget size and displaced peers and returns a combined undo receipt. Independent viewers count as obstacles. The existing clear-space resize path covers choices outside a group or beyond its current frame. Interactive review is with Caleb. Graph refresh session 79694 is queued after the previous refresh.

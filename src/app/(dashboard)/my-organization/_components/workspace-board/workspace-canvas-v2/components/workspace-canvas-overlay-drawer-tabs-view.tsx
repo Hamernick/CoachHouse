@@ -1,5 +1,7 @@
 "use client"
-import { useRef, useState } from "react"
+import { useWorkspaceTeamSidebar } from "../../workspace-team-sidebar"
+import { WorkspaceChatPanels } from "@/components/workspace/work-composer-context"
+import { useContext, useRef, useState } from "react"
 import { Tabs } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
 import { WorkspacePlanningSidebar } from "./workspace-planning-sidebar"
@@ -13,13 +15,17 @@ import type { WorkspaceDrawerTabsProps } from "./workspace-drawer-content-types"
 // One Tabs provider and content tree in both responsive presentations.
 export function WorkspaceDrawerTabs(props: WorkspaceDrawerTabsProps) {
   const { tab, handleTabChange, drawerCollapsed } = props
+  const teamSidebar = useWorkspaceTeamSidebar()
+  const chatPanels = useContext(WorkspaceChatPanels)
+  const inChat = Boolean(chatPanels && (tab === "documents" || tab === "tools" || tab === "tasks" || tab === "calendar") && !props.bodyOverride)
   const organizationTriggerRef = useRef<HTMLButtonElement>(null)
   const [hasExpanded, setHasExpanded] = useState(!drawerCollapsed)
   if (!drawerCollapsed && !hasExpanded) setHasExpanded(true)
   const showSelectedTab = !drawerCollapsed || hasExpanded
+  const tabTitle = tab === "documents" ? "Files" : tab.charAt(0).toUpperCase() + tab.slice(1)
   const title = props.bodyOverride
     ? (props.particleInspectorTitle ?? "Particle")
-    : tab.charAt(0).toUpperCase() + tab.slice(1)
+    : tabTitle
   const [lastVisible, setLastVisible] = useState({
     bodyOverride: props.bodyOverride,
     title,
@@ -53,7 +59,7 @@ export function WorkspaceDrawerTabs(props: WorkspaceDrawerTabsProps) {
           : "overflow-hidden"
       )}
     >
-      {props.composerMode ? <WorkspaceCanvasTopRail zoom={props.topRailZoom} organization={
+      {props.composerMode ? <WorkspaceCanvasTopRail ref={props.tabsHeaderRef} organization={
         props.planningSidebar ? <WorkspacePlanningSidebar
           restoreFocus={drawerCollapsed}
           hidden={tab === "organization" && !props.bodyOverride && !drawerCollapsed}
@@ -78,6 +84,7 @@ export function WorkspaceDrawerTabs(props: WorkspaceDrawerTabsProps) {
         }
       />}
       <WorkspaceContentWindow
+        concealed={inChat || Boolean(teamSidebar && tab === "people" && !props.bodyOverride)}
         organizationTriggerRef={organizationTriggerRef}
         backToPlanning={Boolean(props.planningSidebar) && tab === "organization" && !props.bodyOverride}
         headerSlots={

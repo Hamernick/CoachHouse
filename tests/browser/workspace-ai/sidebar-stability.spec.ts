@@ -6,7 +6,7 @@ test("first load and reload reserve sidebar rows until each authorized list sett
   let admit!: () => void, list!: () => void
   let admission = new Promise<void>(resolve => { admit = resolve })
   let history = new Promise<void>(resolve => { list = resolve })
-  await page.route("**/__fixture/canvas-access", async route => {
+  await page.route("**/api/workspace/canvas-access", async route => {
     await admission
     await route.fulfill({ json: { allowed: true, viewerId: viewer, role: "owner", canEdit: true } })
   })
@@ -39,7 +39,7 @@ test("first load and reload reserve sidebar rows until each authorized list sett
 
 test("sidebar catalog and Recents disclosure stay mounted across admitted canvas changes", async ({ page }) => {
   let release: (() => Promise<void>) | undefined
-  await page.route("**/__fixture/canvas-access", async route => {
+  await page.route("**/api/workspace/canvas-access", async route => {
     const scope = route.request().postDataJSON()
     const reply = () => route.fulfill({ json: { allowed: true, viewerId: viewer, role: "owner", canEdit: true } })
     if (scope.canvasId) await new Promise<void>(resolve => { release = async () => { await reply(); resolve() } })
@@ -76,7 +76,7 @@ test("sidebar catalog and Recents disclosure stay mounted across admitted canvas
 for (const change of ["organization", "account"] as const) test(`pending ${change} change and access denial clear previous private sidebar data`, async ({ page }) => {
   let release: (() => Promise<void>) | undefined
   let changed = false
-  await page.route("**/__fixture/canvas-access", async route => {
+  await page.route("**/api/workspace/canvas-access", async route => {
     if (changed) {
       await new Promise<void>(resolve => { release = async () => { await route.fulfill({ json: { allowed: false } }); resolve() } })
     } else await route.fulfill({ json: { allowed: true, viewerId: viewer, role: "owner", canEdit: true } })
@@ -99,7 +99,7 @@ for (const change of ["organization", "account"] as const) test(`pending ${chang
 test("late workspace creation cannot release a newer canvas admission or restore its old catalog", async ({ page }) => {
   let admit: (() => Promise<void>) | undefined
   let complete: (() => Promise<void>) | undefined
-  await page.route("**/__fixture/canvas-access", async route => {
+  await page.route("**/api/workspace/canvas-access", async route => {
     const scope = route.request().postDataJSON()
     const reply = () => route.fulfill({ json: { allowed: true, viewerId: viewer, role: "owner", canEdit: true } })
     if (scope.canvasId) await new Promise<void>(resolve => { admit = async () => { await reply(); resolve() } })
@@ -135,4 +135,16 @@ test("late workspace creation cannot release a newer canvas admission or restore
   await expect(page.getByRole("button", { name: "Create workspace", exact: true })).toBeEnabled()
   await expect(page.getByRole("link", { name: "Planning", exact: true })).toBeVisible()
   await expect(page.getByRole("link", { name: "Late workspace", exact: true })).toHaveCount(0)
+})
+
+test("workspace owners can delete custom canvases while the starting canvas stays protected", async ({ page }) => {
+  await page.route("**/api/workspace/canvas-access", route => route.fulfill({ json: { allowed: true, viewerId: viewer, role: "owner", canEdit: true } }))
+  await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
+  await page.goto("/?workspace-access&sidebar-stability")
+  await page.getByRole("button", { name: "Options for Main workspace" }).press("Enter")
+  await expect(page.getByRole("menuitem", { name: "Edit workspace" })).toBeVisible()
+  await expect(page.getByRole("menuitem", { name: "Delete workspace", exact: true })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await page.getByRole("button", { name: "Options for Planning" }).press("Enter")
+  await expect(page.getByRole("menuitem", { name: "Delete workspace", exact: true })).toBeVisible()
 })

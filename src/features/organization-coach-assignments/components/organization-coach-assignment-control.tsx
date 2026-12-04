@@ -30,7 +30,7 @@ type AssignmentAction = (
 
 function CoachAvatar({ coach }: { coach: OrganizationCoachOption }) {
   return (
-    <Avatar className="border-background size-6 border">
+    <Avatar presenceKey={`user:${coach.id}`} className="border-background size-6 border">
       {coach.avatarUrl ? <AvatarImage src={coach.avatarUrl} alt="" /> : null}
       <AvatarFallback className="text-[10px]">
         {getOrganizationCoachInitials(coach)}

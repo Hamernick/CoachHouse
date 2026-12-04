@@ -132,99 +132,21 @@ describe("workspace board layout", () => {
     expect(normalized.autoLayoutMode).toBe("dagre-tree")
   })
 
-  it("migrates persisted roadmap accelerator edges to the organization-owned accelerator edge", () => {
-    const normalized = normalizeWorkspaceBoardState({
-      connections: [
-        {
-          id: "edge-organization-to-programs",
-          source: "organization-overview",
-          target: "programs",
-        },
-        {
-          id: "edge-roadmap-to-accelerator",
-          source: "roadmap",
-          target: "accelerator",
-        },
-      ],
-    })
-
-    expect(normalized.connections).toEqual(
-      expect.arrayContaining([
-        {
-          id: "edge-organization-to-programs",
-          source: "organization-overview",
-          target: "programs",
-        },
-        {
-          id: "edge-organization-to-accelerator",
-          source: "organization-overview",
-          target: "accelerator",
-        },
-      ])
-    )
-    expect(normalized.connections).not.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          source: "roadmap",
-          target: "accelerator",
-        }),
-      ])
-    )
+  it("starts without automatic rails and preserves an intentionally empty board", () => {
+    expect(buildDefaultBoardState().connections).toEqual([])
+    expect(normalizeWorkspaceBoardState({ connections: [] }).connections).toEqual([])
   })
 
-  it("does not duplicate the organization accelerator edge when migrating legacy board state", () => {
-    const normalized = normalizeWorkspaceBoardState({
-      connections: [
-        {
-          id: "edge-roadmap-to-accelerator",
-          source: "roadmap",
-          target: "accelerator",
-        },
-        {
-          id: "edge-organization-to-accelerator",
-          source: "organization-overview",
-          target: "accelerator",
-        },
-      ],
-    })
-
-    expect(
-      normalized.connections.filter(
-        (connection) =>
-          connection.source === "organization-overview" &&
-          connection.target === "accelerator"
-      )
-    ).toHaveLength(1)
-  })
-
-  it("migrates persisted organization fiscal edges to Activity-owned fiscal edges", () => {
-    const normalized = normalizeWorkspaceBoardState({
-      connections: [
-        {
-          id: "edge-organization-to-fiscal-sponsorship",
-          source: "organization-overview",
-          target: "fiscal-sponsorship",
-        },
-      ],
-    })
-
-    expect(normalized.connections).toEqual(
-      expect.arrayContaining([
-        {
-          id: "edge-activity-to-fiscal-sponsorship",
-          source: "programs",
-          target: "fiscal-sponsorship",
-        },
-      ])
-    )
-    expect(normalized.connections).not.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          source: "organization-overview",
-          target: "fiscal-sponsorship",
-        }),
-      ])
-    )
+  it("drops generated rails while keeping hand-drawn rails across reloads", () => {
+    const manual = { id: "edge-organization-overview-to-fiscal-sponsorship-manual", source: "organization-overview", target: "fiscal-sponsorship" }
+    const normalized = normalizeWorkspaceBoardState({ connections: [
+      { id: "edge-organization-to-programs", source: "organization-overview", target: "programs" },
+      { id: "edge-roadmap-to-accelerator", source: "roadmap", target: "accelerator" },
+      { id: "edge-organization-to-fiscal-sponsorship", source: "organization-overview", target: "fiscal-sponsorship" },
+      manual,
+    ] })
+    expect(normalized.connections).toEqual([manual])
+    expect(normalizeWorkspaceBoardState(normalized).connections).toEqual([manual])
   })
 
   it("round-trips future card layout state without exposing unknown cards to the current canvas", () => {

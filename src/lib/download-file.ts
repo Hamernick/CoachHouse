@@ -4,7 +4,11 @@
 export async function downloadFile(url: string, name: string) {
   const response = await fetch(url)
   if (!response.ok) throw new Error("Unable to download file. Try again.")
-  const objectUrl = URL.createObjectURL(await response.blob())
+  saveDownloadBlob(await response.blob(), name)
+}
+
+export function saveDownloadBlob(blob: Blob, name: string) {
+  const objectUrl = URL.createObjectURL(blob)
   const link = document.createElement("a")
   link.href = objectUrl
   link.download = name

@@ -1,5 +1,7 @@
 import { PDFDocument } from "pdf-lib"
 import { describe, expect, it } from "vitest"
+import { mapWorkspaceFinanceCsvRecords } from "@/features/workspace-finance/lib/csv-import"
+import { normalizeWorkspaceFinanceManualRecord } from "@/features/workspace-finance/lib/manual-record"
 
 import {
   buildWorkspaceFinanceCsv,
@@ -54,6 +56,22 @@ const REPORT_RECORDS = [
 ]
 
 describe("workspace Finance report exports", () => {
+  it("preserves the original cent through manual entry, CSV import and report export", () => {
+    const manual = normalizeWorkspaceFinanceManualRecord({
+      amount: "$70,368,744,177,664.01", sourceLabel: "Grant", recordType: "donation", effectiveDate: "2026-11-01",
+    })
+    const [expense] = mapWorkspaceFinanceCsvRecords({
+      source: "Date,Source,Amount\n2026-11-01,Transfer,(70368744177664.01)",
+      mapping: {dateColumn: "Date", sourceColumn: "Source", amountColumn: "Amount",
+        recordType: {mode: "fixed", value: "expense"}, currency: {mode: "fixed", value: "USD"}},
+    })
+    expect(manual?.amountCents).toBe(7_036_874_417_766_401)
+    expect(expense.amountCents).toBe(manual?.amountCents)
+    const csv = buildWorkspaceFinanceCsv(buildWorkspaceFinanceReportRows([{
+      ...REPORT_RECORDS[0], amountCents: expense.amountCents, direction: expense.direction,
+    }]))
+    expect(csv).toContain(",out,-70368744177664.01,-7036874417766401,USD,")
+  })
   it("preserves signed cents, UTC dates, correction state, and verification", () => {
     expect(buildWorkspaceFinanceReportRows(REPORT_RECORDS)).toEqual([
       expect.objectContaining({

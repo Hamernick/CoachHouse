@@ -38,6 +38,7 @@ try{
  assert(invoke("replace",replace(0,"a")).revision===1,"persistent replace")
  const indexedBefore=sql("select row_to_json(i)::text from public.workspace_document_indexes i order by org_id,actor_id,canvas_key;select row_to_json(c)::text from public.workspace_document_chunks c order by org_id,actor_id,canvas_key,chunk_key;")
  file("supabase/migrations/20261111140000_workspace_document_passages.sql")
+ file("supabase/migrations/20261204100000_workspace_retrieval_accepted_plans.sql")
  assert(sql("select row_to_json(i)::text from public.workspace_document_indexes i order by org_id,actor_id,canvas_key;select row_to_json(c)::text from public.workspace_document_chunks c order by org_id,actor_id,canvas_key,chunk_key;")===indexedBefore,"populated index migration preserves every existing row and vector")
  assert(invoke("replace",replace(0,"a")).revision===1,"idempotent retry")
  const keyword=invoke("search",query("keyword")),semantic=invoke("search",query("semantic")),hybrid=invoke("search",query("hybrid"))

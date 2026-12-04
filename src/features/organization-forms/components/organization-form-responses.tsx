@@ -4,10 +4,11 @@ import dynamic from "next/dynamic"
 import { useCallback, useEffect, useId, useRef, useState } from "react"
 import LoaderIcon from "lucide-react/dist/esm/icons/loader-circle"
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { displayChoiceAnswer } from "../lib/form-other-answer"
 import { displayGridAnswer } from "../lib/form-grid-answers"
 import { formResponsePageSchema, formResponseSchema } from "../lib"
-import type { FormAnswer, FormResponse, FormResponsePage, FormIntakeCommand, FormSnapshotQuestion } from "../lib"
+import type { FormAnswer, FormCardScope, FormResponse, FormResponsePage, FormIntakeCommand, FormSnapshotQuestion } from "../lib"
 import { IntakeRequestError, sendFormCommand } from "../hooks/intake-client"
 import { OrganizationFormResponseExport } from "./organization-form-response-export"
 import { OrganizationFormResponseDelete } from "./organization-form-response-delete"
@@ -29,11 +30,28 @@ function display(question: FormSnapshotQuestion, value: FormAnswer["value"] | un
 }
 const ResponseSavedViews = dynamic(() => import("@/features/workspace-data-views").then(module => module.ResponseSavedViews), { ssr: false })
 
-export function OrganizationFormResponses({ versionId, onLockChange, standalone = false }: { versionId: string; onLockChange?: (locked: boolean) => void; standalone?: boolean }) {
+export function FormSubmissionTable({ data }: { data?: FormResponsePage }) {
+  const questions = data?.version.definition.questions ?? []
+  return <Table aria-label="Form submissions">
+    <TableHeader><TableRow><TableHead scope="col">Submitted</TableHead>
+      {questions.map(question => <TableHead key={question.id} scope="col" className="max-w-64 whitespace-normal break-words">{question.label}</TableHead>)}
+    </TableRow></TableHeader>
+    <TableBody>{data?.responses.length ? data.responses.map(response => <TableRow key={response.id}>
+      <TableCell><time dateTime={response.submittedAt}>{new Date(response.submittedAt).toLocaleString()}</time></TableCell>
+      {questions.map(question => <TableCell key={question.id} className="max-w-80 whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {display(question, response.answers.find(answer => answer.questionId === question.id)?.value)}
+      </TableCell>)}
+    </TableRow>) : <TableRow><TableCell colSpan={questions.length + 1} className="text-muted-foreground">No submissions yet.</TableCell></TableRow>}</TableBody>
+  </Table>
+}
+
+export function OrganizationFormResponses({ versionId, onLockChange, standalone = false, card }: { versionId: string; onLockChange?: (locked: boolean) => void; standalone?: boolean; card?: FormCardScope }) {
+  const pageId = card?.pageId, placementId = card?.placementId
   const refreshButton = useRef<HTMLButtonElement>(null); const deleteTriggers = useRef(new Map<string, HTMLButtonElement>())
   const [tableOpen, setTableOpen] = useState(false)
   const [tableDirty, setTableDirty] = useState(false)
   const [notice, setNotice] = useState("")
+  const [sheetActor, setSheetActor] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
   const [sourceEditing, setSourceEditing] = useState(false)
   const sourceTrigger = useRef<HTMLButtonElement>(null); const sourceWasOpen = useRef(false)
@@ -62,34 +80,47 @@ export function OrganizationFormResponses({ versionId, onLockChange, standalone 
       if (inFlight || document.visibilityState === "hidden") return
       inFlight = true
       try {
-        const next = formResponsePageSchema.parse(await sendFormCommand({ action: "responses", versionId, ...(before ? { before } : {}) }))
+        const page = { versionId, ...(before ? { before } : {}) }
+        const next = formResponsePageSchema.parse(await sendFormCommand(pageId && placementId
+          ? { action: "card_responses", ...page, pageId, placementId } : { action: "responses", ...page }, actor => { if (active) setSheetActor(actor) }))
         if (active) { setData(next); setError(""); setDenied(false) }
       } catch (failure) {
         if (active) {
           setError(failure instanceof IntakeRequestError ? failure.message : "Unable to load responses.")
-          if (failure instanceof IntakeRequestError && [401, 403].includes(failure.status)) { setData(null); setDenied(failure.status === 403) }
+          if (pageId || (failure instanceof IntakeRequestError && [401, 403].includes(failure.status))) { setData(null); setDenied(failure instanceof IntakeRequestError && failure.status === 403) }
         }
       } finally { inFlight = false; if (active) setLoading(false) }
     }
     void load()
-    const timer = before ? undefined : setInterval(() => void load(), 5000)
-    const visible = () => { if (!before) void load() }
+    const timer = before && !pageId ? undefined : setInterval(() => void load(), 5000)
+    const visible = () => { if (!before || pageId) void load() }
     document.addEventListener("visibilitychange", visible)
     return () => { active = false; clearInterval(timer); document.removeEventListener("visibilitychange", visible) }
-  }, [versionId, before, editing, refresh, accessLocked, sourceEditing, exporting])
+  }, [versionId, pageId, placementId, before, editing, refresh, accessLocked, sourceEditing, exporting])
   const versionsDenied = useCallback((message: string) => { setData(null); setError(message) }, [])
   const saved = useCallback((response: FormResponse) => {
     setData((current) => current ? { ...current, responses: current.responses.map((row) => row.id === response.id ? response : row) } : current)
     setEditing(null)
   }, [])
+  const download = data && <OrganizationFormResponseExport key={`${versionId}:${before ?? "latest"}`} versionId={versionId} before={before} card={card} sheetActor={sheetActor}
+    disabled={Boolean(editing) || accessLocked || sourceEditing || loading || exporting || tableDirty} onPending={setExporting}
+    onDenied={(message) => { setData(null); setError(message); setDenied(true); setExporting(false) }} />
+  if (card) return <section aria-label="Form responses" className="flex min-w-0 flex-col gap-3">
+    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {loading && <p role="status" className="text-sm text-muted-foreground">Loading submissions…</p>}
+    {data && <FormSubmissionTable data={data} />}
+    {download}
+    <div className="flex flex-wrap gap-2">
+      {data?.next && <Button size="md" color="primary" variant="outline" disabled={loading || exporting} onClick={() => { setBefore(data.next ?? undefined); setData(null); setLoading(true) }}>Older submissions</Button>}
+      {(before || error) && <Button size="md" color="primary" variant="ghost" disabled={loading || exporting} onClick={() => { setBefore(undefined); setData(null); setLoading(true); setRefresh(value => value + 1) }}>{before ? "Latest submissions" : "Retry"}</Button>}
+    </div>
+  </section>
   if (sourceEditing && data) return <OrganizationFormSourceEditor versionId={versionId} formId={data.version.formId} onClose={() => { setSourceEditing(false); setRefresh((value) => value + 1) }} />
   return <section aria-label="Form responses" className="flex min-w-0 flex-col gap-4 rounded-2xl border p-4">
     <header className="flex min-w-0 flex-wrap items-center justify-between gap-3">
       {standalone ? <h1 className="min-w-0 break-words text-lg font-medium [overflow-wrap:anywhere]">{data?.version.title ?? "Form responses"}</h1> : <h3 className="text-sm font-medium">Responses</h3>}
       <Button size="lg" color="primary" ref={refreshButton} type="button" variant="ghost" className="min-h-11 rounded-xl" disabled={Boolean(editing) || accessLocked || sourceEditing || exporting || tableDirty} onClick={() => { setBefore(undefined); setRefresh((value) => value + 1) }}>Refresh</Button></header>
-    {data && <OrganizationFormResponseExport key={`${versionId}:${before ?? "latest"}`} versionId={versionId} before={before}
-      disabled={Boolean(editing) || accessLocked || sourceEditing || loading || exporting || tableDirty} onPending={setExporting}
-      onDenied={(message) => { setData(null); setError(message); setDenied(true); setExporting(false) }} />}
+    {download}
     {standalone && data?.permissions.canEditDefinition && <Button size="lg" color="primary" ref={sourceTrigger} type="button" variant="outline" className="min-h-11 rounded-xl" disabled={Boolean(editing) || accessLocked || exporting || tableDirty} onClick={() => setSourceEditing(true)}>Edit form</Button>}
     {data && <OrganizationFormResponseLink key={versionId} versionId={versionId} disabled={Boolean(editing) || accessLocked || sourceEditing || exporting || tableDirty} />}
     {standalone && data && <p className="text-muted-foreground text-xs">Version {data.version.revision}</p>}

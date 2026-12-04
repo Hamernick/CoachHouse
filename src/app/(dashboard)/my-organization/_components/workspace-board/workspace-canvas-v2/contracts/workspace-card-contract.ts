@@ -1,5 +1,6 @@
 "use client"
 
+import { BOARD_ALLOWED_SIZES } from "@/lib/workspace-canvas/board-particle-size"
 import type { WorkspaceCardSize } from "../../workspace-board-types"
 
 export const WORKSPACE_CANVAS_V2_CARD_IDS = [
@@ -74,7 +75,7 @@ export const WORKSPACE_CANVAS_V2_CARD_CONTRACT = Object.freeze({
     laneIndex: 0,
     defaultPosition: { x: 120, y: 208 },
     dockEnabled: true,
-    allowedSizes: ["md", "lg"],
+    allowedSizes: BOARD_ALLOWED_SIZES["organization-overview"],
     defaultSize: "md",
     scrollPolicy: "none",
     layoutRoles: {
@@ -98,8 +99,8 @@ export const WORKSPACE_CANVAS_V2_CARD_CONTRACT = Object.freeze({
     id: "atlas",
     laneIndex: 8,
     defaultPosition: { x: 184, y: 736 },
-    dockEnabled: true,
-    allowedSizes: ["sm", "md"],
+    dockEnabled: false,
+    allowedSizes: BOARD_ALLOWED_SIZES["atlas"],
     defaultSize: "md",
     scrollPolicy: "none",
     layoutRoles: {
@@ -123,8 +124,8 @@ export const WORKSPACE_CANVAS_V2_CARD_CONTRACT = Object.freeze({
     id: "roadmap",
     laneIndex: 4,
     defaultPosition: { x: 1656, y: 208 },
-    dockEnabled: true,
-    allowedSizes: ["sm", "md", "lg"],
+    dockEnabled: false,
+    allowedSizes: BOARD_ALLOWED_SIZES["roadmap"],
     defaultSize: "sm",
     scrollPolicy: "single-region",
     layoutRoles: {
@@ -147,7 +148,7 @@ export const WORKSPACE_CANVAS_V2_CARD_CONTRACT = Object.freeze({
     rail: {
       label: "Roadmap",
       order: 4,
-      enabled: true,
+      enabled: false,
       rootBehavior: "toggle",
       parentId: "organization-overview",
       role: "trunk",
@@ -158,7 +159,7 @@ export const WORKSPACE_CANVAS_V2_CARD_CONTRACT = Object.freeze({
     laneIndex: 3,
     defaultPosition: { x: 1560, y: 208 },
     dockEnabled: true,
-    allowedSizes: ["md", "lg"],
+    allowedSizes: BOARD_ALLOWED_SIZES["deck"],
     defaultSize: "md",
     scrollPolicy: "none",
     layoutRoles: {
@@ -183,7 +184,7 @@ export const WORKSPACE_CANVAS_V2_CARD_CONTRACT = Object.freeze({
     laneIndex: 1,
     defaultPosition: { x: 632, y: 208 },
     dockEnabled: true,
-    allowedSizes: ["md", "lg"],
+    allowedSizes: BOARD_ALLOWED_SIZES["programs"],
     defaultSize: "md",
     scrollPolicy: "none",
     layoutRoles: {
@@ -207,8 +208,8 @@ export const WORKSPACE_CANVAS_V2_CARD_CONTRACT = Object.freeze({
     id: "accelerator",
     laneIndex: 2,
     defaultPosition: { x: 1144, y: 208 },
-    dockEnabled: true,
-    allowedSizes: ["sm", "md", "lg"],
+    dockEnabled: false,
+    allowedSizes: BOARD_ALLOWED_SIZES["accelerator"],
     defaultSize: "sm",
     scrollPolicy: "none",
     layoutRoles: {
@@ -222,7 +223,7 @@ export const WORKSPACE_CANVAS_V2_CARD_CONTRACT = Object.freeze({
     rail: {
       label: "Accelerator",
       order: 1,
-      enabled: true,
+      enabled: false,
       rootBehavior: "toggle",
       parentId: "organization-overview",
       role: "trunk",
@@ -233,7 +234,7 @@ export const WORKSPACE_CANVAS_V2_CARD_CONTRACT = Object.freeze({
     laneIndex: 9,
     defaultPosition: { x: 2168, y: 600 },
     dockEnabled: false,
-    allowedSizes: ["sm", "md"],
+    allowedSizes: BOARD_ALLOWED_SIZES["brand-kit"],
     defaultSize: "sm",
     scrollPolicy: "single-region",
     layoutRoles: {
@@ -258,7 +259,7 @@ export const WORKSPACE_CANVAS_V2_CARD_CONTRACT = Object.freeze({
     laneIndex: 6,
     defaultPosition: { x: 2680, y: 208 },
     dockEnabled: false,
-    allowedSizes: ["sm", "md"],
+    allowedSizes: BOARD_ALLOWED_SIZES["economic-engine"],
     defaultSize: "md",
     scrollPolicy: "single-region",
     layoutRoles: {
@@ -282,8 +283,8 @@ export const WORKSPACE_CANVAS_V2_CARD_CONTRACT = Object.freeze({
     id: "calendar",
     laneIndex: 7,
     defaultPosition: { x: 3192, y: 208 },
-    dockEnabled: true,
-    allowedSizes: ["sm", "md"],
+    dockEnabled: false,
+    allowedSizes: BOARD_ALLOWED_SIZES["calendar"],
     defaultSize: "sm",
     scrollPolicy: "single-region",
     layoutRoles: {
@@ -297,7 +298,7 @@ export const WORKSPACE_CANVAS_V2_CARD_CONTRACT = Object.freeze({
     rail: {
       label: "Calendar",
       order: 2,
-      enabled: true,
+      enabled: false,
       rootBehavior: "toggle",
       parentId: "accelerator",
       role: "leaf",
@@ -308,7 +309,7 @@ export const WORKSPACE_CANVAS_V2_CARD_CONTRACT = Object.freeze({
     laneIndex: 5,
     defaultPosition: { x: 2168, y: 208 },
     dockEnabled: false,
-    allowedSizes: ["md", "lg"],
+    allowedSizes: BOARD_ALLOWED_SIZES["communications"],
     defaultSize: "md",
     scrollPolicy: "single-region",
     layoutRoles: {
@@ -333,7 +334,7 @@ export const WORKSPACE_CANVAS_V2_CARD_CONTRACT = Object.freeze({
     laneIndex: 10,
     defaultPosition: { x: 1728, y: 896 },
     dockEnabled: false,
-    allowedSizes: ["sm", "md"],
+    allowedSizes: BOARD_ALLOWED_SIZES["fiscal-sponsorship"],
     defaultSize: "sm",
     scrollPolicy: "none",
     layoutRoles: {

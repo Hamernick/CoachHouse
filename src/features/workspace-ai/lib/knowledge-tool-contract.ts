@@ -1,3 +1,4 @@
+import { isAcceptedPlanSource } from "./knowledge-availability"
 import { z } from "zod"
 import { RESEARCH_CONTRACT_VERSION } from "./research-skills"
 import { knowledgePersonFieldsSchema } from "./knowledge-person-fields"
@@ -24,7 +25,9 @@ export const knowledgeDisclosedRecordSchema = z.strictObject({
   if (!value.contentAvailable && value.evidence.coverage !== (value.status === "metadata_only" ? "metadata_only" : "unavailable")) return false
   if (value.evidence.textCoverage) {
     const coverage = value.evidence.textCoverage, location = value.evidence.location
-    if (!/^(?:document|file):/.test(value.id)) return false
+    const planExcerpt = isAcceptedPlanSource(value.id) && value.evidence.coverage === "excerpt"
+      && value.evidence.readAt === null && !coverage.complete
+    if (!/^(?:document|file):/.test(value.id) && !planExcerpt) return false
     if (value.contentAvailable && (coverage.complete !== (value.evidence.coverage === "complete") ||
       coverage.ranges.length !== (value.content.length ? 1 : 0) ||
       (value.content.length && (!location || coverage.ranges[0].start !== location.start || coverage.ranges[0].end !== location.end)))) return false
@@ -122,7 +125,7 @@ export const knowledgeToolDescriptors = [
     maxResults: 8, maxConcurrentSources: 6, bodyUtf16Characters: 3840, perResultUtf16Characters: 480,
     example: { query: "community partners", kinds: ["person"], documentMode: null },
     outputExample: { ...exampleEnvelope, results: [], unavailableKinds: [], limit: 8, note: "No matches in the requested authorized scope." } },
-  { ...readContract, name: "read_workspace", description: "Read ≤4 authorized IDs; search unknown IDs. personFields:null=name/role only. documentRanges: one UTF-16 start/end per native/TXT/MD/DOCX/PDF ID/call, max6000 chars; cap200,000. Null starts0. CRLF→LF; DOCX body only. PDF:2MiB,40 pages/window; pdfStartPage selects physical start (null=1), offsets restart0 there. pdf.pages=touched; unreadPages=no text; outside window unread. No OCR/images/forms/layout. textCoverage is inspected intervals, never whole-document proof",
+  { ...readContract, name: "read_workspace", description: "Read ≤4 authorized IDs; search unknown IDs. personFields:null=name/role only. documentRanges: one UTF-16 start/end per native/TXT/MD/DOCX/PDF/CSV ID/call, max6000 chars; cap200,000. Null starts0. Complete CSV≤20kB uses original newlines. Others: CRLF→LF; DOCX body only. PDF:2MiB,40 pages/window; pdfStartPage selects physical start (null=1), offsets restart0 there. pdf.pages=touched; unreadPages=no text; outside window unread. No OCR/images/forms/layout. textCoverage is inspected intervals, never whole-document proof",
     inputSchema: knowledgeReadSchema, providerInputSchema: knowledgeProviderReadSchema, outputSchema: knowledgeReadResultSchema,
     maxResults: 4, maxConcurrentSources: 4, bodyUtf16Characters: 6000,
     example: { ids: ["person:known-reference"], personFields: ["email"] },

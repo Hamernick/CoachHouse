@@ -29,6 +29,7 @@ function installBoundedResponses(sql) {
   sql(migration("20261107230000_workspace_ai_dispatch_canvas"))
   sql(migration("20261107230100_workspace_ai_reservation_replay_scope"))
   sql(migration("20261124190000_bounded_responses_chat"))
+  sql(migration("20261201180000_bounded_responses_gpt54mini"))
 }
 
 const ids = (kind, n) => `b7${kind}0000-0000-4000-8000-${String(n).padStart(12, "0")}`
@@ -65,6 +66,15 @@ export function prepareBoundedResponsesPilotBaseline(sql) {
 
 export async function verifyBoundedResponses({ sql, postgresDirectory, socketDirectory, port }) {
   installBoundedResponses(sql)
+  sql(migration("20261111100000_personal_workspace_memory"))
+  sql(migration("20261111110000_organization_workspace_memory"))
+  // This fixture only installs the bounded backend. Install the conversational
+  // writer and its bounded-parent change without the unrelated Managed Agents router.
+  const memoryMigration = migration("20261202032000_conversational_memory")
+  sql(section(memoryMigration, "-- Pending operations", "-- Retain every existing provider"))
+  sql("do $$ declare signature regprocedure; definition text; prior text; begin " +
+    section(memoryMigration, "signature:='public.manage_workspace_bounded_chat", "commit;"))
+  sql(migration("20261203012000_bounded_chat_memory"))
 
   const project = "proj_bounded_responses_fixture"
   const run = n => ids("b1", n)
@@ -98,7 +108,7 @@ export async function verifyBoundedResponses({ sql, postgresDirectory, socketDir
   const expose = () => Number(sql("select public.workspace_ai_provider_exposure(null);"))
 
   sql("update public.ai_credit_policy set enabled=true, daily_provider_microdollars=72096, org_daily_provider_microdollars=1000000 where id;")
-  seedBoundedResponsesWallets(sql, [1, 2])
+  seedBoundedResponsesWallets(sql, [1, 2, 8])
   assert.deepEqual(rpc("reserve", 1, quote(1)), { state: "denied", runId: run(1), dispatch: false, reason: "ai_disabled" })
   assert.deepEqual(orgFacts(1), { available: 1000, hold: 0, allocation: 0, debitRows: 0, debit: 0, receiptRows: 0, runRows: 0 })
   assert.equal(expose(), 0)
@@ -158,6 +168,8 @@ export async function verifyBoundedResponses({ sql, postgresDirectory, socketDir
   sql(`update public.ai_credit_policy set bounded_responses_profile=jsonb_set(bounded_responses_profile,'{tariff,microdollarsPerCredit}','1'),enabled=false where id;`)
   const terminal = { ...provider(winner), providerStatus: "completed", outputText: "Recovered synthetic answer",
     inputTokens: 20000, cachedInputTokens: 2000, outputTokens: 500 }
+  assert.equal(rpc("settle", winner, { ...terminal, providerModel: "gpt-5.4-mini-2026-03-17" }, null).reason,
+    "receipt_mismatch")
   const settled = { state: "settled", status: "succeeded", runId: run(winner), credits: 2, providerResponseId: provider(winner).providerResponseId }
   assert.deepEqual(rpc("settle", winner, terminal, null), settled)
   assert.deepEqual(rpc("settle", winner, terminal, null), settled)
@@ -210,7 +222,7 @@ export async function verifyBoundedResponses({ sql, postgresDirectory, socketDir
   if (process.env.WORKSPACE_AI_BOUNDED_SDK_IN_SQL === "1") {
     sql("alter database commercial_ai set coach_house.bounded_responses_test='isolated-only';")
     const joined = spawnSync(process.execPath, [
-      "node_modules/vitest/vitest.mjs", "run", "tests/acceptance/workspace-bounded-responses-recovery.test.ts", "-t", "recovers an accepted",
+      "node_modules/vitest/vitest.mjs", "run", "tests/acceptance/workspace-bounded-responses-recovery.test.ts", "-t", "recovers an accepted|includes current Memory",
     ], {
       stdio: "inherit",
       env: {
@@ -221,8 +233,10 @@ export async function verifyBoundedResponses({ sql, postgresDirectory, socketDir
         BOUNDED_RESPONSES_FIXTURE_PROJECT: project,
         BOUNDED_RESPONSES_FIXTURE_ACTOR: owner,
         BOUNDED_RESPONSES_FIXTURE_RUN: run(4),
+        BOUNDED_MEMORY_FIXTURE_ACTOR: actor(8),
       },
     })
+    sql(`update public.ai_credit_policy set bounded_responses_profile='${JSON.stringify(terms)}'::jsonb where id;`)
     assert.ifError(joined.error)
     assert.equal(joined.status, 0, "Bounded Responses joined SDK and PostgreSQL fixture failed")
     const recovered = JSON.parse(sql(`select jsonb_build_object('runId',id,'status',status,'cost',provider_microdollars,

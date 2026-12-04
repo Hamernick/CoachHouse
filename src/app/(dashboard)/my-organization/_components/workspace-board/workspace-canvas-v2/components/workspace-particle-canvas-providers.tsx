@@ -1,8 +1,9 @@
 "use client"
 
+import { CanvasActionMenuProvider } from "@/components/workspace/canvas-action-menu-registry"
 import { useMemo, type ComponentProps } from "react"
 import { useParticleFlow, personPlacements, ParticleLibraryDragProvider, ParticleTeamProvider } from "@/features/workspace-particles/client"
-import { DataViewCanvasContext } from "@/features/workspace-data-views/client"
+import { DataViewCanvasContext, DataViewFileLibraryScopeContext } from "@/features/workspace-data-views/client"
 import { getWorkspaceCanvasPersonNodeId } from "./workspace-canvas-person-node-model"
 import { useObjectivePlanningAccess } from "@/features/workspace-objectives/client"
 import { WorkspaceCanvasOverlayDrawerContainerProvider } from "./workspace-canvas-overlay-drawer-container"
@@ -10,23 +11,28 @@ import { WorkspaceCanvasOverlayDrawerContainerProvider } from "./workspace-canva
 export function WorkspaceParticleCanvasProviders({
   children,
   container,
-  onPlaceParticle,
+  onPlaceParticle, onPreview,
   workspaceId,
+  viewerId,
   scopeKey,
   canvasId,
   canPlaceParticles,
   ...props
 }: ComponentProps<typeof WorkspaceCanvasOverlayDrawerContainerProvider> & {
+  onPreview: ComponentProps<typeof ParticleLibraryDragProvider>["onPreview"]
   onPlaceParticle: ComponentProps<typeof ParticleLibraryDragProvider>["onPlace"]
   workspaceId: string
+  viewerId: string
   scopeKey: string
   canvasId: string
   canPlaceParticles: boolean
 }) {
+  const fileScope = useMemo(() => ({ organizationId: workspaceId, userId: viewerId }), [workspaceId, viewerId])
   return (
     <ParticleLibraryDragProvider
       canvas={container}
       onPlace={onPlaceParticle}
+      onPreview={onPreview}
       workspaceId={workspaceId}
       scopeKey={scopeKey}
       enabled={canPlaceParticles}
@@ -36,7 +42,11 @@ export function WorkspaceParticleCanvasProviders({
         {...props}
       >
         <DataViewCanvasContext.Provider value={canvasId}>
-          <ParticleTeamProvider workspaceId={workspaceId}>{children}</ParticleTeamProvider>
+          <DataViewFileLibraryScopeContext.Provider value={fileScope}>
+            <ParticleTeamProvider workspaceId={workspaceId}>
+              <CanvasActionMenuProvider>{children}</CanvasActionMenuProvider>
+            </ParticleTeamProvider>
+          </DataViewFileLibraryScopeContext.Provider>
         </DataViewCanvasContext.Provider>
       </WorkspaceCanvasOverlayDrawerContainerProvider>
     </ParticleLibraryDragProvider>

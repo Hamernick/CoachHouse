@@ -189,7 +189,7 @@ function renderProgramsHeaderAction({
   )
 }
 
-function renderProgramsFooterAction({
+function renderProgramsCarouselControls({
   canScrollNext,
   canScrollPrevious,
   hasCarouselControls,
@@ -350,6 +350,15 @@ export function WorkspaceBoardProgramsNodeCard({
     setObjectivesOpen(true)
   }, [data.ontologyActionRequest])
 
+  const compactCarousel = data.canvasPreset === "medium"
+  const carouselControls = renderProgramsCarouselControls({
+    canScrollNext,
+    canScrollPrevious,
+    hasCarouselControls,
+    onScrollNext: () => carouselApi?.scrollNext(),
+    onScrollPrevious: () => carouselApi?.scrollPrev(),
+  })
+
   return (
     <>
       <WorkspaceBoardNodeCardShell
@@ -358,6 +367,7 @@ export function WorkspaceBoardProgramsNodeCard({
         title={cardMeta.title}
         subtitle={cardMeta.subtitle}
         hideSubtitle={hideHeaderSubtitle}
+        headerMeta={compactCarousel ? carouselControls : undefined}
         headerAction={renderProgramsHeaderAction({
           canEdit,
           eligibility: fiscalSponsorshipEligibility,
@@ -394,13 +404,7 @@ export function WorkspaceBoardProgramsNodeCard({
         contentClassName={contentClassName}
         contentSurface="plain"
         editorHref={null}
-        footer={renderProgramsFooterAction({
-          canScrollNext,
-          canScrollPrevious,
-          hasCarouselControls,
-          onScrollNext: () => carouselApi?.scrollNext(),
-          onScrollPrevious: () => carouselApi?.scrollPrev(),
-        })}
+        footer={compactCarousel ? null : carouselControls}
         footerClassName="justify-center"
         isCanvasFullscreen={isCanvasFullscreen}
         onToggleCanvasFullscreen={frameFullscreenToggle}

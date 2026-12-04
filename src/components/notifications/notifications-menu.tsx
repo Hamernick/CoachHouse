@@ -7,7 +7,7 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { toast } from "@/lib/toast"
 import type { NotificationsMenuOverlay } from "./notifications-menu-overlay"
 
-export function NotificationsMenu() {
+export function NotificationsMenu({ className }: { className?: string } = {}) {
   const state = useNotificationsMenuState()
   const isMobile = useIsMobile()
   const trigger = React.useRef<HTMLButtonElement>(null)
@@ -32,7 +32,7 @@ export function NotificationsMenu() {
   const opening = state.open && !Overlay && !failed
 
   return <>
-    <NotificationsBellButton ref={trigger} unreadCount={state.unreadCount}
+    <NotificationsBellButton className={className} ref={trigger} unreadCount={state.unreadCount}
       aria-haspopup="dialog" aria-expanded={state.open} aria-controls={Overlay ? contentId : undefined}
       aria-busy={opening || undefined}
       onPointerEnter={load} onFocus={load}

@@ -116,7 +116,7 @@ it("keeps registration empty and rejects non-native, excessive and unapproved co
   expect(configuredDocumentEmbedding()).toBeUndefined()
   const registration = { policy, qualifiedScope: scope, transport: createOpenAiDocumentEmbeddingTransport("synthetic", dispatch), qualifiedSourceIds: new Set(["document:mission"]) }
   expect(resolveDocumentEmbeddingConfig(base, registration).config.maxCost).toBe(73000)
-  for (const ids of [["file:upload"], ["document:part:copy"], Array.from({ length: 6 }, (_, i) => `document:${i}`)]) {
+  for (const ids of [["file:upload"], ["file:00000000-0000-4000-8000-000000000001"], ["particle:objective:plan:accepted"], ["document:part:copy"], Array.from({ length: 6 }, (_, i) => `document:${i}`)]) {
     expect(() => resolveDocumentEmbeddingConfig(base, { ...registration, qualifiedSourceIds: new Set(ids) })).toThrow()
     expect(() => createDocumentRetrieval({} as ResearchContext, { model, dimensions: 1536, qualifiedSourceIds: new Set(ids), embed: async () => [] })).toThrow("qualification")
   }

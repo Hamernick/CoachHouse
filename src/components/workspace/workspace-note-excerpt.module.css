@@ -1,0 +1,38 @@
+.excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  text-align: start;
+  color: var(--foreground);
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.25rem;
+}
+
+.excerpt[data-empty] {
+  color: var(--muted-foreground);
+}
+
+/* The canvas gives the opener a fixed height. Only expose complete lines. */
+@container note-preview (height < 3.75rem) {
+  .excerpt { -webkit-line-clamp: 2; }
+}
+
+@container note-preview (height < 2.5rem) {
+  .excerpt { -webkit-line-clamp: 1; }
+}
+
+@container note-preview (min-height: 6.25rem) {
+  .excerpt { -webkit-line-clamp: 5; }
+}
+
+@container note-preview (min-height: 10rem) {
+  .excerpt { -webkit-line-clamp: 8; }
+}
+
+@container note-preview (min-height: 15rem) {
+  .excerpt { -webkit-line-clamp: 12; }
+}

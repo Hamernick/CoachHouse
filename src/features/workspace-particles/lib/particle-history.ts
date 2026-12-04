@@ -1,16 +1,19 @@
 import type {
   ParticleBatch,
+  ParticleBoardMove,
   ParticleCommit,
   ParticleGraph,
   ParticleOperation,
 } from "../types"
 
 export type ParticleHistoryDirection = "undo" | "redo"
-type Entry = { label: string; operations: ParticleOperation[]; bytes: number }
+type Entry = { label: string; operations: ParticleOperation[]; boardMoves?: ParticleBoardMove[]; bytes: number }
 const MAX_ENTRIES = 50
 const MAX_BYTES = 2_000_000
 
 function labelFor(batch: ParticleBatch) {
+  if (batch.boardMoves?.some(move => move.widgetSize)) return "resize"
+  if (batch.boardMoves?.length) return "move"
   const operations = batch.operations
   if (operations.some(item => item.kind === "change_plan")) return "plan edit"
   if (operations.some((item) => item.kind === "move_particles"))
@@ -131,6 +134,7 @@ export function createParticleHistory(workspaceId: string) {
             baseRevision: graph.revision,
             requireExactRevision: true,
             operations: rebase(entry.operations, graph),
+            ...(entry.boardMoves && { boardMoves: entry.boardMoves }),
           }
         : null
     },
@@ -147,7 +151,10 @@ export function createParticleHistory(workspaceId: string) {
         return
       // A replay confirms persistence but intentionally has no inverse payload.
       // Never invent an undo from an uncertain client snapshot.
-      if (receipt.replayed || !receipt.inverse.length) {
+      const boardMoves = receipt.boardMoveInverse
+      if (receipt.replayed ||
+          (!receipt.inverse.length && (batch.operations.length || !boardMoves?.length)) ||
+          (batch.boardMoves?.length ?? 0) !== (boardMoves?.length ?? 0)) {
         reset(graph.revision)
         return
       }
@@ -172,8 +179,9 @@ export function createParticleHistory(workspaceId: string) {
       const entry: Entry = {
         label: previous?.label ?? labelFor(batch),
         operations: receipt.inverse,
-        bytes: new TextEncoder().encode(JSON.stringify(receipt.inverse))
-          .byteLength,
+        ...(boardMoves?.length && { boardMoves }),
+        bytes: new TextEncoder().encode(JSON.stringify(boardMoves?.length
+          ? { operations: receipt.inverse, boardMoves } : receipt.inverse)).byteLength,
       }
       if (direction === "undo") redo.push(entry)
       else if (direction === "redo") undo.push(entry)

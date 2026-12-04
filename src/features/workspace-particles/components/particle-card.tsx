@@ -3,6 +3,7 @@
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
 
 import type { ComponentProps, ReactNode } from "react"
+import { resolvedParticleSize } from "../lib/particle-size"
 import { particleIcon } from "./particle-preset-icons"
 import { ParticleActionMenu } from "./particle-action-menu"
 import { ParticleDocumentCard } from "./particle-document-card"
@@ -15,7 +16,6 @@ import { PARTICLE_PREVIEWS } from "./particle-preview"
 
 import { ParticleSurfaceContext } from "./particle-surface"
 import { ParticleFormHeader } from "./particle-form-header"
-import { ParticleEventCard } from "./particle-event-card"
 
 import type { ParticleNodeData } from "./particle-node"
 
@@ -27,6 +27,7 @@ function ParticleCardContent({
   data,
   selected = false,
   controls = true,
+  canvasCaption = false,
   headerAction,
   onNotesDraftChange,
   editorFields,
@@ -36,16 +37,11 @@ function ParticleCardContent({
   editorFields?: ReactNode
   selected?: boolean
   controls?: boolean
+  canvasCaption?: boolean
   headerAction?: ReactNode
   onNotesDraftChange?: (content: string) => void
 }) {
   const { particle, editable, onOpen, onEdit } = data
-  if (particle.type === "activity" && particle.data.widget?.kind === "event")
-    return (
-      <ParticleEventCard editorFields={editorFields} title={particle.title} event={particle.data.widget} selected={selected}>
-        {controls && <ParticleActionMenu data={data} selected={selected}/>}
-      </ParticleEventCard>
-    )
   if (isImagePlaceholder(particle))
     return (
       <ParticleImagePlaceholder
@@ -55,7 +51,12 @@ function ParticleCardContent({
         controls={controls}
       />
     )
-  if (getParticleDocument(particle))
+  const document = getParticleDocument(particle)
+  if (getParticleImage(particle) || document?.format === "image")
+    return (
+      <ParticleImageCard data={data} selected={selected} controls={controls} />
+    )
+  if (document)
     return (
       <ParticleDocumentCard
         data={data}
@@ -63,28 +64,39 @@ function ParticleCardContent({
         controls={controls}
       />
     )
-  if (getParticleImage(particle))
-    return (
-      <ParticleImageCard data={data} selected={selected} controls={controls} />
-    )
   const Icon = particleIcon(particle)
   const Preview = PARTICLE_PREVIEWS[particle.type]
   const open = (calendarEntryId?: string) =>
     onOpen(particle.id, { calendarEntryId })
-  const form = particle.type === "activity" && particle.data.widget?.kind === "form" ? particle.data.widget : null
+  const widget = particle.type === "activity" ? particle.data.widget : undefined
+  const form = widget?.kind === "form" ? widget : null
+  const size = resolvedParticleSize(particle)
+  const compactForm = form && canvasCaption && !data.expanded && (size === "small" || size === "medium")
+  const editFormAction = form && (!editable || form.definition.questions.length > 0) && (
+    <Button color="secondary" type="button" variant="ghost" size="md"
+      className="nodrag nopan h-7 rounded-full px-2 text-xs [@media(pointer:coarse)]:min-h-11"
+      onClick={() => open()}>
+      {editable ? "Edit" : "View"}
+    </Button>
+  )
+  const formHeader = form && (
+    <ParticleFormHeader
+      hideTitle={canvasCaption}
+      count={form.definition.questions.length}
+      title={editorFields ? "Form" : particle.title}
+      actions={((editorFields || data.expanded) && headerAction) || editFormAction}
+    />
+  )
   return (
-    <ParticleFrame selected={selected} className="bg-muted">
+    <ParticleFrame selected={selected} flush={canvasCaption ? undefined : false} className="bg-muted">
       {controls && <ParticleActionMenu data={data} selected={selected} />}
-      {form ? <ParticleFormHeader
-        count={form.definition.questions.length}
-        title={editorFields ? "Form" : particle.title}
-        actions={headerAction ?? <Button color="secondary" type="button" variant="ghost" size="md" className="nodrag nopan h-7 rounded-full px-2 text-xs [@media(pointer:coarse)]:min-h-11" onClick={() => open()}>{editable ? "Edit" : "View"}</Button>}
-      /> : <ParticleHeader
+      {form ? !compactForm && formHeader : canvasCaption ? (data.expanded && <div className="flex justify-end px-2">{headerAction}</div>) : <ParticleHeader
         title={particle.title}
         action={headerAction}
         icon={<Icon className="size-4" />}
       />}
-      <ParticleBody>
+      <ParticleBody scrollLabel={compactForm ? particle.title : undefined}>
+        {compactForm && formHeader}
         {editorFields}
         {!(form && editorFields) && <Preview
           particle={particle}

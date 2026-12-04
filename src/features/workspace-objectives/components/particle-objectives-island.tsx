@@ -3,7 +3,6 @@
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
 import { usePlanningComposer } from "@/components/workspace/planning-composer-context"
 import { memo, useRef, useState } from "react"
-import { useOpportunityCanvasActions } from "../hooks/use-opportunity-canvas-actions"
 
 import { Plus } from "lucide-react"
 import { ScrollFadeEffect } from "@/components/scroll-fade-effect"
@@ -56,7 +55,6 @@ export function ParticleObjectivesIsland({
   const [opportunityHeader, setOpportunityHeader] = useState<HTMLDivElement | null>(null)
   const [opportunityFooter, setOpportunityFooter] =
     useState<HTMLDivElement | null>(null)
-  const opportunityActions = useOpportunityCanvasActions(scope.organizationId, controls)
   const actions = useParticlePlans(scope, controls)
   const objectives = orderedObjectives(controls.graph?.particles ?? [])
   const selectedResource =
@@ -183,8 +181,7 @@ export function ParticleObjectivesIsland({
               state={finance?.opportunitiesState}
               canEdit={controls.canEdit}
               onCountChange={setOpportunityCount}
-              onAddToWorkspace={opportunityActions.onAddToWorkspace}
-              onOpenSource={opportunityActions.onOpenSource}
+              onOpenSource={id => Boolean(controls.getCurrentGraph()?.particles.some(item => item.id === id) && controls.select(id))}
             />
           </ScrollFadeEffect>
         <div ref={setOpportunityFooter} className={styles.footer} />

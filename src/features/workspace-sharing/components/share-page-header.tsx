@@ -3,14 +3,15 @@
 import type { ReactNode } from "react"
 import ArrowLeftIcon from "lucide-react/dist/esm/icons/arrow-left"
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
-import { WorkspaceWindowHeaderPortal, WORKSPACE_HEADER_BUTTON } from "@/components/workspace/workspace-window-header-slots"
+import { WorkspaceWindowHeaderPortal, useWorkspaceWindowHeader, WORKSPACE_HEADER_BUTTON } from "@/components/workspace/workspace-window-header-slots"
 import { AlertDialog, AlertDialogTrigger, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter } from "@/components/ui/alert-dialog"
 import { ParticleAlertDialogCancel as AlertDialogCancel, ParticleAlertDialogAction as AlertDialogAction } from "@/components/ui/particle-ui"
 
 export function SharePageHeader({ dirty = false, locked = false, onBack, actions }: {
   dirty?: boolean; locked?: boolean; onBack: () => void; actions?: ReactNode
 }) {
-  return <>
+  const portaled = useWorkspaceWindowHeader()
+  const controls = <>
     <WorkspaceWindowHeaderPortal slot="title">
       <div className="flex min-w-0 items-center gap-1">
         <AlertDialog>
@@ -30,5 +31,6 @@ export function SharePageHeader({ dirty = false, locked = false, onBack, actions
     </WorkspaceWindowHeaderPortal>
     <WorkspaceWindowHeaderPortal><div className="flex shrink-0 items-center gap-1">{actions}</div></WorkspaceWindowHeaderPortal>
   </>
+  return portaled ? controls : <header className="bg-background flex min-h-12 w-full items-center justify-between gap-3 px-4 sm:px-6">{controls}</header>
 }
 export const SHARE_HEADER_BUTTON = WORKSPACE_HEADER_BUTTON

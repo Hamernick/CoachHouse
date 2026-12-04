@@ -21,7 +21,9 @@ export async function runNoteSource<C extends NoteSourceCommand>(actorId: string
   }
   try {
     const client = createSupabaseAdminClient({ actorId, requestTimeoutMs: 10_000 })
-    const { data, error } = await client.rpc("organization_note_source_command", { p_actor_id: actorId, p_command: parsed })
+    const rpc = parsed.action === "versions" || parsed.action === "version"
+      ? "read_organization_note_history" : "organization_note_source_command"
+    const { data, error } = await client.rpc(rpc, { p_actor_id: actorId, p_command: parsed })
     if (error) {
       if (error.code === "42501") throw new NoteSourceError("scope", "This note is unavailable or your access changed.")
       if (error.code === "40001" && parsed.action === "create" && error.details) {

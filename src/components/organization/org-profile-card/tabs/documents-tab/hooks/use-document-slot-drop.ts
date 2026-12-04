@@ -2,7 +2,7 @@ import { useRef, useState, type DragEvent } from "react"
 
 import { toast } from "@/lib/toast"
 
-export function useDocumentSlotDrop(onFile?: (file: File) => void) {
+export function useDocumentFilesDrop(onFiles?: (files: File[]) => void) {
   const [dragging, setDragging] = useState(false)
   const depth = useRef(0)
 
@@ -10,7 +10,7 @@ export function useDocumentSlotDrop(onFile?: (file: File) => void) {
     if (!Array.from(event.dataTransfer.types).includes("Files")) return false
     event.preventDefault()
     event.stopPropagation()
-    event.dataTransfer.dropEffect = onFile ? "copy" : "none"
+    event.dataTransfer.dropEffect = onFiles ? "copy" : "none"
     return true
   }
 
@@ -20,10 +20,10 @@ export function useDocumentSlotDrop(onFile?: (file: File) => void) {
   }
 
   return {
-    dragging: dragging && Boolean(onFile),
+    dragging: dragging && Boolean(onFiles),
     handlers: {
       onDragEnter(event: DragEvent<HTMLElement>) {
-        if (!captureFiles(event) || !onFile) return
+        if (!captureFiles(event) || !onFiles) return
         depth.current += 1
         setDragging(true)
       },
@@ -38,14 +38,17 @@ export function useDocumentSlotDrop(onFile?: (file: File) => void) {
       onDrop(event: DragEvent<HTMLElement>) {
         if (!captureFiles(event)) return
         reset()
-        if (!onFile) return
+        if (!onFiles) return
         const files = Array.from(event.dataTransfer.files)
-        if (files.length > 1) {
-          toast.error("Drop one file into this document slot.")
-          return
-        }
-        if (files[0]) onFile(files[0])
+        if (files.length) onFiles(files)
       },
     },
   }
+}
+
+export function useDocumentSlotDrop(onFile?: (file: File) => void) {
+  return useDocumentFilesDrop(onFile ? files => {
+    if (files.length === 1) onFile(files[0])
+    else toast.error("Drop one file into this document slot.")
+  } : undefined)
 }

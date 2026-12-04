@@ -1,3 +1,4 @@
+import { isRemovedWorkspaceCard } from "@/lib/workspace-card-policy"
 import dagre from "@dagrejs/dagre"
 
 import { WORKSPACE_EDGE_SPECS } from "./workspace-board-copy"
@@ -141,7 +142,8 @@ function buildDagreTreeLayout({
     })
   }
 
-  for (const connection of connections ?? WORKSPACE_EDGE_SPECS) {
+  // Use the template for positioning a disconnected board. It does not create rails.
+  for (const connection of connections?.length ? connections : WORKSPACE_EDGE_SPECS) {
     if (
       !visibleCardSet.has(connection.source) ||
       !visibleCardSet.has(connection.target)
@@ -328,7 +330,7 @@ export function buildAutoLayoutNodesForMode({
           connections,
         })
 
-  return WORKSPACE_CARD_IDS.map((id) => {
+  return WORKSPACE_CARD_IDS.filter(id => !isRemovedWorkspaceCard(id)).map((id) => {
     const position = positions[id]
     return {
       id,

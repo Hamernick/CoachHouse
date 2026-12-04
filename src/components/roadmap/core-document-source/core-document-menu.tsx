@@ -1,7 +1,10 @@
 "use client"
 
+import type { ReactNode } from "react"
 import MoreHorizontalIcon from "lucide-react/dist/esm/icons/more-horizontal"
 import PencilIcon from "lucide-react/dist/esm/icons/pencil"
+import ArrowRightIcon from "lucide-react/dist/esm/icons/arrow-right"
+import DownloadIcon from "lucide-react/dist/esm/icons/download"
 import TrashIcon from "lucide-react/dist/esm/icons/trash"
 import { Button } from "@/components/ui/button"
 import {
@@ -22,6 +25,10 @@ export function CoreDocumentMenu({
   onEdit,
   onReplace,
   onRemove,
+  onMove,
+  onDownload,
+  menuClassName,
+  menuExtras,
   className,
 }: {
   canEditContent?: boolean
@@ -29,6 +36,10 @@ export function CoreDocumentMenu({
   pending: boolean
   onEdit: () => void
   onReplace: () => void
+  onDownload?: () => void
+  menuExtras?: ReactNode
+  menuClassName?: string
+  onMove?: () => void
   onRemove: () => void
   className?: string
 }) {
@@ -48,8 +59,7 @@ export function CoreDocumentMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
-
-        align="end"
+        className={menuClassName} align="end"
       >
         <DropdownMenuGroup>
           <DropdownMenuItem className="min-h-11 sm:min-h-9" onSelect={onEdit} disabled={!canEditContent}>
@@ -63,6 +73,9 @@ export function CoreDocumentMenu({
             <GoogleDriveMark />
             Replace with Google Drive…
           </DropdownMenuItem>
+          {menuExtras}
+          {onDownload && <DropdownMenuItem onSelect={onDownload}><DownloadIcon aria-hidden />Download</DropdownMenuItem>}
+          {onMove && <DropdownMenuItem onSelect={onMove}><ArrowRightIcon aria-hidden />Move to folder</DropdownMenuItem>}
           <DropdownMenuSeparator />
           <DropdownMenuItem
             className="min-h-11 sm:min-h-9"
@@ -71,7 +84,7 @@ export function CoreDocumentMenu({
             disabled={!canEditContent}
           >
             <TrashIcon aria-hidden="true" />
-            Remove
+            Delete
           </DropdownMenuItem>
         </DropdownMenuGroup>
       </DropdownMenuContent>

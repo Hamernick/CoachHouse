@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { createStarterWorkspaceCatalog } from "./starter-catalog"
+import { createStarterWorkspaceCatalog, isStarterWorkspace, starterWorkspaceDeleteError } from "./starter-catalog"
 import type { Json } from "@/lib/supabase"
 
 export const workspaceNameSchema = z.string().trim().min(1, "Enter a workspace name.").max(80, "Use 80 characters or fewer.")
@@ -61,16 +61,12 @@ export function changeWorkspaceCatalog(stored: unknown, command: WorkspaceComman
       if (replay.name !== command.name) throw new Error("This workspace was already created with a different name.")
       return root as Json
     }
+    if (isStarterWorkspace(command.id)) throw new Error("This workspace ID is reserved.")
     if (catalog.entries.length >= 50) throw new Error("This organization has reached its workspace limit.")
     return { ...root, workspaceCatalog: { ...catalog, entries: [...catalog.entries, { id: command.id, name: command.name, state: { nodes: [], connections: [], visibility: { allCardsHiddenExplicitly: true, organizationHiddenExplicitly: true } }, createdAt: now, updatedAt: now }] } } as Json
   }
   if (command.kind === "delete") {
-    if (command.id === null) {
-      if (catalog.defaultDeleted) return root as Json
-      if (catalog.defaultName !== command.previousName) throw new Error("This workspace changed. Refresh before deleting it.")
-      // Keep only sibling canvases and a durable tombstone; never reseed this root.
-      return { nodes: [], connections: [], visibility: { allCardsHiddenExplicitly: true, organizationHiddenExplicitly: true }, workspaceCatalog: { ...catalog, defaultDeleted: true } } as Json
-    }
+    if (isStarterWorkspace(command.id)) throw new Error(starterWorkspaceDeleteError)
     const entry = catalog.entries.find((item) => item.id === command.id)
     if (!entry) return root as Json // Retry after a lost response remains idempotent.
     if (entry.name !== command.previousName) throw new Error("This workspace changed. Refresh before deleting it.")

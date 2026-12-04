@@ -1,3 +1,4 @@
+import { mergeDashboardLayouts } from "../_components/workspace-board/workspace-dashboard-layout"
 import type {
   WorkspaceBoardState,
   WorkspaceCardId,
@@ -95,7 +96,8 @@ export function mergeNewerPersistedWorkspaceNodeState({
     buildWorkspaceAutoLayoutNodeLookup(incoming)
   const persistedAutoLayoutNodesById =
     buildWorkspaceAutoLayoutNodeLookup(persisted)
-  let changed = false
+  const dashboardLayout = mergeDashboardLayouts(persisted.dashboardLayout, incoming.dashboardLayout)
+  let changed = dashboardLayout !== incoming.dashboardLayout
   const nodes = incoming.nodes.map((node) => {
     const persistedNode = persistedNodesById.get(node.id)
     if (!persistedNode) return node
@@ -116,7 +118,8 @@ export function mergeNewerPersistedWorkspaceNodeState({
       persistedNode.x === node.x &&
       persistedNode.y === node.y &&
       persistedNode.size === node.size &&
-      persistedPositionMode === node.positionMode
+      persistedPositionMode === node.positionMode &&
+      persistedNode.resizeReturn === node.resizeReturn
     ) {
       return node
     }
@@ -128,6 +131,7 @@ export function mergeNewerPersistedWorkspaceNodeState({
       y: persistedNode.y,
       size: persistedNode.size,
       positionMode: persistedPositionMode,
+      resizeReturn: persistedNode.resizeReturn,
     }
   })
 
@@ -149,6 +153,7 @@ export function mergeNewerPersistedWorkspaceNodeState({
   return changed
     ? {
         ...incoming,
+        dashboardLayout,
         nodes,
         ontology,
         ...(forwardCompatibility ? { forwardCompatibility } : {}),
@@ -165,6 +170,7 @@ export function reconcileWorkspaceBoardSaveResult({
 }) {
   return {
     ...current,
+    dashboardLayout: mergeDashboardLayouts(current.dashboardLayout, persisted.dashboardLayout),
     nodes: persisted.nodes,
     particleGraph: persisted.particleGraph,
     particles: persisted.particles,
@@ -197,6 +203,7 @@ export function buildWorkspaceBoardStateWithPersistedNodePosition({
       x,
       y,
       positionMode: "manual" as const,
+      resizeReturn: undefined,
     }
   })
 

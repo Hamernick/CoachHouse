@@ -22,6 +22,7 @@ export function DocumentPdfViewer({
   name,
   onError,
   rasterSize = 1600,
+  compact = false,
   currentPage,
   onPageChange,
 }: {
@@ -29,6 +30,7 @@ export function DocumentPdfViewer({
   name: string
   currentPage?: number
   onPageChange?: (page: number) => void
+  compact?: boolean
   rasterSize?: number
   onError: () => void
 }) {
@@ -113,7 +115,7 @@ export function DocumentPdfViewer({
 
   const busy = !pdf || renderedPage !== page
   return (
-    <div className="flex size-full min-h-0 flex-col gap-2 p-2">
+    <div className={compact ? "flex size-full min-h-0 min-w-0 flex-col gap-1 p-1" : "flex size-full min-h-0 flex-col gap-2 p-2"}>
       <div className="relative flex min-h-0 flex-1 items-center justify-center">
         <motion.canvas
           animate={{ opacity: busy ? 0 : 1 }}
@@ -131,7 +133,7 @@ export function DocumentPdfViewer({
           />
         ) : null}
       </div>
-      <div className="flex shrink-0 items-center justify-center gap-2">
+      <div className={compact ? "grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1" : "flex shrink-0 items-center justify-center gap-2"}>
         <Button
           variant="ghost"
           size="icon"
@@ -143,7 +145,7 @@ export function DocumentPdfViewer({
           <ChevronLeft />
         </Button>
         <span
-          className="text-muted-foreground text-sm tabular-nums"
+          className="text-muted-foreground text-center text-sm tabular-nums [overflow-wrap:anywhere]"
           aria-live="polite"
         >
           {pdf ? `${page} / ${pdf.numPages}` : "Loading…"}

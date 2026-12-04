@@ -253,16 +253,6 @@ export function ParticlePresetEditor({
         </Field>
       ))}
       {preset.id === "form" && <OrganizationFormBuilder preview={formPreview} onPreviewChange={setFormPreview} showPreviewControl={false} definition={form} disabled={disabled || busy || formLocked || Boolean(error)} onChange={setForm}/>}
-      {preset.id === "message" && (
-        <p className="text-muted-foreground text-xs">
-          Saved as an email draft. Nothing will be sent.
-        </p>
-      )}
-      {preset.id === "poll" && (
-        <p className="text-muted-foreground text-xs">
-          Record a decision here. Public voting is not connected.
-        </p>
-      )}
       {result.error && <p role="status" className="text-muted-foreground text-sm">{result.error}</p>}
     </FieldGroup>
   )

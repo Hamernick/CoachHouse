@@ -22,10 +22,11 @@ function PopoverContent({
   align = "center",
   sideOffset = 4,
   forceMount,
+  portalContainer,
   ...props
-}: React.ComponentProps<typeof PopoverPrimitive.Content>) {
+}: React.ComponentProps<typeof PopoverPrimitive.Content> & { portalContainer?: HTMLElement | null }) {
   return (
-    <PopoverPrimitive.Portal forceMount={forceMount}>
+    <PopoverPrimitive.Portal forceMount={forceMount} container={portalContainer}>
       <PopoverPrimitive.Content
         data-slot="popover-content"
         align={align}

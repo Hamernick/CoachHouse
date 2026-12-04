@@ -46,6 +46,7 @@ test.beforeAll(async () => {
 })
 test.beforeEach(async ({ page }, testInfo) => {
   await page.route("https://planning.test/", route => route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' }))
+  if (testInfo.title.startsWith("minute and focus")) await page.clock.install()
   await page.goto("https://planning.test/")
   const commandMode = testInfo.title.includes("planning command")
   if (commandMode) await page.evaluate(() => localStorage.setItem("fixture-planning-command", "true"))
@@ -69,6 +70,45 @@ test.beforeEach(async ({ page }, testInfo) => {
   await expect(objective).toHaveAttribute("aria-expanded", "false")
   await objective.click()
 })
+
+for (const size of ["small", "medium"] as const) {
+  test(`long draft note fits the ${size} canvas card and opens from the keyboard`, async ({ page }) => {
+    const workspaceId = "00000000-0000-4000-9000-000000000900"
+    const now = "2026-12-04T12:00:00Z"
+    const content = ["Welcome and introductions", ...Array.from({ length: 25 }, (_, i) => `Agenda detail ${i + 1}`), "Final volunteer follow-up"].join("\n")
+    const note = { id: "00000000-0000-4000-9000-000000000001", workspaceId, type: "activity", title: "Volunteer orientation brief",
+      size, locked: false, status: "backlog", revision: 0, position: { x: 60, y: 180 }, positionMode: "managed", createdAt: now, updatedAt: now,
+      data: { template: "task", steps: [], widget: { kind: "notes", source: { kind: "workspace", content } } } }
+    const graph = { schemaVersion: 1, workspaceId, revision: 0, minimumBaseRevision: 0, rootId: null, particles: [note], connections: [], receipts: [] }
+    await page.evaluate(graph => {
+      localStorage.setItem("fixture-near-cap-graph", JSON.stringify(graph))
+      localStorage.setItem("fixture-near-cap", "1")
+    }, graph)
+    await page.route("**/api/account/workspace-notes?**", route => route.fulfill({
+      json: new URL(route.request().url()).searchParams.has("id") ? { particle: note, revision: graph.revision } : { notes: [] },
+    }))
+    await page.getByRole("button", { name: "Show expansion fixture" }).click()
+    const opener = page.locator(`[data-particle-size="${size}"]`).getByRole("button", { name: `Open ${note.title}`, exact: true })
+    await expect(opener).toBeInViewport()
+    const fit = await opener.evaluate(button => {
+      const excerpt = button.querySelector("span")!
+      const body = button.parentElement!
+      const panel = body.getBoundingClientRect(), text = excerpt.getBoundingClientRect()
+      return { startsAtTop: Math.abs(text.top - button.getBoundingClientRect().top) < 3, fits: text.bottom <= panel.bottom + 1 && text.height > 0,
+        lines: excerpt.clientHeight / parseFloat(getComputedStyle(excerpt).lineHeight),
+        clipped: excerpt.scrollHeight > excerpt.clientHeight, overflow: getComputedStyle(body).overflowY }
+    })
+    expect(fit).toMatchObject({ startsAtTop: true, fits: true, clipped: true, overflow: "clip" })
+    expect(fit.lines).toBeGreaterThanOrEqual(1)
+    expect(fit.lines).toBeCloseTo(Math.round(fit.lines), 1)
+    await opener.focus()
+    await expect(opener).toBeFocused()
+    await page.keyboard.press("Enter")
+    const editor = page.getByRole("region", { name: "Source editor" }).locator("[contenteditable=true]")
+    await expect(editor).toContainText("Welcome and introductions")
+    await expect(editor).toContainText("Final volunteer follow-up")
+  })
+}
 
 test("objective disclosure opens plans without moving or selecting the canvas", async ({ page }) => {
   const objective = page.getByRole("button", { name: /^Community workshop (Not started|0% work)$/, exact: true })
@@ -375,21 +415,28 @@ test("combined sidebar switches organization and planning without losing drafts"
 })
 
 
-test("canvas controls join into one row as the canvas narrows", async ({ page }) => {
+test("canvas navigation stays at the top and zoom stacks in the bottom-right corner", async ({ page, browserName }) => {
+  if (browserName === "chromium") {
+    const session = await page.context().newCDPSession(page)
+    await session.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: "no-preference" }] })
+  }
   await page.getByRole("button", { name: "Show overlay samples" }).click()
   await page.getByRole("button", { name: "Show top rail" }).click()
   const rail = page.getByRole("group", { name: "Workspace controls" })
   const organization = rail.getByRole("button", { name: /^Open organization:/ })
+  const menu = rail.getByRole("button", { name: "Menu", exact: true })
+  await expect(menu).toHaveAttribute("aria-expanded", "false")
   const tabs = rail.getByRole("tablist", { name: "Workspace panels" })
-  const zoom = rail.locator("[data-workspace-canvas-viewport-controls]")
+  const zoom = page.getByRole("group", { name: "Canvas zoom" })
   const read = () => rail.evaluate(element => {
     const rect = (node: Element) => node.getBoundingClientRect().toJSON() as { x: number; y: number; width: number; height: number; right: number }
     return {
       rail: rect(element),
       organization: rect(element.querySelector("[data-workspace-organization-trigger]")!),
       tabs: rect(element.querySelector("[data-workspace-top-navigation]")!),
-      zoom: rect(element.querySelector("[data-workspace-canvas-viewport-controls]")!),
-      surfaceOpacity: getComputedStyle(element, "::before").opacity,
+      backdrop: getComputedStyle(element).backdropFilter,
+      background: getComputedStyle(element).backgroundColor,
+      decoration: getComputedStyle(element, "::before").content,
       joined: getComputedStyle(element).getPropertyValue("--workspace-rail-joined").trim(),
     }
   })
@@ -398,31 +445,41 @@ test("canvas controls join into one row as the canvas narrows", async ({ page })
     await page.setViewportSize({ width, height: 800 })
     const joined = width < 840
     await expect.poll(async () => (await read()).joined).toBe(joined ? "1" : "0")
-    await expect.poll(async () => (await read()).surfaceOpacity).toBe(joined ? "1" : "0")
     const bounds = await read()
+    expect(bounds).toMatchObject({ backdrop: "none", background: "rgba(0, 0, 0, 0)", decoration: "none" })
     const centerY = (rect: { y: number; height: number }) => rect.y + rect.height / 2
     expect(Math.abs(centerY(bounds.organization) - centerY(bounds.tabs))).toBeLessThan(1)
-    expect(Math.abs(centerY(bounds.zoom) - centerY(bounds.tabs))).toBeLessThan(1)
+    const menuBox = (await menu.boundingBox())!
+    expect(menuBox.x).toBeCloseTo(bounds.organization.x)
+    expect(menuBox.y).toBeCloseTo(bounds.organization.y + bounds.organization.height + 8)
+    expect(menuBox.width).toBe(menuBox.height)
+    const plus = (await zoom.getByRole("button", { name: "Zoom in" }).boundingBox())!
+    const minus = (await zoom.getByRole("button", { name: "Zoom out" }).boundingBox())!
+    const canvas = (await page.getByRole("main").boundingBox())!
+    const zoomBox = (await zoom.boundingBox())!
+    if (joined) expect(plus.height).toBeGreaterThanOrEqual(44)
+    expect(plus.x).toBe(minus.x)
+    expect(plus.y + plus.height).toBeLessThanOrEqual(minus.y)
+    expect(canvas.x + canvas.width - zoomBox.x - zoomBox.width).toBeCloseTo(8)
+    expect(canvas.y + canvas.height - zoomBox.y - zoomBox.height).toBeCloseTo(8)
     expect(bounds.organization.right).toBeLessThanOrEqual(bounds.tabs.x)
-    expect(bounds.tabs.right).toBeLessThanOrEqual(bounds.zoom.x)
-    expect(bounds.zoom.right).toBeLessThanOrEqual(bounds.rail.right + 1)
+    expect(bounds.tabs.right).toBeLessThanOrEqual(bounds.rail.right + 1)
     if (joined) {
       await expect(organization.getByText("Example organization with a long name")).toBeHidden()
     } else {
       await expect(organization.getByText("Example organization with a long name")).toBeVisible()
     }
     if (width < 560) {
-      await expect(tabs.getByText("Documents")).toBeHidden()
-      expect((await tabs.getByRole("tab", { name: "Documents" }).boundingBox())?.width).toBeGreaterThanOrEqual(44)
-      expect((await zoom.getByRole("button", { name: "Zoom in" }).boundingBox())?.height).toBeGreaterThanOrEqual(44)
-    } else await expect(tabs.getByText("Documents")).toBeVisible()
+      await expect(tabs.getByText("Files")).toBeHidden()
+      expect((await tabs.getByRole("tab", { name: "Files" }).boundingBox())?.width).toBeGreaterThanOrEqual(44)
+    } else await expect(tabs.getByText("Files")).toBeVisible()
   }
 
   await organization.click()
   await expect(page.getByTestId("rail-actions")).toHaveText("organization · 0")
   await tabs.getByRole("tab", { name: "People" }).focus()
   await page.keyboard.press("ArrowRight")
-  await expect(tabs.getByRole("tab", { name: "Documents" })).toBeFocused()
+  await expect(tabs.getByRole("tab", { name: "Files" })).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(page.getByTestId("rail-actions")).toHaveText("documents · 0")
   await zoom.getByRole("button", { name: "Zoom in" }).click()
@@ -431,6 +488,245 @@ test("canvas controls join into one row as the canvas narrows", async ({ page })
   await expect(page.getByTestId("rail-actions")).toHaveText("documents · 0")
 })
 
+test("particle navigation retains drag and keyboard order without opening the particle", async ({ page }) => {
+  await page.getByRole("button", { name: "Show overlay samples" }).click()
+  await page.getByRole("button", { name: "Show top rail" }).click()
+  const menu = page.getByRole("button", { name: "Menu", exact: true })
+  await menu.click()
+  const nav = page.getByRole("navigation", { name: "Canvas particles" })
+  const rows = nav.getByRole("button")
+  const organization = nav.getByRole("button", { name: "Organization", exact: true })
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  const from = (await organization.boundingBox())!
+  const to = (await nav.getByRole("button", { name: "Workshop notes" }).boundingBox())!
+  const x = from.x + from.width / 2
+  await page.mouse.move(x, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(x, to.y + to.height / 2, { steps: 18 })
+  await page.mouse.up()
+  await expect(rows).toHaveText(["Volunteer hours", "Workshop notes", "Organization"])
+  await expect(page.getByTestId("rail-actions")).not.toHaveText("organization · 0")
+  await organization.press("Alt+ArrowUp")
+  await expect(rows).toHaveText(["Volunteer hours", "Organization", "Workshop notes"])
+  await page.getByRole("button", { name: "Close particles menu" }).click()
+  await menu.click()
+  await expect(rows).toHaveText(["Volunteer hours", "Organization", "Workshop notes"])
+  await page.reload()
+  await page.addStyleTag({ content: css })
+  await page.addScriptTag({ type: "module", content: script })
+  await page.getByRole("button", { name: "Show overlay samples" }).click()
+  await page.getByRole("button", { name: "Show top rail" }).click()
+  await menu.click()
+  await expect(rows).toHaveText(["Volunteer hours", "Organization", "Workshop notes"])
+  await organization.press("Enter")
+  await expect(page.getByTestId("rail-actions")).toHaveText("organization · 0")
+})
+
+test("particle navigation marks new and updated particles until viewed", async ({ page }) => {
+  await page.getByRole("button", { name: "Show overlay samples" }).click()
+  await page.getByRole("button", { name: "Show top rail" }).click()
+  const menu = page.getByRole("button", { name: "Menu", exact: true })
+  const publish = page.getByRole("button", { name: "Publish particle changes" })
+  await expect(menu).toHaveAccessibleDescription("")
+  await publish.click()
+  await expect(menu).toHaveAccessibleDescription("New or updated particles")
+  await menu.click()
+  await page.getByRole("navigation", { name: "Canvas particles" }).getByRole("button", { name: "Organization", exact: true }).click()
+  await expect(page.getByTestId("rail-actions")).toHaveText("organization · 0")
+  const row = page.getByRole("button", { name: "Workshop notes" })
+  const added = page.getByRole("button", { name: "New table" })
+  await expect(row).toHaveAccessibleDescription("New or updated particle")
+  await expect(added).toHaveAccessibleDescription("New or updated particle")
+  await expect(page.getByRole("button", { name: "Volunteer hours" })).not.toHaveAttribute("aria-description")
+  await added.click()
+  await row.click()
+  await expect(row).not.toHaveAttribute("aria-description")
+  await publish.click()
+  await expect(added).not.toHaveAttribute("aria-description")
+  await expect(row).toHaveAccessibleDescription("New or updated particle")
+  await row.click()
+  await expect(row).not.toHaveAttribute("aria-description")
+  await added.click()
+  await page.getByRole("button", { name: "Close particles menu" }).click()
+  await expect(menu).toHaveAccessibleDescription("")
+})
+
+test("particle navigation morphs from Menu and focuses canvas particles", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1100, height: 800 })
+  await page.getByRole("button", { name: "Show overlay samples" }).click()
+  await page.getByRole("button", { name: "Show top rail" }).click()
+  const trigger = page.locator("[data-workspace-canvas-menu]")
+  const surface = page.locator("[data-workspace-particle-navigation]")
+  const list = page.getByRole("navigation", { name: "Canvas particles" })
+  const heading = surface.getByRole("heading", { name: "Volunteer Programs and Community Outreach Planning", exact: true })
+  const closeButton = surface.getByRole("button", { name: "Close particles menu" })
+  const bell = page.getByRole("button", { name: "Notifications" })
+  const appearance = (button: typeof bell) => button.evaluate(element => {
+    const { width, height, borderRadius, borderWidth, borderColor, backgroundColor, color } = getComputedStyle(element)
+    return { width, height, borderRadius, borderWidth, borderColor, backgroundColor, color }
+  })
+  const expectMatchingAppearance = async () => {
+    await expect.poll(async () => JSON.stringify(await appearance(trigger)) === JSON.stringify(await appearance(bell))).toBe(true)
+  }
+  for (const dark of [false, true]) {
+    await page.evaluate(value => document.documentElement.classList.toggle("dark", value), dark)
+    await expectMatchingAppearance()
+  }
+  await page.evaluate(() => document.documentElement.classList.remove("dark"))
+
+  const sampleMorph = (eventName: "click" | "keydown") => surface.evaluate((element, eventName) => {
+    element.removeAttribute("data-sampled-widths")
+    element.addEventListener(eventName, () => {
+      const widths: number[] = []
+      const sample = () => {
+        widths.push(element.getBoundingClientRect().width)
+        if (widths.length < 24) requestAnimationFrame(sample)
+        else element.setAttribute("data-sampled-widths", JSON.stringify(widths))
+      }
+      requestAnimationFrame(sample)
+    }, { once: true })
+  }, eventName)
+  const expectIntermediateWidth = async () => {
+    await expect(surface).toHaveAttribute("data-sampled-widths", /./)
+    const samples = JSON.parse((await surface.getAttribute("data-sampled-widths"))!) as number[]
+    expect(samples.some(width => width > 60 && width < 225)).toBe(true)
+  }
+  await sampleMorph("click")
+  await trigger.focus()
+  await page.keyboard.press("Enter")
+  await expect(list).toBeVisible()
+  await expect(heading).toBeVisible()
+  await expect(closeButton).toBeFocused()
+  await expect(trigger).toHaveCount(0)
+  await expectIntermediateWidth()
+  await expect.poll(async () => {
+    const panel = (await surface.boundingBox())!
+    const close = (await closeButton.boundingBox())!
+    return panel.x + panel.width - close.x - close.width
+  }).toBeCloseTo(6, 0)
+
+  const target = page.locator(".react-flow__node").filter({ hasText: "Volunteer hours" })
+  const row = list.getByRole("button", { name: "Volunteer hours" })
+  await row.evaluate(button => {
+    const viewport = button.closest(".workspace-layout-surface")!.querySelector(".react-flow__viewport")!
+    const position = () => {
+      const matrix = new DOMMatrix(getComputedStyle(viewport).transform)
+      return { x: matrix.e, zoom: matrix.a }
+    }
+    const start = position()
+    const observer = new MutationObserver(() => {
+      observer.disconnect()
+      // Model a busy selection commit before the first camera paint.
+      const readyAt = performance.now() + 425
+      while (performance.now() < readyAt) { /* Hold this render only. */ }
+      const samples = [start]
+      const sample = () => {
+        samples.push(position())
+        if (samples.length < 32) requestAnimationFrame(sample)
+        else button.setAttribute("data-camera-samples", JSON.stringify(samples))
+      }
+      requestAnimationFrame(sample)
+    })
+    observer.observe(button, { attributes: true, attributeFilter: ["aria-current"] })
+  })
+  await row.click()
+  await expect(row).toHaveAttribute("aria-current", "true")
+  await expect(target).toHaveClass(/selected/)
+  await expect.poll(async () => (await target.boundingBox())!.x).toBeGreaterThan((await surface.boundingBox())!.x + 248)
+  await expect.poll(async () => (await target.boundingBox())!.x).toBeLessThan(900)
+  await expect(row).toHaveAttribute("data-camera-samples", /./)
+  const frames = JSON.parse((await row.getAttribute("data-camera-samples"))!) as { x: number; zoom: number }[]
+  const start = frames[0]
+  const end = frames.at(-1)!
+  expect(end.zoom).toBeCloseTo(1)
+  const inTransit = frames.filter(frame =>
+    frame.x < start.x - 10 && frame.x > end.x + 10 &&
+    frame.zoom > start.zoom + 0.01 && frame.zoom < end.zoom - 0.01
+  )
+  expect(inTransit.length).toBeGreaterThan(2)
+  await page.screenshot({ path: testInfo.outputPath("particle-navigation.png"), animations: "disabled" })
+  await sampleMorph("keydown")
+  await page.keyboard.press("Escape")
+  await expect(trigger).toBeFocused()
+  await expect(list).toBeHidden()
+  await expectIntermediateWidth()
+  await expect.poll(async () => (await surface.boundingBox())!.width).toBeCloseTo(36)
+
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await page.setViewportSize({ width: 320, height: 640 })
+  await expectMatchingAppearance()
+  await trigger.click()
+  await expect(list).toBeVisible()
+  await closeButton.click()
+  await expect(trigger).toBeFocused()
+  await expect(list).toBeHidden()
+  await trigger.click()
+  const mobileBox = (await surface.boundingBox())!
+  expect(mobileBox.x + mobileBox.width).toBeLessThan(320)
+  expect(mobileBox.y + mobileBox.height).toBeLessThan(640)
+  const mobileTitle = (await heading.boundingBox())!
+  expect(mobileTitle.x + mobileTitle.width).toBeLessThan((await closeButton.boundingBox())!.x)
+  await list.getByRole("button", { name: "Workshop notes" }).click()
+  await expect(list).toBeHidden()
+  await expect(trigger).toBeFocused()
+  const mobileTarget = page.locator(".react-flow__node[data-id='rail-drag']")
+  await expect(mobileTarget).toHaveClass(/selected/)
+  const bounds = (await mobileTarget.boundingBox())!
+  expect(bounds.x).toBeGreaterThan(0)
+  expect(bounds.x + bounds.width).toBeLessThan(320)
+})
+
+
+test.describe("phone workspace controls", () => {
+  test.use({ hasTouch: true })
+  test("stay reachable around the composer and sidebars", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByRole("button", { name: "Show overlay samples" }).click()
+    await page.getByRole("button", { name: "Show phone controls" }).click()
+    const button = (name: string) => page.getByRole("button", { name, exact: true })
+    const menu = button("Menu")
+    const zoom = button("Zoom in")
+    const chat = page.locator("[data-workspace-chat-docked]")
+    for (const [width, height] of [[320, 568], [390, 844], [667, 375]]) {
+      await page.setViewportSize({ width, height })
+      const boxes = []
+      for (const control of [button("Open app navigation"), button("Notifications"), button("Team"),
+        page.getByRole("button", { name: /^Open organization/ }), menu, zoom, button("Zoom out"), button("Open workspace card shortcuts")]) {
+        await control.click({ trial: true, timeout: 5000 })
+        const box = (await control.boundingBox())!
+        expect(box.width).toBeGreaterThanOrEqual(44)
+        expect(box.height).toBeGreaterThanOrEqual(44)
+        expect(box.x).toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width).toBeLessThanOrEqual(width)
+        for (const other of boxes) {
+          expect(box.x >= other.x + other.width || box.y >= other.y + other.height ||
+            other.x >= box.x + box.width || other.y >= box.y + box.height).toBe(true)
+        }
+        boxes.push(box)
+      }
+      expect((await chat.boundingBox())!.y).toBeGreaterThan(Math.max(...boxes.map(box => box.y + box.height)))
+      await menu.click()
+      await expect(zoom).toBeHidden()
+      await expect(chat).toBeHidden()
+      await button("Close particles menu").click()
+      await expect(zoom).toBeVisible()
+      await button("Team").click()
+      await expect(menu).toBeHidden()
+      await button("Close sidebar").tap()
+      await expect(menu).toBeVisible()
+      await button("Tools").tap()
+      const panel = page.locator("[data-workspace-chat-panel-host]")
+      await expect(panel).toBeVisible()
+      const pane = (await panel.boundingBox())!
+      expect(pane.height).toBeGreaterThan(40)
+      expect(pane.y).toBeGreaterThanOrEqual((await menu.boundingBox())!.y + (await menu.boundingBox())!.height)
+      await expect(zoom).toBeHidden()
+      await button("Tools").tap()
+    }
+    await zoom.click()
+    await expect(page.getByTestId("rail-actions")).toContainText("1")
+  })
+})
 
 test("dragging a particle preserves the top rail backgrounds", async ({ page }) => {
   await page.getByRole("button", { name: "Show overlay samples" }).click()
@@ -439,13 +735,14 @@ test("dragging a particle preserves the top rail backgrounds", async ({ page }) 
   const node = page.locator('.react-flow__node[data-id="rail-drag"]')
   const getBackgrounds = () => rail.evaluate(element => ({
     rail: getComputedStyle(element).backgroundColor,
-    controls: [...element.querySelectorAll(".canvas-glass")].map(control => getComputedStyle(control).backgroundColor),
+    controls: [...element.querySelectorAll(".canvas-glass")].filter(control => !control.closest("[data-workspace-particle-navigation]"))
+      .map(control => getComputedStyle(control).backgroundColor),
   }))
 
   for (const width of [1100, 390]) {
     await page.setViewportSize({ width, height: 800 })
     if (width === 390) await expect.poll(async () => (await getBackgrounds()).controls)
-      .toEqual(Array(3).fill("rgba(0, 0, 0, 0)"))
+      .toEqual(Array(2).fill("rgba(0, 0, 0, 0)"))
     const before = await getBackgrounds()
     expect(before.rail).toBe("rgba(0, 0, 0, 0)")
     const bounds = await node.boundingBox()
@@ -769,6 +1066,16 @@ test("opportunity drag persists order, changes tabs and reuses canvas cards", as
 })
 
 
+test("minute and focus refresh the opportunity feed without refreshing the workspace", async ({ page }) => {
+  const count = () => page.evaluate(() => Number(localStorage.getItem("feed-refresh-count")))
+  const initial = await count()
+  await page.clock.fastForward(60001)
+  await expect.poll(count).toBe(initial + 1)
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await expect.poll(count).toBe(initial + 2)
+  expect(await page.evaluate(() => localStorage.getItem("fixture-refreshed"))).toBeNull()
+})
+
 test("failed opportunity load keeps navigation and creation available with retry", async ({ page }) => {
   await page.evaluate(() => localStorage.setItem("opportunities-error", "true"))
   await page.reload(); await page.addStyleTag({ content: css }); await page.addScriptTag({ type: "module", content: script })
@@ -778,7 +1085,8 @@ test("failed opportunity load keeps navigation and creation available with retry
   await expect(page.locator('dl[aria-label="Opportunity statistics"] dd')).toHaveText(["—", "—"])
   await expect(page.getByRole("textbox", { name: "New opportunity" })).toBeVisible()
   await page.getByRole("button", { name: "Retry", exact: true }).click()
-  await expect.poll(() => page.evaluate(() => localStorage.getItem("fixture-refreshed"))).toBe("true")
+  await expect(page.getByRole("heading", { name: "Community partnership" })).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem("fixture-refreshed"))).toBeNull()
   await page.getByRole("textbox", { name: "New opportunity" }).fill("Recoverable draft")
   await page.getByRole("button", { name: "Add opportunity", exact: true }).click()
   await expect(page.getByRole("form", { name: "Add opportunity" })).toBeVisible()
@@ -1413,9 +1721,9 @@ for (const reduced of [false, true]) {
     if (reduced) expect(animation).toBe("none")
     else expect(animation).toContain("inspection-reveal")
     const samples = await page.evaluate(() => (window as unknown as { inspectionWidths: number[] }).inspectionWidths)
-    expect(samples.some(width => width > 401 && width < 559)).toBe(!reduced)
+    expect(samples.some(width => width > 339 && width < 559)).toBe(!reduced)
     await node.getByRole("button", { name: "Collapse Inspection 1", exact: true }).click()
-    await expect.poll(async () => (await node.boundingBox())!.width).toBe(400)
+    await expect.poll(async () => (await node.boundingBox())!.width).toBe(338)
     expect(JSON.parse((await page.getByTestId("inspection-state").textContent())!).writes).toBe(0)
   })
 }
@@ -1498,17 +1806,34 @@ test("membership responsibility saves only one plan and retains failed drafts", 
 })
 
 
-test("objective assignment rail autosaves, closes outside and retains failed selections", async ({ page }) => {
+test("canvas assignment rail centers the title, autosaves and retains failed selections", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await page.evaluate(() => localStorage.setItem("assignment-documents-fixture", "true"))
   await page.getByRole("button", { name: "Show responsibility fixture" }).click()
   await page.getByRole("button", { name: "Show assignment canvas" }).click()
-  const rail = page.locator("[data-particle-assignment-rail]")
-  const trigger = rail.getByRole("button")
   const node = page.locator(".react-flow__node").first()
+  const rail = node.locator("[data-particle-assignment-rail]")
+  const trigger = rail.getByRole("button")
   const bounds = (await node.boundingBox())!, card = (await node.locator("[data-particle-frame]").boundingBox())!, hit = (await rail.boundingBox())!
-  expect(bounds.height - card.height).toBeCloseTo(52, 0)
+  const caption = (await node.locator("[data-workspace-particle-caption]").boundingBox())!
+  expect(caption.y).toBeGreaterThanOrEqual(card.y + card.height - 1)
   expect(hit.y).toBeCloseTo(card.y + card.height, 0)
+  expect(caption.x + caption.width / 2).toBeCloseTo(card.x + card.width / 2, 0)
+  expect(caption.x).toBeGreaterThanOrEqual(hit.x + hit.width - 1)
+  expect((await trigger.boundingBox())!.y).toBeCloseTo(hit.y + 8, 0)
   await expect(trigger).toHaveText("Assign")
-  await trigger.focus(); await page.keyboard.press("Enter")
+  await page.mouse.move(850, 850)
+  await expect(trigger).toHaveCSS("opacity", "0")
+  await node.locator("[data-particle-frame]").hover()
+  await expect(trigger).toHaveCSS("opacity", "1")
+  await trigger.hover()
+  await expect(trigger).toHaveCSS("opacity", "1")
+  await page.mouse.move(850, 850)
+  await expect(trigger).toHaveCSS("opacity", "0")
+  await page.keyboard.press("Tab")
+  await trigger.focus()
+  await expect(trigger).toHaveCSS("opacity", "1")
+  await page.keyboard.press("Enter")
   await expect(page.getByText("Responsibility", { exact: true })).toHaveCount(0)
   await expect(page.getByRole("button", { name: /^(Save|Close)$/ })).toHaveCount(0)
   await page.getByRole("option", { name: "Alex Rivera" }).click()
@@ -1519,6 +1844,7 @@ test("objective assignment rail autosaves, closes outside and retains failed sel
   await expect(page.getByRole("dialog")).toHaveCount(0)
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("responsibility-graph")!).particles[0].responsibility.ownerId)).toBe("00000000-0000-4000-8000-000000000701")
   await page.getByRole("button", { name: "Toggle connection failure" }).click()
+  await expect(trigger).toHaveCSS("opacity", "1")
   await trigger.click()
   await page.getByRole("option", { name: "Sam Chen" }).click()
   await expect(page.getByRole("alert")).toContainText("Your selection is kept")
@@ -1537,6 +1863,7 @@ test("objective assignment rail autosaves, closes outside and retains failed sel
   await expect(trigger).toHaveText("Assign")
   await page.mouse.click(850, 850)
   await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(trigger).toHaveCSS("opacity", "0")
   expect((await node.boundingBox())!.x).toBeCloseTo(bounds.x, 0)
   expect((await node.boundingBox())!.y).toBeCloseTo(bounds.y, 0)
 })
@@ -1544,13 +1871,17 @@ test("objective assignment rail autosaves, closes outside and retains failed sel
 test.describe("touch assignment rail", () => {
   test.use({ hasTouch: true, viewport: { width: 600, height: 900 } })
   test("keeps the full touch target inside measured bounds", async ({ page }) => {
+    await page.evaluate(() => localStorage.setItem("assignment-documents-fixture", "true"))
     await page.getByRole("button", { name: "Show responsibility fixture" }).click()
     await page.getByRole("button", { name: "Show assignment canvas" }).click()
-    const rail = page.locator("[data-particle-assignment-rail]")
+    const rail = page.locator(".react-flow__node").first().locator("[data-particle-assignment-rail]")
     const trigger = rail.getByRole("button")
     const target = (await trigger.boundingBox())!, box = (await page.locator(".react-flow__node").first().boundingBox())!
     expect(target.height).toBeGreaterThanOrEqual(44)
     expect(target.y + target.height).toBeLessThanOrEqual(box.y + box.height + 1)
+    await expect(trigger).toHaveCSS("opacity", "0")
+    await page.locator(".react-flow__node").first().locator("[data-particle-frame]").tap({ timeout: 10000 })
+    await expect(trigger).toHaveCSS("opacity", "1")
     await trigger.tap()
     await page.getByRole("option", { name: "Alex Rivera" }).tap()
     await expect(rail).toContainText("Assigned")
@@ -1563,6 +1894,7 @@ test("shared assignment rail selects an explicit context, isolates writes and re
   await page.getByRole("button", { name: "Show responsibility fixture" }).click()
   await page.getByRole("button", { name: "Show assignment canvas" }).click()
   const rail = page.locator("[data-particle-assignment-rail]")
+  await rail.hover()
   await rail.getByRole("button").click()
   await expect(page.getByRole("combobox", { name: "Search team" })).toHaveCount(0)
   await page.getByRole("combobox", { name: "Plan context" }).selectOption({ label: "Workshop / Preparation" })
@@ -1583,6 +1915,7 @@ test("shared assignment rail selects an explicit context, isolates writes and re
   await page.reload(); await page.addStyleTag({ content: css }); await page.addScriptTag({ type: "module", content: script })
   await page.getByRole("button", { name: "Show responsibility fixture" }).click()
   await page.getByRole("button", { name: "Show assignment canvas" }).click()
+  await rail.hover()
   await rail.getByRole("button").click()
   await page.getByRole("combobox", { name: "Plan context" }).selectOption({ label: "Workshop / Preparation" })
   await expect(page.getByRole("option", { name: "Alex Rivera", exact: true })).toHaveAttribute("aria-checked", "true")
@@ -1598,29 +1931,34 @@ test("shared assignment rail preserves failed saves and proposal permissions", a
   await page.getByRole("button", { name: "Show assignment canvas" }).click()
   await page.getByRole("button", { name: "Toggle organization owner" }).click()
   const rail = page.locator("[data-particle-assignment-rail]")
+  await rail.hover()
   await rail.getByRole("button").click()
   await page.getByRole("combobox", { name: "Plan context" }).selectOption({ label: "Workshop / Preparation" })
   await expect(page.getByRole("combobox", { name: "Search team" })).toBeDisabled()
   await page.getByRole("combobox", { name: "Plan context" }).selectOption({ label: "Workshop / Alternative · Proposed" })
   await page.keyboard.press("Escape")
   await page.getByRole("button", { name: "Toggle connection failure" }).click()
+  await rail.hover()
   await rail.getByRole("button").click()
   await page.getByRole("option", { name: "Sam Chen" }).click()
   await expect(page.getByRole("alert")).toContainText("Your selection is kept")
   await page.keyboard.press("Escape")
   await page.getByRole("button", { name: "Toggle connection failure" }).click()
   await page.getByRole("button", { name: "Retry save", exact: true }).click()
+  await rail.hover()
   await rail.getByRole("button").click()
   await expect(page.getByRole("alert")).toHaveCount(0)
   await expect(page.getByRole("option", { name: "Sam Chen" })).toHaveAttribute("aria-checked", "true")
   await page.keyboard.press("Escape")
   await page.getByRole("button", { name: "Simulate plan change" }).click()
+  await rail.hover()
   await rail.getByRole("button").click()
   await expect(page.getByRole("combobox", { name: "Search team" })).toBeEnabled()
   await page.getByRole("option", { name: "Alex Rivera" }).click()
   await expect(page.getByRole("combobox", { name: "Search team" })).toBeEnabled()
   await page.keyboard.press("Escape")
   await page.getByRole("button", { name: "Remove plan memberships" }).click()
+  await rail.hover()
   await rail.getByRole("button").click()
   await expect(page.getByRole("combobox", { name: "Search team" })).toBeEnabled()
 })
@@ -1833,4 +2171,61 @@ test("planning command keeps failed titles and cancels without losing the chat d
   await input.press("Backspace")
   await expect(page.getByRole("button",{name:"Remove /objective command"})).toHaveCount(0)
   await expect(input).toHaveValue("Keep chat text")
+})
+
+test("Finance drags recover a stale particle and reopen both saved positions", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 1000 })
+  await page.evaluate(() => localStorage.setItem("fixture-finance-drag", "1"))
+  const show = page.getByRole("button", { name: "Show expansion fixture", exact: true })
+  await show.click()
+  const state = async () => JSON.parse((await page.getByTestId("inspection-state").innerText()))
+  async function drag(title: string) {
+    const heading = page.getByRole("heading", { name: title, exact: true })
+    const box = await heading.boundingBox()
+    if (!box) throw new Error("Missing drag handle")
+    await page.mouse.move(box.x + 5, box.y + 5)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 85, box.y + 65, { steps: 8 })
+    const dropped = await heading.evaluate(async el => {
+      await new Promise(requestAnimationFrame)
+      await new Promise(requestAnimationFrame)
+      const { e: x, f: y } = new DOMMatrix(getComputedStyle(el.closest(".react-flow__node")!).transform)
+      return { x, y }
+    })
+    await page.mouse.up()
+    return dropped
+  }
+  await page.getByRole("button", { name: "Collaborator moves card" }).click()
+  await drag("Notes")
+  await expect.poll(async () => (await state()).positions[0]).toEqual({ x: 100, y: 220 })
+  expect((await state()).writes).toBe(1)
+  const note = page.locator('.react-flow__node[data-id="00000000-0000-4000-9000-000000000001"]')
+  await expect(note).toHaveCSS("transform", "matrix(1, 0, 0, 1, 100, 220)")
+  const droppedNote = await drag("Notes")
+  expect(droppedNote.x).toBeGreaterThan(150)
+  await expect.poll(async () => (await state()).positions[0]).toEqual(droppedNote)
+  const droppedBudget = await drag("Program Budget Template")
+  expect(droppedBudget.x).toBeGreaterThan(790)
+  await expect.poll(async () => (await state()).positions[1]).toEqual(droppedBudget)
+  // Align the note to the left of the budget. Release five pixels off the
+  // gutter and check the snapped position after release and reload.
+  const budget = page.locator('.react-flow__node[data-id="00000000-0000-4000-9000-000000000002"]')
+  const a = (await note.boundingBox())!
+  const b = (await budget.boundingBox())!
+  const handle = (await note.getByRole("heading", { name: "Notes" }).boundingBox())!
+  const dx = b.x - a.width - 16 - a.x + 5
+  await page.mouse.move(handle.x + 5, handle.y + 5)
+  await page.mouse.down()
+  await page.mouse.move(handle.x + 5 + dx, handle.y + 5 + b.y - a.y + 3, { steps: 8 })
+  const preview = page.locator("[data-workspace-magnetic-preview]")
+  await expect(preview).toHaveCount(0)
+  const before = (await state()).positions[0]
+  await page.mouse.up()
+  await expect.poll(async () => (await state()).positions[0]).not.toEqual(before)
+  const saved = (await state()).positions
+  await page.reload()
+  await page.addStyleTag({ content: css })
+  await page.addScriptTag({ type: "module", content: script })
+  await show.click()
+  await expect.poll(async () => (await state()).positions).toEqual(saved)
 })

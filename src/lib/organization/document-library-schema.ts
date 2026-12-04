@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { emailRecipientsSchema } from "@/lib/roadmap/email-recipients"
 import { DOCUMENTS } from "./core-document-definitions"
 
 const documentSchema = z.object({ name: z.string(), path: z.string(), size: z.number().nullable().optional(), mime: z.string().nullable().optional(), updatedAt: z.string().nullable().optional() })
@@ -15,10 +16,14 @@ export const profileDocumentLibrarySchema = z.object({
   })),
   policyProgramOptions: z.array(optionSchema), policyPeopleOptions: z.array(optionSchema),
   roadmapSections: z.array(z.object({
+    particleKind: z.literal("email").optional(),
+    emailRecipients: emailRecipientsSchema.optional(),
     id: z.string(), title: z.string(), subtitle: z.string(), slug: z.string(), status: statusSchema,
+    budgetRows: z.array(z.object({ category: z.string(), description: z.string(), costType: z.string(), unit: z.string(), units: z.string(), costPerUnit: z.string(), totalCost: z.string() })).optional(),
     content: z.string().optional(), hasContent: z.boolean().optional(), lastUpdated: z.string().nullable(), isPublic: z.boolean(),
     documentSource: z.enum(["editor", "google_drive"]).optional(),
     driveSource: z.object({ provider: z.literal("google_drive"), fileId: z.string(), name: z.string(), webViewLink: z.string() }).nullable().optional(),
   })),
+  viewerAvatar: z.string().optional(),
   publicSlug: z.string().nullable(),
 })

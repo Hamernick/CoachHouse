@@ -166,6 +166,14 @@ describe("Gmail reviewed service and recovery", () => {
     mocks.provider.listMailMessages.mockImplementation(async () => { connection.revision = "changed"; return { messages: [] } })
     await expect(searchMail(actor, "in:inbox")).rejects.toThrow("connection_changed")
   })
+  it("binds mailbox history and its access token to the same connection after an account switch", async () => {
+    const original = structuredClone(connection)
+    connection = { ...connection, email: "replacement@example.org", subject: "replacement", revision: "rev2" }
+    mocks.store.getMailConnection.mockResolvedValueOnce(original)
+    await expect(mailSummary(actor)).rejects.toThrow("connection_changed")
+    expect(mocks.token).toHaveBeenCalledWith(original)
+    expect(mocks.store.listMailRecords).not.toHaveBeenCalled()
+  })
   it.each(["draft", "approved", "dispatching", "unknown", "accepted", "sent"] as const)("denies recovery of %s before loading private content when provider authority is revoked", async state => {
     record.state = state
     mocks.token.mockRejectedValue(new GoogleMailError("reconnect_required", 409))

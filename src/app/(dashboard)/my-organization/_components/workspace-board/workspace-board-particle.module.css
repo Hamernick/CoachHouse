@@ -1,0 +1,104 @@
+/* The preset includes the caption. Only the card body scrolls when the content exceeds it. */
+.preset,
+.preset > [data-slot="tabs"],
+.preset [data-workspace-card] {
+  height: 100%;
+  min-height: 0;
+}
+
+.preset [data-workspace-card] {
+  max-width: none;
+}
+
+.preset [data-workspace-card] > [data-workspace-node-part="body"],
+.preset [data-workspace-card] [data-slot="frame-panel-content"] {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.preset [data-workspace-card="organization-overview"] > [data-workspace-node-part="body"] > div {
+  min-height: 100%;
+}
+
+.preset[data-canvas-preset="medium"] [data-organization-banner] {
+  max-height: 24px;
+}
+
+.preset[data-canvas-preset="medium"] [data-organization-identity] {
+  padding: 2px 10px 4px;
+}
+
+.preset[data-canvas-preset="medium"] [data-organization-logo] {
+  top: -16px;
+  left: auto;
+  inset-inline-start: 10px;
+  width: 36px;
+  height: 36px;
+}
+
+.preset[data-canvas-preset="medium"] [data-organization-identity] h3 {
+  padding-inline-start: 44px;
+  margin-block-end: 2px;
+  font-size: 18px;
+  line-height: 21px;
+}
+
+.preset[data-canvas-preset="medium"] [data-organization-identity] p {
+  font-size: 13px;
+  line-height: 16px;
+}
+
+.preset [data-workspace-node-part="footer"] {
+  flex-shrink: 0;
+}
+
+.preset [data-workspace-card="fiscal-sponsorship"] [data-workspace-node-part="body"] {
+  overflow-wrap: anywhere;
+}
+
+/* The body scrolls the application list together with its status and retry action. */
+.preset [data-workspace-card="fiscal-sponsorship"] ul {
+  max-height: none;
+  overflow: visible;
+}
+
+.preset [data-workspace-task-controls] {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.preset [data-workspace-task-controls] > [role="tablist"] {
+  flex-shrink: 0;
+}
+
+.preset [data-workspace-task-controls] > :not([role="tablist"]),
+.preset [data-workspace-task-controls] [role="combobox"] {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.preset [data-workspace-task-list] {
+  overscroll-behavior: contain;
+}
+
+/* A landscape resource places its visual beside the same title, details, and Open action. */
+.preset:is([data-canvas-preset="medium"], [data-canvas-preset="extra_large"]) .resource {
+  display: grid;
+  grid-template-columns: 26% minmax(0, 1fr);
+  height: auto;
+}
+
+.preset:is([data-canvas-preset="medium"], [data-canvas-preset="extra_large"]) .resource > :first-child {
+  grid-row: span 2;
+}
+
+.preset:is([data-canvas-preset="medium"], [data-canvas-preset="extra_large"]) .resource > :first-child > div {
+  height: 100%;
+  aspect-ratio: auto;
+}
+
+.preset[data-canvas-preset="large"] .resource > :first-child > div {
+  max-height: 116px;
+}

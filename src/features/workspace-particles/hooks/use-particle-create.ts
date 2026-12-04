@@ -23,6 +23,10 @@ export function useParticleCreate({ add, dirty, getCurrentGraph, flow }: {
     const graph = getCurrentGraph()
     if (!graph) return Promise.resolve(false)
     const particle = prepared ?? createParticle(type, { id: crypto.randomUUID(), workspaceId: graph.workspaceId, title, now: new Date().toISOString() })
+    // Objectives are Work records. Creating one never places it on the canvas.
+    if (particle.type === "objective") {
+      return add(type, title, particle.position, { ...particle, canvasHidden: true, canvasPinned: false }, { inspect: false })
+    }
     const position = placement?.position ?? (placement?.fromChat
       ? placeParticleBesideChat(flow.current, graph, particle, placement.fromWork)
       : particleCreationPosition(graph, particle, undefined, particlePlacementMeasurements(flow.current)))

@@ -9,8 +9,8 @@ import { aiRunProposal } from "../lib"
 import type { AiDocumentTarget } from "../types"
 
 export async function quoteWorkspaceAi(target: AiDocumentTarget) {
-  const config = workspaceAiConfig()
   const actor = await loadAiDocument(target)
+  const config = workspaceAiConfig(actor.organizationId)
   const account = await readAiAccount(actor.organizationId,actor.userId)
   if (!account.enabled) throw new Error("AI assistance is not enabled for this organization.")
   return { maximumCredits: config.maxCredits, tariffVersion: config.tariff.version, account }
@@ -37,8 +37,8 @@ export async function cancelWorkspaceAi(id: string,target: AiDocumentTarget) {
 }
 
 export async function quoteWorkspaceAiSelection() {
-  const config = workspaceAiConfig()
   const actor = await resolveAiSelectionActor()
+  const config = workspaceAiConfig(actor.organizationId)
   const account = await readAiAccount(actor.organizationId, actor.userId)
   if (!account.enabled) throw new Error("AI assistance is not enabled for this organization.")
   return { maximumCredits: config.maxCredits, tariffVersion: config.tariff.version, account,

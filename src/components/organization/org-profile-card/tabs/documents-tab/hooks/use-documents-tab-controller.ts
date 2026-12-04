@@ -12,11 +12,13 @@ type UseDocumentsTabControllerArgs = Pick<
   | "policyProgramOptions"
   | "policyPeopleOptions"
   | "roadmapSections"
-> & { library: ProfileDocumentLibrary }
+> & { aliases?: Record<string, string>; library: ProfileDocumentLibrary; refreshFiles: () => void }
 
 export function useDocumentsTabController({
+  aliases,
   userId,
   library,
+  refreshFiles,
   policyProgramOptions,
   policyPeopleOptions,
   roadmapSections,
@@ -51,6 +53,7 @@ export function useDocumentsTabController({
     activeFilters,
     categoryOptions,
     clearFilters,
+    allRows,
     filteredRows,
     handleSortColumnChange,
     handleSortDirectionChange,
@@ -64,6 +67,7 @@ export function useDocumentsTabController({
     toggleSortColumn,
     updated30dEnabled,
   } = useDocumentsIndex({
+    aliases,
     documentsState,
     policiesState,
     policyProgramOptions,
@@ -102,7 +106,7 @@ export function useDocumentsTabController({
   })
 
   const refreshAfter = <Args extends unknown[]>(action: (...args: Args) => Promise<void>) => async (...args: Args) => {
-    try { await action(...args) } finally { library.refresh() }
+    try { await action(...args) } finally { library.refresh(); refreshFiles() }
   }
 
   return {
@@ -117,6 +121,7 @@ export function useDocumentsTabController({
     downloadingKind,
     downloadingPolicyDocumentId,
     downloadPolicyDocument,
+    allRows,
     filteredRows,
     handleDelete: refreshAfter(handleDelete),
     handleDownload,

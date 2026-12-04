@@ -15,13 +15,12 @@ import type { ParticleGraph } from "../types"
 import type { ParticleNodeData } from "../components/particle-node"
 import { useParticleExpansion } from "./use-particle-expansion"
 import { hasParticleMembership } from "../lib/particle-membership-responsibility"
-import { withParticleAssignmentBounds } from "../lib/particle-assignment-geometry"
 import { toast } from "@/lib/toast"
-import { particleFamilyDimensions, PARTICLE_SIZE_SUPPORT } from "../lib/particle-size"
+import { particlePlacementBounds } from "../lib/particle-creation-placement"
 import { useParticleWalkthrough } from "./use-particle-walkthrough"
 import type { ParticleSelectionOptions } from "../lib/particle-selection-options"
 import { readWorkspaceFocusViewport } from "@/lib/workspace-canvas/focus-viewport"
-import { interruptWorkspaceCamera } from "@/lib/workspace-canvas/camera-intent"
+import { captureWorkspaceCameraIntent, interruptWorkspaceCamera } from "@/lib/workspace-canvas/camera-intent"
 
 export function useParticleSelection({
   graph, formOutcomes,
@@ -50,11 +49,11 @@ export function useParticleSelection({
   const currentGraph = useRef(graph)
   currentGraph.current = graph
   const focusFrame = useRef<number | null>(null)
-  const cancelReturnFocus = useCallback(() => {
+  const cancelPendingFocus = useCallback(() => {
     if (focusFrame.current !== null) window.cancelAnimationFrame(focusFrame.current)
     focusFrame.current = null
   }, [])
-  useEffect(() => cancelReturnFocus, [cancelReturnFocus, graph?.workspaceId])
+  useEffect(() => cancelPendingFocus, [cancelPendingFocus, graph?.workspaceId])
   const [calendarEntryRequest, setCalendarEntryRequest] = useState<{
     id: string
     key: number
@@ -68,7 +67,7 @@ export function useParticleSelection({
         return false
       if (id === null && selectedId === null) {
         collapseExpansion.current(false)
-        cancelReturnFocus()
+        cancelPendingFocus()
         if (flow && flow.current) interruptWorkspaceCamera(flow.current)
         return true
       }
@@ -85,7 +84,7 @@ export function useParticleSelection({
       )
         return false
       collapseExpansion.current(false)
-      cancelReturnFocus()
+      cancelPendingFocus()
       if (flow && flow.current) interruptWorkspaceCamera(flow.current)
       selectParticle(id)
       if (nextView === "share" && id) {
@@ -124,36 +123,51 @@ export function useParticleSelection({
       }
       return true
     },
-    [selectParticle, selectedId, graph, dirty, setNodes, getSelectedIds, cancelReturnFocus, flow]
+    [selectParticle, selectedId, graph, dirty, setNodes, getSelectedIds, cancelPendingFocus, flow]
   )
   const expansion = useParticleExpansion({ graph, flow, select })
   collapseExpansion.current = expansion.collapse
-  const focusCanvas = useCallback((id: string) => {
+  const focusCanvas = useCallback((id: string, ignoredOccluder?: Element) => {
     if (!flow) return false
     const particle = graph?.particles.find(item => item.id === id)
     const canvas = flow.current
     if (!particle || particle.canvasHidden || !canvas) return false
     const animation = {
-      duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 380,
+      duration: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 320,
       ease: (t: number) => t * t * (3 - 2 * t),
       interpolate: "linear" as const,
     }
     const node = canvas.getNode(id)
     // Direct viewport movement also works with controlled/virtualized nodes;
     // fitView queues a node update which may never flush on this canvas.
-    const fallback = withParticleAssignmentBounds(particle, particleFamilyDimensions(particle, particle.size ?? PARTICLE_SIZE_SUPPORT[particle.type].defaultSize), hasParticleMembership(graph, particle.id))
+    const fallback = particlePlacementBounds(particle, hasParticleMembership(graph, particle.id))
     const internal = canvas.getInternalNode?.(id)
     const width = internal?.measured?.width ?? node?.measured?.width ?? node?.width ?? fallback.width
     const height = internal?.measured?.height ?? node?.measured?.height ?? node?.height ?? fallback.height
     const position = internal?.internals.positionAbsolute ?? node?.position ?? particle.position
-    const viewport = readWorkspaceFocusViewport({ ...position, width, height })
+    const viewport = readWorkspaceFocusViewport({ ...position, width, height }, ignoredOccluder)
     // A measured, fully obscured card gets a read-only preview in the existing
     // focused surface. Missing DOM measurements retain offscreen navigation.
     if (viewport === null) return select(id, { view: "preview" })
     if (!select(null, { restoreFocus: false })) return false
-    setNodes(current => current.map(node => ({ ...node, selected: node.id === id })))
-    if (viewport) void canvas.setViewport(viewport, animation)
-    else void canvas.setCenter(position.x + width / 2, position.y + height / 2, { zoom: 1, ...animation })
+    setNodes(current => current.map(node => {
+      const selected = node.id === id
+      return Boolean(node.selected) === selected ? node : { ...node, selected }
+    }))
+    if (!viewport) {
+      void canvas.setCenter(position.x + width / 2, position.y + height / 2, { zoom: 1, ...animation })
+    } else if (animation.duration === 0) {
+      void canvas.setViewport(viewport, animation)
+    } else {
+      const cameraIsCurrent = captureWorkspaceCameraIntent(canvas)
+      // Give the selection and any closing panel a paint before starting the camera clock.
+      focusFrame.current = window.requestAnimationFrame(() => {
+        focusFrame.current = window.requestAnimationFrame(() => {
+          focusFrame.current = null
+          if (cameraIsCurrent() && flow.current === canvas) void canvas.setViewport(viewport, animation)
+        })
+      })
+    }
     return true
   }, [graph, flow, select, setNodes])
   const walkthrough = useParticleWalkthrough({ graph, formOutcomes, selectedId, dirty, flow, select, focusCanvas, setNodes, getSelectedIds,
@@ -165,8 +179,8 @@ export function useParticleSelection({
     if (accepted && id && id !== activeWalkthroughId) cancelWalkthrough()
     return accepted
   }, [select, activeWalkthroughId, cancelWalkthrough])
-  const focusDirect = useCallback((id: string) => {
-    const accepted = focusCanvas(id)
+  const focusDirect = useCallback((id: string, ignoredOccluder?: Element) => {
+    const accepted = focusCanvas(id, ignoredOccluder)
     if (accepted) cancelWalkthrough()
     return accepted
   }, [focusCanvas, cancelWalkthrough])

@@ -1,3 +1,4 @@
+import type { CanvasResizeDisplacement } from "@/lib/workspace-canvas/resize-displacement"
 import type { Json } from "@/lib/supabase"
 
 import type { WorkspaceCanvasTutorialStepId } from "@/features/workspace-canvas-tutorial"
@@ -17,6 +18,7 @@ export type WorkspaceNodeState = {
   x: number
   y: number
   size: WorkspaceCardSize
+  resizeReturn?: CanvasResizeDisplacement
   positionMode?: WorkspaceNodePositionMode
 }
 
@@ -66,6 +68,7 @@ export type WorkspaceBoardForwardCompatibilityState = {
 }
 
 export type WorkspaceBoardState = {
+  dashboardLayout?: import("./workspace-dashboard-layout").DashboardLayout
   workspaceCanvasId?: string
   /** Opaque on the board boundary; decode through workspace-particles before use. */
   particleGraph?: Json

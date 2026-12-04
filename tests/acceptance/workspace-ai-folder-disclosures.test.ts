@@ -3,7 +3,7 @@ import { ID, WORKSPACE, graph, particle } from "./fixtures/particle-fixtures"
 const mocks=vi.hoisted(()=>({rpc:vi.fn(),admin:vi.fn(),read:vi.fn(),actor:vi.fn()}))
 vi.mock("@/lib/auth/request-context",()=>({resolveAuthenticatedAppContext:mocks.actor}))
 vi.mock("@/lib/supabase/admin",()=>({createSupabaseAdminClient:mocks.admin}))
-vi.mock("@/features/ai-credits",()=>({readAiRun:mocks.read}))
+vi.mock("@/features/ai-credits",async original=>({...(await original<object>()),readAiRun:mocks.read}))
 vi.mock("@/lib/organization/document-storage-access",()=>({resolveOrganizationDocumentStorageAccess:async()=>({hasStorageAccess:true})}))
 import { retainedParticleFiles } from "@/lib/organization/particle-ai-origins"
 import { filterWorkspaceAiSourceIds } from "@/lib/organization/workspace-ai-source-context"
@@ -376,4 +376,31 @@ it("fails closed on invalid workspace responses and batches without caching elig
  mocks.rpc.mockResolvedValueOnce({ data: { fileIds: ids.slice(0, 500), sectionIds: [] }, error: null })
   .mockResolvedValueOnce({ data: null, error: { message: "private" } })
  await expect(filterWorkspaceAiSourceIds(ids, "file", ID(90), scope)).rejects.toThrow("could not be verified")
+})
+
+it("discloses unconfirmed delivery only for a readable managed start with an explicit unknown receipt", async () => {
+  const run = {
+    id: entry.id, status: "running", proposal: null, charged_credits: null, cancel_requested_at: null,
+    provider_response_id: null,
+    target: { ...target, kind: "particle_research", userId: context.user.id, runtime: "managed_chat",
+      conversation: { id: entry.id, parentId: null, turn: 1, draftRevision: 0 } },
+    conversation_messages: [{ id: entry.id + ":user", role: "user", parts: [{ type: "text", text: "Saved prompt" }] }],
+    usage: { managed: {
+      dispatch: { input: { kind: "start" } },
+      binding: { rootTurnId: null, receipts: { input: { transport: "unknown", providerSessionId: null, rootTurnId: null, providerRequestId: "private" } } },
+    } },
+  }
+  const active = { ...entry, status: run.status }
+  mocks.read.mockResolvedValue(run)
+  const turn = await readConversationHistoryTurn(context, active)
+  expect(turn).toMatchObject({ deliveryState: "unconfirmed", prompt: "Saved prompt", unavailable: false })
+  expect(JSON.stringify(turn)).not.toContain("private")
+  for (const changes of [{ provider_response_id: "bound" }, { status: "canceled" }, { usage: null },
+    { target: { ...run.target, runtime: undefined } }]) {
+    mocks.read.mockResolvedValue({ ...run, ...changes })
+    expect(await readConversationHistoryTurn(context, active)).not.toHaveProperty("deliveryState")
+  }
+  mocks.read.mockResolvedValue(run)
+  mocks.rpc.mockResolvedValue({ data: { deleted: true }, error: null })
+  await expect(readConversationHistoryTurn(context, active)).rejects.toMatchObject({ code: "verification_unavailable" })
 })

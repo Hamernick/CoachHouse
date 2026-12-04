@@ -1,23 +1,20 @@
 import { useParticleDirtyState } from "@/features/workspace-particles/hooks/use-particle-dirty-state"
 import { particleAssignmentCardSize, withParticleAssignmentBounds } from "@/features/workspace-particles/lib/particle-assignment-geometry"
-import { particleExpansionFits } from "@/features/workspace-particles/lib/particle-expansion"
+import { particleExpansionFits, particleExpandedDimensions } from "@/features/workspace-particles/lib/particle-expansion"
 import {
   reconcileParticleNode,
-  particleResizeChanges,
 } from "@/features/workspace-particles/lib/particle-node-state"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { useParticleResize } from "@/features/workspace-particles/hooks/use-particle-resize"
+import { useParticleResize, type ParticleGroupResize } from "@/features/workspace-particles/hooks/use-particle-resize"
 import { ParticleChecklist } from "@/features/workspace-particles/components/particle-preview"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   PARTICLE_SIZES,
   PARTICLE_SIZE_NAMES,
   particleFamilyDimensions,
-  particleResizeDimensions,
   nearestParticleSize,
   particleSizeStyle,
-  particleSizeTokens,
   resolveParticleResize,
 } from "@/features/workspace-particles/lib/particle-size"
 import { createImageParticle } from "@/features/workspace-particles/lib/particle-image"
@@ -46,105 +43,36 @@ describe("Particle size families", () => {
         NOW
       )
       if (photo.type !== "activity") throw new Error("Invalid image fixture")
-      let previousWidth = 0
       for (const size of PARTICLE_SIZE_NAMES) {
-        const dimensions = particleFamilyDimensions(photo, size)
-        // Subtract the title strip and borders: the image area has no spare space.
-        expect((dimensions.width - 2) / (dimensions.height - 38)).toBeCloseTo(
-          width / height
-        )
-        expect(dimensions.width).toBeGreaterThan(previousWidth)
-        expect(particleSizeStyle({ ...photo, size }, 280)).toEqual(dimensions)
-        expect(
-          nearestParticleSize(dimensions, PARTICLE_SIZE_NAMES, photo)
-        ).toBe(size)
-        previousWidth = dimensions.width
+        const { width: expectedWidth, height: expectedHeight } = PARTICLE_SIZES[size]
+        const footprint = { width: expectedWidth, height: expectedHeight }
+        expect(particleFamilyDimensions(photo, size)).toEqual(footprint)
+        expect(particleSizeStyle({ ...photo, size }, 280)).toEqual(footprint)
+        expect(nearestParticleSize(footprint, PARTICLE_SIZE_NAMES)).toBe(size)
       }
-      const start = particleFamilyDimensions(photo, "large")
-      expect(
-        resolveParticleResize(
-          start,
-          { ...start, width: start.width + 2 },
-          PARTICLE_SIZE_NAMES,
-          photo
-        )
-      ).toBeNull()
+      expect(photo.data.widget).toMatchObject({ width, height })
       delete photo.size
       photo.width = 333
-      expect(particleSizeStyle(photo, 280)).toEqual({
-        width: 333,
-        height: (331 * height) / width + 38,
-      })
+      expect(particleSizeStyle(photo, 280)).toEqual({ width: 338, height: 354 })
     }
   })
-  it("keeps photo geometry during native resize without touching measurements or other cards", () => {
-    const photo = createImageParticle(
-      WORKSPACE,
-      "Photo",
-      { kind: "image", fileId: ID(50), width: 1600, height: 900, alt: "" },
-      { x: 100, y: 200 },
-      ID(1),
-      NOW
-    )
-    const other = { ...make(), id: ID(2) }
-    const dimensions = { width: 650, height: 400 }
-    const changes = particleResizeChanges(
-      [
-        {
-          type: "dimensions",
-          id: photo.id,
-          dimensions,
-          setAttributes: "width",
-          resizing: true,
-        },
-        {
-          type: "dimensions",
-          id: other.id,
-          dimensions,
-          setAttributes: true,
-          resizing: true,
-        },
-        { type: "dimensions", id: photo.id, dimensions },
-      ],
-      new Map([
-        [photo.id, photo],
-        [other.id, other],
-      ])
-    )
-    expect(changes[0]).toMatchObject({
-      dimensions: { width: 650, height: 402.5 + 52 },
-      setAttributes: true,
-    })
-    expect(changes[1]).toMatchObject({ dimensions })
-    expect(changes[2]).toEqual({ type: "dimensions", id: photo.id, dimensions })
-    expect(particleResizeDimensions(other, dimensions)).toBe(dimensions)
-    expect(
-      resolveParticleResize(
-        particleFamilyDimensions(photo, "large"),
-        particleFamilyDimensions(photo, "extra_large"),
-        PARTICLE_SIZE_NAMES,
-        photo
-      )
-    ).toBe("extra_large")
-    expect(photo.size).toBe("large")
-    expect(photo.position).toEqual({ x: 100, y: 200 })
+  it("distinguishes Medium and Large photos at the same width using the dragged height", () => {
+    expect(resolveParticleResize(PARTICLE_SIZES.medium, PARTICLE_SIZES.large, PARTICLE_SIZE_NAMES)).toBe("large")
+    expect(resolveParticleResize(PARTICLE_SIZES.large, PARTICLE_SIZES.medium, PARTICLE_SIZE_NAMES)).toBe("medium")
   })
-  it("derives dimensions from one grid contract", () => {
-    expect(PARTICLE_SIZES.extra_large).toMatchObject({
-      width: 816,
-      height: 400,
-    })
-    expect(PARTICLE_SIZES.medium).toMatchObject({ width: 400, height: 192 })
-    expect(particleSizeTokens({ cell: 100, gap: 10 }).large).toMatchObject({
-      width: 210,
-      height: 210,
+  it("matches the 393 × 852 iPhone and 834 × 1194 iPad device references", () => {
+    expect(PARTICLE_SIZES).toMatchObject({
+      small: { width: 158, height: 158 },
+      medium: { width: 338, height: 158 },
+      large: { width: 338, height: 354 },
+      extra_large: { width: 628, height: 300 },
     })
   })
   it("ignores accidental movement and chooses only supported presets", () => {
     expect(
       resolveParticleResize(
-        { width: 400, height: 192 },
-        { width: 408, height: 200 },
+        { width: 338, height: 158 },
+        { width: 346, height: 166 },
         ["medium", "large"]
       )
     ).toBeNull()
@@ -153,11 +81,19 @@ describe("Particle size families", () => {
     ).toBe("medium")
     expect(
       resolveParticleResize(
-        { width: 400, height: 192 },
+        { width: 338, height: 158 },
         { width: 390, height: 380 },
         ["medium", "large"]
       )
     ).toBe("large")
+  })
+  it("snaps the first deliberate drag from a registered preset, while preserving legacy freeform starts", () => {
+    const from = PARTICLE_SIZES.medium
+    const down = { width: from.width, height: from.height + 26 }
+    const left = { width: from.width - 26, height: from.height }
+    expect(resolveParticleResize(from, down, PARTICLE_SIZE_NAMES)).toBe("large")
+    expect(resolveParticleResize(from, left, PARTICLE_SIZE_NAMES)).toBe("small")
+    expect(resolveParticleResize({ width: 368, height: from.height }, { width: 368, height: down.height }, PARTICLE_SIZE_NAMES)).toBe("medium")
   })
   it("keeps legacy width and auto-height until explicit resizing", () => {
     const legacy = make()
@@ -232,12 +168,13 @@ describe("Particle size families", () => {
 
 afterEach(() => vi.unstubAllGlobals())
 describe("Resize session", () => {
-  function controller(options: { dirty?: boolean; save?: boolean; objective?: boolean } = {}) {
+  function controller(options: { dirty?: boolean; save?: boolean; objective?: boolean; group?: ParticleGroupResize } = {}) {
     let current = graph([options.objective ? createParticle("objective", { id: ID(1), workspaceId: WORKSPACE, now: NOW }) : make()])
     const action = vi.fn(
       async (
         _id: string,
-        action: Parameters<typeof particleCardOperation>[1]
+        action: Parameters<typeof particleCardOperation>[1],
+        _expectedRevision: number
       ) => {
         const operation = particleCardOperation(
           current.particles[0],
@@ -263,6 +200,7 @@ describe("Resize session", () => {
         blocked: false,
         setNodes: vi.fn(),
         action,
+        groupResize: { current: options.group ?? null },
       })
       return null
     }
@@ -283,38 +221,69 @@ describe("Resize session", () => {
   }
   it("keeps intermediate dimensions local and commits once on release", async () => {
     const { control, action, current } = controller()
-    expect(control.begin(ID(1), { width: 400, height: 192 })).toBe(true)
+    expect(control.begin(ID(1), { width: 338, height: 158 })).toBe(true)
     control.preview(ID(1), { width: 410, height: 310 })
     control.preview(ID(1), { width: 400, height: 390 })
     expect(action).not.toHaveBeenCalled()
     await control.finish(ID(1), { width: 400, height: 390 })
-    expect(action).toHaveBeenCalledExactlyOnceWith(ID(1), "family_large")
+    expect(action).toHaveBeenCalledExactlyOnceWith(ID(1), "family_large", 0)
     expect(current().particles[0].size).toBe("large")
   })
   it("excludes the assignment rail when choosing a persisted size family", async () => {
     const { control, action, current } = controller({ objective: true })
-    expect(control.begin(ID(1), { width: 400, height: 244 })).toBe(true)
-    await control.finish(ID(1), { width: 400, height: 300 })
+    expect(control.begin(ID(1), { width: 338, height: 174 })).toBe(true)
+    await control.finish(ID(1), { width: 338, height: 220 })
     expect(action).not.toHaveBeenCalled()
     expect(current().particles[0].size).toBe("medium")
-    expect(control.begin(ID(1), { width: 400, height: 244 })).toBe(true)
-    await control.finish(ID(1), { width: 400, height: 452 })
-    expect(action).toHaveBeenCalledExactlyOnceWith(ID(1), "family_large")
+    expect(control.begin(ID(1), { width: 338, height: 174 })).toBe(true)
+    await control.finish(ID(1), { width: 400, height: 416 })
+    expect(action).toHaveBeenCalledExactlyOnceWith(ID(1), "family_large", 0)
   })
   it("preserves saved size on cancellation, conflict and failed save", async () => {
     for (const mode of ["cancel", "conflict", "failed"] as const) {
       const state = controller({ save: mode !== "failed" })
-      state.control.begin(ID(1), { width: 400, height: 192 })
+      state.control.begin(ID(1), { width: 338, height: 158 })
       if (mode === "conflict") state.conflict()
       await state.control.finish(
         ID(1),
-        { width: 400, height: 400 },
+        { width: 338, height: 354 },
         mode === "cancel"
       )
       expect(state.current().particles[0].size).toBe("medium")
       if (mode !== "failed") expect(state.action).not.toHaveBeenCalled()
     }
   })
+  it("projects a group once per chosen size and clears on cancellation", async () => {
+    const group = { preview: vi.fn(), clear: vi.fn(), commit: vi.fn() }
+    const { control, action } = controller({ group })
+    expect(control.begin(ID(1), { width: 338, height: 158 })).toBe(true)
+    control.preview(ID(1), { width: 400, height: 330 })
+    control.preview(ID(1), { width: 400, height: 390 })
+    expect(group.preview).toHaveBeenCalledExactlyOnceWith(ID(1), "large")
+    expect(action).not.toHaveBeenCalled()
+
+    control.preview(ID(1), { width: 338, height: 158 })
+    expect(group.clear).toHaveBeenCalledTimes(1)
+    control.preview(ID(1), { width: 400, height: 390 })
+    await control.finish(ID(1), { width: 400, height: 390 }, true)
+    expect(group.clear).toHaveBeenCalledTimes(2)
+    expect(action).not.toHaveBeenCalled()
+    expect(group.commit).not.toHaveBeenCalled()
+  })
+
+  it("keeps the group preview until its resize operation settles", async () => {
+    const group = { preview: vi.fn(), clear: vi.fn(), commit: vi.fn() }
+    const { control, action } = controller({ group })
+    action.mockResolvedValueOnce(false)
+    expect(control.begin(ID(1), { width: 338, height: 158 })).toBe(true)
+    const saving = control.finish(ID(1), { width: 400, height: 390 })
+    expect(group.preview).toHaveBeenCalledExactlyOnceWith(ID(1), "large")
+    expect(action).toHaveBeenCalledExactlyOnceWith(ID(1), "family_large", 0)
+    expect(group.clear).not.toHaveBeenCalled()
+    await saving
+    expect(group.clear).toHaveBeenCalledExactlyOnceWith()
+  })
+
   it("blocks resize while an inspector has unsaved changes", () => {
     expect(
       controller({ dirty: true }).control.begin(ID(1), {
@@ -356,10 +325,10 @@ describe("Size adapter", () => {
       data: { particle, editable: true, onOpen: vi.fn(), onEdit: vi.fn() },
     })
     const fixed = adapt(make())
-    expect([fixed.initialWidth, fixed.initialHeight]).toEqual([400, 192 + 52])
+    expect([fixed.initialWidth, fixed.initialHeight]).toEqual([338, 158 + 16])
     expect(fixed.handles).toEqual([
-      { id: "in", type: "target", position: "left", x: 0, y: 96, width: 0, height: 0 },
-      { id: "out", type: "source", position: "right", x: 400, y: 96, width: 0, height: 0 },
+      { id: "in", type: "target", position: "left", x: 0, y: 79, width: 0, height: 0 },
+      { id: "out", type: "source", position: "right", x: 338, y: 79, width: 0, height: 0 },
     ])
     const legacy = make()
     delete legacy.size
@@ -384,7 +353,7 @@ describe("Size adapter", () => {
       keepPosition: false,
       data: { particle, editable: true, onOpen: vi.fn(), onEdit: vi.fn() },
     })
-    expect(node.style).toEqual({ width: 400, height: 192 + 52 })
+    expect(node.style).toEqual({ width: 338, height: 158 + 16 })
     expect(node.position).toEqual({ x: 155, y: 287 })
     const during = reconcileParticleNode({
       old: { ...node, width: 430, height: 305 },
@@ -406,6 +375,19 @@ describe("Personal in-place inspection", () => {
   const target = { x: 60, y: 200, width: 560, height: 400 }
   const frame = { x: 0, y: 0, width: 1400, height: 1000 }
   const viewport = { x: 0, y: 0, zoom: 1 }
+  it("uses each registered kind’s largest canvas preset for in-place inspection", () => {
+    const activity = make()
+    const form = particleSchema.parse({ ...activity, data: { ...activity.data, widget: { kind: "form", definition: { questions: [] } } } })
+    const people = createParticle("people", { id: ID(2), workspaceId: WORKSPACE, now: NOW })
+    const person = particleSchema.parse({ ...people, data: { ...people.data, presentation: "person", personIds: [ID(3)] } })
+    const largeForm = particleSchema.parse({ ...form, size: "large" })
+    const node = reconcileParticleNode({
+      particle: largeForm, selectedId: null, movable: true, resizing: false, keepPosition: false,
+      data: { particle: largeForm, editable: false, expanded: true, onOpen: vi.fn(), onEdit: vi.fn() },
+    })
+    expect(node.style).toMatchObject({ width: 628, height: 300 })
+    expect(particleExpandedDimensions(person)).toEqual({ width: 338, height: 354 })
+  })
   it("fits at the original anchor without moving the camera", () => {
     expect(particleExpansionFits(target, [{ ...target, x: 740 }], viewport, frame, [])).toBe(true)
   })
@@ -420,13 +402,13 @@ describe("Personal in-place inspection", () => {
     const snapshot = JSON.stringify(original)
     const options = { particle: original, selectedId: null, movable: true, resizing: false, keepPosition: false, data: { particle: original, editable: false, expanded: true, onOpen: vi.fn(), onEdit: vi.fn() } }
     const expanded = reconcileParticleNode(options)
-    expect(expanded.style).toEqual({ width: 560, height: 400 + 52 })
+    expect(expanded.style).toEqual({ width: 560, height: 400 + 16 })
     expect(expanded.position).toEqual(original.position)
     expect(JSON.stringify(original)).toBe(snapshot)
     const updated = { ...original, position: { x: 900, y: 500 }, revision: original.revision + 1 }
     const collapsed = reconcileParticleNode({ ...options, old: expanded, particle: updated, data: { ...options.data, particle: updated, expanded: false } })
     expect(collapsed.position).toEqual(updated.position)
-    expect(collapsed.style).toEqual({ width: 400, height: 192 + 52 })
+    expect(collapsed.style).toEqual({ width: 338, height: 158 + 16 })
   })
 })
 
@@ -438,17 +420,17 @@ describe("Objective assignment bounds", () => {
     const card = particleFamilyDimensions(objective, objective.size!)
     const data = { particle: objective, editable: true, onOpen: vi.fn(), onEdit: vi.fn() }
     const node = reconcileParticleNode({ particle: objective, data, selectedId: null, movable: true, resizing: false, keepPosition: false })
-    expect(node.initialHeight).toBe(card.height + 52)
+    expect(node.initialHeight).toBe(card.height + 16)
     expect(node.handles![0].y).toBe(card.height / 2)
     expect(node.position).toEqual(objective.position)
     expect(particleAssignmentCardSize(objective, { width: card.width, height: node.initialHeight! })).toEqual(card)
     expect(withParticleAssignmentBounds(objective, card)).toEqual(node.style)
     const expanded = reconcileParticleNode({ particle: objective, data: { ...data, expanded: true }, selectedId: null, movable: true, resizing: false, keepPosition: false })
-    expect(expanded.style).toEqual({ width: 560, height: 452 })
+    expect(expanded.style).toEqual({ width: 560, height: 416 })
     // A neighbor clear of the shell still intersects the external touch rail.
     const neighbor = { x: 60, y: 625, width: 200, height: 100 }
     expect(particleExpansionFits({ x: 60, y: 200, width: 560, height: 400 }, [neighbor], { x: 0, y: 0, zoom: 1 }, { x: 0, y: 0, width: 1200, height: 1000 }, [])).toBe(true)
-    expect(particleExpansionFits({ x: 60, y: 200, width: 560, height: 452 }, [neighbor], { x: 0, y: 0, zoom: 1 }, { x: 0, y: 0, width: 1200, height: 1000 }, [])).toBe(false)
+    expect(particleExpansionFits({ x: 60, y: 200, width: 560, height: 416 }, [neighbor], { x: 0, y: 0, zoom: 1 }, { x: 0, y: 0, width: 1200, height: 1000 }, [])).toBe(false)
     expect(JSON.stringify(objective)).toBe(before)
   })
 })
@@ -467,4 +449,12 @@ it("keeps assignment and inspector drafts in the same guard without clearing eac
   expect(state.dirty.current).toBe(true)
   state.setDirty(false)
   expect(state.dirty.current).toBe(false)
+})
+
+it("uses the same footprint for a saved document image before its preview loads", () => {
+  const base = make()
+  if (base.type !== "activity") throw new Error("Missing activity")
+  const photo = { ...base, data: { ...base.data, widget: { kind: "document" as const, format: "image" as const, fileId: ID(2), name: "Portrait", size: 1024 } } }
+  expect(particleFamilyDimensions(photo, "medium")).toEqual({ width: 338, height: 158 })
+  expect(particleSizeStyle({ ...photo, size: undefined }, 280)).toEqual({ width: 338, height: 354 })
 })

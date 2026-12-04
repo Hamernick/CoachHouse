@@ -30,6 +30,7 @@ export function WorkspaceBoardNodeCardShell({
   headerMeta,
   headerAction,
   hideSubtitle = false,
+  hideTitle = false,
   size,
   presentationMode,
   fullHref,
@@ -37,6 +38,7 @@ export function WorkspaceBoardNodeCardShell({
   editorHref = null,
   onEditorOpen,
   menuActions = [],
+  cornerActions,
   shellInsetClassName = "p-3",
   compact = false,
   shellClassName,
@@ -56,6 +58,7 @@ export function WorkspaceBoardNodeCardShell({
   headerMeta?: ReactNode
   headerAction?: ReactNode
   hideSubtitle?: boolean
+  hideTitle?: boolean
   size: WorkspaceCardSize
   presentationMode: boolean
   fullHref: string
@@ -63,6 +66,7 @@ export function WorkspaceBoardNodeCardShell({
   editorHref?: string | null
   onEditorOpen?: () => void
   menuActions?: WorkspaceCardOverflowAction[]
+  cornerActions?: ReactNode
   shellInsetClassName?: string
   compact?: boolean
   shellClassName?: string
@@ -101,7 +105,9 @@ export function WorkspaceBoardNodeCardShell({
         shellClassName
       )}
     >
+      {cornerActions}
       <WorkspaceBoardCardHeader
+        hideTitle={hideTitle}
         title={title}
         subtitle={subtitle}
         presentationMode={presentationMode}

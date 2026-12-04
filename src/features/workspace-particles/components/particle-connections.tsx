@@ -91,20 +91,6 @@ export function ParticleConnections({
                     {hidden ? " · In drawer" : ""}
                   </p>
                 </div>
-                {edge.relationship !== "feedback" &&
-                edge.relationship !== "related_resource" ? (
-                  <Button color="secondary" size="lg"
-                    type="button"
-                    variant="ghost"
-                    className="min-h-11 rounded-xl text-xs"
-                    disabled={!editable || Boolean(hidden)}
-                    aria-label={`Insert Resource between ${source?.title} and ${target?.title}`}
-                    onClick={() => void actions.insert(edge.id, edge.revision)}
-
-                  >
-                    Insert Resource
-                  </Button>
-                ) : null}
                 <Button color="secondary" size="lg"
                   type="button"
                   variant="ghost"

@@ -22,8 +22,12 @@ test("streams a Markdown reply and quotes its selection into a saved follow-up",
   await page.route("**/__fixture/quote", route => route.fulfill({ json: {
     maximumCredits: 0, tariffVersion: "managed-stream-fixture", billingMode: "staging_allowance",
   } }))
-  await page.route("**/__fixture/conversation", route => {
+  let historyReads = 0
+  let resumeHistory!: () => void
+  const historyGate = new Promise<void>(resolve => { resumeHistory = resolve })
+  await page.route("**/__fixture/conversation", async route => {
     const { rootId } = route.request().postDataJSON()
+    if (rootId && turns.length === 1 && ++historyReads === 2) await historyGate
     const entries = turns.length ? [turns[turns.length - 1]] : []
     return route.fulfill({ json: rootId ? { entries, turns: turns.filter(turn => turn.rootId === rootId) } : { entries } })
   })
@@ -43,6 +47,7 @@ test("streams a Markdown reply and quotes its selection into a saved follow-up",
     const localFetch = window.fetch.bind(window)
     window.fetch = async (url, options) => {
       if (String(url) !== "/api/workspace-ai/chatkit") return localFetch(url, options)
+      const listeners = new AbortController()
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           const frame = (event: Event) => {
@@ -53,8 +58,9 @@ test("streams a Markdown reply and quotes its selection into a saved follow-up",
               controller.close()
             }
           }
-          window.addEventListener("fixture:reply-frame", frame)
+          window.addEventListener("fixture:reply-frame", frame, {signal: listeners.signal})
         },
+        cancel() { listeners.abort() },
       })
       await localFetch("/__fixture/held-managed-request", options)
       return new Response(stream, { headers: { "Content-Type": "text/event-stream" } })
@@ -69,7 +75,8 @@ test("streams a Markdown reply and quotes its selection into a saved follow-up",
         id: "document:volunteer-workshop", kind: "workspace", title: sourceTitle, href: sourceHref,
         revision: when, checkedAt: when,
       }] : [] })
-    await deliver({ type: "thread.item.done", item: { id: id + ":assistant", content: [{ text }] } }, true)
+    // The saved item is final even if a proxy keeps the SSE connection open.
+    await deliver({ type: "thread.item.done", item: { id: id + ":assistant", content: [{ text }] } }, index !== 0)
   }
 
   await page.goto("/managed-chat-history.html?staging-quote&chat=managed&staff")
@@ -81,7 +88,7 @@ test("streams a Markdown reply and quotes its selection into a saved follow-up",
   await input.press("Enter")
   await expect.poll(() => sends.length).toBe(1)
   expect(sends[0]).toMatchObject({ prompt: question, type: "threads.create" })
-  await expect(waiting).toContainText("Thinking…")
+  await expect(waiting).toContainText("Waiting for a reply…")
   await expect(waiting.locator("svg")).toHaveCSS("animation-name", "none")
   expect(await waiting.evaluate(el => el.getAnimations({ subtree: true }).filter(a => a.playState === "running").length)).toBe(0)
   await deliver({ type: "progress_update", text: "Reading the workshop brief" })
@@ -98,6 +105,10 @@ test("streams a Markdown reply and quotes its selection into a saved follow-up",
   await deliver({ type: "client_effect", name: "interrupted_reply", data: { run: sends[0].id, delta: " at noon.", proof: "b".repeat(64) } })
   await expect(page.getByText("Meet in the Juniper Room at noon.", { exact: true })).toBeVisible()
   await settle(0, summary)
+  await expect.poll(() => historyReads).toBeGreaterThanOrEqual(2)
+  await expect(transcript.getByText(question, { exact: true })).toHaveCount(1)
+  await expect(page.getByText("Meet in the Juniper Room at noon.", { exact: true })).toBeVisible()
+  resumeHistory()
 
   const citation = transcript.getByRole("button", { name: "Source details: " + sourceTitle })
   await expect(citation).toBeVisible()
@@ -161,4 +172,58 @@ test("streams a Markdown reply and quotes its selection into a saved follow-up",
     .toHaveAttribute("href", sourceHref)
   expect(sends).toHaveLength(2)
   expect(errors).toEqual([])
+})
+
+test("native-only managed chat offers the native document and keeps linked Drive out of the selected input", async ({ page }) => {
+  const native = { id: "document:orientation", revision: "native-1", title: "Orientation briefing", group: "Documents", sourceKind: "native_document", available: true }
+  const drive = { id: "document:linked-orientation", revision: "linked-1", title: "Linked Drive briefing", group: "Documents", detail: "Externally linked source", available: true }
+  let submissions = 0
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort())
+  await page.route("**/__fixture/quote", route => route.fulfill({ json: {
+    maximumCredits: 0, tariffVersion: "native-only-fixture", billingMode: "staging_allowance",
+    nativeContext: { sourceKind: "native_document", maximumSources: 1, maximumCharacters: 6000 },
+  } }))
+  await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [] } }))
+  await page.route("**/__fixture/composer-context", route => route.fulfill({ json: { items: [native, drive], unavailable: [] } }))
+  await page.route("**/__fixture/composer-context-check", route => route.fulfill({ json: [{ id: native.id, revision: native.revision }] }))
+  await page.route("**/api/workspace-ai/chatkit", async route => {
+    const input = route.request().postDataJSON().params.input.content
+    expect(input).toEqual(expect.arrayContaining([expect.objectContaining({ id: native.id })]))
+    expect(JSON.stringify(input)).not.toContain(drive.id)
+    submissions++
+    return route.fulfill({ status: 503, json: { error: "End of controlled dispatch." } })
+  })
+  await page.goto("/managed-chat-history.html?staff&staging-quote&chat=managed")
+  const field = page.getByRole("textbox", { name: "Message", exact: true })
+  await field.fill("Use @")
+  await expect(page.getByRole("option", { name: native.title })).toBeVisible()
+  await expect(page.getByRole("option", { name: drive.title })).toHaveCount(0)
+  await field.press("Enter")
+  await expect(field).toHaveValue(/Orientation briefing/)
+  await field.press("Enter")
+  await expect.poll(() => submissions).toBe(1)
+})
+
+test("the worksheet report quote submits only the member-selected placement with explicit report fields",async ({page}) => {
+  const id = "particle:a845d8ec-a0b6-4587-97a7-14ae8be3abc1"
+  const prompt = "Show budget vs actual for 2026-12 in USD grouped by Program (budget=budget, actual=actual, currency=currency, period=period)."
+  let submitted = 0
+  await page.route("**/*",route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort())
+  await page.route("**/__fixture/quote",route => route.fulfill({json:{billingMode:"staging_allowance",maximumCredits:0,tariffVersion:"managed-plain-chat-staging-v1",provider:"OpenAI",model:"gpt-6.1-sol",worksheetReport:true}}))
+  await page.route("**/__fixture/conversation",route => route.fulfill({json:{entries:[]}}))
+  await page.route("**/__fixture/worksheet-report-sources",route => route.fulfill({json:{items:[{id,title:"Program finance",revision:"1",group:"Particles",sourceKind:"native_worksheet",available:true}],unavailable:[]}}))
+  await page.route("**/api/workspace-ai/chatkit",route => {
+    const input = route.request().postDataJSON().params.input
+    expect(input.content.filter((item: {type:string}) => item.type === "input_tag")).toEqual([{type:"input_tag",id,data:{revision:"1"}}])
+    expect(input.content.filter((item: {type:string}) => item.type === "input_text").map((item:{text:string}) => item.text).join("").trim()).toBe(prompt)
+    expect(input).not.toHaveProperty("worksheetSelection")
+    submitted++
+    return route.fulfill({status:409,json:{error:"End of composer verification."}})
+  })
+  await page.goto("/managed-chat-history.html?staff&staging-quote&chat=managed")
+  const field = page.getByRole("textbox",{name:"Message",exact:true})
+  await field.fill(prompt + " @")
+  await page.getByRole("option",{name:"Program finance"}).click()
+  await field.press("Enter")
+  await expect.poll(() => submitted).toBe(1)
 })

@@ -4,6 +4,7 @@ import { resolveAuthenticatedAppContext } from "@/lib/auth/request-context"
 import { canViewWorkspaceFinance } from "@/lib/workspace/workspace-finance-access"
 
 import { normalizeWorkspaceFinanceInput } from "../lib"
+import { formatSignedRecordCents } from "../lib/record-amount"
 import type { WorkspaceFinanceRecordInput } from "../types"
 import { loadOrganizationFinanceEngagementEvents } from "./engagement-events"
 import { loadOrganizationFinanceRecords } from "./records"
@@ -100,7 +101,7 @@ function formatReportAmount(record: WorkspaceFinanceRecordInput) {
   const signedCents =
     record.direction === "out" ? -record.amountCents : record.amountCents
   return {
-    amount: (signedCents / 100).toFixed(2),
+    amount: formatSignedRecordCents(signedCents),
     amountCents: String(signedCents),
   }
 }
@@ -299,6 +300,9 @@ async function loadReportRecords({
   }
 
   assertCompleteFinanceReportRead(programsResult)
+  if (records.some(record => record.amountCents != null && !Number.isSafeInteger(record.amountCents))) {
+    throw new Error("Finance report contains an amount outside exact integer precision.")
+  }
   const normalized = normalizeWorkspaceFinanceInput({
     programs: programsResult.data ?? [],
     records: [...records, ...engagementEvents],

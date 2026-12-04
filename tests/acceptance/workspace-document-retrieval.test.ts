@@ -259,7 +259,7 @@ describe.skipIf(!port)("real PostgreSQL/pgvector through the current knowledge/a
   const result=await tools.execute("search_workspace",{query:"food",kinds:["document"],documentMode:"keyword"})
   expect(result.results).toHaveLength(1)
   expect(JSON.stringify(result)).toContain("4200")
-  expect(result).toMatchObject({note:expect.stringContaining("keyword document search: up to 5 qualified native sources")})
+  expect(result).toMatchObject({note:expect.stringContaining("keyword document search: up to 5 explicitly qualified sources")})
   expect(tools.sources.get(budget.id)?.evidence?.location?.start).toBe(0)
   expect(embed).not.toHaveBeenCalled()
   records=records.map(record=>record.id===budget.id?{...record,content:"The current food budget is 6200 dollars.",revision:"r2"}:record)
@@ -359,6 +359,50 @@ describe.skipIf(!port)("real PostgreSQL/pgvector through the current knowledge/a
   const tools=createKnowledgeTools(context,undefined,adapter)
   expect(await tools.execute("search_workspace",{query:"food",kinds:["document"]})).toMatchObject({results:[],unavailableKinds:["document"]})
   expect(tools.sources.size).toBe(0)
+ })
+ it("ranks accepted plan summaries and qualified private text/CSV using the same actor-scoped index", async () => {
+  const { planKnowledgeRecords } = await import("@/features/workspace-ai/server/knowledge-context-records")
+  const objective = particle(1,"objective"), member = particle(2)
+  if (objective.type !== "objective") throw new Error("Objective fixture required")
+  member.title = "Never send member detail"
+  objective.data.planning = { plans:[{id:ID(50),revision:1,title:"Seasonal plan",summary:"Distribute groceries to neighbors",particleIds:[member.id]}],proposals:[] }
+  const [plan] = planKnowledgeRecords({...context, graph:graph([objective,member])})
+  const csv = {...pantry,id:`file:${dbId(41)}`,file:{format:"csv" as const,size:76},title:"Ledger",content:"File metadata",contentAvailable:false}
+  const markdown = {...csv,id:`file:${dbId(42)}`,file:{format:"md" as const,size:68},title:"Field notes"}
+  records = [plan,csv,markdown]
+  mocks.load.mockImplementation(async (kind,_query,id) => records.filter(row => row.kind === kind && (!id || id === row.id)))
+  const bodies: Record<string,string> = {[csv.id]:"category,cents\ngroceries,4200",[markdown.id]:"Purchase groceries each week."}
+  mocks.file.mockImplementation(async (_,record) => bodies[record.id] ? {...record,content:bodies[record.id],contentAvailable:true} : record)
+  const adapter = retrieval({qualifiedSourceIds:new Set(records.map(row => row.id))})
+  const owner = createKnowledgeTools(context,undefined,adapter)
+  const result = await owner.execute("search_workspace",{query:"food",kinds:["particle","document"]})
+  expect(result).toMatchObject({unavailableKinds:[]})
+  for (const record of records) expect(owner.sources.get(record.id)).toMatchObject({revision:record.revision,evidence:{coverage:"excerpt"}})
+  const sent = embed.mock.calls.flatMap(([batch]) => [...batch])
+  expect(sent).toContain("Distribute groceries to neighbors")
+  expect(sent).toContain("groceries,4200")
+  expect(sent).toContain(bodies[markdown.id])
+  expect(sent.join(" ")).not.toMatch(/Never send member detail|Seasonal plan|File metadata/)
+  expect(sql("select count(distinct source_id) from public.workspace_document_chunks;")).toBe("3")
+  bodies[csv.id] = "category,cents\ngroceries,8400"
+  expect(await owner.revalidate()).toBe(false)
+  records = records.filter(row => row.id !== markdown.id)
+  const fresh = createKnowledgeTools(context,undefined,adapter)
+  expect(JSON.stringify(await fresh.execute("search_workspace",{query:"food",kinds:["document","particle"]}))).toContain("8400")
+  expect(fresh.sources.has(markdown.id)).toBe(false)
+  expect(sql("select count(distinct source_id) from public.workspace_document_chunks;")).toBe("2")
+  records = records.filter(row => row.id !== plan.id)
+  expect(await fresh.revalidate()).toBe(false)
+  const denied = createKnowledgeTools(context,undefined,adapter)
+  expect(await denied.execute("search_workspace",{query:"groceries",kinds:["particle"]})).toMatchObject({results:[],unavailableKinds:[]})
+  expect(sql("select count(*) from public.workspace_document_chunks;")).toBe("0")
+ })
+ it("rejects unqualified plan types, unrelated particles and unreadable files", () => {
+  for (const id of [`particle:${ID(1)}:proposal:${ID(2)}`, `particle:${ID(1)}`, "file:unknown", "person:private"])
+    expect(() => retrieval({qualifiedSourceIds:new Set([id])})).toThrow("qualification")
+  const id = `file:${dbId(45)}`, adapter = retrieval({qualifiedSourceIds:new Set([id])})
+  for (const file of [{format:"image" as const,size:12}, {format:"csv" as const,size:20001}, {format:"txt" as const,size:256001}])
+    expect(adapter.accepts({...pantry,id,file})).toBe(false)
  })
  it("excludes unqualified history, personal chat and Memory from ingestion",async()=>{
   records.push(doc("unknown-history","private food"),{...pantry,id:"particle:private-chat",kind:"particle"})

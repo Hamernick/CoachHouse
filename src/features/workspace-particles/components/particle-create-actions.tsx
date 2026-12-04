@@ -3,7 +3,7 @@
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
 
 import TargetIcon from "lucide-react/dist/esm/icons/target"
-import CheckSquareIcon from "lucide-react/dist/esm/icons/square-check"
+
 
 
 import { PARTICLE_CREATE_TYPES } from "../lib/particle-command"
@@ -12,7 +12,6 @@ import type { ParticleType } from "../types"
 
 const ICONS = {
   objective: TargetIcon,
-  activity: CheckSquareIcon,
 }
 export function ParticleCreateActions({
   disabled,

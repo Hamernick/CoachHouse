@@ -256,6 +256,18 @@ describe("profile and note placement sources", () => {
     expect(mocks.profile).toHaveBeenCalledTimes(source.kind === "roadmap" ? 3 : 1)
     expect(mocks.from).toHaveBeenCalledWith("organizations")
   })
+  it("places a saved email through the authenticated board action", async () => {
+    const section = { id: "chat-document-" + ID(70), title: "Friday update", content: "<p>Draft message</p>", particleKind: "email" }
+    mocks.profile.mockResolvedValue({ data: { profile: { roadmap: { sections: [section] } } }, error: null })
+    const placed = createLibraryDocumentParticle(WORKSPACE, { name: section.title, mimeType: "text/markdown",
+      particleKind: "email", source: { kind: "roadmap", sectionId: section.id } }, ID(70), NOW)
+    const result = await applyWorkspaceParticleBatchAction(put(placed))
+    if (!result.ok) throw Error(result.error)
+    expect(result.value.graph.particles.find(item => item.id === placed.id)).toMatchObject({
+      data: { widget: { particleKind: "email", source: { kind: "roadmap", sectionId: section.id } } },
+    })
+    expect(mocks.persist).toHaveBeenCalled()
+  })
   it.each([
     { kind: "upload", documentKind: "unknown" },
     { kind: "policy", id: "other-policy" },

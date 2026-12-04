@@ -3,6 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server"
 import type { ReactFlowInstance } from "@xyflow/react"
 import { useWorkspaceCanvasViewportControls } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-canvas-surface-v2-viewport-controls"
 import { beginWorkspaceCameraIntent, captureWorkspaceCameraIntent, interruptWorkspaceCamera } from "@/lib/workspace-canvas/camera-intent"
+import { PERSON_PARTICLE_DIMENSIONS } from "@/lib/workspace-canvas/particle-projection-size"
+import { viewportShowsParticle } from "@/lib/workspace-canvas/focus-viewport"
 import { prepareParticlePlacementReveal } from "@/features/workspace-particles/lib/particle-placement-viewport"
 import { particle } from "./fixtures/particle-fixtures"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -41,6 +43,15 @@ afterEach(() => {
 })
 
 describe("workspace canvas viewport command", () => {
+  it("restores a panned, zoomed workspace only when a particle is visible in the available canvas", () => {
+    const screen = { x: 250, y: 0, width: 750, height: 600 }
+    const team = { x: -2600, y: 100, width: 252, height: 180 }
+    expect(viewportShowsParticle({ x: 0, y: 0, zoom: 0.5 }, screen, team)).toBe(false)
+    expect(viewportShowsParticle({ x: 1400, y: 0, zoom: 0.5 }, screen, team)).toBe(false)
+    expect(viewportShowsParticle({ x: 1500, y: 0, zoom: 0.5 }, screen, team)).toBe(true)
+    expect(viewportShowsParticle({ x: 1600, y: 600, zoom: 0.5 }, screen, team)).toBe(false)
+  })
+
   it("reveals an unmeasured offscreen person above the drawer", () => {
     const setViewport = vi.fn()
     const fitView = vi.fn()
@@ -50,8 +61,8 @@ describe("workspace canvas viewport command", () => {
       { width: 1000, height: 320 }
     )
     const [viewport, options] = setViewport.mock.calls[0]
-    expect((5000 + 122) * viewport.zoom + viewport.x).toBeCloseTo(500)
-    expect((-2000 + 32) * viewport.zoom + viewport.y).toBeCloseTo(160)
+    expect((5000 + PERSON_PARTICLE_DIMENSIONS.width / 2) * viewport.zoom + viewport.x).toBeCloseTo(500)
+    expect((-2000 + PERSON_PARTICLE_DIMENSIONS.height / 2) * viewport.zoom + viewport.y).toBeCloseTo(160)
     expect(options.duration).toBe(260)
     expect(fitView).not.toHaveBeenCalled()
   })

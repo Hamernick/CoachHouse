@@ -1,4 +1,5 @@
 "use server"
+import { recentChatTitle } from "./lib/recent-chat-title"
 import { assertResearchCanvasAccess } from "./server/research-canvas-access"
 import { nextConversationTarget } from "./server/conversation-target"
 import { newObjectiveTargetSchema } from "./research-types"
@@ -11,28 +12,34 @@ import { readConversationHistoryTurn } from "./server/conversation-history"
 
 export async function getWorkspaceConversation(target: unknown, rootId: string | null = null, beforeTurn?: number, beforeChat?: ConversationListCursor) {
   try {
-    const context = await loadResearchContext(newObjectiveTargetSchema.parse(target), false)
+    const context = await loadResearchContext(newObjectiveTargetSchema.parse(target), false, { includeDataViewSources: false })
     if (rootId === null) {
       const { entries, nextChat } = await recentConversationPage(context, beforeChat)
       const recent = await Promise.all(entries.map(async entry => {
         try {
           const turn = await readConversationHistoryTurn(context, entry)
-          return { ...entry, target: turn.target, title: entry.customTitle ?? turn.savedPlan?.title ?? turn.title }
+          let title = entry.customTitle ?? turn.savedPlan?.title ?? null
+          if (!title) {
+            const opening = entry.id === entry.rootId ? turn : await readConversationHistoryTurn(context, {
+              ...entry, id: entry.rootId, turn: 1,
+            })
+            title = recentChatTitle(opening)
+          }
+          return { ...entry, target: turn.target, title }
         } catch { return { ...entry, customTitle: null, title: null } }
       }))
       await assertResearchCanvasAccess(context)
       return { entries: recent, nextChat }
     }
     const entries = await conversationEntries(context, rootId, beforeTurn)
-    const turns: ResearchConversationTurn[] = []
-    for (const entry of entries) {
+    const turns = await Promise.all(entries.map(async (entry): Promise<ResearchConversationTurn> => {
       try {
-        turns.push(await readConversationHistoryTurn(context, entry))
+        return await readConversationHistoryTurn(context, entry)
       } catch {
         // Do not reveal cached prose when its authorization or sources changed.
-        turns.push({ ...entry, customTitle: null, prompt: "", title: null, summary: null, applied: false, unavailable: true })
+        return { ...entry, customTitle: null, prompt: "", title: null, summary: null, applied: false, unavailable: true }
       }
-    }
+    }))
     // Recheck once after assembling the page, including unavailable turns.
     await assertResearchCanvasAccess(context)
     const visibleEntries = entries.map((entry, index) => turns[index].unavailable ? { ...entry, customTitle: null, title: null } : entry)

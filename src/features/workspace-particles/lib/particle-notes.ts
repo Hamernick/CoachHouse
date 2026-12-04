@@ -1,3 +1,4 @@
+import { graphKindSizeSupport } from "./particle-size"
 import { notePreview } from "@/lib/modules/note-content"
 import { z } from "zod"
 import type { Particle } from "../types"
@@ -49,7 +50,7 @@ export function moduleNotesParticle(input: {
   if (particle.type !== "activity") throw new Error("Invalid Notes Particle.")
   return particleSchema.parse({
     ...particle,
-    size: "large",
+    size: graphKindSizeSupport("notes").defaultSize,
     data: {
       ...particle.data,
       widget: {
@@ -85,7 +86,7 @@ export function organizationNotesParticle(input: {
     throw new Error("This note belongs to another source.")
   const particle = createParticle("activity", { ...input, title: "Note" })
   if (particle.type !== "activity") throw new Error("Invalid Notes Particle.")
-  return particleSchema.parse({ ...particle, size: "large", data: { ...particle.data,
+  return particleSchema.parse({ ...particle, size: graphKindSizeSupport("notes").defaultSize, data: { ...particle.data,
     widget: { kind: "notes", source: input.source, sourceRevision: input.sourceRevision } } })
 }
 export function organizationNoteDocument(particle: Particle): NoteDocument | null {

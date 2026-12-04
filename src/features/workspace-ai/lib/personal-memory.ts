@@ -34,3 +34,10 @@ export type OrganizationMemory = z.infer<typeof organizationMemorySchema>
 export type OrganizationMemoryDependency = z.infer<typeof organizationMemoryDependencySchema>
 export type MemoryScope = "personal" | "organization"
 export type WorkspaceMemory = PersonalMemory | OrganizationMemory
+
+/** Only revisions are retained alongside the private run. */
+export const boundedMemoryRevisionsSchema = z.strictObject({
+  personal: z.number().int().positive().optional(),
+  organization: z.number().int().positive().optional(),
+}).refine(value => value.personal !== undefined || value.organization !== undefined)
+export type BoundedMemoryRevisions = z.infer<typeof boundedMemoryRevisionsSchema>

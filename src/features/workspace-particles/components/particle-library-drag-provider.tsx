@@ -32,7 +32,7 @@ type Drag = {
   rect: DOMRect
   anchor: ParticleDragPoint
   width: number
-  phase: "dragging" | "placing" | "landing"
+  phase: "dragging" | "placing" | "landing" | "returning"
 }
 type ParticleLibraryDragProviderProps = {
   children: ReactNode
@@ -40,15 +40,28 @@ type ParticleLibraryDragProviderProps = {
   scopeKey?: string
   workspaceId?: string
   enabled?: boolean
+  onPreview?: (request: ParticleLibraryDragRequest | null, point?: ParticleDragPoint) => void
   onPlace: (
     request: ParticleLibraryDragRequest,
-    position: ParticleDragPoint
+    position: ParticleDragPoint,
+    pointer?: ParticleDragPoint
   ) => Promise<boolean>
 }
+async function waitForPlacedNode(host: HTMLElement, id: string, active: () => boolean) {
+  const selector = `.react-flow__node[data-id="${CSS.escape(id)}"]`
+  const start = performance.now()
+  while (active() && performance.now() - start < 800) {
+    const node = host.querySelector<HTMLElement>(selector)
+    if (node?.getBoundingClientRect().width) return node
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  }
+  return null
+}
+
 export function ParticleLibraryDragProvider({
   children,
   canvas,
-  onPlace,
+  onPlace, onPreview,
   workspaceId,
   scopeKey,
   enabled = true,
@@ -58,8 +71,8 @@ export function ParticleLibraryDragProvider({
   const { registerDropTarget, find: findDropTarget, hover: hoverDropTarget, clearHover } = useParticleLibraryDropTargets()
   const current = useRef<Drag | null>(null)
   const scope = useMemo(() => scopeKey ? { key: scopeKey } : undefined, [scopeKey])
-  const latest = useRef({ canvas, onPlace, scope, enabled })
-  latest.current = { canvas, onPlace, scope, enabled }
+  const latest = useRef({ canvas, onPlace, onPreview, scope, enabled })
+  latest.current = { canvas, onPlace, onPreview, scope, enabled }
   const mounted = useRef(true)
   const overlay = useRef<HTMLDivElement>(null)
   const x = useMotionValue(0),
@@ -76,6 +89,7 @@ export function ParticleLibraryDragProvider({
   }, [])
   const clear = useCallback(() => {
     stop()
+    latest.current.onPreview?.(null)
     clearHover()
     const active = current.current
     if (active) active.source.style.opacity = originalOpacity.current
@@ -124,6 +138,8 @@ export function ParticleLibraryDragProvider({
     (notice?: string) => {
       const active = current.current
       if (!active || active.phase !== "dragging") return
+      active.phase = "returning"
+      latest.current.onPreview?.(null)
       stop()
       setMessage(notice ?? `${active.item.title} drag cancelled.`)
       setDrag({ ...active })
@@ -149,6 +165,7 @@ export function ParticleLibraryDragProvider({
       source: HTMLElement,
       point: ParticleDragPoint
     ) => {
+      if (current.current?.phase === "returning") clear()
       if (current.current || !latest.current.canvas) return false
       const rect = source.getBoundingClientRect()
       if (!rect.width || !rect.height) return false
@@ -184,20 +201,23 @@ export function ParticleLibraryDragProvider({
         )
       return true
     },
-    [stop, x, y, scale, rotate, opacity, tween, reduced]
+    [clear, stop, x, y, scale, rotate, opacity, tween, reduced]
   )
   const move = useCallback(
     (point: ParticleDragPoint) => {
       if (current.current?.phase !== "dragging") return
       const active = current.current
       if (!active) return
-      hoverDropTarget(document.elementFromPoint(point.x, point.y))
+      const hit = document.elementFromPoint(point.x, point.y)
+      hoverDropTarget(hit, active.item)
+      const overCanvas = hit && !findDropTarget(hit, active.item) && latest.current.canvas?.querySelector(".react-flow")?.contains(hit)
+      latest.current.onPreview?.(overCanvas ? active.item.request : null, point)
       // Motion batches DOM writes to its animation frame; no second RAF or state update.
       const origin = particleDragOrigin(point, active.anchor)
       x.set(origin.x)
       y.set(origin.y)
     },
-    [x, y, hoverDropTarget]
+    [x, y, hoverDropTarget, findDropTarget]
   )
   const drop = useCallback(
     (point: ParticleDragPoint) => {
@@ -205,10 +225,10 @@ export function ParticleLibraryDragProvider({
       const host = latest.current.canvas
       if (!active || active.phase !== "dragging" || !host) return
       const hit = document.elementFromPoint(point.x, point.y)
-      const attachmentTarget = findDropTarget(hit)
+      const attachmentTarget = findDropTarget(hit, active.item)
       if (attachmentTarget) {
         clear()
-        void Promise.resolve().then(() => attachmentTarget[1](active.item)).then(ok => {
+        void Promise.resolve().then(() => attachmentTarget[1].handler(active.item)).then(ok => {
           if (mounted.current) setMessage(ok ? `${active.item.title} attached.` : `${active.item.title} could not be attached.`)
         }).catch(() => { if (mounted.current) setMessage(`${active.item.title} could not be attached.`) })
         return
@@ -228,7 +248,7 @@ export function ParticleLibraryDragProvider({
       const id = particleLibraryDragId(active.item.request)
       const receipt = { settled: false, ok: false }
       void Promise.resolve()
-        .then(() => latest.current.onPlace(active.item.request, position))
+        .then(() => latest.current.onPlace(active.item.request, position, point))
         .catch(() => false)
         .then((ok) => {
           receipt.settled = true
@@ -257,21 +277,8 @@ export function ParticleLibraryDragProvider({
         try {
           // The existing session publishes its validated optimistic graph first.
           // Hand off immediately; server confirmation is tracked independently.
-          const start = performance.now()
-          let node: HTMLElement | null = null
-          while (
-            mounted.current &&
-            performance.now() - start < 800 &&
-            !(receipt.settled && !receipt.ok)
-          ) {
-            node = host.querySelector<HTMLElement>(
-              `.react-flow__node[data-id="${CSS.escape(id)}"]`
-            )
-            if (node && node.getBoundingClientRect().width) break
-            await new Promise<void>((resolve) =>
-              requestAnimationFrame(() => resolve())
-            )
-          }
+          const node = await waitForPlacedNode(host, id, () =>
+            mounted.current && !(receipt.settled && !receipt.ok))
           if (
             !mounted.current ||
             current.current !== active ||

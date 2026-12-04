@@ -1,8 +1,9 @@
 "use client"
 
+import { particleLibraryEntryId } from "../lib/particle-library-entry-id"
 import { ParticleButton as Button, ParticleInput as Input, ParticleAlert, ParticleEmptyMessage } from "@/components/ui/particle-ui"
 
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 
 import { ParticlePresetEditor } from "./particle-preset-editor"
 import { ParticlePresetGallery } from "./particle-preset-gallery"
@@ -21,18 +22,14 @@ import { particleRegistry } from "../lib/particle-registry"
 import {
   filterParticleLibrary,
   filterParticleLibraryTools,
-  isEmptyActivityLibraryDuplicate,
 } from "../lib/particle-library"
-import { OrganizationFormSourceEditor, sendFormCommand, type CreateFormDraft } from "@/features/organization-forms/client"
-import { formSourceDirectorySchema, parseFormSourceResult } from "@/features/organization-forms"
-import { NativeSavedViews } from "@/features/workspace-data-views"
-import { createParticle } from "../lib/particle-registry"
-import { canonicalFormWidget } from "../lib/particle-command"
+import type { CreateFormDraft } from "@/features/organization-forms/client"
 import type { Particle, ParticleType } from "../types"
 
 export function ParticleLibrary({
   particles,
   includeSavedParticles = true,
+  presetCatalog,
   tools = [],
   onPlace,
   editable,
@@ -44,11 +41,9 @@ export function ParticleLibrary({
   externalQuery,
   onAddPreset,
   onSaveForm,
-  onFormSaved,
   unconfirmedPlacement = false,
   onPlacementReview,
   images,
-  connectedParticleIds = [],
   beforeLibrary,
   focusRequestId,
   backLabel,
@@ -56,11 +51,9 @@ export function ParticleLibrary({
   beforeLibrary?: ReactNode
   focusRequestId?: number
   backLabel?: string
-  connectedParticleIds?: readonly string[]
   workspaceId?: string
   externalQuery?: string
   onSaveForm?: CreateFormDraft
-  onFormSaved?: () => Promise<boolean>
   unconfirmedPlacement?: boolean
   onPlacementReview?: () => Promise<boolean>
   onAddPreset?: (particle: Particle) => Promise<boolean>
@@ -71,6 +64,7 @@ export function ParticleLibrary({
     pending: boolean
     message: string | null
   }
+  presetCatalog?: readonly ParticlePreset[]
   includeSavedParticles?: boolean
   particles: readonly Particle[] | null
   tools?: readonly ParticleLibraryTool[]
@@ -114,12 +108,11 @@ export function ParticleLibrary({
     returnFocus.current = trigger
     setPreset(next)
   }
-  const hasActivityPreset = Boolean(workspaceId && onAddPreset && filterParticlePresets(query).some(item => item.id === "activity"))
   const records = particles && includeSavedParticles
-    ? filterParticleLibrary(particles, query).filter((particle) => particle.canvasHidden && !(hasActivityPreset && !connectedParticleIds.includes(particle.id) && isEmptyActivityLibraryDuplicate(particle)))
+    ? filterParticleLibrary(particles, query).filter((particle) => particle.canvasHidden)
     : []
   const matchingTools = filterParticleLibraryTools(tools, query).filter(
-    (tool) => !tool.visible
+    (tool) => !tool.visible || tool.drag.kind === "dashboard"
   )
   const entries: ParticleLibraryTool[] = [
     ...matchingTools,
@@ -128,6 +121,7 @@ export function ParticleLibrary({
       return {
         icon: <Icon />,
         id: particle.id,
+        libraryEntryId: particleLibraryEntryId(particle),
         title: particle.title,
         subtitle: particleRegistry[particle.type].label,
         visible: !particle.canvasHidden,
@@ -182,8 +176,6 @@ export function ParticleLibrary({
       ) : null}
     <div ref={viewport} hidden={editingPreset} inert={editingPreset} className={`min-h-0 flex-1 overflow-y-auto overscroll-contain ${editingPreset ? "hidden" : ""}`}>
       {beforeLibrary}
-      {workspaceId && onSaveForm && onAddPreset && <SavedFormLibrary key={workspaceId} workspaceId={workspaceId} particles={particles ?? []} disabled={!editable || pending} onAdd={onAddPreset} onSaved={onFormSaved} unconfirmed={unconfirmedPlacement} onReview={onPlacementReview} />}
-      {workspaceId && <div className="px-4 pb-3"><NativeSavedViews key={workspaceId} organizationId={workspaceId} /></div>}
     <section
       className="nodrag nopan nowheel flex min-h-0 flex-col gap-3 px-4 pt-1 pb-4"
       aria-label="Particles"
@@ -207,6 +199,7 @@ export function ParticleLibrary({
       ) : null}
       {workspaceId && onAddPreset && (
         <ParticlePresetGallery
+          catalog={presetCatalog}
           workspaceId={workspaceId}
           query={query}
           disabled={!editable}
@@ -241,7 +234,7 @@ export function ParticleLibrary({
           {entries.map(tile)}
         </ul>
       ) : entries.length === 0 && particles &&
-        !(workspaceId && onAddPreset && filterParticlePresets(query).length) ? (
+        !(workspaceId && onAddPreset && filterParticlePresets(query, presetCatalog).length) ? (
         <ParticleEmptyMessage className="particle-ui h-auto">
           <ParticleEmptyMessage.Title>{query.trim() ? "No matches" : particles.length || tools.length ? "No available Particles" : "No Particles yet"}</ParticleEmptyMessage.Title>
           {query.trim() || !(particles.length || tools.length) ? <ParticleEmptyMessage.Description>{query.trim() ? "Try another title or type." : "Add a Particle to start your plan."}</ParticleEmptyMessage.Description> : null}
@@ -251,59 +244,4 @@ export function ParticleLibrary({
     </div>
     </div>
   )
-}
-
-
-function SavedFormLibrary({ workspaceId, particles, disabled, onAdd, onSaved, unconfirmed, onReview }: {
-  workspaceId: string; particles: readonly Particle[]; disabled: boolean; unconfirmed: boolean; onReview?: () => Promise<boolean>
-  onAdd: (particle: Particle) => Promise<boolean>; onSaved?: () => Promise<boolean>
-}) {
-  const [directory, setDirectory] = useState<ReturnType<typeof formSourceDirectorySchema.parse> | null>(null)
-  const [editing, setEditing] = useState<string | null>(null), [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const attempt = useRef<{ formId: string; particle: Particle } | null>(null)
-  const busy = useRef(false)
-  const target = useMemo(() => ({ organizationId: workspaceId, formId: editing! }), [workspaceId, editing])
-  async function load(after?: string) {
-    if (busy.current || attempt.current) return
-    busy.current = true; setPending(true); setError(null)
-    try { setDirectory(formSourceDirectorySchema.parse(await sendFormCommand({ action: "form_source_directory", organizationId: workspaceId, ...(after ? { after } : {}) }))) }
-    catch { setDirectory(null); setError("Unable to load saved forms. Try again.") }
-    finally { busy.current = false; setPending(false) }
-  }
-  async function add(formId: string) {
-    if ((disabled && !attempt.current) || busy.current || (attempt.current && attempt.current.formId !== formId)) return
-    busy.current = true; setPending(true); setError(null)
-    try {
-      if (!attempt.current) {
-        const command = { action: "read_form_source" as const, organizationId: workspaceId, formId }
-        const source = parseFormSourceResult(command, await sendFormCommand(command))
-        const particle = createParticle("activity", { id: crypto.randomUUID(), workspaceId, title: source.title, now: new Date().toISOString() })
-        if (particle.type !== "activity") throw new Error("Invalid form")
-        particle.description = source.description
-        particle.data.widget = { kind: "form", definition: source.definition, source: { schemaVersion: 1, kind: "workspace_form", organizationId: workspaceId, id: source.formId }, sourceRevision: source.revision }
-        attempt.current = { formId, particle }
-      }
-      if (await onAdd(attempt.current.particle)) attempt.current = null
-      else setError("Placement is not confirmed. Retry the same Add.")
-    } catch { setError("Unable to add this saved form. Try again.") }
-    finally { busy.current = false; setPending(false) }
-  }
-  if (editing) return <div className="px-4 pb-3"><OrganizationFormSourceEditor target={target} formId={editing} onSaved={onSaved} onClose={() => { setEditing(null); void load() }} /></div>
-  return <section aria-label="Saved forms" className="space-y-2 px-4 pb-3">
-    <Button color="secondary" size="lg" type="button" variant="ghost" disabled={pending || Boolean(attempt.current)} onClick={() => void load()}>{directory ? "Refresh saved forms" : "Saved forms"}</Button>
-    {pending && <p role="status" className="text-muted-foreground text-sm">Loading…</p>}
-    {error && <p role="alert" className="text-sm">{error}</p>}
-    {attempt.current && !unconfirmed && onReview && <Button color="secondary" size="lg" type="button" disabled={pending} onClick={() => { void onReview().then(ok => { if (ok) { attempt.current = null; void load() } }) }}>Review saved forms</Button>}
-    {directory?.forms.length === 0 && <p className="text-muted-foreground text-sm">No saved forms available.</p>}
-    {directory?.forms.map(form => {
-      const placed = particles.some(particle => canonicalFormWidget(particle)?.source?.id === form.formId)
-      const retry = attempt.current?.formId === form.formId
-      return <div key={form.formId} className="flex flex-wrap items-center gap-2">
-        <Button color="secondary" size="lg" type="button" variant="ghost" className="min-w-0 flex-1 whitespace-normal break-words text-left" disabled={pending || Boolean(attempt.current)} onClick={() => setEditing(form.formId)}>{form.title}</Button>
-        <Button color="primary" size="lg" type="button" variant="outline" disabled={(!retry && disabled) || pending || placed || Boolean(attempt.current && !retry)} onClick={() => void add(form.formId)}>{placed ? "On this canvas" : retry ? "Retry Add" : "Add to canvas"}</Button>
-      </div>
-    })}
-    {directory?.next && <Button color="secondary" size="lg" type="button" variant="ghost" disabled={pending || Boolean(attempt.current)} onClick={() => void load(directory.next!)}>More forms</Button>}
-  </section>
 }

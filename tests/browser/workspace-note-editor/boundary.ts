@@ -5,6 +5,9 @@ import type { NoteDetail } from "@/features/workspace-particles/lib/note-editor-
 export class NoteSaveError extends Error {
   constructor(message: string, public retryable: boolean) { super(message) }
 }
+export class NoteAccessError extends NoteSaveError {
+  constructor(message = "This note is no longer available.") { super(message, false) }
+}
 type Call = { key: string; id: string; body: NoteContent | null }
 type Pending = { call: Call; resolve: (value: NoteDetail | null) => void; reject: (error: Error) => void }
 const pending: Pending[] = []

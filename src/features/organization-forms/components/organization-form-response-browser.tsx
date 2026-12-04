@@ -6,9 +6,19 @@ import { ParticleSelect as Select } from "@/components/ui/particle-ui"
 import { formVersionListSchema } from "../lib"
 import { sendFormCommand } from "../hooks/intake-client"
 import { OrganizationFormRecovery } from "./organization-form-recovery"
-import { OrganizationFormResponses } from "./organization-form-responses"
+import { OrganizationFormResponses, FormSubmissionTable } from "./organization-form-responses"
 
-export function OrganizationFormResponseBrowser({ pageId, onLockChange }: { pageId: string; onLockChange: (locked: boolean) => void }) {
+type BrowserProps = { pageId: string; placementId?: string; versionId?: string; onLockChange: (locked: boolean) => void }
+export function OrganizationFormResponseBrowser({ pageId, placementId, versionId, onLockChange }: BrowserProps) {
+  if (placementId !== undefined || versionId !== undefined) {
+    if (!placementId || !versionId) return <FormSubmissionTable />
+    return <OrganizationFormResponses key={`${pageId}:${placementId}:${versionId}`}
+      versionId={versionId} card={{ pageId, placementId }} onLockChange={onLockChange} />
+  }
+  return <PageFormResponseBrowser key={pageId} pageId={pageId} onLockChange={onLockChange} />
+}
+
+function PageFormResponseBrowser({ pageId, onLockChange }: Pick<BrowserProps, "pageId" | "onLockChange">) {
   const label = useId()
   const [data, setData] = useState<z.infer<typeof formVersionListSchema> | null>(null)
   const [selected, setSelected] = useState("")

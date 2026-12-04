@@ -1,6 +1,7 @@
 import "server-only"
 import { filterWorkspaceAiSourceIds, type WorkspaceAiSourceScope } from "./workspace-ai-source-context"
 import { z } from "zod"
+import { logger } from "@/lib/logger"
 import { resolveRoadmapSections } from "@/lib/roadmap/sections"
 import { omitDocumentProfileSections } from "@/lib/roadmap/document-profile-projection"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
@@ -32,7 +33,7 @@ export async function filterAiDocumentCopies<T extends { id: string }>(
     const parsed = sourcesSchema.safeParse(data)
     if (error || !parsed.success || parsed.data.blockedSectionIds.some(id => !batch.includes(id)) ||
       new Set(parsed.data.blockedSectionIds).size !== parsed.data.blockedSectionIds.length)
-      throw new Error("Document sources could not be verified. Try again.")
+      throw new Error("Document sources could not be verified. Try again.", { cause: error?.code || "invalid_response" })
     for (const id of parsed.data.blockedSectionIds) blocked.add(id)
   }
   return sections.filter(section => !blocked.has(section.id))
@@ -42,11 +43,17 @@ export async function filterAiDocumentCopies<T extends { id: string }>(
  * Remove both stored sections and their legacy aliases before deriving client props. */
 export async function projectReadableDocumentProfile(
   profile: Record<string, unknown>, organizationId: string, actorId: string, scope?: WorkspaceAiSourceScope,
+  unavailable: "throw" | "omit" = "throw",
 ) {
   const sections = resolveRoadmapSections(profile)
+  const copies = filterAiDocumentCopies(sections, organizationId, actorId, scope)
   const [roadmapSections, boundProfile] = await Promise.all([
-    filterAiDocumentCopies(sections, organizationId, actorId, scope),
-    projectLegacyDocumentBindings(profile, organizationId, actorId, scope),
+    unavailable === "omit" ? copies.catch((error: unknown) => {
+      const code = error instanceof Error && typeof error.cause === "string" ? error.cause : "unavailable"
+      logger.warn("workspace_document_sections_withheld", { code })
+      return []
+    }) : copies,
+    projectLegacyDocumentBindings(profile, organizationId, actorId, scope, unavailable),
   ])
   return { profile: omitDocumentProfileSections(boundProfile, sections, roadmapSections), roadmapSections }
 }

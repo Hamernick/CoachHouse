@@ -12,6 +12,12 @@ function inspectionDimensions(from: ParticleNode, to: ParticleNode) {
   return { width, height, nextWidth, nextHeight }
 }
 
+function exitingNode(node: ParticleNode): ParticleNode {
+  if (node.data.exiting) return node
+  return { ...node, selected: false, selectable: false, draggable: false, connectable: false, focusable: false,
+    data: { ...node.data, editable: false, exiting: true }, style: { ...node.style, pointerEvents: "none" } }
+}
+
 /** One motion owner updates measured node dimensions and positions, never text scale. */
 export function particleNodeTransition(previous: ParticleNode[], next: ParticleNode[], progress: number): ParticleNode[] {
   const eased = progress * progress * (3 - 2 * progress)
@@ -30,20 +36,28 @@ export function particleNodeTransition(previous: ParticleNode[], next: ParticleN
     return { ...projected, position: { x: from.position.x + (node.position.x - from.position.x) * eased, y: from.position.y + (node.position.y - from.position.y) * eased } }
   })
   if (progress >= 1) return present
-  return [...present, ...previous.filter(node => !ids.has(node.id)).map(node => ({
-    ...node, selected: false, draggable: false, connectable: false, focusable: false,
-    data: { ...node.data, editable: false, exiting: true },
-    style: { ...node.style, pointerEvents: "none" as const, opacity: Math.max(0, 1 - progress * 2) },
-  }))]
+  return [...present, ...previous.filter(node => !ids.has(node.id)).map(node => {
+    const exit = exitingNode(node)
+    return { ...exit, style: { ...exit.style, opacity: Math.max(0, 1 - progress * 2) } }
+  })]
 }
 
 export function animateParticleNodes(previous: ParticleNode[], next: ParticleNode[], setNodes: (update: ParticleNode[] | ((current: ParticleNode[]) => ParticleNode[])) => void, preserve: (id: string) => boolean, disabled = false) {
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  const changed = previous.some(node => {
-    const target = next.find(item => item.id === node.id)
-    return !target || Boolean(inspectionDimensions(node, target)) || (target.data.particle.positionMode === "managed" && !target.data.particle.locked && (node.position.x !== target.position.x || node.position.y !== target.position.y))
+  if (reduced || disabled) { setNodes(next); return }
+  const targets = new Map(next.map(node => [node.id, node]))
+  const moving = previous.some(node => {
+    const target = targets.get(node.id)
+    return target && (Boolean(inspectionDimensions(node, target)) || (target.data.particle.positionMode === "managed" && !target.data.particle.locked && (node.position.x !== target.position.x || node.position.y !== target.position.y)))
   })
-  if (reduced || disabled || !changed) { setNodes(next); return }
+  if (!moving) {
+    const exits = previous.filter(node => !targets.has(node.id)).map(exitingNode)
+    if (!exits.length) { setNodes(next); return }
+    setNodes([...next, ...exits])
+    // CSS animates just the departing cards. Keep live measurements and selection.
+    const timer = setTimeout(() => setNodes(current => current.filter(node => !node.data.exiting)), 160)
+    return () => clearTimeout(timer)
+  }
   let active = true
   setNodes(current => active ? particleNodeTransition(previous, next, 0) : current)
   let frame = 0

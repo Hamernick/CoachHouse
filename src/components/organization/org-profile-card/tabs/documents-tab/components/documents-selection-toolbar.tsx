@@ -4,6 +4,8 @@ import Trash2Icon from "lucide-react/dist/esm/icons/trash-2"
 import { Button } from "@/components/ui/button"
 
 type DocumentsSelectionToolbarProps = {
+  onClear: () => void
+  onOpenFolder?: () => void
   count: number
   canDelete: boolean
   canDownload: boolean
@@ -13,6 +15,7 @@ type DocumentsSelectionToolbarProps = {
 }
 
 export function DocumentsSelectionToolbar({
+  onClear, onOpenFolder,
   count,
   canDelete,
   canDownload,
@@ -22,10 +25,11 @@ export function DocumentsSelectionToolbar({
 }: DocumentsSelectionToolbarProps) {
   return (
     <div
-      className="mb-4 flex min-h-11 flex-wrap items-center gap-2"
+      className="col-span-full flex min-h-11 flex-wrap items-center gap-2"
       role="toolbar"
       aria-label="Selected document actions"
     >
+      {onOpenFolder && <Button type="button" variant="outline" size="sm" onClick={onOpenFolder}>Open folder</Button>}
       <Button
         type="button"
         variant="outline"
@@ -50,6 +54,7 @@ export function DocumentsSelectionToolbar({
         <Trash2Icon className="size-4" aria-hidden />
         Delete
       </Button>
+      <Button variant="ghost" size="sm" onClick={onClear} disabled={pending}>Clear selection</Button>
       <span
         className="text-muted-foreground ml-auto text-sm tabular-nums"
         aria-live="polite"

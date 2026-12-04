@@ -147,6 +147,7 @@ test("explicit Stop uses the signed partial and reloads its saved result without
   await expect(editor).toHaveValue("")
   await expect(editor).toBeFocused()
   await page.reload()
+  await expect(page.getByText("Stopped · partial reply")).toBeVisible()
   await expect(page.getByText("Work so far", { exact: true })).toBeVisible()
   expect(await page.evaluate(() => sessionStorage.getItem("fixture-starts"))).toBe("1")
 })
@@ -170,12 +171,39 @@ test("an interrupted turn reopens its later durable receipt without dispatching 
   await editor.press("Enter")
   await expect.poll(() => sends).toBe(1)
   await expect(page.getByRole("button", { name: "Check saved chat" })).toHaveCount(0)
-  await expect(editor).toHaveValue(prompt)
+  await expect(page.getByRole("button", { name: "Retry message" })).toBeVisible()
+  await expect(editor).toHaveValue("")
+  await expect(editor).not.toBeEditable()
   known = true
   await expect(page.getByText("Recovered reply", { exact: true })).toBeVisible({ timeout: 12000 })
   await expect(editor).toHaveValue("")
   expect(sends).toBe(1)
   expect(stops).toBe(0)
+})
+
+test("retrying an interrupted plain message uses the original run ID after reload", async ({ page }) => {
+  const ids: string[] = []
+  await page.route("**/__fixture/conversation", route => route.fulfill({ json: { entries: [], turns: [] } }))
+  await page.route("**/__fixture/quote", route => route.fulfill({ json: { maximumCredits: 1, tariffVersion: "fixture-v1" } }))
+  await page.route("**/api/workspace-ai/chatkit", route => {
+    const run = route.request().headers()["x-chat-run"]
+    ids.push(run)
+    const event = ids.length === 1 ? { type: "error" } :
+      { type: "client_effect", name: "admission_denied", data: { run, reason: "managed_profile_changed" } }
+    return route.fulfill({ contentType: "text/event-stream", body: "data: " + JSON.stringify(event) + "\n\n" })
+  })
+  await page.goto("/?revisions&new-objective&staging-quote&chat=managed")
+  const editor = page.getByRole("textbox", { name: "Message" })
+  await editor.fill("Draft me an email please")
+  await editor.press("Enter")
+  const retry = page.getByRole("button", { name: "Retry message" })
+  await expect(retry).toBeVisible()
+  await page.reload()
+  await expect(editor).toHaveValue("")
+  await retry.click()
+  await expect(editor).toHaveValue("Draft me an email please")
+  await expect(editor).toBeEditable()
+  expect(ids).toEqual([ids[0], ids[0]])
 })
 
 test("literal prose survives, while selected context requires current source authority after reload", async ({ page }) => {

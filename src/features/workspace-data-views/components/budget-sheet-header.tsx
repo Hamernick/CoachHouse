@@ -11,20 +11,20 @@ export const maxBudgetColumnWidth = 640
 const clamp = (value: number) => Math.max(minBudgetColumnWidth, Math.min(maxBudgetColumnWidth, Math.round(value)))
 
 type HeaderProps = {
-  column: BudgetSheetColumn; width?: number; letter: string; busy?: boolean; placeholder: boolean; selected: boolean
+  column: BudgetSheetColumn; sort?: "asc" | "desc"; width?: number; letter: string; busy?: boolean; placeholder: boolean; selected: boolean
   onHeaderChange: BudgetSheetProps["onHeaderChange"]; onBlankHeader?: (label: string) => boolean | Promise<boolean>
   buttonProps?: ComponentProps<"button">
   resize?: (width: number) => void; preview: (width: number | null) => void
 }
 
-export function BudgetSheetHeader({ column, width, letter, busy, placeholder, onHeaderChange, onBlankHeader, buttonProps,
+export function BudgetSheetHeader({ column, sort, width, letter, busy, placeholder, onHeaderChange, onBlankHeader, buttonProps,
   selected, resize, preview }: HeaderProps) {
   const [name, setName] = useState<string | null>(null)
   const drag = useRef<{ id: number; x: number; width: number; scale: number } | null>(null)
   const measure = (handle: HTMLElement) => handle.closest("th")!.offsetWidth
   const visibleName = !placeholder && column.label !== letter
   const label = column.label || letter
-  return <TableHead data-budget-column={column.key} scope="col" aria-label={label} style={{ textAlign: column.type === "number" ? "right" : "left" }} data-selected={selected || undefined}
+  return <TableHead data-budget-column={column.key} scope="col" aria-sort={sort === "asc" ? "ascending" : sort === "desc" ? "descending" : undefined} aria-label={label} style={{ textAlign: column.type === "number" ? "right" : "left" }} data-selected={selected || undefined}
     className="relative h-8 border-r border-b border-border bg-muted px-1 text-xs font-semibold last:border-r-0 data-[selected=true]:bg-accent">
     <div className={`flex items-center gap-0.5 ${visibleName ? "" : "justify-center"}`}>
       {buttonProps ? <Button type="button" variant="ghost" size="sm" {...buttonProps}
