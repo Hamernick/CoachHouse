@@ -7,6 +7,7 @@ const config = [
       "dist-snapshots/**",
       "build/**",
       ".next/**",
+      ".tmp/**",
       "deprecated/**",
       "**/*.d.ts",
     ],

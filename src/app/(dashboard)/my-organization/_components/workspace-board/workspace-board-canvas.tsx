@@ -48,6 +48,21 @@ import type {
   WorkspaceTrackerState,
 } from "./workspace-board-types"
 
+function hydrateVisibleBoard(boardState: WorkspaceBoardState, initialFocusCardId?: WorkspaceCardId | null) {
+  const resolvedBoardState = reduceWorkspaceBoardVisibility(boardState, {
+    type: "hydrate_legacy_visibility",
+  })
+
+  return initialFocusCardId
+    ? {
+        ...resolvedBoardState,
+        hiddenCardIds: resolvedBoardState.hiddenCardIds.filter(
+          (cardId) => cardId !== initialFocusCardId
+        ),
+      }
+    : resolvedBoardState
+}
+
 export function WorkspaceBoardCanvas({
   initialFocusCardId = null,
   seed,
@@ -62,22 +77,10 @@ export function WorkspaceBoardCanvas({
   financeInput: WorkspaceFinanceInput
 }) {
   const presentationMode = seed.presentationMode
-  const hydratedSeedBoardState = useMemo(() => {
-    const reducedBoardState = reduceWorkspaceBoardVisibility(seed.boardState, {
-      type: "hydrate_legacy_visibility",
-    })
-    // The action guide uses real editors and leaves authored canvas positions intact.
-    const resolvedBoardState = reducedBoardState
-
-    return initialFocusCardId
-      ? {
-          ...resolvedBoardState,
-          hiddenCardIds: resolvedBoardState.hiddenCardIds.filter(
-            (cardId) => cardId !== initialFocusCardId
-          ),
-        }
-      : resolvedBoardState
-  }, [initialFocusCardId, seed.boardState])
+  const hydratedSeedBoardState = useMemo(
+    () => hydrateVisibleBoard(seed.boardState, initialFocusCardId),
+    [initialFocusCardId, seed.boardState]
+  )
   const [boardState, setBoardState] = useState<WorkspaceBoardState>(
     hydratedSeedBoardState
   )

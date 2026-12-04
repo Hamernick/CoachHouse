@@ -96,6 +96,10 @@ function useAppShellNavUser(user: AppShellProps["user"]) {
   )
 }
 
+function isOrganizationPath(pathname: string | null) {
+  return ["/organization", "/workspace", "/my-organization"].some(prefix => pathname?.startsWith(prefix))
+}
+
 export function AppShellInner({
   workspaceCanvas,
   children,
@@ -186,11 +190,7 @@ export function AppShellInner({
     Boolean(hasActiveSubscription || showAccelerator || isAdmin)
   const resolvedHasElectiveAccess =
     hasElectiveAccess ?? resolvedHasAcceleratorAccess
-  const isOrganizationRoute = Boolean(
-    pathname?.startsWith("/organization") ||
-    pathname?.startsWith("/workspace") ||
-    pathname?.startsWith("/my-organization")
-  )
+  const isOrganizationRoute = isOrganizationPath(pathname)
   const hasOrganizationEditorParams = Boolean(
     searchParams.get("view") === "editor" ||
     searchParams.get("tab") ||

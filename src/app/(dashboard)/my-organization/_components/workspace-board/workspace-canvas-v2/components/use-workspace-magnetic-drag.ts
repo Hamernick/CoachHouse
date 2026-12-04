@@ -63,6 +63,16 @@ function isWithinSourceGroup(drag: Drag) {
     point.y >= bounds.y && point.y <= bounds.y + bounds.height)
 }
 
+function updateFileDropTarget(drag: Drag, event: Parameters<OnNodeDrag>[0]) {
+  const fileTarget = drag.fileId && findCanvasFileDrop(drag.canvas, event, drag.fileId) || undefined
+  if (drag.fileTarget !== fileTarget) {
+    drag.fileTarget?.removeAttribute("data-library-drag-over")
+    drag.fileTarget = fileTarget
+    fileTarget?.setAttribute("data-library-drag-over", "true")
+  }
+  return fileTarget
+}
+
 export function useWorkspaceMagneticDrag({
   nodes, flow, enabled, frame, arrangement, commitInsertion, onParticleDragStart, onNodesChange, onNodeDragStop, onSelectionDragStop,
 }: Inputs) {
@@ -303,12 +313,7 @@ export function useWorkspaceMagneticDrag({
   function trackTargets(drag: Drag, event: Parameters<OnNodeDrag>[0]) {
     const point = "changedTouches" in event ? event.changedTouches[0] : event
     if (point) drag.pointer = flow.current?.screenToFlowPosition({ x: point.clientX, y: point.clientY })
-    const fileTarget = drag.fileId && findCanvasFileDrop(drag.canvas, event, drag.fileId) || undefined
-    if (drag.fileTarget !== fileTarget) {
-      drag.fileTarget?.removeAttribute("data-library-drag-over")
-      drag.fileTarget = fileTarget
-      fileTarget?.setAttribute("data-library-drag-over", "true")
-    }
+    const fileTarget = updateFileDropTarget(drag, event)
     if (fileTarget || particleBodyOf(drag.raw[0]) === "dashboardDocument") { drag.hover?.clear(); return }
     const pointer = drag.pointer
     const overPeer = pointer && drag.sourcePeers?.some(box => pointer.x >= box.x && pointer.x <= box.x + box.width &&

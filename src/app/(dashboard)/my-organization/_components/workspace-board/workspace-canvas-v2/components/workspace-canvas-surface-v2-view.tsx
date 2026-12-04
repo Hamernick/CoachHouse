@@ -9,7 +9,7 @@ import { placeManagedBudgetTable } from "../../../../_lib/workspace-budget-table
 
 import { useWorkspaceTutorialRestartAccountMenuAction } from "./use-workspace-tutorial-restart-account-menu-action"
 import { useSearchParams } from "next/navigation"
-import { useCallback, useMemo, useRef, useState, type DragEvent } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import {
   Background,
   BackgroundVariant,
@@ -48,10 +48,7 @@ import { WorkspaceObjectiveProvider } from "./workspace-objective-provider"
 import { useDashboardDocumentViewers, isDashboardDocument } from "./use-dashboard-document-viewers"
 import { WorkspaceParticleDock } from "./workspace-particle-dock"
 import { WorkspaceCanvasSurfaceV2MobileShortcutOverlay } from "./workspace-canvas-surface-v2-mobile-shortcut-overlay"
-import {
-  hasWorkspaceCanvasPersonDragPayload,
-  readWorkspaceCanvasPersonDragPayload,
-} from "./workspace-canvas-people-dnd"
+import { useWorkspaceCanvasPeopleActions } from "./use-workspace-canvas-people-actions"
 import { useWorkspaceParticleLibrary } from "./use-workspace-particle-library"
 import { resolveWorkspaceCanvasSelection } from "./use-workspace-canvas-selection"
 import { useWorkspaceParticleConnectionLayer } from "./use-workspace-particle-connection-layer"
@@ -106,65 +103,65 @@ function useCanvasReadiness(initializeFlow: WorkspaceCanvasSurfaceV2ViewProps["o
 }
 
 
-export function WorkspaceCanvasSurfaceV2View({
-  initialViewport, particleSession,
-  libraryCardData,
-  hiddenToolIds,
-  onPlaceWorkspaceTool, onFocusCard,
-  nodes,
-  edges,
-  allowEditing,
-  peopleCanvasInteractionEnabled,
-  workspaceDataDrawerCanEdit,
-  nodesDraggable,
-  tutorialActive,
-  layoutAnimating,
-  presentationMode,
-  workspaceDataDrawerPeople,
-  placedWorkspacePersonIds,
-  workspaceDataDrawerViewerId,
-  workspaceDataDrawerOrganization,
-  workspaceDataDrawerFinance,
-  workspaceDataDrawerDocuments,
-  workspaceAcceleratorDrawerInput,
-  workspaceAcceleratorDrawerRoadmapSections,
-  workspaceAcceleratorDrawerHasAccess,
-  workspaceAcceleratorDrawerPaywallHref,
-  workspaceDataDrawerRequest,
-  uiPreferencesScope,
-  edgeContextMenuState,
-  shortcutItems,
-  tutorialCalendarButtonCallout,
-  emptyStateMessage,
-  showTutorialRestart,
-  onNodesChange,
-  onNodeClick,
-  onNodeDoubleClick,
-  onKeyDownCapture,
-  onNodeDragStop,
-  onSelectionDragStop,
-  onMoveStart,
-  onMoveEnd,
-  onConnect,
-  isValidConnection,
-  onEdgeDoubleClick,
-  onEdgeContextMenu,
-  onError,
-  onInit,
-  onTutorialRestart,
-  onTutorialCalendarButtonComplete,
-  onZoomIn,
-  onZoomOut,
-  onWorkspacePersonDropToCanvas,
-  onAddWorkspacePeopleToCanvas,
-  onRemoveWorkspacePersonFromCanvas,
-  onOpenWorkspaceDataDrawer,
-  onCloseEdgeContextMenu,
-  onDisconnectEdge,
-  onDisconnectFromSource,
-  onDisconnectToTarget,
-  onDisconnectAll,
-}: WorkspaceCanvasSurfaceV2ViewProps) {
+function useProjectedCanvasParticles(
+  nodes: Node[],
+  displaced: ReturnType<typeof useWorkspaceParticleLibrary>["displaced"],
+  groupArrangementPositions: ReturnType<typeof useWorkspaceGroupArrangement>,
+) {
+  const projectedParticles = useMemo(() => nodes.flatMap(node => projectCanvasParticle(node) ?? []), [nodes])
+  const { positions: resizePositions, savingWidget } = groupArrangementPositions
+  return useMemo(() => {
+    if (!displaced && !resizePositions && !savingWidget) return projectedParticles
+    return projectedParticles.map(particle => {
+      if (particle.id === savingWidget?.id) {
+        const dimensions = canvasPresetDimensions(savingWidget.size)
+        return { ...particle, ...dimensions, style: { ...particle.style, ...dimensions },
+          data: { ...particle.data, widgetSize: savingWidget.size, ...(particle.id === "dashboard-files" && { size: dimensions }) } }
+      }
+      const position = displaced?.get(particle.id) ?? resizePositions?.get(particle.id)
+      return position ? { ...particle, position, className: (particle.className ?? "") + " workspace-group-reordering" } : particle
+    })
+  }, [projectedParticles, displaced, resizePositions, savingWidget])
+}
+
+function useCombinedFlowNodes(libraryNodes: Node[], particleNodes: Node[]) {
+  return useMemo(() => [...libraryNodes, ...particleNodes], [libraryNodes, particleNodes])
+}
+
+export function WorkspaceCanvasSurfaceV2View(props: WorkspaceCanvasSurfaceV2ViewProps) {
+  const {
+    initialViewport,
+    particleSession,
+    libraryCardData,
+    hiddenToolIds,
+    onPlaceWorkspaceTool,
+    onFocusCard,
+    nodes,
+    edges,
+    allowEditing,
+    peopleCanvasInteractionEnabled,
+    workspaceDataDrawerCanEdit,
+    nodesDraggable,
+    tutorialActive,
+    presentationMode,
+    workspaceDataDrawerViewerId,
+    uiPreferencesScope,
+    showTutorialRestart,
+    onNodesChange,
+    onNodeClick,
+    onNodeDoubleClick,
+    onKeyDownCapture,
+    onNodeDragStop,
+    onSelectionDragStop,
+    onConnect,
+    isValidConnection,
+    onEdgeDoubleClick,
+    onEdgeContextMenu,
+    onInit,
+    onTutorialRestart,
+    onOpenWorkspaceDataDrawer,
+    onCloseEdgeContextMenu,
+  } = props
   const particles = useWorkspaceParticleFlow({
     userId: workspaceDataDrawerViewerId,
     workspaceId: uiPreferencesScope.orgId,
@@ -205,8 +202,6 @@ export function WorkspaceCanvasSurfaceV2View({
     ["identity", "identity-edit"].includes(guideParams.get("guideStep") ?? "")
 
   const [surfaceContainer, setSurfaceContainer] = useState<HTMLDivElement | null>(null)
-  const nodeTypes = useMemo(() => WORKSPACE_CANVAS_V2_NODE_TYPES, [])
-  const edgeTypes = useMemo(() => WORKSPACE_CANVAS_V2_EDGE_TYPES, [])
   const selectionGestures = resolveWorkspaceCanvasSelection(tutorialActive)
   const nodesSelectable = !tutorialActive
   const selectNodesOnDrag = !tutorialActive && (allowEditing || peopleCanvasInteractionEnabled)
@@ -215,78 +210,9 @@ export function WorkspaceCanvasSurfaceV2View({
       showTutorialRestart,
       onTutorialRestart,
     })
-  const handleCanvasDragOver = useCallback(
-    (event: DragEvent<HTMLDivElement>) => {
-      if (library.dragOver(event)) return
-      if (!hasWorkspaceCanvasPersonDragPayload(event.dataTransfer)) return
-      if (!peopleCanvasInteractionEnabled) return
-
-      event.preventDefault()
-      event.dataTransfer.dropEffect = "copy"
-    },
-    [peopleCanvasInteractionEnabled, library]
-  )
-  const handleCanvasDrop = useCallback(
-    (event: DragEvent<HTMLDivElement>) => {
-      if (library.drop(event)) return
-      const personIds = readWorkspaceCanvasPersonDragPayload(event.dataTransfer)
-      if (personIds.length === 0) return
-
-      event.preventDefault()
-      event.stopPropagation()
-      if (personIds.length === 1) {
-        const personId = personIds[0]
-        if (!personId) return
-
-        onWorkspacePersonDropToCanvas({
-          personId,
-          clientX: event.clientX,
-          clientY: event.clientY,
-        })
-        return
-      }
-
-      onAddWorkspacePeopleToCanvas({
-        intent: "drop",
-        personIds,
-        clientX: event.clientX,
-        clientY: event.clientY,
-      })
-    },
-    [onAddWorkspacePeopleToCanvas, onWorkspacePersonDropToCanvas, library]
-  )
-  const handleAddWorkspacePeopleToCanvas = useCallback(
-    (personIds: string[]) => {
-      if (
-        !peopleCanvasInteractionEnabled ||
-        !flowFrameContainer ||
-        personIds.length === 0
-      ) {
-        return 0
-      }
-
-      const frameRect = flowFrameContainer.getBoundingClientRect()
-      return onAddWorkspacePeopleToCanvas({
-        personIds,
-        clientX: frameRect.left + frameRect.width / 2,
-        clientY: frameRect.top + frameRect.height / 2,
-      })
-    },
-    [
-      flowFrameContainer,
-      onAddWorkspacePeopleToCanvas,
-      peopleCanvasInteractionEnabled,
-    ]
-  )
-
-  const peopleCanvasActions = useMemo(
-    () => ({
-      add: handleAddWorkspacePeopleToCanvas,
-      remove: onRemoveWorkspacePersonFromCanvas,
-    }),
-    [handleAddWorkspacePeopleToCanvas, onRemoveWorkspacePersonFromCanvas]
-  )
-  const flowNodes = useMemo(() => [...library.nodes, ...particles.nodes], [library.nodes, particles.nodes])
+  const { handleCanvasDragOver, handleCanvasDrop, peopleCanvasActions } =
+    useWorkspaceCanvasPeopleActions(props, library, flowFrameContainer)
+  const flowNodes = useCombinedFlowNodes(library.nodes, particles.nodes)
   const visibleParticleKey = presentationMode ? null : flowNodes
     .filter(node => node.type === "workspace-particle" && !node.hidden && !("exiting" in node.data && node.data.exiting))
     .map(node => node.id).join("\0")
@@ -353,26 +279,15 @@ export function WorkspaceCanvasSurfaceV2View({
     },
     onSelectionDragStop: (event, moved) => flowHandlers.onSelectionDragStop(event, moved.filter(item => !isDashboardDocument(item.id))),
   })
-  const projectedParticles = useMemo(() => magneticDrag.nodes.flatMap(node => projectCanvasParticle(node) ?? []), [magneticDrag.nodes])
-  const { positions: resizePositions, savingWidget } = groupArrangementPositions
-  const canvasParticles = useMemo(() => {
-    if (!library.displaced && !resizePositions && !savingWidget) return projectedParticles
-    return projectedParticles.map(particle => {
-      if (particle.id === savingWidget?.id) {
-        const dimensions = canvasPresetDimensions(savingWidget.size)
-        return { ...particle, ...dimensions, style: { ...particle.style, ...dimensions },
-          data: { ...particle.data, widgetSize: savingWidget.size, ...(particle.id === "dashboard-files" && { size: dimensions }) } }
-      }
-      const position = library.displaced?.get(particle.id) ?? resizePositions?.get(particle.id)
-      return position ? { ...particle, position, className: (particle.className ?? "") + " workspace-group-reordering" } : particle
-    })
-  }, [projectedParticles, library.displaced, resizePositions, savingWidget])
+  const canvasParticles = useProjectedCanvasParticles(magneticDrag.nodes, library.displaced, groupArrangementPositions)
   const canvasMemberIds = useMemo(() => new Set(allNodes.filter(node => projectCanvasParticle(node)).map(node => node.id)), [allNodes])
   const canvasEdges = useMemo(() => {
     return [...flowEdges, ...documents.edges].filter(edge => canvasMemberIds.has(edge.source) && canvasMemberIds.has(edge.target))
   }, [canvasMemberIds, flowEdges, documents.edges])
+  const { select } = particles.controls
+  const { focus } = dashboard
   const focusDashboard = useCallback((ids: readonly string[]) =>
-    particles.controls.select(null, { restoreFocus: false }) && dashboard.focus(ids), [particles.controls.select, dashboard.focus])
+    select(null, { restoreFocus: false }) && focus(ids), [select, focus])
   const organizationNode = flowNodes.find(node => node.id === "organization-overview" && !node.hidden)
   const focusOrganization = useOrganizationFocus(particles, flowHandlers.onNodesChange, onFocusCard)
   const openDocuments = useCallback(() => onOpenWorkspaceDataDrawer({ tab: "documents" }), [onOpenWorkspaceDataDrawer])
@@ -387,7 +302,7 @@ export function WorkspaceCanvasSurfaceV2View({
       <div
         ref={setSurfaceContainer}
         className="workspace-layout-surface group/workspace-canvas-surface relative min-h-[min(820px,calc(100svh-9.5rem))] w-full max-w-full min-w-0 flex-1 overflow-hidden bg-[#F0F0F0] [container:workspace-canvas/inline-size] dark:bg-zinc-800"
-        data-layout-animating={layoutAnimating ? "true" : undefined}
+        data-layout-animating={props.layoutAnimating ? "true" : undefined}
         data-canvas-ready={canvasReady}
         aria-busy={!canvasReady}
       >
@@ -411,7 +326,7 @@ export function WorkspaceCanvasSurfaceV2View({
           onOpenDataDrawer={onOpenWorkspaceDataDrawer}
         >
           <WorkspaceCardShortcutRail
-            items={shortcutItems}
+            items={props.shortcutItems}
             dataAction={
               <WorkspaceParticleDock
                 particles={particles.controls}
@@ -421,19 +336,19 @@ export function WorkspaceCanvasSurfaceV2View({
                 organizationSelected={Boolean(organizationNode?.selected)}
                 tools={[...dashboard.tools, ...library.tools]}
                 tutorialActive={tutorialActive}
-                people={workspaceDataDrawerPeople}
-                placedPersonIds={placedWorkspacePersonIds}
+                people={props.workspaceDataDrawerPeople}
+                placedPersonIds={props.placedWorkspacePersonIds}
                 viewerId={workspaceDataDrawerViewerId}
-                organizationEditorData={workspaceDataDrawerOrganization}
-                financeInput={workspaceDataDrawerFinance}
-                documentsTab={workspaceDataDrawerDocuments}
-                acceleratorInput={workspaceAcceleratorDrawerInput}
+                organizationEditorData={props.workspaceDataDrawerOrganization}
+                financeInput={props.workspaceDataDrawerFinance}
+                documentsTab={props.workspaceDataDrawerDocuments}
+                acceleratorInput={props.workspaceAcceleratorDrawerInput}
                 acceleratorRoadmapSections={
-                  workspaceAcceleratorDrawerRoadmapSections
+                  props.workspaceAcceleratorDrawerRoadmapSections
                 }
-                acceleratorHasAccess={workspaceAcceleratorDrawerHasAccess}
-                acceleratorPaywallHref={workspaceAcceleratorDrawerPaywallHref}
-                request={workspaceDataDrawerRequest}
+                acceleratorHasAccess={props.workspaceAcceleratorDrawerHasAccess}
+                acceleratorPaywallHref={props.workspaceAcceleratorDrawerPaywallHref}
+                request={props.workspaceDataDrawerRequest}
                 canEdit={workspaceDataDrawerCanEdit}
                 uiPreferencesScope={uiPreferencesScope}
                 peopleCanvasActions={peopleCanvasActions}
@@ -441,12 +356,12 @@ export function WorkspaceCanvasSurfaceV2View({
             }
           />
           <div className="contents" data-workspace-canvas-utilities>
-            {shortcutItems.length > 0 && <WorkspaceCanvasSurfaceV2MobileShortcutOverlay items={shortcutItems} />}
+            {props.shortcutItems.length > 0 && <WorkspaceCanvasSurfaceV2MobileShortcutOverlay items={props.shortcutItems} />}
             <WorkspaceCanvasSurfaceV2ViewportControls
-              tutorialCalendarButtonCallout={tutorialCalendarButtonCallout}
-              onTutorialCalendarButtonComplete={onTutorialCalendarButtonComplete}
-              onZoomOut={onZoomOut}
-              onZoomIn={onZoomIn}
+              tutorialCalendarButtonCallout={props.tutorialCalendarButtonCallout}
+              onTutorialCalendarButtonComplete={props.onTutorialCalendarButtonComplete}
+              onZoomOut={props.onZoomOut}
+              onZoomIn={props.onZoomIn}
             />
           </div>
           <div
@@ -454,12 +369,12 @@ export function WorkspaceCanvasSurfaceV2View({
             data-workspace-canvas-flow-frame="true"
             className="absolute inset-0 z-0 max-w-full min-w-0 overflow-hidden"
           >
-              <WorkspaceReactFlowErrorBootstrap onError={onError} frame={flowFrameContainer}>
+              <WorkspaceReactFlowErrorBootstrap onError={props.onError} frame={flowFrameContainer}>
                 {(handleReactFlowError) => (
                   <ReactFlow<Node>
                     edges={canvasEdges}
-                    nodeTypes={nodeTypes}
-                    edgeTypes={edgeTypes}
+                    nodeTypes={WORKSPACE_CANVAS_V2_NODE_TYPES}
+                    edgeTypes={WORKSPACE_CANVAS_V2_EDGE_TYPES}
                     nodesDraggable={nodesDraggable}
                     nodesConnectable={allowEditing && !tutorialActive}
                     nodeDragThreshold={4}
@@ -475,8 +390,8 @@ export function WorkspaceCanvasSurfaceV2View({
                     {...canvasHandlers}
 
                     onInit={handleCanvasInit}
-                    onMoveStart={onMoveStart}
-                    onMoveEnd={onMoveEnd}
+                    onMoveStart={props.onMoveStart}
+                    onMoveEnd={props.onMoveEnd}
                     {...magneticDrag}
                     onEdgeContextMenu={(event, edge) => isDashboardDocument(edge.id) ? documents.connectionMenu(event, edge) : canvasHandlers.onEdgeContextMenu?.(event, edge)}
                     onEdgeDoubleClick={(event, edge) => isDashboardDocument(edge.id) ? documents.connectionMenu(event, edge) : canvasHandlers.onEdgeDoubleClick?.(event, edge)}
@@ -542,19 +457,19 @@ export function WorkspaceCanvasSurfaceV2View({
           {!canvasReady && <WorkspaceLoadingIndicator />}
           <WorkspaceCanvasEmptyState
             visible={canvasReady && dashboard.nodes.length === 0 && nodes.length === 0 && particles.nodes.length === 0}
-            message={emptyStateMessage}
+            message={props.emptyStateMessage}
           />
           {documents.menu}
           {dashboard.contextMenu}
           {particleConnections.menu}
-          {edgeContextMenuState ? (
+          {props.edgeContextMenuState ? (
             <WorkspaceCanvasEdgeContextMenu
-              state={edgeContextMenuState}
+              state={props.edgeContextMenuState}
               onClose={onCloseEdgeContextMenu}
-              onDisconnectEdge={onDisconnectEdge}
-              onDisconnectFromSource={onDisconnectFromSource}
-              onDisconnectToTarget={onDisconnectToTarget}
-              onDisconnectAll={onDisconnectAll}
+              onDisconnectEdge={props.onDisconnectEdge}
+              onDisconnectFromSource={props.onDisconnectFromSource}
+              onDisconnectToTarget={props.onDisconnectToTarget}
+              onDisconnectAll={props.onDisconnectAll}
             />
           ) : null}
         </WorkspaceParticleCanvasProviders>

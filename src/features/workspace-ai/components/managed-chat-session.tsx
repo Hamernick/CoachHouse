@@ -146,6 +146,19 @@ function savedTurnState(current: ResearchConversationTurn | undefined, selection
   return { usable, awaiting, awaitingRun, reviewed, canReview: reviewed || awaitingRun }
 }
 
+function isConversationVerified(
+  conversation: ReturnType<typeof useResearchConversation>,
+  checkingAccess: boolean,
+  selection: string | null,
+  draft: ManagedChatDraft | null,
+) {
+  if (checkingAccess || !conversation.entriesLoaded || conversation.error) return false
+  if (selection === null) {
+    return conversation.rootId === null && (!conversation.loading || draft !== null)
+  }
+  return conversation.rootId === selection && conversation.turns.some(turn => !turn.unavailable)
+}
+
 export function ManagedChatSession({ userId, organizationId, canvasId, revision, disabled, canvasBusy = false, commands, openDocument, onOpenPlan, onWorkAdded, onProposal }: Props) {
   const writesDisabled = disabled || canvasBusy
   const panels = useContext(WorkspaceChatPanels)
@@ -218,8 +231,7 @@ export function ManagedChatSession({ userId, organizationId, canvasId, revision,
   }
   const revalidateAccess = useEffectEvent(refreshAccess)
   useEffect(() => subscribeWorkspaceAccessChanged(organizationId, () => { void revalidateAccess() }), [organizationId])
-  const verified = !checkingAccess && conversation.entriesLoaded && !conversation.error &&
-    (selection === null ? conversation.rootId === null && (!conversation.loading || draft !== null) : conversation.rootId === selection && conversation.turns.some(turn => !turn.unavailable))
+  const verified = isConversationVerified(conversation, checkingAccess, selection, draft)
   const loadInitialQuote = useEffectEvent(refreshQuote)
   useEffect(() => {
     // Next queues server actions. Restore the transcript before asking what the next send costs.

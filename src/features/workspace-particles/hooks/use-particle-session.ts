@@ -65,6 +65,17 @@ function useParticleSelectionState() {
   return { selectedId, selectionRequest, select }
 }
 
+type ParticleSessionOptions = {
+  workspaceId: string
+  stored: unknown
+  canEdit: boolean
+  transport: ParticleTransport
+  researchTransport?: ResearchTransport
+  refreshOnMount?: boolean
+  load: () => Promise<ParticleResult<ParticleGraph>>
+  onBoardPlacements?: BoardPlacementObserver
+}
+
 export function useParticleSession({
   workspaceId,
   stored,
@@ -74,16 +85,7 @@ export function useParticleSession({
   refreshOnMount = false,
   load,
   onBoardPlacements,
-}: {
-  workspaceId: string
-  stored: unknown
-  canEdit: boolean
-  transport: ParticleTransport
-  researchTransport?: ResearchTransport
-  refreshOnMount?: boolean
-  load: () => Promise<ParticleResult<ParticleGraph>>
-  onBoardPlacements?: BoardPlacementObserver
-}) {
+}: ParticleSessionOptions) {
   const initial = useMemo(
     () => readParticleGraph(stored, workspaceId),
     [stored, workspaceId]
