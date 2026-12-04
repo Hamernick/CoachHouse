@@ -30,7 +30,7 @@ vi.mock("react", () => {
   }
 })
 const editorMocks = vi.hoisted(() => ({ pending: false }))
-vi.mock("@tiptap/pm/collab", () => ({
+vi.mock("prosemirror-collab", () => ({
   collab: vi.fn(), getVersion: () => 0,
   sendableSteps: () => editorMocks.pending ? { steps: [] } : null,
   receiveTransaction: vi.fn(),

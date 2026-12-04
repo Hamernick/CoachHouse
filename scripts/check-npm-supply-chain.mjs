@@ -127,8 +127,8 @@ const packageJsonText = scannedFiles.get("package.json")
 if (packageJsonText) {
   try {
     const packageJson = JSON.parse(packageJsonText)
-    if (packageJson.packageManager !== "pnpm@10.28.0") {
-      findings.push('package.json: expected "packageManager": "pnpm@10.28.0"')
+    if (packageJson.packageManager !== "pnpm@10.34.9") {
+      findings.push('package.json: expected "packageManager": "pnpm@10.34.9"')
     }
     if (packageJson.scripts?.preinstall !== "node scripts/enforce-package-manager.mjs") {
       findings.push(
