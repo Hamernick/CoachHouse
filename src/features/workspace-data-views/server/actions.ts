@@ -4,6 +4,9 @@ import { createSupabaseServerClient } from "@/lib/supabase/server"
 import { runResponseDataView } from "./response-source"
 import { runSheetDataView } from "./sheet-source"
 import type { Json } from "@/lib/supabase"
+import { mapWorksheetCsv } from "../lib/worksheet-csv-mapping"
+import { parseDataTableCsv } from "../lib/import"
+import { withinDataViewSizeLimit } from "@/lib/data-view-size-limit"
 import { nativeTableAccessCommand, nativeTableAccessSchema } from "../lib/native-table-access"
 import { dataViewCommandSchema, nativeTableViewDirectorySchema, type DataViewResult } from "../lib/schema"
 
@@ -56,13 +59,31 @@ export async function runDataViewCommand(input: unknown): Promise<DataViewResult
     if (parsed.data.action === "response_views" || parsed.data.action === "edit_response_cell" || (parsed.data.action === "create_view" && parsed.data.source.kind === "responses")) {
       return await runResponseDataView(auth.user.id, parsed.data) ?? { ok: false, code: "denied", error: "Response source unavailable." }
     }
+    let rpcCommand: Json = parsed.data
+    if (parsed.data.action === "workbook_new_sheet" || parsed.data.action === "workbook_append_rows"
+      || parsed.data.action === "workbook_merge_preview" || parsed.data.action === "workbook_merge_rows") {
+      const { csv, ...destination } = parsed.data
+      try {
+        rpcCommand = destination.action === "workbook_new_sheet"
+          ? { ...destination, ...parseDataTableCsv(csv) }
+          : { ...destination, rows: mapWorksheetCsv(csv, destination.mapping) }
+      } catch (error) {
+        return { ok: false, code: "invalid", error: error instanceof Error ? error.message : "Check the CSV file." }
+      }
+      if (!withinDataViewSizeLimit(rpcCommand)) return { ok: false, code: "invalid", error: "This request exceeds 1 MB. Split the import into a smaller file." }
+    }
     const createBudget = parsed.data.action === "create_view" && parsed.data.source.kind === "new_table"
       && parsed.data.source.columns.some(c => c.key === "category" && c.type === "text")
       && parsed.data.source.columns.some(c => c.key === "amount" && c.type === "number")
-    const name = parsed.data.action === "import_workbook" || parsed.data.action === "workbook_tabs" ? "workspace_workbook" : createBudget ? "workspace_create_budget_grid" : parsed.data.action === "write_budget_grid" || (parsed.data.action === "edit_cell" && parsed.data.canvasId) || (parsed.data.action === "read" && parsed.data.budgetGrid)
+    const name = parsed.data.action === "workbook_merge_preview" || parsed.data.action === "workbook_merge_rows" ? "workspace_worksheet_merge"
+      : parsed.data.action === "workbook_append_rows" ? "workspace_worksheet_append"
+      : parsed.data.action === "workbook_new_sheet" ? "workspace_workbook_new_sheet" : parsed.data.action === "import_workbook" || parsed.data.action === "workbook_tabs" ? "workspace_workbook" : createBudget ? "workspace_create_budget_grid" : parsed.data.action === "write_budget_grid" || (parsed.data.action === "edit_cell" && parsed.data.canvasId) || (parsed.data.action === "read" && parsed.data.budgetGrid)
       ? "workspace_budget_grid" : parsed.data.action === "edit_table_column" ? "workspace_edit_table_column" : "workspace_data_view_command"
-    const { data, error } = await client.rpc(name, { p_command: parsed.data as Json }).abortSignal(AbortSignal.timeout(10_000))
+    const { data, error } = await client.rpc(name, { p_command: rpcCommand }).abortSignal(AbortSignal.timeout(10_000))
     if (!error) return { ok: true, data }
+    if (error.code === "CH001" && parsed.data.action === "workbook_new_sheet") {
+      return { ok: false, code: "conflict", reason: "field_audience_mapping_required", error: "Choose how the destination’s protected fields apply to the new sheet." }
+    }
     if (error.code === "42501" && ["read", "save_view"].includes(parsed.data.action)) {
       const fallback = parsed.data.action === "read"
         ? { action: parsed.data.action, viewId: parsed.data.viewId, organizationId: parsed.data.organizationId, page: parsed.data.page,

@@ -301,6 +301,7 @@
       "tests/acceptance/form-response-sheet-copy.test.ts",
       "tests/acceptance/large-file-guard.test.ts",
       "tests/acceptance/member-workspace.test.ts",
+      "tests/acceptance/native-workbook-new-sheet.test.ts",
       "tests/acceptance/organization-closure-access-activity-database.test.ts",
       "tests/acceptance/organization-closure-ai-billing-database.test.ts",
       "tests/acceptance/organization-closure-ai-database.test.ts",

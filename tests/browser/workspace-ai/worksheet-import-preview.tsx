@@ -7,6 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { WorkspaceDataViewsPanel } from "@/features/workspace-data-views/components/workspace-data-views-panel"
 import { BudgetSheet } from "@/features/workspace-data-views/components/budget-sheet"
 import { DataViewOption, DataViewSelect } from "@/features/workspace-data-views/components/data-view-select"
 import { emptyChoices, fallCsv, followUpCsv, readSampleSheet, reviewImport, type Choices, type ImportMode, type SampleSheet } from "./worksheet-import-sample"
@@ -131,4 +132,5 @@ function WorksheetPreview() {
   </main>
 }
 
-createRoot(document.getElementById("root")!).render(<WorksheetPreview />)
+createRoot(document.getElementById("root")!).render(new URLSearchParams(location.search).has("saved") ?
+  <WorkspaceDataViewsPanel organizationId="10000000-0000-4000-8000-000000000001" viewId="10000000-0000-4000-8000-000000000101" canvasId="default" /> : <WorksheetPreview />)

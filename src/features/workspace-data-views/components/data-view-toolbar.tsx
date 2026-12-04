@@ -6,6 +6,7 @@ import Columns3 from "lucide-react/dist/esm/icons/columns-3"
 import Download from "lucide-react/dist/esm/icons/download"
 import Filter from "lucide-react/dist/esm/icons/filter"
 import LoaderCircle from "lucide-react/dist/esm/icons/loader-circle"
+import Upload from "lucide-react/dist/esm/icons/upload"
 import Plus from "lucide-react/dist/esm/icons/plus"
 import { ParticleButton as Button, ParticleCheckbox as Checkbox, ParticleInput as Input } from "@/components/ui/particle-ui"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -16,7 +17,7 @@ const regularControl = "h-9 min-w-0 max-w-full whitespace-normal [@media(pointer
 const popover = "nodrag nopan nowheel flex w-64 max-w-[calc(100vw-2rem)] flex-col gap-3"
 type ViewDraft = { config: DataViewConfig; revision: number }
 
-export function DataViewToolbar({ compact = false, columns, config, revision, editable, blocked, exporting, onAddRow, onExport, onDirty, onSave, sheetUrl }: {
+export function DataViewToolbar({ compact = false, columns, config, revision, editable, blocked, exporting, onAddRow, onImport, onExport, onDirty, onSave, sheetUrl }: {
   compact?: boolean
   columns: DataColumn[]
   config: DataViewConfig
@@ -25,6 +26,7 @@ export function DataViewToolbar({ compact = false, columns, config, revision, ed
   blocked: boolean
   exporting: boolean
   onAddRow?: () => void
+  onImport?: () => void
   onExport?: () => void
   sheetUrl?: string
   onDirty: (dirty: boolean) => void
@@ -47,6 +49,7 @@ export function DataViewToolbar({ compact = false, columns, config, revision, ed
 
   return (
     <div role="group" aria-label="Table toolbar" className={compact ? "flex shrink-0 flex-wrap items-center gap-x-0.5 gap-y-1 border-b bg-muted/30 px-2 py-1" : "flex flex-wrap items-center gap-2"}>
+      {onImport && <Button type="button" title="Import CSV" size="md" color="secondary" variant={variant} className={control} disabled={blocked} onClick={onImport}><Upload aria-hidden /><span className={label}>Import CSV</span></Button>}
       {editable && <>
         <Popover>
           <PopoverTrigger asChild>

@@ -22,7 +22,7 @@ export function WorkbookTabs({ organizationId, viewId, canvasId, blocked, onSele
         const result = await runDataViewCommand({ action: "workbook_tabs", organizationId, viewId, canvasId })
         if (generation !== ticket) return
         const parsed = tabsSchema.safeParse(result.ok ? result.data : null)
-        if (parsed.success && parsed.data.some(tab => tab.viewId === viewId)) setTabs(parsed.data)
+        if (parsed.success && (!parsed.data.length || parsed.data.some(tab => tab.viewId === viewId))) setTabs(parsed.data)
         else setError(true)
       } catch { if (generation === ticket) setError(true) }
     }
@@ -31,6 +31,7 @@ export function WorkbookTabs({ organizationId, viewId, canvasId, blocked, onSele
     window.addEventListener("focus", read)
     return () => { generation++; unsubscribe(); window.removeEventListener("focus", read) }
   }, [organizationId, viewId, canvasId])
+  if (!error && !tabs.length) return null
   return <nav aria-label="Workbook sheets" className="flex shrink-0 items-center gap-1 overflow-x-auto border-t bg-muted/30 px-2 py-1">
     {error && <span role="status" className="text-xs">Workbook tabs unavailable.</span>}
     {tabs.map(tab => <Button key={tab.viewId} type="button" variant={tab.viewId === viewId ? "secondary" : "ghost"} size="sm"

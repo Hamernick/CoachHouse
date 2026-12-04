@@ -3,7 +3,8 @@ import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } 
 import { useWorkspaceEditorStatus } from "@/components/workspace/workspace-editor-status"
 import { ParticleButton as Button } from "@/components/ui/particle-ui"
 import { DataViewCanvasContext } from "../hooks/data-view-canvas-context"
-import { useWorkspaceDataViewsController } from "../hooks/use-workspace-data-views-controller"
+import { notifyDataViewChanged, useWorkspaceDataViewsController } from "../hooks/use-workspace-data-views-controller"
+import { WorksheetCsvDialog } from "./worksheet-csv-dialog"
 import { WorkbookTabs } from "./workbook-tabs"
 import { DataViewSourcePicker } from "./data-view-source-picker"
 import { DataViewToolbar } from "./data-view-toolbar"
@@ -36,7 +37,9 @@ function WorkbookEditor(props: WorkspaceDataViewsPanelProps) {
 function WorkspaceDataViewsEditor({ organizationId, viewId, canvasId, editable = true, showTitle = true, fillWindow = false, onDirtyChange, creationMode, onCancelCreate, initialFile, savedAction, onSelectSheet }: WorkspaceDataViewsPanelProps & { onSelectSheet: (id: string) => void }) {
   const [dirty, setDirty] = useState<Record<string, boolean>>({})
   const [sheetDirty, setSheetDirty] = useState(false)
-  const hasDrafts = Object.values(dirty).some(Boolean) || sheetDirty
+  const [importFile,setImportFile] = useState<File | null>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const hasDrafts = Boolean(importFile) || Object.values(dirty).some(Boolean) || sheetDirty
   const hasCellDrafts = sheetDirty || Object.entries(dirty).some(([key, value]) => key !== "settings" && value)
   const controller = useWorkspaceDataViewsController(organizationId, viewId, hasDrafts, { canvasId })
   const { data, pending: sourcePending, error, uncertain, mutate, load, page, setPage, setError } = controller
@@ -68,6 +71,12 @@ function WorkspaceDataViewsEditor({ organizationId, viewId, canvasId, editable =
   const target = { organizationId, viewId }
   const tableScope = view?.source === "table" && controller.canvasId ? { canvasId: controller.canvasId } : {}
   const writable = Boolean(editable && data?.canEdit && !uncertain)
+  const canImport = writable && view?.source === "table" && Boolean(view.tableId)
+  function chooseCsv(files: FileList | null) {
+    if (!canImport || pending || hasDrafts || !files?.length) return
+    if (files.length !== 1) { setError("Choose one CSV file."); return }
+    setImportFile(files[0])
+  }
   async function downloadCsv() {
     if (exportRequest.current || pending || hasDrafts || uncertain || view?.source !== "table" || !view.tableId || view.id.toLowerCase() !== viewId.toLowerCase()) return
     const request = {}, scope = exportScope
@@ -119,7 +128,9 @@ function WorkspaceDataViewsEditor({ organizationId, viewId, canvasId, editable =
     />
   }
 
-  return <section aria-label="Saved data view" className={fillWindow ? "nodrag nopan nowheel flex min-h-0 min-w-0 flex-1 flex-col overflow-auto bg-background [&>[role=alert]]:px-3 [&>[role=status]]:px-3" : "nodrag nopan nowheel flex min-w-0 flex-col gap-3"}>
+  return <section onDragOver={event => { if (canImport && event.dataTransfer.types.includes("Files")) event.preventDefault() }}
+    onDrop={event => { if (canImport && event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); chooseCsv(event.dataTransfer.files) } }}
+    aria-label="Saved data view" className={fillWindow ? "nodrag nopan nowheel flex min-h-0 min-w-0 flex-1 flex-col overflow-auto bg-background [&>[role=alert]]:px-3 [&>[role=status]]:px-3" : "nodrag nopan nowheel flex min-w-0 flex-col gap-3"}>
     {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
     {uncertain && (!usesSheetEditor || uncertain.action === "add_row" || uncertain.action === "save_view") && <Button size="md" color="secondary" variant="outline" className="self-start" disabled={pending} onClick={() => void mutate(uncertain)}>Retry the same request</Button>}
     {!data ? !error && <p role="status" className="text-muted-foreground text-sm">Loading saved view…</p>
@@ -127,7 +138,16 @@ function WorkspaceDataViewsEditor({ organizationId, viewId, canvasId, editable =
       : <>
         {showTitle && <h3 className="min-w-0 truncate font-medium" title={view.name}>{view.name}</h3>}
         {savedAction}
-        <DataViewToolbar compact={fillWindow}
+        {canImport && <input type="file" accept=".csv,text/csv" aria-label="Choose worksheet CSV" ref={fileInput} hidden onChange={event => {chooseCsv(event.target.files); event.target.value=""}} />}
+        {importFile && view.tableId && writable && <WorksheetCsvDialog file={importFile} {...{organizationId,viewId}} name={view.name}
+          canvasId={controller.canvasId ?? "default"} tableId={view.tableId} revision={view.revision}
+          columns={data.columns} visibleKeys={view.config.columns}
+          onClose={() => setImportFile(null)} onSaved={id => {
+            setImportFile(null); notifyDataViewChanged(organizationId,viewId)
+            if (id !== viewId) onSelectSheet(id)
+            else void load()
+          }} />}
+        <DataViewToolbar onImport={canImport ? () => fileInput.current?.click() : undefined} compact={fillWindow}
           config={view.config} revision={view.revision} columns={data.columns} editable={editable && data.canEdit}
           blocked={pending || hasCellDrafts || Boolean(uncertain)} exporting={exporting}
           sheetUrl={data.sheetSource?.url} onDirty={markSettingsDirty}
@@ -139,7 +159,7 @@ function WorkspaceDataViewsEditor({ organizationId, viewId, canvasId, editable =
         />
         {exportMessage && <p role={exportMessage.failed ? "alert" : "status"} className="text-sm">{exportMessage.text}</p>}
         {usesSheetEditor ? <NativeBudgetSheet fillWindow={fillWindow} {...{ organizationId, viewId, canvasId, editable, controller }} onCellDirty={setSheetDirty} blocked={exporting || Object.values(dirty).some(Boolean)} /> : <DataViewTable fillWindow={fillWindow} data={data} view={view} loading={changingPage} blocked={pending || hasDrafts || Boolean(uncertain)} onPageChange={setPage} renderCell={renderCell} />}
-        {typeof data.provenance?.workbookId === "string" ? <WorkbookTabs {...target} canvasId={controller.canvasId}
+        {view.source === "table" ? <WorkbookTabs {...target} canvasId={controller.canvasId}
           blocked={hasDrafts || pending || Boolean(uncertain)} onSelect={onSelectSheet} /> : null}
       </>}
   </section>

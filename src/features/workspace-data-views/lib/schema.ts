@@ -23,6 +23,12 @@ export const dataViewConfigSchema = z.strictObject({
 })
 const target = { organizationId: z.uuid(), viewId: z.uuid() }
 const mutation = { ...target, requestId: z.uuid() }
+const worksheetCsvTarget = { ...mutation,
+    canvasId: z.union([z.literal("default"), z.uuid()]), destinationTableId: z.uuid(),
+    viewRevision: z.int().positive(), accessRevision: z.int().nonnegative(), audienceConfirmed: z.literal(true),
+    filename: z.string().min(1).max(255).regex(/\.csv$/i), csv: z.string().min(1).max(1_000_000),
+    mapping: z.array(z.strictObject({ sourceKey: key, destinationKey: key.nullable() })).min(1).max(nativeTableColumnLimit),
+}
 const canvasContext = z.string().min(1).max(128).optional()
 const nativeDirectoryId = z.uuid().toLowerCase()
 export const nativeTableViewDirectoryCommandSchema = z.strictObject({
@@ -50,6 +56,21 @@ export type NativeTableViewDirectory = z.infer<typeof nativeTableViewDirectorySc
 export const dataViewCommandSchema = z.discriminatedUnion("action", [
   responseViewEditCommandSchema, responseViewDirectoryCommandSchema, nativeTableViewDirectoryCommandSchema,
   z.strictObject({ ...target, action: z.literal("workbook_tabs"), canvasId: canvasContext }),
+  z.strictObject({ ...worksheetCsvTarget, action: z.literal("workbook_append_rows") }),
+  z.strictObject({ ...worksheetCsvTarget, action: z.literal("workbook_merge_preview"), mergeKey: key }),
+  z.strictObject({ ...worksheetCsvTarget, action: z.literal("workbook_merge_rows"), mergeKey: key,
+    previewToken: z.string().regex(/^[0-9a-f]{64}$/), decisions: z.array(z.discriminatedUnion("action", [
+      z.strictObject({ sourceRecord: z.int().min(1).max(500), action: z.literal("skip") }),
+      z.strictObject({ sourceRecord: z.int().min(1).max(500), action: z.literal("insert") }),
+      z.strictObject({ sourceRecord: z.int().min(1).max(500), action: z.literal("update"), rowId: z.uuid(),
+        rowRevision: z.int().positive(), columns: z.array(key).min(1).max(nativeTableColumnLimit) }),
+    ])).min(1).max(500) }),
+  z.strictObject({ ...mutation, action: z.literal("workbook_new_sheet"),
+    canvasId: z.union([z.literal("default"), z.uuid()]), destinationTableId: z.uuid(), newViewId: z.uuid(),
+    accessRevision: z.int().nonnegative(), audienceConfirmed: z.literal(true),
+    name: z.string().trim().min(1).max(100), filename: z.string().min(1).max(255).regex(/\.csv$/i),
+    csv: z.string().min(1).max(1_000_000),
+  }),
   z.strictObject({ ...mutation, action: z.literal("import_workbook"), name: z.string().trim().min(1).max(100),
     filename: z.string().min(1).max(255), audienceConfirmed: z.literal(true), sheets: z.array(z.strictObject({
       name: z.string().min(1).max(100), columns: dataColumnsSchema, rows: z.array(dataRowValuesSchema).max(500),
@@ -94,4 +115,4 @@ export type DataViewCommand = z.infer<typeof dataViewCommandSchema>
 export type DataViewPage = z.infer<typeof dataViewPageSchema>
 export type DataViewConfig = z.infer<typeof dataViewConfigSchema>
 export type DataRowValues = z.infer<typeof dataRowValuesSchema>
-export type DataViewResult = { ok: true; data: unknown } | { ok: false; code: "invalid" | "conflict" | "denied" | "unavailable"; error: string }
+export type DataViewResult = { ok: true; data: unknown } | { ok: false; code: "invalid" | "conflict" | "denied" | "unavailable"; error: string; reason?: "field_audience_mapping_required" }

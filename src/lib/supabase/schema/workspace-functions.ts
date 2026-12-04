@@ -16,6 +16,9 @@ export type WorkspaceFunctions = {
   read_composable_data_view_source_in_context: { Args: { p_org: string; p_view: string; p_canvas: string }; Returns: Json }
   list_native_table_views_in_context: { Args: { p_org: string; p_canvas: string; p_after?: string | null }; Returns: Json }
   native_table_access: { Args: { p_org: string; p_table: string; p_expected_revision?: number; p_changes?: Json }; Returns: Json }
+  workspace_worksheet_merge: { Args: { p_command: Json }; Returns: Json }
+  workspace_worksheet_append: { Args: { p_command: Json }; Returns: Json }
+  workspace_workbook_new_sheet: { Args: { p_command: Json }; Returns: Json }
   workspace_workbook: { Args: { p_command: Json }; Returns: Json }
   read_canvas_plan_budget_receipt: { Args: { p_command: Json }; Returns: Json }
   workspace_create_budget_grid: { Args: { p_command: Json }; Returns: Json }
