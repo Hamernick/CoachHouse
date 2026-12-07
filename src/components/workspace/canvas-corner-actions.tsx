@@ -2,7 +2,7 @@
 
 import { useMemo, type ReactNode } from "react"
 import { useNodeId } from "@xyflow/react"
-import { useRegisterCanvasActionMenu } from "./canvas-action-menu-registry"
+import { CanvasNodeGroupActions, useRegisterCanvasActionMenu } from "./canvas-action-menu-registry"
 import { ArrowCurvedRight, Share } from "@openai/apps-sdk-ui/components/Icon"
 import PencilIcon from "lucide-react/dist/esm/icons/pencil"
 import EllipsisIcon from "lucide-react/dist/esm/icons/ellipsis"
@@ -33,13 +33,14 @@ export function CanvasCornerActions({ title, selected, open, setOpen, onAddToCha
       onCloseAutoFocus={onCloseAutoFocus}
     >
       {children}
+      {nodeId && <CanvasNodeGroupActions id={nodeId} />}
       {corner && !hasShareAction && <DropdownMenuItem disabled><Share aria-hidden />Share…</DropdownMenuItem>}
     </DropdownMenuContent>
-  ), [surface, onCloseAutoFocus, children, corner, hasShareAction])
+  ), [surface, onCloseAutoFocus, children, nodeId, corner, hasShareAction])
   const hasMenu = Boolean(children || corner)
   const menu = useMemo(
-    () => hasMenu ? { content: menuContent, onOpen: onSidebarOpen } : null,
-    [hasMenu, menuContent, onSidebarOpen],
+    () => hasMenu ? { content: menuContent, onOpen: onSidebarOpen, openOnCanvas: () => setOpen(true) } : null,
+    [hasMenu, menuContent, onSidebarOpen, setOpen],
   )
   useRegisterCanvasActionMenu(nodeId, menu)
   return (

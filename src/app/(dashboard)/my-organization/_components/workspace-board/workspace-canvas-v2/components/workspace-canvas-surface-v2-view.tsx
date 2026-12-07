@@ -313,7 +313,7 @@ export function WorkspaceCanvasSurfaceV2View(props: WorkspaceCanvasSurfaceV2View
         <WorkspaceObjectiveProvider enabled={!tutorialActive && !presentationMode} particles={particles.controls}
           orgId={uiPreferencesScope.orgId} canvasId={uiPreferencesScope.workspaceCanvasId} viewerId={workspaceDataDrawerViewerId} onOpenDocuments={openDocuments}>
         <WorkspaceCanvasChatContext.Provider value={!tutorialActive && !presentationMode}>
-        <WorkspaceParticleCanvasProviders
+        <WorkspaceParticleCanvasProviders actionMenus={dashboard}
           canvasId={uiPreferencesScope.workspaceCanvasId ?? "default"} viewerId={workspaceDataDrawerViewerId}
           workspaceId={uiPreferencesScope.orgId}
           scopeKey={JSON.stringify([uiPreferencesScope.viewerId, uiPreferencesScope.orgId, uiPreferencesScope.workspaceCanvasId ?? null])}
@@ -410,7 +410,7 @@ export function WorkspaceCanvasSurfaceV2View(props: WorkspaceCanvasSurfaceV2View
                       if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
                         const trigger = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>(".react-flow__node") : null
                         const node = trigger?.dataset.id ? particles.flow.current?.getNode(trigger.dataset.id) : undefined
-                        if (node && trigger) dashboard.context({ clientX: 0, clientY: 0, target: trigger, preventDefault: () => event.preventDefault() },
+                        if (node && trigger) dashboard.context({ target: event.target, preventDefault: () => event.preventDefault() },
                           node.selected ? particles.flow.current?.getNodes().filter(item => item.selected) ?? [node] : [node])
                         if (event.defaultPrevented) return
                       }
@@ -460,7 +460,6 @@ export function WorkspaceCanvasSurfaceV2View(props: WorkspaceCanvasSurfaceV2View
             message={props.emptyStateMessage}
           />
           {documents.menu}
-          {dashboard.contextMenu}
           {particleConnections.menu}
           {props.edgeContextMenuState ? (
             <WorkspaceCanvasEdgeContextMenu

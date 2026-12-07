@@ -9,7 +9,8 @@ import { viewportShowsParticle } from "@/lib/workspace-canvas/focus-viewport"
 import { useWorkspacePlacementResize } from "./use-workspace-placement-resize"
 import { workspaceGroupFrameBounds } from "@/lib/workspace-canvas/group-frame"
 import { toast } from "@/lib/toast"
-import { CanvasContextMenu } from "@/components/ui/canvas-context-menu"
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
+import { createCanvasActionMenuRegistry } from "@/components/workspace/canvas-action-menu-registry"
 import { groupMemberIds, groupFor, homeGroup, starterCards } from "../../workspace-dashboard-layout"
 import { dashboardGridWidgetIdSchema, dashboardWidgetDimensions, dashboardPreset, type DashboardFilesSize } from "@/features/workspace-particles/dashboard-widgets"
 import type { ParticleSize } from "@/lib/workspace-canvas/particle-presets"
@@ -41,7 +42,7 @@ export function useWorkspaceDashboard({ flow, enabled, editable, ready, initialV
   const { layout, update } = useContext(DashboardContext)
   const [selected, setSelected] = useState<string[]>([])
   const [drag, setDrag] = useState<Record<string, { x: number; y: number }>>({})
-  const [menu, setMenu] = useState<{ x: number; y: number; ids: string[]; trigger: HTMLElement | null } | null>(null)
+  const [menus] = useState(createCanvasActionMenuRegistry)
   const visited = useRef("")
   const place = useDashboardPlacement()
   const visible = useMemo(() => starterCards.filter(card => !layout.positions.find(entry => entry.id === card.id)?.hidden), [layout.positions])
@@ -173,36 +174,41 @@ export function useWorkspaceDashboard({ flow, enabled, editable, ready, initialV
     return () => cancelAnimationFrame(id)
   }, [enabled, ready, frame, initialViewport, scopeKey, focus, flow, layout, nodes])
 
-  function context(event: Pick<MouseEvent, "clientX" | "clientY" | "target" | "preventDefault">, targets: Node[]) {
-    if (!editable || !enabled || !targets.every(node => !node.hidden && (starterIds.includes(node.id) || particleBodyOf(node) === "workspace-particle" || toolIds.includes(node.id)))) return
-    const ids = targets.map(node => node.id)
-    if (!ids.length || (ids.length === 1 && !groupFor(layout, ids[0]))) return
+  function context(event: Pick<MouseEvent, "target" | "preventDefault">, targets: Node[]) {
+    const target = event.target instanceof Element ? event.target : null
+    if (target?.closest('input, textarea, select, a, [contenteditable="true"], [role="menu"], [role="dialog"], [data-particle-assignment-rail]')) return
+    const id = target?.closest<HTMLElement>(".react-flow__node")?.dataset.id
+    const menu = id ? menus.get(id) : targets.map(node => menus.get(node.id)).find(item => item?.openOnCanvas)
+    if (!menu?.openOnCanvas) return
     event.preventDefault()
-    const trigger = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>(".react-flow__node,.react-flow__nodesselection") : null
-    const rect = trigger?.getBoundingClientRect()
-    setMenu({ x: event.clientX || rect?.left || 0, y: event.clientY || rect?.top || 0, ids, trigger })
+    menu.openOnCanvas()
   }
-  const memberships = menu?.ids.map(id => groupFor(layout, id)) ?? []
-  const knownIds = [...new Set([...starterIds, ...layout.memberships.map(entry => entry.id)])]
-  const firstGroup = memberships[0]?.id
-  const same = firstGroup && memberships.every(group => group?.id === firstGroup)
-    && knownIds.filter(id => groupFor(layout, id)?.id === firstGroup).length === menu?.ids.length
-  const items = [
-    ...(menu && menu.ids.length > 1 && !same ? [{ label: "Group", icon: <Group className="size-4" /> }] : []),
-    ...(memberships.some(Boolean) ? [{ label: "Ungroup", icon: <Ungroup className="size-4" /> }] : []),
-  ]
-  const contextMenu = menu && editable && enabled && <CanvasContextMenu {...menu} items={items}
-    onClose={restore => { if (restore) menu.trigger?.focus(); setMenu(null) }}
-    onSelect={item => {
+
+  function groupActions(anchorId: string) {
+    const api = flow.current
+    const anchor = api?.getNode(anchorId)
+    if (!api || !anchor || !enabled || !editable) return null
+    const targets = anchor.selected ? api.getNodes().filter(node => node.selected) : [anchor]
+    if (!targets.length || !targets.every(node => !node.hidden && (starterIds.includes(node.id) ||
+      particleBodyOf(node) === "workspace-particle" || toolIds.includes(node.id)))) return null
+    const ids = targets.map(node => node.id)
+    const memberships = ids.map(id => groupFor(layout, id))
+    const knownIds = [...new Set([...starterIds, ...layout.memberships.map(entry => entry.id)])]
+    const first = memberships[0]?.id
+    const wholeGroup = first && memberships.every(group => group?.id === first) &&
+      knownIds.filter(id => groupFor(layout, id)?.id === first).length === ids.length
+    const canGroup = ids.length > 1 && !wholeGroup
+    const canUngroup = memberships.some(Boolean)
+    if (!canGroup && !canUngroup) return null
+    function apply(ungroup: boolean) {
       const affected = new Set(memberships.map(group => group?.id).filter(Boolean))
-      const ungroup = item.label === "Ungroup"
-      const ids = ungroup ? groupMemberIds(layout, affected) : menu.ids
+      const members = ungroup ? groupMemberIds(layout, affected) : ids
       const titles = new Set(knownIds.map(id => groupFor(layout, id)?.title))
       let number = 1
       while (titles.has(`Group ${number}`)) number++
       const group = ungroup ? null : { id: crypto.randomUUID(), title: `Group ${number}` }
       const at = Date.now()
-      const next = ids.map(id => ({ id, group, at }))
+      const next = members.map(id => ({ id, group, at }))
       if (!ungroup) {
         for (const groupId of affected) {
           const remaining = knownIds.filter(id => groupFor(layout, id)?.id === groupId && !ids.includes(id))
@@ -210,8 +216,12 @@ export function useWorkspaceDashboard({ flow, enabled, editable, ready, initialV
         }
       }
       update({ positions: [], memberships: next })
-      menu.trigger?.focus()
-      setMenu(null)
-    }} />
-  return { nodes, tools, changes, focus, contextMenu, context }
+    }
+    return <>
+      <DropdownMenuSeparator />
+      {canGroup && <DropdownMenuItem onSelect={() => apply(false)}><Group aria-hidden />Group</DropdownMenuItem>}
+      {canUngroup && <DropdownMenuItem onSelect={() => apply(true)}><Ungroup aria-hidden />Ungroup</DropdownMenuItem>}
+    </>
+  }
+  return { nodes, tools, changes, focus, menus, groupActions, context }
 }

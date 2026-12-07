@@ -16,7 +16,7 @@ export function WorkspaceParticleCanvasProviders({
   viewerId,
   scopeKey,
   canvasId,
-  canPlaceParticles,
+  canPlaceParticles, actionMenus,
   ...props
 }: ComponentProps<typeof WorkspaceCanvasOverlayDrawerContainerProvider> & {
   onPreview: ComponentProps<typeof ParticleLibraryDragProvider>["onPreview"]
@@ -25,6 +25,7 @@ export function WorkspaceParticleCanvasProviders({
   viewerId: string
   scopeKey: string
   canvasId: string
+  actionMenus: Omit<ComponentProps<typeof CanvasActionMenuProvider>, "children">
   canPlaceParticles: boolean
 }) {
   const fileScope = useMemo(() => ({ organizationId: workspaceId, userId: viewerId }), [workspaceId, viewerId])
@@ -44,7 +45,7 @@ export function WorkspaceParticleCanvasProviders({
         <DataViewCanvasContext.Provider value={canvasId}>
           <DataViewFileLibraryScopeContext.Provider value={fileScope}>
             <ParticleTeamProvider workspaceId={workspaceId}>
-              <CanvasActionMenuProvider>{children}</CanvasActionMenuProvider>
+              <CanvasActionMenuProvider {...actionMenus}>{children}</CanvasActionMenuProvider>
             </ParticleTeamProvider>
           </DataViewFileLibraryScopeContext.Provider>
         </DataViewCanvasContext.Provider>
