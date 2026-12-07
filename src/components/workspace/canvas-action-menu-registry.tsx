@@ -1,9 +1,10 @@
 "use client"
 
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from "react"
 
 type CanvasActionMenu = {
   content: ReactNode
+  openOnCanvas?: () => void
   onOpen?: () => void
 }
 
@@ -45,9 +46,20 @@ export function createCanvasActionMenuRegistry() {
 
 export const CanvasActionMenus = createContext<ReturnType<typeof createCanvasActionMenuRegistry> | null>(null)
 
-export function CanvasActionMenuProvider({ children }: { children: ReactNode }) {
-  const [registry] = useState(createCanvasActionMenuRegistry)
-  return <CanvasActionMenus.Provider value={registry}>{children}</CanvasActionMenus.Provider>
+const CanvasGroupActions = createContext<((id: string) => ReactNode) | null>(null)
+
+export function CanvasActionMenuProvider({ menus, groupActions, children }: {
+  menus: ReturnType<typeof createCanvasActionMenuRegistry>
+  groupActions: (id: string) => ReactNode
+  children: ReactNode
+}) {
+  return <CanvasActionMenus.Provider value={menus}>
+    <CanvasGroupActions.Provider value={groupActions}>{children}</CanvasGroupActions.Provider>
+  </CanvasActionMenus.Provider>
+}
+
+export function CanvasNodeGroupActions({ id }: { id: string }) {
+  return useContext(CanvasGroupActions)?.(id) ?? null
 }
 
 export function useRegisterCanvasActionMenu(id: string | null, menu: CanvasActionMenu | null) {

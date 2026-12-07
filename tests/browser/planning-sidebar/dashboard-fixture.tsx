@@ -1,3 +1,4 @@
+import { CanvasActionMenuProvider } from "@/components/workspace/canvas-action-menu-registry"
 import { WorkspaceDashboardDocumentNode } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/workspace-dashboard-document-node"
 import { isDashboardDocument, useDashboardDocumentViewers } from "@/app/(dashboard)/my-organization/_components/workspace-board/workspace-canvas-v2/components/use-dashboard-document-viewers"
 import { ParticleLibraryDragProvider } from "@/features/workspace-particles/components/particle-library-drag-provider"
@@ -144,7 +145,8 @@ function Canvas() {
     onNodeDragStop: () => {}, onSelectionDragStop: () => {},
   })
   return <div className="workspace-layout-surface relative h-screen w-screen" ref={setFrame}>
-    <ParticleLibraryDragProvider canvas={frame} workspaceId={scope.organizationId} onPreview={insertion.previewTool}
+    <CanvasActionMenuProvider menus={dashboard.menus} groupActions={dashboard.groupActions}>
+        <ParticleLibraryDragProvider canvas={frame} workspaceId={scope.organizationId} onPreview={insertion.previewTool}
       onPlace={(request, position, pointer) => request.kind === "existing" && request.drag.kind === "tool"
         ? insertion.dropTool(request.drag.id, position, pointer) : Promise.resolve(false)}>
     <ParticleChatDestination.Provider value={destination}><ReactFlow<Node> {...magnetic}
@@ -171,8 +173,9 @@ function Canvas() {
       getItem={() => ({ title: "Organization", preview: "Organization", request: { kind: "existing",
         drag: { kind: "tool", id: "organization-overview", workspaceId: scope.organizationId } } })}>Organization library card</ParticleLibraryDragSource>}
     </ParticleLibraryDragProvider>
+    </CanvasActionMenuProvider>
     {viewers.menu}
-    {dashboard.contextMenu}
+
   </div>
 }
 

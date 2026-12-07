@@ -10,7 +10,7 @@ test.beforeAll(async () => {
     configFile: false, logLevel: "error", resolve: { alias: { "@": resolve("src") } },
     plugins: [{ name: "dashboard-file-data", enforce: "pre",
       resolveId(source) { if (source.endsWith("/features/workspace-data-views")) return resolve("src/features/workspace-data-views/lib/index.ts"); if (source.endsWith("/features/workspace-objectives/client")) return resolve("src/features/workspace-objectives/components/workspace-objective-list.tsx"); if (source.endsWith("/document-preview-dialog")) return "\0dashboard-preview"; if (source.endsWith("/features/workspace-particles/client")) return "\0dashboard-note"; if (source.endsWith("/use-workspace-file-library")) return resolve(__dirname, "dashboard-library-fixture.ts") },
-      load(id) { if (id === "\0dashboard-preview") return 'import { createElement } from "react"; export const DocumentPreviewContent = () => null; export function DocumentPreviewDialog({item,onClose}) { return createElement("button",{onClick:onClose}, "Close " + item.name) }' ; if (id === "\0dashboard-note") return 'export {particleLibraryEntryId} from "@/features/workspace-particles/lib/particle-library-entry-id"; export {useParticleLibraryDropTarget} from "@/features/workspace-particles/hooks/use-particle-library-drop-targets"; export {useParticleProgressClock} from "@/features/workspace-particles/hooks/use-particle-progress-clock"; export {summarizeObjectiveProgress} from "@/features/workspace-particles/lib/particle-progress"; export {workspaceToolIdSchema} from "@/features/workspace-particles/lib/workspace-tool-contract"; export const NotesEditor = () => null; export const ParticleNoteDocumentDialog = () => null' },
+      load(id) { if (id === "\0dashboard-preview") return 'import { createElement } from "react"; export const DocumentPreviewContent = () => null; export function DocumentPreviewDialog({item,onClose}) { return createElement("button",{onClick:onClose}, "Close " + item.name) }' ; if (id === "\0dashboard-note") return 'export {savedEmailReference} from "@/features/workspace-particles/lib/particle-library-document"; export {SavedParticleEmailDraft} from "@/features/workspace-particles/components/saved-particle-email-draft"; export {particleLibraryEntryId} from "@/features/workspace-particles/lib/particle-library-entry-id"; export {useParticleLibraryDropTarget} from "@/features/workspace-particles/hooks/use-particle-library-drop-targets"; export {useParticleProgressClock} from "@/features/workspace-particles/hooks/use-particle-progress-clock"; export {summarizeObjectiveProgress} from "@/features/workspace-particles/lib/particle-progress"; export {workspaceToolIdSchema} from "@/features/workspace-particles/lib/workspace-tool-contract"; export const NotesEditor = () => null; export const ParticleNoteDocumentDialog = () => null' },
     }],
     esbuild: { jsx: "automatic" }, css: { postcss: { plugins: [tailwindcss()] } },
     define: { "process.env.NODE_ENV": JSON.stringify("development") },
@@ -44,6 +44,26 @@ test.beforeEach(async ({ page }, testInfo) => {
     if (pageErrors.length) throw new Error(`Dashboard fixture failed to mount:\n${pageErrors.join("\n")}`, { cause: error })
     throw error
   }
+})
+
+test("grouped card and sidebar share one action menu and selected cards can regroup", async ({ page }) => {
+  const team = page.getByRole("article", { name: "Team" })
+  const objectives = page.getByRole("article", { name: "Objectives" })
+  const menu = page.getByRole("menu")
+  await team.click({ button: "right" })
+  await expect(menu).toHaveCount(1)
+  await expect(menu.getByRole("menuitem", { name: "Remove from canvas" })).toBeVisible()
+  await expect(menu.getByRole("menuitem", { name: "Ungroup" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await page.getByRole("button", { name: "Menu", exact: true }).click()
+  await page.getByRole("navigation", { name: "Canvas particles" }).getByRole("button", { name: "Actions for Team" }).click()
+  await menu.getByRole("menuitem", { name: "Ungroup" }).click()
+  await expect(page.locator("[data-canvas-particle-group]")).toHaveCount(0)
+  await team.click()
+  await objectives.click({ modifiers: ["Shift"] })
+  await objectives.click({ button: "right" })
+  await menu.getByRole("menuitem", { name: "Group", exact: true }).click()
+  await expect(page.getByRole("button", { name: "Select Group 1 group" })).toBeVisible()
 })
 
 test("starter dashboard frames four cards and groups selected cards from the context menu", async ({ page }) => {
