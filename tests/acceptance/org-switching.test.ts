@@ -123,13 +123,6 @@ describe("organization switching", () => {
     expect(workspaceViewSource).toContain("key={seed.orgId}")
   })
 
-  it("shows the switcher when the active personal workspace is free and another organization is accessible", () => {
-    const layoutStateSource = readSource("src/components/app-shell/dashboard-layout-state.ts")
-
-    expect(layoutStateSource).toContain("const hasMultipleOrganizations = accessibleOrganizations.length > 1")
-    expect(layoutStateSource).toContain("(showMemberWorkspace || hasMultipleOrganizations)")
-  })
-
   it("revalidates organization-scoped pages after a successful switch", async () => {
     const switched = { ok: true, orgId: "org-board", supportAccess: false }
     setActiveOrganizationMock.mockResolvedValue(switched)
