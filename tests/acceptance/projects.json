@@ -24,6 +24,7 @@
       "tests/acceptance/coaching-schedule-route.test.ts",
       "tests/acceptance/core-document-source-action.test.ts",
       "tests/acceptance/core-documents-publication.test.ts",
+      "tests/acceptance/dashboard-organization-switcher.test.ts",
       "tests/acceptance/devtools-audience.test.ts",
       "tests/acceptance/document-draft-storage.test.ts",
       "tests/acceptance/document-image-support-access.test.ts",

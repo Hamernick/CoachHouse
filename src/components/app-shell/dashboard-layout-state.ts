@@ -260,7 +260,8 @@ const resolveDashboardLayoutStateCached = cache(
       isPlatformStaff || hasActiveSubscription || orgId !== user.id
     canAccessOrgAdmin = showOrgAdmin && showMemberWorkspace
 
-    if ((metadataIntentFocus !== "fund" || isPlatformStaff) && showMemberWorkspace) {
+    const hasMultipleOrganizations = accessibleOrganizations.length > 1
+    if ((metadataIntentFocus !== "fund" || isPlatformStaff) && (showMemberWorkspace || hasMultipleOrganizations)) {
       const resolvedActiveOrganization =
         accessibleOrganizations.find(
           (organization) => organization.orgId === orgId
@@ -374,7 +375,7 @@ const resolveDashboardLayoutStateCached = cache(
       organizationScope: { orgId, actorId: user.id, supportAccess: activeOrg.supportAccess, presenceOrganizationId: orgRowResult.data ? orgId : undefined },
       memberWorkspaceHeader,
       memberMapOnboarding: {
-        hasOrganizationSwitcher: accessibleOrganizations.length > 1,
+        hasOrganizationSwitcher: hasMultipleOrganizations,
       },
     }
   }
