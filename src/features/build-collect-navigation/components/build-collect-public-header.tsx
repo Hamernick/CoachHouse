@@ -51,7 +51,6 @@ function BuildCollectBrand({
   return (
     <Link
       href="/"
-      prefetch={false}
       aria-label="Coach House home"
       className={cn(
         "hover:bg-accent flex w-fit min-w-0 max-w-full items-center gap-2 rounded-lg px-0 py-1.5 transition-colors sm:px-2",
@@ -264,7 +263,7 @@ export function BuildCollectPublicHeader({
 
         {authAction}
         <Button asChild size="sm" className={cn("rounded-full shadow-none", activeArea === "collect" && "hidden md:inline-flex")}>
-          <Link href={builderCta.href} prefetch={false}>
+          <Link href={builderCta.href}>
             {builderCta.label}
             <ArrowUpRightIcon data-icon="inline-end" aria-hidden />
           </Link>

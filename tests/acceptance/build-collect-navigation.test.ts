@@ -30,8 +30,6 @@ describe("build-collect-navigation feature contract", () => {
       "src/features/build-collect-navigation/components/build-collect-public-header.tsx"
     )
 
-    expect(source).toMatch(/<Link\s+href="\/"\s+prefetch=\{false\}/)
-    expect(source).toContain("<Link href={builderCta.href} prefetch={false}>")
     expect(source).toContain("<NavigationMenu")
     expect(source).toContain("<NavigationMenuTrigger")
     expect(source).toContain('<form action={FIND_PATH} method="get"')
