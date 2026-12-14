@@ -1,3 +1,4 @@
+import { cache } from "react"
 import { unstable_cache } from "next/cache"
 import { createClient } from "@supabase/supabase-js"
 import { directoryItemSchema, nonprofitDirectoryMapItem } from "@/features/find-resource-index"
@@ -6,7 +7,7 @@ import { publicResourceProfileItemId } from "@/lib/public-map/resource-profile-h
 import type { Database } from "@/lib/supabase/types"
 import { fetchPublicResourceMapItemById } from "./resource-map-public-items"
 
-export const fetchPublicResourceProfile = unstable_cache(async (id: string) => {
+const readPublicResourceProfile = unstable_cache(async (id: string) => {
   const itemId = publicResourceProfileItemId(id)
   if (!itemId) return null
   if (itemId.startsWith("resource_map:")) return fetchPublicResourceMapItemById(itemId)
@@ -22,3 +23,6 @@ export const fetchPublicResourceProfile = unstable_cache(async (id: string) => {
   if (item.ein !== id) return null
   return nonprofitDirectoryMapItem(item)
 }, ["public-resource-profile-v3"], { revalidate: 300 })
+
+// Metadata and the page can render concurrently before the shared cache is warm.
+export const fetchPublicResourceProfile = cache(readPublicResourceProfile)

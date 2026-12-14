@@ -98,6 +98,18 @@ export async function reconcileCoachingCalendar(stopAt = Date.now() + 40000) {
     .order("calendar_checked_at", { ascending: true, nullsFirst: true })
     .limit(40)
   if (result.error) throw new Error("Unable to load coaching calendar queue.")
+  // Only batch queue bookkeeping. Calendar changes retain their per-booking guards.
+  const checkedIds: string[] = []
+  async function saveCheckTimes() {
+    if (!checkedIds.length) return
+    const { error } = await admin
+      .from("coaching_bookings")
+      .update({ calendar_checked_at: new Date().toISOString() })
+      .in("id", [...checkedIds])
+    if (error) throw new Error("Unable to record calendar check times.")
+    checkedIds.length = 0
+  }
+
   let processed = 0
   let failed = 0
   for (const b of result.data ?? []) {
@@ -147,12 +159,11 @@ export async function reconcileCoachingCalendar(stopAt = Date.now() + 40000) {
         message:
           error instanceof Error ? error.message : "Calendar unavailable",
       })
-    } finally {
-      await admin
-        .from("coaching_bookings")
-        .update({ calendar_checked_at: new Date().toISOString() })
-        .eq("id", b.id)
     }
+    // Failed attempts must rotate too. Checkpoint during long runs and on deadline.
+    checkedIds.push(b.id)
+    if (checkedIds.length === 10) await saveCheckTimes()
   }
+  await saveCheckTimes()
   return { processed, failed }
 }

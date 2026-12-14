@@ -36,6 +36,7 @@ function installAdmin(rows: Array<typeof BOOKING> = [], error: unknown = null) {
     or: vi.fn(() => query),
     order: vi.fn(() => query),
     eq: vi.fn(() => query),
+    in: vi.fn(() => query),
     update: vi.fn(() => query),
     limit: vi.fn(async () => ({ data: rows, error })),
     maybeSingle: vi.fn(async () => ({ data: rows[0] ?? null, error: null })),
@@ -102,6 +103,19 @@ describe("coaching calendar cron", () => {
     expect(query.order).toHaveBeenCalledWith("calendar_checked_at", { ascending: true, nullsFirst: true })
     expect(query.update).toHaveBeenCalledWith({ calendar_checked_at: expect.any(String) })
     expect(admin.rpc).not.toHaveBeenCalled()
+  })
+
+  it("batches only attempted bookings, including failures, and saves the last partial batch", async () => {
+    const rows = Array.from({ length: 12 }, (_, i) => ({ ...BOOKING, id: String(i) }))
+    const { query } = installAdmin(rows)
+    mocks.eventState.mockRejectedValueOnce(new Error("Calendar unavailable"))
+    expect(await (await invoke()).json()).toEqual({ processed: 11, failed: 1 })
+    expect(mocks.eventState).toHaveBeenCalledTimes(12)
+    expect(query.in.mock.calls).toEqual([
+      ["id", rows.slice(0, 10).map((row) => row.id)],
+      ["id", ["10", "11"]],
+    ])
+    expect(query.update).toHaveBeenCalledTimes(2)
   })
 
   it("preserves explicit cancellation refunds", async () => {
